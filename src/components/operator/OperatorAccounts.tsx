@@ -9,7 +9,7 @@ import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
 import { StatusBadge } from '../ui/StatusBadge'
 import { accountBands } from '../../lib/riskRepo'
-import { BAND_LABEL, bandTone } from '../../lib/risk'
+import { ACCOUNT_RISK_LABEL, bandTone } from '../../lib/risk'
 import { useMarket } from '../../lib/MarketContext'
 import { loadAccountBook } from '../../lib/accountsRepo'
 import type { AccountBook } from '../../lib/accountsRepo'
@@ -60,9 +60,14 @@ export function OperatorAccounts({ onNavigate }: { onNavigate?: (v: OperatorView
   const [openId, setOpenId] = useState<string | null>(null)
 
   const reload = useCallback(async () => setBook(await loadAccountBook()), [])
-  /* Risk bands by business account id; empty until the risk migration is applied. */
+  /* Risk bands by business account id, and by shopper user id; empty until
+     the risk migration is applied. */
   const [risk, setRisk] = useState<Awaited<ReturnType<typeof accountBands>>>(new Map())
-  useEffect(() => { void accountBands('business').then(setRisk) }, [])
+  const [shopperRisk, setShopperRisk] = useState<Awaited<ReturnType<typeof accountBands>>>(new Map())
+  useEffect(() => {
+    void accountBands('business').then(setRisk)
+    void accountBands('shopper').then(setShopperRisk)
+  }, [])
   useEffect(() => { void reload() }, [reload])
 
   const accounts = book?.accounts ?? []
@@ -222,7 +227,7 @@ export function OperatorAccounts({ onNavigate }: { onNavigate?: (v: OperatorView
                         {risk.has(a.id) && (
                           <div style={{ marginTop: '3px' }}>
                             <StatusBadge tone={bandTone(risk.get(a.id)!.band)}>
-                              Risk: {BAND_LABEL[risk.get(a.id)!.band]}
+                              {ACCOUNT_RISK_LABEL[risk.get(a.id)!.band]}
                             </StatusBadge>
                           </div>
                         )}
@@ -272,7 +277,7 @@ export function OperatorAccounts({ onNavigate }: { onNavigate?: (v: OperatorView
             <EmptyState message={q ? 'Nobody matches that.' : 'No retail customers yet.'} />
           ) : (
             <>
-              <Table headers={['Customer', 'Where', 'Tier', 'Points', 'With us since']}>
+              <Table headers={['Customer', 'Where', 'Risk', 'Tier', 'Points', 'With us since']}>
                 {retailPage.rows.map(s => (
                   <tr key={s.id}>
                     <Td>
@@ -282,6 +287,13 @@ export function OperatorAccounts({ onNavigate }: { onNavigate?: (v: OperatorView
                       )}
                     </Td>
                     <Td clamp>{shopperLine(s)}</Td>
+                    <Td kind="status">
+                      {s.user_id && shopperRisk.has(s.user_id) ? (
+                        <StatusBadge tone={bandTone(shopperRisk.get(s.user_id)!.band)}>
+                          {ACCOUNT_RISK_LABEL[shopperRisk.get(s.user_id)!.band]}
+                        </StatusBadge>
+                      ) : <span className="c-sub">Not scored</span>}
+                    </Td>
                     <Td kind="status">{s.tier ?? '—'}</Td>
                     <Td kind="num">{s.points ? fmtInt(s.points) : '—'}</Td>
                     <Td kind="date">{s.joined ?? '—'}</Td>

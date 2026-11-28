@@ -54,6 +54,9 @@ export function reasonsLine(reasons: readonly RiskReason[]): string {
 /** What each band is called on every screen, never the raw value. */
 export const BAND_LABEL: Record<OrderBand | AccountBand, string> = { low: 'Low', review: 'Review', hold: 'Hold', high: 'High' }
 
+/** An account's band as Accounts and Credit print it beside the account: "Low risk", never "low". */
+export const ACCOUNT_RISK_LABEL: Record<AccountBand, string> = { low: 'Low risk', review: 'Needs review', high: 'High risk' }
+
 /** Green for low, amber for review, red for hold or high. */
 export function bandTone(band: OrderBand | AccountBand): 'success' | 'warning' | 'danger' {
   if (band === 'low') return 'success'

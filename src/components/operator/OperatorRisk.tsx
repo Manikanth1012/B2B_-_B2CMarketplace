@@ -8,7 +8,7 @@ import { useMarket } from '../../lib/MarketContext'
 import {
   decideHeldOrder, loadRiskBook, rescoreAccounts, setRiskBands, updateRiskRule,
 } from '../../lib/riskRepo'
-import type { AccountRiskRow, FlaggedRow, HeldRow, RiskBook, RuleRow } from '../../lib/riskRepo'
+import type { AccountRiskRow, FlaggedRow, HeldRow, RiskBook, RuleRow, UnscoredRow } from '../../lib/riskRepo'
 import { BAND_LABEL, bandTone, bandsProblem, reasonsLine, ruleEditProblem } from '../../lib/risk'
 import type { Bands } from '../../lib/risk'
 
@@ -18,10 +18,12 @@ import type { Bands } from '../../lib/risk'
    is only ever told the order is being checked: never a score, never a rule.
    Before the migration the screen says it is not set up yet. */
 
-type Tab = 'held' | 'flagged' | 'accounts' | 'rules'
+type Tab = 'held' | 'flagged' | 'unscored' | 'accounts' | 'rules'
 type Said = { ok: boolean; text: string } | null
 
-const TAB_LABEL: Record<Tab, string> = { held: 'Held', flagged: 'Flagged', accounts: 'Accounts', rules: 'Rules' }
+const TAB_LABEL: Record<Tab, string> = {
+  held: 'Held', flagged: 'Flagged', unscored: 'Not scored', accounts: 'Accounts', rules: 'Rules',
+}
 
 export function OperatorRisk() {
   const { fmtIn } = useMarket()
@@ -39,6 +41,7 @@ export function OperatorRisk() {
   const counts: Record<Tab, number | null> = {
     held: book?.held.length ?? null,
     flagged: book?.flagged.length ?? null,
+    unscored: book?.unscored?.length ?? null,
     accounts: book?.accounts.length ?? null,
     rules: book?.rules.length ?? null,
   }
@@ -82,6 +85,7 @@ export function OperatorRisk() {
             )}
             {tab === 'held' && <HeldTab rows={book.held} fmt={fmtIn} onSaid={setSaid} onChanged={reload} />}
             {tab === 'flagged' && <FlaggedTab rows={book.flagged} fmt={fmtIn} />}
+            {tab === 'unscored' && <UnscoredTab rows={book.unscored ?? []} fmt={fmtIn} />}
             {tab === 'accounts' && <AccountsTab rows={book.accounts} onSaid={setSaid} onChanged={reload} />}
             {tab === 'rules' && <RulesTab book={book} onSaid={setSaid} onChanged={reload} />}
           </div>
@@ -169,7 +173,7 @@ function HeldTab({ rows, fmt, onSaid, onChanged }: {
         }>
         <p className="op-risk__sub" style={{ marginTop: 0 }}>
           {asking?.decision === 'cancel'
-            ? 'The order is cancelled and the buyer is refunded in full. The note is shown to the buyer and the seller on the refund, so it must not name a rule or a score.'
+            ? 'The order is cancelled and the buyer is refunded in full. The note is shown to the buyer on the refund, so it must not name a rule or a score. The seller never sees this order or its refunds.'
             : 'The order goes on to be fulfilled as if it had never been held. The note is kept with the decision.'}
         </p>
         <FormField label="Note" required>
@@ -188,7 +192,8 @@ function FlaggedTab({ rows, fmt }: { rows: FlaggedRow[]; fmt: (n: number, c: str
   return (
     <>
       <p className="op-risk__sub">
-        Orders scored for review in the last 30 days, and orders that were held and have since been decided, with the decision.
+        Orders scored for review in the last 30 days, and held orders decided in the last 30 days (counted from the
+        decision), with the decision.
       </p>
       <Table headers={['Order', 'Buyer', { label: 'Amount', align: 'right' }, { label: 'Score', align: 'right' }, 'Why', 'Scored', 'Order status', 'Decision']}>
         {rows.map(r => (
@@ -211,6 +216,34 @@ function FlaggedTab({ rows, fmt }: { rows: FlaggedRow[]; fmt: (n: number, c: str
                 </>
               ) : <span className="op-risk__sub">Not held</span>}
             </Td>
+          </tr>
+        ))}
+      </Table>
+    </>
+  )
+}
+
+/* --------------------------------------------------------------- unscored -- */
+
+/* A scoring fault never stops a paid checkout: the order is placed unscored
+   and the fault is kept with it (20261128100000), so somebody can look. */
+function UnscoredTab({ rows, fmt }: { rows: UnscoredRow[]; fmt: (n: number, c: string) => string }) {
+  if (rows.length === 0) return <EmptyState icon={<ShieldAlert size={28} />} message="Every order paid for in the last 30 days was scored." />
+  return (
+    <>
+      <p className="op-risk__sub">
+        Orders paid for in the last 30 days that could not be scored. They were placed without a check; look at each
+        one and at the fault.
+      </p>
+      <Table headers={['Order', 'Buyer', { label: 'Amount', align: 'right' }, 'Order status', 'Fault', 'When']}>
+        {rows.map(r => (
+          <tr key={r.order_ref}>
+            <Td><strong style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}>{r.order_ref}</strong></Td>
+            <Td>{r.buyer}</Td>
+            <Td right>{fmt(r.total, r.currency)}</Td>
+            <Td>{r.status}</Td>
+            <Td style={{ maxWidth: '48ch' }}><StatusBadge tone="danger">Not scored</StatusBadge> {r.fault}</Td>
+            <Td>{fmtDateTime(r.at)}</Td>
           </tr>
         ))}
       </Table>

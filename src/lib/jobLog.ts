@@ -195,10 +195,15 @@ export function summarise(job: string, result: unknown): string {
       if (orders || subs || overdue) {
         const n = orders ? count(orders, 'invoices') : null
         const m = subs ? count(subs, 'invoices') : null
+        /* Since 20261128100000: supplementary (-S2) invoices and part-month lines. */
+        const s2 = subs ? count(subs, 'supplementary') : null
+        const pm = subs ? count(subs, 'part_months') : null
         const k = overdue ? count(overdue, 'overdue') : null
         return join([
           n === null ? null : plural(n, 'order invoice'),
           m === null ? null : plural(m, 'subscription invoice'),
+          s2 === null ? null : plural(s2, 'supplementary invoice'),
+          pm === null ? null : plural(pm, 'part-month line'),
           k === null ? null : `${k} now overdue`,
         ], 'Nothing to invoice')
       }

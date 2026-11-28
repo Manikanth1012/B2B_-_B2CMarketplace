@@ -153,10 +153,3 @@ export async function removeOrder(o: OrderRow): Promise<{ ok: boolean; why?: str
   return { ok: true }
 }
 
-/** Move one line, for the order that is half fulfilled. */
-export async function setLineStatus(
-  lineId: string, status: string,
-): Promise<{ ok: boolean; why?: string }> {
-  const { error } = await supabase.from('order_items').update({ status }).eq('id', lineId)
-  return error ? { ok: false, why: error.message } : { ok: true }
-}

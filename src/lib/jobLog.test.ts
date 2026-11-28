@@ -102,6 +102,18 @@ describe('summarise', () => {
     expect(summarise('invoices', night(0, 0, 0))).toBe('Nothing to invoice')
   })
 
+  it('invoices, with supplementary invoices and part months (20261128100000)', () => {
+    const r = {
+      ran_on: '2026-12-01',
+      orders: { invoices: 0 },
+      subscriptions: { invoices: 4, subscriptions: 9, supplementary: 1, part_months: 2, skipped: [] },
+      overdue: { overdue: 0 },
+    }
+    expect(summarise('invoices', r)).toBe('4 subscription invoices, 1 supplementary invoice, 2 part-month lines')
+    expect(summarise('invoices', { ...r, subscriptions: { invoices: 0, supplementary: 0, part_months: 0 } }))
+      .toBe('Nothing to invoice')
+  })
+
   it('risk', () => {
     expect(summarise('risk', { ran_on: '2026-11-13', scored: 40, review: 3, high: 1 }))
       .toBe('40 accounts scored, 3 to review, 1 high')
