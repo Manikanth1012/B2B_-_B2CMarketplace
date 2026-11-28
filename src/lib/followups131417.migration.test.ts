@@ -57,10 +57,11 @@ describe('the follow-ups to specs 13, 14 and 17, as a migration', () => {
     const now = fn(fu, 'settle_payment_attempt')
     const was = fn(risk, 'settle_payment_attempt')
     expect(now).toContain('abs(v_owed - a.amount) > 0.01')
-    expect(now).toContain('but the orders on it come to')
+    expect(now).toContain("differs from the orders'' total")
+    expect(now).toContain('refund_due = true')
     expect(now).toContain("'score_failed'")
-    let back = cut(now, '  v_owed     numeric;', '  v_odd      integer;\n')
-    back = cut(back, '    select coalesce(sum(o.total), 0), count(*)', '      a.reference, a.amount, a.currency, v_owed, a.currency;\n    end if;\n')
+    let back = cut(now, '  v_owed     numeric;', '  v_short    text;\n')
+    back = cut(back, '    select coalesce(sum(o.total), 0), count(*)', "'refund_due', true);\n    end if;\n")
     back = cut(back, '          <<trace>>', '          end trace;\n')
     expect(squash(back)).toBe(squash(was))
   })
@@ -81,6 +82,22 @@ describe('the follow-ups to specs 13, 14 and 17, as a migration', () => {
     expect(now).toContain("set_config('aventa.restate_order', 'on', true)")
     expect(now).toContain("set_config('aventa.restate_order', 'off', true)")
     expect(now).toContain('update public.orders o set status = ro.v_derived where o.id = ro.v_order;')
+    expect(now).toContain('or new.order_id is distinct from old.order_id')
+  })
+
+  it('2: a part stays on its order, and a seller changes only its state and carriage', () => {
+    const g = fn(fu, 'guard_order_part_edit')
+    expect(g).toContain("v_moves   text[] := array['state', 'carrier', 'tracking_ref', 'despatched_on', 'delivered_on'];")
+    expect(g).toContain('if new.order_id is distinct from old.order_id or new.partner_id is distinct from old.partner_id then')
+    expect(g).toContain("if v_persona is null or v_persona = 'operator' then")
+    expect(squash(fu)).toContain(squash(`create trigger a_guard_order_part_edit
+      before update on public.order_part
+      for each row execute function public.guard_order_part_edit();`))
+  })
+
+  it('1: a refused payment is marked for a refund at the provider', () => {
+    expect(fu).toContain('alter table public.payment_attempts add column if not exists refund_due boolean not null default false;')
+    expect(fu).toContain('alter table public.payment_attempts drop constraint if exists payment_attempts_refund_due_check;')
   })
 
   it('2: the two guards are the latest copies, passing the restatement only for the status', () => {
@@ -91,9 +108,10 @@ describe('the follow-ups to specs 13, 14 and 17, as a migration', () => {
       expect(now).toContain(pass)
       expect(now).toContain(same)
       expect(now).toContain('new.status is not distinct from public.order_state_from_parts(new.id)')
+      expect(now).toContain("raise exception 'an order''s header is restated from its parts: only its status, to what the parts say.';")
       const back = name === 'guard_order_fulfilment'
-        ? cut(now, '  if coalesce(current_setting(\'aventa.restate_order\'', '    return new;\n  end if;\n')
-        : cut(now, "  if tg_op = 'update'\n     and coalesce(current_setting('aventa.restate_order'", '    return new;\n  end if;\n')
+        ? cut(now, "  if coalesce(current_setting('aventa.restate_order'", "to what the parts say.';\n  end if;\n")
+        : cut(now, "  if tg_op = 'update' and coalesce(current_setting('aventa.restate_order'", "to what the parts say.';\n  end if;\n")
       expect(squash(back)).toBe(squash(fn(src, name)))
     }
   })
@@ -121,6 +139,14 @@ describe('the follow-ups to specs 13, 14 and 17, as a migration', () => {
     expect(now).toContain('part month %s–%s %s')
     expect(now).toContain('not public.subscription_billed_for(z.id, z.month)')
     expect(now).toContain("'supplementary', n_s2, 'part_months', n_part")
+    /* One month of catch-up at most, in both places. */
+    expect(squash(now).split(squash(`greatest(date_trunc('month', s.started)::date, date '2026-08-01',
+      (bs.v_period - interval '1 month')::date)::timestamp`)).length).toBe(3)
+    /* Not -S on top of -S2, and nothing billed twice. */
+    expect(now).toContain("where i.id = v_id || '2'")
+    expect(now).toContain('and not public.subscription_billed_for(s.id, bs.v_period)')
+    /* The line maths exact: the rounded unit price times the quantity. */
+    expect(now).toContain('round(y.unit_price * y.days / y.dim, 2) * y.quantity')
     expect(fu).toContain('alter table public.enterprise_invoice_lines add column if not exists covers_month date;')
     /* Nothing updates a raised invoice but its own totals as it is raised. */
     expect(now).not.toMatch(/update public\.enterprise_invoices/)
@@ -128,6 +154,15 @@ describe('the follow-ups to specs 13, 14 and 17, as a migration', () => {
       'close_subscription_invoice(text, numeric)', 'subscription_billed_for(text, date)']) {
       expect(fu).toContain(`revoke all on function public.${f} from public, anon, authenticated;`)
     }
+  })
+
+  it('tells the Scheduled jobs article which missed months are caught up', () => {
+    expect(fu).toContain("where view = 'op-jobs'")
+    expect(fu).toContain('is not billed automatically')
+  })
+
+  it('says so loudly when the billing self-check is skipped', () => {
+    expect(fu).toContain("raise notice 'billing self-check skipped:")
   })
 
   it('tells the Risk help article about the seller and the window', () => {

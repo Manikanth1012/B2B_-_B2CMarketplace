@@ -10,8 +10,11 @@
  *   1. `settle_payment_attempt` (latest copy, 20261113600000) refuses a
  *      payment whose orders come to more or less than it was for (beyond
  *      0.01 in its currency), or that carries an order in another currency.
- *      Nothing is placed: the attempt stays open and the payment sweep clears
- *      it as it clears any payment that never came back.
+ *      Nothing is placed: the attempt is failed with what the provider said
+ *      ("Paid amount X differs from the orders' total Y") and marked
+ *      `refund_due` (new column), because the provider has the money; its
+ *      unpaid orders are removed, as on the bundle refusal. The operator's
+ *      Orders screen lists every payment with a refund due.
  *
  *   2. A seller moving their part recalculates the order's header.
  *      `restate_order` (latest copy, 20260810000000) runs as security definer
@@ -25,6 +28,10 @@
  *      (every other column unchanged, status equal to the derived one). The
  *      operator and a session with nobody signed in restate as before; any
  *      other persona (who cannot write a part) restates nothing, as before.
+ *      And a part stays where it is: `guard_order_part_edit` (new) lets
+ *      anyone but the operator and the schedule change only a part's state
+ *      and carriage, never its order or its seller, so a seller cannot move
+ *      their part onto another order to restate that order's header.
  *
  *   3. (Client) `orderOpsRepo.setLineStatus` removed: no callers, no policy.
  *
@@ -35,10 +42,12 @@
  *      subscription invoice raised for its account and currency:
  *      "<name> — Part month 20–30 Sep 2026", pro rata by days from the day
  *      it started (a whole month missed reads "Month not billed at the time:
- *      Sep 2026"). A raised invoice is never changed.
+ *      Sep 2026"). A raised invoice is never changed. Only the one month
+ *      before the month being billed is caught up: an older missed month is
+ *      not billed automatically.
  *
- *   5. Supplementary invoices. A month (from August 2026, before the run's
- *      own month) with a subscription billable in it and no subscription
+ *   5. Supplementary invoices. The month before the run's own month (from
+ *      August 2026), with a subscription billable in it and no subscription
  *      invoice for that account and currency at all gets one, raised by the
  *      next run, numbered `INV-<digits>-<YYYYMM>-<currency>-S2`. The rule
  *      between the two: `-S2` only when the account-month has no
@@ -51,7 +60,9 @@
  *      `bill_account_subscriptions` (latest copy, 20261126100000) does both;
  *      its header half moves to `open_subscription_invoice` and its totals
  *      to `close_subscription_invoice`, unchanged, so both kinds share them.
- *      `run_invoicing` is unchanged.
+ *      `run_invoicing` is unchanged. A regular invoice is not raised for a
+ *      month that already has its `-S2` (a back-dated run), and it bills only
+ *      the subscriptions not yet billed for that month.
  *
  * Spec 13 (fraud and risk scoring):
  *
@@ -95,6 +106,16 @@ comment on column public.order_risk.fault is
 
 /* ================================================= 1. what was charged -- */
 
+/* A payment the provider took that the marketplace refused to place: to be
+   refunded at the provider. Only a failed order payment can be. */
+alter table public.payment_attempts add column if not exists refund_due boolean not null default false;
+alter table public.payment_attempts drop constraint if exists payment_attempts_refund_due_check;
+alter table public.payment_attempts add constraint payment_attempts_refund_due_check
+  check (not refund_due or (state = 'failed' and purpose = 'order'));
+
+comment on column public.payment_attempts.refund_due is
+  'The provider took this payment but the marketplace refused to place its orders (20261128100000): refund it at the provider.';
+
 /* `settle_payment_attempt`, copied from 20261113600000 (its latest
    definition). Changed only: before the orders are placed, their total is
    checked against the attempt (1); and a scoring fault leaves its trace on
@@ -122,6 +143,7 @@ declare
   v_owed     numeric;
   v_count    integer;
   v_odd      integer;
+  v_short    text;
 begin
   if p_outcome not in ('succeeded', 'failed', 'cancelled', 'expired') then
     raise exception 'A payment is not %.', p_outcome;
@@ -257,20 +279,53 @@ begin
 
     /* What was charged is what the orders come to (20261128100000). Orders
        in another money, or a total more than a cent away from the payment,
-       are refused before anything is placed: the attempt stays open and the
-       orders unpaid, and the payment sweep clears both as it clears any
-       payment that never came back. */
+       are refused before anything is placed: the attempt is failed and
+       marked `refund_due` (the provider took the money), and its unpaid
+       orders are removed, as on the bundle refusal above. */
     select coalesce(sum(o.total), 0), count(*), count(*) filter (where o.currency is distinct from a.currency)
       into v_owed, v_count, v_odd
       from orders o
      where o.payment_ref = a.reference and o.status = 'awaiting_payment';
-    if v_count > 0 and v_odd > 0 then
-      raise exception 'Payment % was taken in %, but % of the orders on it are in another currency. Nothing was placed.',
-        a.reference, a.currency, v_odd;
-    end if;
-    if v_count > 0 and abs(v_owed - a.amount) > 0.01 then
-      raise exception 'Payment % is for % %, but the orders on it come to % %. Nothing was placed; the basket has to be paid for again.',
-        a.reference, a.amount, a.currency, v_owed, a.currency;
+    if v_count > 0 and (v_odd > 0 or abs(v_owed - a.amount) > 0.01) then
+      if v_odd > 0 then
+        v_short := format('Paid amount %s %s differs from the orders'' total: %s of the orders on it are in another currency. Nothing was placed; the payment is to be refunded at the provider.',
+                          a.amount, a.currency, v_odd);
+      else
+        v_short := format('Paid amount %s %s differs from the orders'' total %s %s. Nothing was placed; the payment is to be refunded at the provider.',
+                          a.amount, a.currency, v_owed, a.currency);
+      end if;
+
+      update payment_attempts
+         set state = 'failed', decided_at = now(),
+             gateway_ref = coalesce(p_gateway_ref, gateway_ref),
+             instrument = coalesce(p_instrument, instrument),
+             failure_reason = v_short,
+             refund_due = true
+       where id = a.id;
+
+      select array_agg(o.order_ref) into v_refs
+        from orders o
+       where o.payment_ref = a.reference and o.status = 'awaiting_payment';
+
+      delete from order_items oi
+       using orders o
+       where oi.order_id = o.id
+         and o.payment_ref = a.reference
+         and o.status = 'awaiting_payment';
+
+      delete from orders
+       where payment_ref = a.reference
+         and status = 'awaiting_payment';
+
+      if v_refs is not null then
+        delete from subscriptions sb
+         where sb.ref = any(v_refs)
+           and sb.user_id is not distinct from a.user_id
+           and not exists (select 1 from subscription_charge c where c.subscription_id = sb.id);
+      end if;
+
+      return jsonb_build_object('already', false, 'state', 'failed', 'reference', a.reference,
+        'note', v_short, 'reason', v_short, 'refund_due', true);
     end if;
 
     update orders
@@ -426,7 +481,12 @@ begin
     return null;
   end if;
 
-  /* A seller: their own part, or nothing. */
+  /* A seller: a move of their own part, where it already was, or nothing. */
+  if tg_op <> 'UPDATE'
+     or new.order_id is distinct from old.order_id
+     or new.partner_id is distinct from old.partner_id then
+    raise exception 'A seller moves their part along; it stays on its order and with its seller.';
+  end if;
   if v_partner is null or v_partner is distinct from public.current_partner_id() then
     raise exception 'Only a seller''s own part moves the order it is on.';
   end if;
@@ -453,6 +513,38 @@ create trigger zz_restate_order
   after insert or update or delete on public.order_part
   for each row execute function public.restate_order();
 
+/* What a part may have changed, by anyone but the operator and the schedule:
+   its state and its carriage (what `movePart` writes: state, carrier,
+   tracking_ref, despatched_on, delivered_on). `partner_move_own_part`
+   (20260810000000) keeps the part the seller's own; this keeps it on its
+   order and the rest of it as it was. New; nothing replaced. */
+create or replace function public.guard_order_part_edit()
+returns trigger language plpgsql security definer set search_path = public as $$
+<<gp>>
+declare
+  v_persona text := public.current_persona();
+  v_moves   text[] := array['state', 'carrier', 'tracking_ref', 'despatched_on', 'delivered_on'];
+begin
+  if v_persona is null or v_persona = 'operator' then
+    return new;
+  end if;
+  if new.order_id is distinct from old.order_id or new.partner_id is distinct from old.partner_id then
+    raise exception 'Part % stays on its order and with its seller. Only how far it has got, and how it travels, may change.',
+      old.id;
+  end if;
+  if (to_jsonb(new) - gp.v_moves) is distinct from (to_jsonb(old) - gp.v_moves) then
+    raise exception 'Only how far part % has got, and how it travels, are the seller''s to change.', old.id;
+  end if;
+  return new;
+end $$;
+
+revoke all on function public.guard_order_part_edit() from public, anon, authenticated;
+
+drop trigger if exists a_guard_order_part_edit on public.order_part;
+create trigger a_guard_order_part_edit
+  before update on public.order_part
+  for each row execute function public.guard_order_part_edit();
+
 /* `guard_order_fulfilment`, copied from 20261113600000 (its latest
    definition). Changed only: the restatement above passes, and only when it
    changes nothing but the status, to what the parts say. */
@@ -467,13 +559,15 @@ begin
     return new;
   end if;
 
-  /* The header restated from the seller's own part (`restate_order`, which
-     sets the flag around that one update): the status alone, to what the
-     parts say, and nothing else changed. */
-  if coalesce(current_setting('aventa.restate_order', true), '') = 'on'
-     and (to_jsonb(new) - 'status') = (to_jsonb(old) - 'status')
-     and new.status is not distinct from public.order_state_from_parts(new.id) then
-    return new;
+  /* The header restated from the seller's own part (`restate_order` sets the
+     flag around that one update): the status alone, to what the parts say,
+     and nothing else changed. Anything else under the flag is refused. */
+  if coalesce(current_setting('aventa.restate_order', true), '') = 'on' then
+    if (to_jsonb(new) - 'status') = (to_jsonb(old) - 'status')
+       and new.status is not distinct from public.order_state_from_parts(new.id) then
+      return new;
+    end if;
+    raise exception 'An order''s header is restated from its parts: only its status, to what the parts say.';
   end if;
 
   if old.status = 'held'
@@ -537,11 +631,12 @@ create or replace function public.guard_order_currency()
 returns trigger language plpgsql security definer set search_path = public as $$
 declare home text;
 begin
-  if tg_op = 'UPDATE'
-     and coalesce(current_setting('aventa.restate_order', true), '') = 'on'
-     and (to_jsonb(new) - 'status') = (to_jsonb(old) - 'status')
-     and new.status is not distinct from public.order_state_from_parts(new.id) then
-    return new;
+  if tg_op = 'UPDATE' and coalesce(current_setting('aventa.restate_order', true), '') = 'on' then
+    if (to_jsonb(new) - 'status') = (to_jsonb(old) - 'status')
+       and new.status is not distinct from public.order_state_from_parts(new.id) then
+      return new;
+    end if;
+    raise exception 'An order''s header is restated from its parts: only its status, to what the parts say.';
   end if;
 
   if tg_op = 'UPDATE'
@@ -810,6 +905,21 @@ begin
         'reason', format('%s is already raised for %s.', v_id, to_char(v_period, 'Mon YYYY')));
       continue;
     end if;
+    /* A back-dated run: the month already has its supplementary invoice. */
+    if exists (select 1 from public.enterprise_invoices i where i.id = v_id || '2') then
+      skips := skips || jsonb_build_object('account', g.account_id, 'currency', g.currency,
+        'reason', format('%s2 is already raised for %s.', v_id, to_char(v_period, 'Mon YYYY')));
+      continue;
+    end if;
+    if not exists (select 1 from public.enterprise_subscriptions s
+                     join public.enterprise_accounts ea on ea.id = s.account_id
+                    where s.account_id = g.account_id and coalesce(s.currency, ea.currency) = g.currency
+                      and s.status in ('active', 'suspended') and s.started <= bs.v_last
+                      and not public.subscription_billed_for(s.id, bs.v_period)) then
+      skips := skips || jsonb_build_object('account', g.account_id, 'currency', g.currency,
+        'reason', format('Every subscription is already billed for %s.', to_char(v_period, 'Mon YYYY')));
+      continue;
+    end if;
 
     v_h := public.open_subscription_invoice(g.account_id, g.currency, v_period, p_as_of, v_id, false);
     if v_h ? 'skip' then
@@ -831,13 +941,16 @@ begin
           join public.enterprise_accounts ea on ea.id = s.account_id
          where s.account_id = g.account_id and coalesce(s.currency, ea.currency) = g.currency
            and s.status in ('active', 'suspended') and s.started <= bs.v_last
+           and not public.subscription_billed_for(s.id, bs.v_period)
       ) x;
     get diagnostics v_n = row_count;
     n_subs := n_subs + v_n;
 
-    /* Part months (4): an earlier month whose subscription invoice (-S or
-       -S2) was raised without this subscription. Pro rata by days from the
-       day it started; a whole month missed is the whole month. */
+    /* Part months (4): the month before, when its subscription invoice (-S
+       or -S2) was raised without this subscription. Pro rata by days from
+       the day it started (the unit price rounded, times the quantity, so the
+       line is exact); a whole month missed is the whole month. An older
+       missed month is not billed automatically. */
     insert into public.enterprise_invoice_lines
       (id, invoice_id, kind, description, seller, partner_id, cost_centre, subscription_id,
        requisition_id, quantity, unit_price, amount, sort_order, vertical, covers_month)
@@ -847,7 +960,7 @@ begin
                 else format('%s — Part month %s–%s %s', y.name, to_char(y.first_day, 'FMDD'),
                             to_char(y.last_day, 'FMDD'), to_char(y.month, 'Mon YYYY')) end,
            y.seller, y.partner_id, y.cost_centre, y.id, null, y.quantity,
-           round(y.unit_price * y.days / y.dim, 2), round(y.monthly * y.days / y.dim, 2),
+           round(y.unit_price * y.days / y.dim, 2), round(y.unit_price * y.days / y.dim, 2) * y.quantity,
            v_n + y.n, y.vertical, y.month
       from (
         select z.*, (z.last_day - z.first_day + 1) as days,
@@ -861,7 +974,8 @@ begin
               from public.enterprise_subscriptions s
               join public.enterprise_accounts ea on ea.id = s.account_id
              cross join lateral generate_series(
-                     greatest(date_trunc('month', s.started)::date, date '2026-08-01')::timestamp,
+                     greatest(date_trunc('month', s.started)::date, date '2026-08-01',
+                              (bs.v_period - interval '1 month')::date)::timestamp,
                      (bs.v_period - interval '1 month')::timestamp,
                      interval '1 month') mo(m)
              where s.account_id = g.account_id and coalesce(s.currency, ea.currency) = g.currency
@@ -879,7 +993,7 @@ begin
     n_inv := n_inv + 1;
   end loop;
 
-  /* Supplementary invoices (5): an earlier month, from August 2026, with a
+  /* Supplementary invoices (5): the month before, from August 2026, with a
      subscription billable in it and no subscription invoice for the account
      and currency at all. Raised once: its id is the month's. */
   for k in
@@ -887,7 +1001,8 @@ begin
       from public.enterprise_subscriptions s
       join public.enterprise_accounts ea on ea.id = s.account_id
      cross join lateral generate_series(
-             greatest(date_trunc('month', s.started)::date, date '2026-08-01')::timestamp,
+             greatest(date_trunc('month', s.started)::date, date '2026-08-01',
+                      (bs.v_period - interval '1 month')::date)::timestamp,
              (bs.v_period - interval '1 month')::timestamp,
              interval '1 month') mo(m)
      where s.status in ('active', 'suspended')
@@ -956,6 +1071,17 @@ update public.kb_articles
  where view = 'op-risk'
    and body::text not like '%counted from the decision%';
 
+/* The Scheduled jobs article: what the invoices job does with a subscription
+   a month's invoice missed. Appended as its own section, once. */
+update public.kb_articles
+   set body = body || jsonb_build_array(jsonb_build_object('kind', 'prose',
+                'heading', 'Subscriptions an invoice missed',
+                'text', 'A business subscription put on file after its month''s invoice was raised is billed on the next month''s invoice, as a separate "Part month" line for the days it was on, pro rata. If that month had no subscription invoice at all, the invoices job raises a supplementary one, numbered like the month''s with S2 at the end. A raised invoice is never changed. Only the month before the month being billed is caught up this way: a missed month older than that is not billed automatically, and needs an invoice raised by hand.')),
+       updated = to_char(current_date, 'DD Mon YYYY')
+ where view = 'op-jobs'
+   and jsonb_typeof(body) = 'array'
+   and body::text not like '%Subscriptions an invoice missed%';
+
 /* ============================================================ self-check */
 
 do $$
@@ -986,6 +1112,7 @@ declare
   v_s2      text;
   v_total   numeric;
   v_lines   integer;
+  v_status  text;
 begin
   if not public.is_scheduler() then
     raise exception 'This session (%) is not one the schedule runs as, so the checks below would be refused.', session_user;
@@ -998,6 +1125,16 @@ begin
   if not exists (select 1 from pg_trigger t where t.tgrelid = 'public.order_part'::regclass
                     and t.tgname = 'zz_restate_order' and not t.tgisinternal) then
     raise exception 'zz_restate_order is not on order_part';
+  end if;
+  if not exists (select 1 from pg_trigger t where t.tgrelid = 'public.order_part'::regclass
+                    and t.tgname = 'a_guard_order_part_edit' and not t.tgisinternal) then
+    raise exception 'a_guard_order_part_edit is not on order_part, so a seller could move a part onto another order';
+  end if;
+  if not exists (select 1 from information_schema.columns c
+                  where c.table_schema = 'public' and c.table_name = 'payment_attempts' and c.column_name = 'refund_due')
+     or not exists (select 1 from pg_constraint c where c.conrelid = 'public.payment_attempts'::regclass
+                       and c.conname = 'payment_attempts_refund_due_check') then
+    raise exception 'payment_attempts cannot say a refund is due at the provider';
   end if;
   if pg_get_functiondef('public.settle_payment_attempt(text,text,text,text,text,integer,numeric,text)'::regprocedure)
        not like '%abs(v_owed - a.amount) > 0.01%' then
@@ -1106,20 +1243,31 @@ begin
       ('PA-SELFCHECK-FU-OK', 'PAY-SELFCHECK-FU-OK', v_user, 'order', 10, v_cur, 'card', v_mkt,
        'ORD-SELFCHECK-FU-OK', 'initiated');
 
-    /* ---- 1: a payment for less than its orders is refused ---- */
+    /* ---- 1: a payment for less than its orders is refused, failed and
+       marked for a refund at the provider, its orders removed ---- */
     perform set_config('request.jwt.claims', json_build_object('sub', v_user, 'role', 'authenticated')::text, true);
     set local role authenticated;
     begin
-      perform public.settle_payment_attempt('PA-SELFCHECK-FU-MIS', 'succeeded');
-      raise exception 'a payment of 10 for orders of 25 was settled';
-    exception when raise_exception then
-      if sqlerrm not like '%but the orders on it come to%' then reset role; raise; end if;
+      v_res := public.settle_payment_attempt('PA-SELFCHECK-FU-MIS', 'succeeded', 'card 4242', 'GW-SELFCHECK-FU');
+    exception when others then
+      reset role;
+      raise exception 'a payment that does not match its orders raised instead of failing: %', sqlerrm;
     end;
     reset role;
     perform set_config('request.jwt.claims', null, true);
-    if (select pa.state from public.payment_attempts pa where pa.id = 'PA-SELFCHECK-FU-MIS') is distinct from 'initiated'
-       or (select o.status from public.orders o where o.id = v_mis) is distinct from 'awaiting_payment' then
-      raise exception 'a refused payment changed its attempt or its order';
+    if v_res ->> 'state' is distinct from 'failed' or not coalesce((v_res ->> 'refund_due')::boolean, false)
+       or coalesce(v_res ->> 'note', '') not like 'Paid amount 10.00 % differs from the orders'' total 25.00 %' then
+      raise exception 'a payment of 10 for orders of 25 did not come back failed with its refund due (%)', v_res;
+    end if;
+    if not exists (select 1 from public.payment_attempts pa
+                    where pa.id = 'PA-SELFCHECK-FU-MIS' and pa.state = 'failed' and pa.refund_due
+                      and pa.gateway_ref = 'GW-SELFCHECK-FU' and pa.instrument = 'card 4242'
+                      and pa.failure_reason like 'Paid amount 10.00 % differs from the orders'' total 25.00 %') then
+      raise exception 'the refused payment does not keep what the provider said, or is not marked for a refund';
+    end if;
+    if exists (select 1 from public.orders o where o.id = v_mis)
+       or exists (select 1 from public.order_items i where i.order_id = v_mis) then
+      raise exception 'the refused payment left its unpaid order behind';
     end if;
 
     /* ---- 1 and 6: within a cent it settles; a scoring fault leaves its trace ---- */
@@ -1207,15 +1355,40 @@ begin
       update public.orders o set total = total + 1 where o.id = v_two;
       raise exception 'the restate flag let a seller change the total';
     exception when raise_exception then
-      if sqlerrm like 'the restate flag let%' then raise; end if;
+      if sqlerrm not like 'An order''s header is restated from its parts%' then raise; end if;
     end;
     begin
       update public.orders o set status = 'delivered' where o.id = v_two;
       raise exception 'the restate flag let a seller set a status the parts do not say';
     exception when raise_exception then
-      if sqlerrm like 'the restate flag let%' then raise; end if;
+      if sqlerrm not like 'An order''s header is restated from its parts%' then raise; end if;
     end;
     perform set_config('aventa.restate_order', 'off', true);
+
+    /* A seller cannot move their part onto another order (whose header the
+       restatement would then rewrite), nor change what it is. */
+    v_status := (select o.status from public.orders o where o.id = v_ok);
+    set local role authenticated;
+    begin
+      update public.order_part p set order_id = v_ok where p.id = 'PART-SELFCHECK-FU-A';
+      reset role;
+      raise exception 'a seller moved their part onto another order';
+    exception when raise_exception then
+      if sqlerrm not like 'Part % stays on its order and with its seller%' then reset role; raise; end if;
+    end;
+    begin
+      update public.order_part p set kind = 'instant' where p.id = 'PART-SELFCHECK-FU-A';
+      reset role;
+      raise exception 'a seller changed what their part is';
+    exception when raise_exception then
+      if sqlerrm not like 'Only how far part % has got%' then reset role; raise; end if;
+    end;
+    reset role;
+    if (select o.status from public.orders o where o.id = v_ok) is distinct from v_status
+       or (select p.order_id from public.order_part p where p.id = 'PART-SELFCHECK-FU-A') is distinct from v_two
+       or (select o.status from public.orders o where o.id = v_two) is distinct from 'packed' then
+      raise exception 'a refused part move changed an order';
+    end if;
     perform set_config('request.jwt.claims', null, true);
     if (select o.total from public.orders o where o.id = v_two) <> 20
        or (select o.status from public.orders o where o.id = v_two) is distinct from 'packed' then
@@ -1294,7 +1467,7 @@ begin
      limit 1;
 
     if v_a.id is null or v_b.id is null or v_prev < date '2026-08-01' then
-      raise notice 'The part-month and supplementary checks were skipped: no two unbilled account-currencies to check them on.';
+      raise notice 'BILLING SELF-CHECK SKIPPED: the part-month and supplementary (-S2) checks did not run, because there are no two business account-currencies that have never been billed to run them on.';
       raise exception using errcode = 'ZZ999', message = 'nothing to check';
     end if;
 
@@ -1328,7 +1501,10 @@ begin
       ('ESUB-SELFCHECK-FU-Y', v_a.id, 'Self-check late seats', 'Aventa Telecom', 'iot', 3, 0, 30.00, 'per seat/mo', 90.00,
        v_prev + 19, v_prev + 365, 'active', true, 999, v_a.currency),
       ('ESUB-SELFCHECK-FU-Z', v_b.id, 'Self-check backfilled seats', 'Aventa Telecom', 'iot', 1, 0, 40.00, 'per seat/mo', 40.00,
-       v_prev, v_prev + 365, 'active', true, 999, v_b.currency);
+       v_prev, v_prev + 365, 'active', true, 999, v_b.currency),
+      /* Started three months before the month billed: caught up one month at most. */
+      ('ESUB-SELFCHECK-FU-W', v_a.id, 'Self-check old seats', 'Aventa Telecom', 'iot', 1, 0, 25.00, 'per seat/mo', 25.00,
+       (v_p - interval '3 months')::date, v_p + 365, 'active', true, 1000, v_a.currency);
 
     v_res := public.bill_account_subscriptions(current_date);
 
@@ -1336,7 +1512,8 @@ begin
     if not exists (select 1 from public.enterprise_invoice_lines l
                     where l.invoice_id = v_id and l.subscription_id = 'ESUB-SELFCHECK-FU-Y'
                       and l.covers_month = v_prev
-                      and l.amount = round(90.00 * (v_dim - 19) / v_dim, 2)
+                      and l.unit_price = round(30.00 * (v_dim - 19) / v_dim, 2)
+                      and l.amount = round(30.00 * (v_dim - 19) / v_dim, 2) * 3
                       and l.description = format('Self-check late seats — Part month 20–%s %s', v_dim, to_char(v_prev, 'Mon YYYY'))) then
       raise exception 'the late subscription''s part month is not on % (%)', v_id, v_res;
     end if;
@@ -1384,6 +1561,35 @@ begin
     if (select count(*) from public.enterprise_invoice_lines l
          where l.subscription_id in ('ESUB-SELFCHECK-FU-X', 'ESUB-SELFCHECK-FU-Y', 'ESUB-SELFCHECK-FU-Z')) <> v_lines then
       raise exception 'a second run billed a self-check subscription again';
+    end if;
+
+    /* One month of catch-up at most: the subscription started three months
+       before the month billed has one line for an earlier month (the month
+       before), and no supplementary invoice is raised for anything older. */
+    if (select count(*) from public.enterprise_invoice_lines l
+         where l.subscription_id = 'ESUB-SELFCHECK-FU-W' and l.covers_month < v_p) <> 1
+       or not exists (select 1 from public.enterprise_invoice_lines l
+                       where l.subscription_id = 'ESUB-SELFCHECK-FU-W' and l.covers_month = v_prev
+                         and l.invoice_id = v_id and l.amount = 25.00)
+       or exists (select 1 from public.enterprise_invoices i
+                   where i.account_id = v_a.id and i.currency = v_a.currency and i.kind = 'recurring'
+                     and i.id not in (v_prev_id, v_id)) then
+      raise exception 'a subscription started three months back was caught up more than one month';
+    end if;
+
+    /* A back-dated run for the month before: B's month has its -S2, so no -S
+       is raised on top of it, and nothing is billed twice. (W may be caught
+       up for the month before that one, which is that run's one month.) */
+    select count(*) into v_lines from public.enterprise_invoice_lines l
+     where l.subscription_id in ('ESUB-SELFCHECK-FU-X', 'ESUB-SELFCHECK-FU-Y', 'ESUB-SELFCHECK-FU-Z');
+    v_res := public.bill_account_subscriptions(v_p);
+    if exists (select 1 from public.enterprise_invoices i
+                where i.id = format('INV-%s-%s-%s-S', replace(v_b.id, 'ENT-', ''), to_char(v_prev, 'YYYYMM'), v_b.currency)) then
+      raise exception 'a back-dated run raised a -S on top of the month''s -S2 (%)', v_res;
+    end if;
+    if (select count(*) from public.enterprise_invoice_lines l
+         where l.subscription_id in ('ESUB-SELFCHECK-FU-X', 'ESUB-SELFCHECK-FU-Y', 'ESUB-SELFCHECK-FU-Z')) <> v_lines then
+      raise exception 'a back-dated run billed a self-check subscription again (%)', v_res;
     end if;
 
     /* The night's invoices job still runs it, and says so. */
