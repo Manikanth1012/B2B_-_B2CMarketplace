@@ -9,7 +9,7 @@ vi.mock('../../lib/MarketContext', () => ({
   useMarket: () => ({ fmtIn: (n: number, c: string) => `${c} ${n.toFixed(2)}`, book: { currencies: [], rates: [] } }),
 }))
 const due = vi.hoisted(() => ({ rows: [] as unknown[] }))
-vi.mock('../../lib/refundDueRepo', () => ({ loadRefundsDue: async () => due.rows }))
+vi.mock('../../lib/refundDueRepo', () => ({ loadRefundsDue: async () => due.rows, markProviderRefundDone: vi.fn() }))
 vi.mock('../../lib/riskRepo', () => ({ orderScores: async () => new Map() }))
 
 import { RefundsDue } from './OperatorOrders'
@@ -26,7 +26,7 @@ describe('payments to refund at the provider', () => {
     }]
     render(<RefundsDue />)
     expect(await screen.findByText('Refund at the provider (1)')).toBeTruthy()
-    const row = screen.getByText('PAY-0001').closest('tr')!
+    const row = screen.getByText('PAY-0001', { selector: 'div.c-mono' }).closest('tr')!
     expect(within(row).getByText('INR 10.00')).toBeTruthy()
     expect(within(row).getByText('GW-77')).toBeTruthy()
     expect(within(row).getByText(/differs from the orders' total 25.00 INR/)).toBeTruthy()

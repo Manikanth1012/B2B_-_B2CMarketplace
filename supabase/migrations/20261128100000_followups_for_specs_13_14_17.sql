@@ -116,10 +116,22 @@ alter table public.payment_attempts add constraint payment_attempts_refund_due_c
 comment on column public.payment_attempts.refund_due is
   'The provider took this payment but the marketplace refused to place its orders (20261128100000): refund it at the provider.';
 
+/* Who marked the refund done at the provider, when, and how. */
+alter table public.payment_attempts add column if not exists refunded_at timestamptz;
+alter table public.payment_attempts add column if not exists refunded_by text;
+alter table public.payment_attempts add column if not exists refund_note text;
+alter table public.payment_attempts drop constraint if exists payment_attempts_refunded_check;
+alter table public.payment_attempts add constraint payment_attempts_refunded_check
+  check (refunded_at is null
+         or (not refund_due and state = 'failed' and purpose = 'order'
+             and refunded_by is not null and refund_note is not null));
+
 /* `settle_payment_attempt`, copied from 20261113600000 (its latest
    definition). Changed only: before the orders are placed, their total is
-   checked against the attempt (1); and a scoring fault leaves its trace on
-   `order_risk` (6). Same signature, so the grant is unchanged. */
+   checked against the attempt (1); a scoring fault leaves its trace on
+   `order_risk` (6); and a provider calling back again about a payment
+   refused with a refund due is told so again. Same signature, so the grant
+   is unchanged. */
 create or replace function public.settle_payment_attempt(
   p_attempt text, p_outcome text,
   p_instrument text default null, p_gateway_ref text default null, p_reason text default null,
@@ -177,6 +189,13 @@ begin
   if a.state <> 'initiated' then
     /* Not an error. A provider calling back twice is ordinary, and the second
        call must find the first call's answer rather than a failure. */
+    /* A payment refused with a refund due (20261128100000) says so again,
+       so a provider retrying is shown the same outcome. */
+    if a.refund_due then
+      return jsonb_build_object(
+        'already', true, 'state', a.state, 'reference', a.reference,
+        'note', a.failure_reason, 'reason', a.failure_reason, 'refund_due', true);
+    end if;
     return jsonb_build_object(
       'already', true, 'state', a.state, 'reference', a.reference,
       'note', format('Payment %s was already %s.', a.reference, a.state));
@@ -452,6 +471,62 @@ end $function$;
 
 grant execute on function public.settle_payment_attempt(text,text,text,text,text,integer,numeric,text)
   to authenticated;
+
+/* The operator marks a refund done at the provider: the payment leaves the
+   "Refund at the provider" list, with who, when and how kept on it and in
+   the audit trail. Operator only; a note is required; only a payment with a
+   refund due. */
+create or replace function public.mark_provider_refund_done(p_attempt_id text, p_note text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<mr>>
+declare
+  a      public.payment_attempts%rowtype;
+  v_note text := nullif(trim(coalesce(p_note, '')), '');
+  v_by   text;
+  v_at   timestamptz := now();
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception 'Only the marketplace marks a refund done at the provider.';
+  end if;
+  if v_note is null then
+    raise exception 'Say how it was refunded. Marking a refund done at the provider needs a note.';
+  end if;
+
+  select * into a from public.payment_attempts pa where pa.id = p_attempt_id for update;
+  if not found then
+    raise exception 'There is no payment %.', coalesce(p_attempt_id, '(no id)');
+  end if;
+  if a.refunded_at is not null then
+    raise exception 'Payment % was already marked refunded at the provider on %.',
+      a.reference, to_char(a.refunded_at, 'DD Mon YYYY');
+  end if;
+  if not a.refund_due then
+    raise exception 'Payment % has no refund due at the provider.', a.reference;
+  end if;
+
+  v_by := public.risk_operator_name();
+
+  update public.payment_attempts pa
+     set refund_due = false, refunded_at = mr.v_at, refunded_by = mr.v_by, refund_note = mr.v_note
+   where pa.id = a.id;
+
+  insert into public.operator_audit_log
+    (id, when_ts, actor, role, action, object, category, severity, before_val, after_val, outcome)
+  values
+    (format('AUD-%s-%s', to_char(clock_timestamp(), 'YYYYMMDDHH24MISSUS'), substr(md5(random()::text), 1, 6)),
+     v_at, v_by, 'Marketplace operations', 'Marked a refund done at the provider', a.reference, 'Settlement', 'info',
+     format('Refund due at the provider: %s %s', a.amount, a.currency),
+     format('Refunded at the provider — %s', v_note), 'success');
+
+  return jsonb_build_object('id', a.id, 'reference', a.reference,
+                            'refunded_at', v_at, 'refunded_by', v_by, 'note', v_note);
+end $$;
+
+comment on function public.mark_provider_refund_done(text, text) is
+  'The operator marks a refused payment as refunded at the provider (refund_due off; who, when and the note kept; audited). A note is required.';
+
+revoke all on function public.mark_provider_refund_done(text, text) from public, anon;
+grant execute on function public.mark_provider_refund_done(text, text) to authenticated;
 
 /* ============================================ 2. the header follows -- */
 
@@ -1136,6 +1211,10 @@ begin
                        and c.conname = 'payment_attempts_refund_due_check') then
     raise exception 'payment_attempts cannot say a refund is due at the provider';
   end if;
+  if has_function_privilege('anon', 'public.mark_provider_refund_done(text,text)', 'execute')
+     or not has_function_privilege('authenticated', 'public.mark_provider_refund_done(text,text)', 'execute') then
+    raise exception 'who may call mark_provider_refund_done is wrong';
+  end if;
   if pg_get_functiondef('public.settle_payment_attempt(text,text,text,text,text,integer,numeric,text)'::regprocedure)
        not like '%abs(v_owed - a.amount) > 0.01%' then
     raise exception 'settle_payment_attempt does not check the orders'' total against the payment';
@@ -1268,6 +1347,67 @@ begin
     if exists (select 1 from public.orders o where o.id = v_mis)
        or exists (select 1 from public.order_items i where i.order_id = v_mis) then
       raise exception 'the refused payment left its unpaid order behind';
+    end if;
+
+    /* The provider calls back again: the same refund-due answer. */
+    perform set_config('request.jwt.claims', json_build_object('sub', v_user, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    v_res := public.settle_payment_attempt('PA-SELFCHECK-FU-MIS', 'succeeded', 'card 4242', 'GW-SELFCHECK-FU');
+    /* And the shopper cannot mark it refunded. */
+    begin
+      perform public.mark_provider_refund_done('PA-SELFCHECK-FU-MIS', 'Self-check: refunded.');
+      reset role;
+      raise exception 'a shopper marked a provider refund done';
+    exception when raise_exception then
+      if sqlerrm not like 'Only the marketplace marks a refund done%' then reset role; raise; end if;
+    end;
+    reset role;
+    perform set_config('request.jwt.claims', null, true);
+    if not coalesce((v_res ->> 'already')::boolean, false) or v_res ->> 'state' is distinct from 'failed'
+       or not coalesce((v_res ->> 'refund_due')::boolean, false)
+       or coalesce(v_res ->> 'note', '') not like 'Paid amount 10.00 %' then
+      raise exception 'a provider retry of a refund-due payment was not told the refund is due (%)', v_res;
+    end if;
+
+    /* ---- the operator marks it refunded at the provider ---- */
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin
+      perform public.mark_provider_refund_done('PA-SELFCHECK-FU-MIS', '   ');
+      reset role;
+      raise exception 'a provider refund was marked done with no note';
+    exception when raise_exception then
+      if sqlerrm not like 'Say how it was refunded%' then reset role; raise; end if;
+    end;
+    begin
+      perform public.mark_provider_refund_done('PA-SELFCHECK-FU-OK', 'Self-check: nothing to refund.');
+      reset role;
+      raise exception 'a payment with no refund due was marked refunded';
+    exception when raise_exception then
+      if sqlerrm not like '%has no refund due at the provider%' then reset role; raise; end if;
+    end;
+    begin
+      v_res := public.mark_provider_refund_done('PA-SELFCHECK-FU-MIS', 'Self-check: refunded at the provider.');
+    exception when others then
+      reset role;
+      raise exception 'the operator could not mark a provider refund done: %', sqlerrm;
+    end;
+    begin
+      perform public.mark_provider_refund_done('PA-SELFCHECK-FU-MIS', 'Self-check: twice.');
+      reset role;
+      raise exception 'a provider refund was marked done twice';
+    exception when raise_exception then
+      if sqlerrm not like '%was already marked refunded at the provider%' then reset role; raise; end if;
+    end;
+    reset role;
+    perform set_config('request.jwt.claims', null, true);
+    if not exists (select 1 from public.payment_attempts pa
+                    where pa.id = 'PA-SELFCHECK-FU-MIS' and not pa.refund_due and pa.refunded_at is not null
+                      and pa.refunded_by is not null and pa.refund_note = 'Self-check: refunded at the provider.')
+       or not exists (select 1 from public.operator_audit_log l
+                       where l.object = 'PAY-SELFCHECK-FU-MIS' and l.action = 'Marked a refund done at the provider'
+                         and l.after_val like '%Self-check: refunded at the provider.%') then
+      raise exception 'marking a provider refund done did not keep who, when and how, or was not audited (%)', v_res;
     end if;
 
     /* ---- 1 and 6: within a cent it settles; a scoring fault leaves its trace ---- */

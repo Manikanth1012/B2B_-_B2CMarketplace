@@ -20,6 +20,19 @@ export interface RefundDue {
   decided_at: string | null
 }
 
+/** The operator marks a refund done at the provider. A note is required; the database audits it. */
+export async function markProviderRefundDone(
+  attemptId: string, note: string,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  try {
+    const { error } = await supabase.rpc('mark_provider_refund_done', { p_attempt_id: attemptId, p_note: note })
+    if (error) return { ok: false, reason: error.message.replace(/^.*?\bERROR:\s*/i, '').trim() || 'It could not be marked refunded.' }
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, reason: e instanceof Error ? e.message : 'It could not be marked refunded.' }
+  }
+}
+
 /** Every payment with a refund due at the provider, newest first. Never throws; [] when unknown. */
 export async function loadRefundsDue(): Promise<RefundDue[]> {
   try {

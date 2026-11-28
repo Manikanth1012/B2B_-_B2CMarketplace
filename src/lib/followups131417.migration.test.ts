@@ -63,7 +63,24 @@ describe('the follow-ups to specs 13, 14 and 17, as a migration', () => {
     let back = cut(now, '  v_owed     numeric;', '  v_short    text;\n')
     back = cut(back, '    select coalesce(sum(o.total), 0), count(*)', "'refund_due', true);\n    end if;\n")
     back = cut(back, '          <<trace>>', '          end trace;\n')
+    /* A provider retry of a refund-due payment is told so again. */
+    expect(now).toContain("'note', a.failure_reason, 'reason', a.failure_reason, 'refund_due', true);")
+    back = cut(back, '    if a.refund_due then', "'refund_due', true);\n    end if;\n")
     expect(squash(back)).toBe(squash(was))
+  })
+
+  it('1: the operator marks a refund done at the provider, with a note, audited', () => {
+    const f = fn(fu, 'mark_provider_refund_done')
+    expect(f).toContain("if public.current_persona() is distinct from 'operator' then")
+    expect(f).toContain('if v_note is null then')
+    expect(f).toContain('if not a.refund_due then')
+    expect(f).toContain('set refund_due = false, refunded_at = mr.v_at, refunded_by = mr.v_by, refund_note = mr.v_note')
+    expect(f).toContain('insert into public.operator_audit_log')
+    for (const c of ['refunded_at timestamptz', 'refunded_by text', 'refund_note text']) {
+      expect(fu).toContain(`alter table public.payment_attempts add column if not exists ${c};`)
+    }
+    expect(fu).toContain('alter table public.payment_attempts drop constraint if exists payment_attempts_refunded_check;')
+    expect(fu).toContain('revoke all on function public.mark_provider_refund_done(text, text) from public, anon;')
   })
 
   it('6: order_risk has a status and a fault, with named checks', () => {
