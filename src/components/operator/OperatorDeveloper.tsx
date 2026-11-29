@@ -4,9 +4,11 @@ import { Pager, usePaging } from '../Pager'
 import { supabase } from '../../lib/supabase'
 import type { OperatorApi } from '../../types'
 import {
-  SectionCard, StatCard, Table, Td, StatusPill, EmptyState, fmtInt, fmtDate, Btn,
-  Modal, FormField, TextInput, Select, TextArea, toast, Id,
+  SectionCard, Table, Td, StatusPill, EmptyState, fmtInt, fmtDate, Btn,
+  Modal, FormField, TextInput, Select, TextArea, toast, Id, PageHeader, RowActions,
 } from './shared'
+import { Tabs } from '../ui/Tabs'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
 import { ComTab } from './OperatorComTab'
 import {
@@ -93,16 +95,9 @@ export function OperatorDeveloper() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Developer Portal</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            {apis.length} APIs · {versions.length} versions · {liveSubs.length} live subscriptions ·
-            {' '}{applications.length} applications · {credentials.filter(usable).length} keys authenticating
-          </p>
-        </div>
-        <Btn onClick={() => setAddingApi(true)}><Plus size={14} /> Publish an API</Btn>
-      </div>
+      <PageHeader title="Developer Portal"
+        description={`${apis.length} APIs · ${versions.length} versions · ${liveSubs.length} live subscriptions · ${applications.length} applications · ${credentials.filter(usable).length} keys authenticating`}
+        actions={<Btn onClick={() => setAddingApi(true)}><Plus size={14} /> Publish an API</Btn>} />
 
       {admin.loadError && <Callout tone="danger" title="Some of this did not load">{admin.loadError}</Callout>}
 
@@ -131,34 +126,35 @@ export function OperatorDeveloper() {
         </Callout>
       )}
 
-      <div className="stat-row">
-        <StatCard label="Production requests waiting" value={String(queue.length)}
-                  sublabel={queue.length ? `Oldest ${queue[0].waitingDays} days` : 'Queue is clear'}
-                  color={queue.length ? 'var(--warning)' : 'var(--success)'} />
-        <StatCard label="Keys authenticating" value={String(credentials.filter(usable).length)}
-                  sublabel={`${credentials.filter(c => c.state === 'revoked').length} revoked · ${credentials.filter(c => c.state === 'retiring').length} rotating`} />
-        <StatCard label="Sandbox traffic" value={fmtInt(sandboxUse.calls)}
-                  sublabel={sandboxUse.successRate === null ? 'No calls recorded' : `${sandboxUse.successRate}% succeeded`} />
-        <StatCard label="Production traffic" value={fmtInt(liveUse.calls)}
-                  sublabel={liveUse.successRate === null ? 'No calls recorded' : `${liveUse.successRate}% succeeded${liveUse.successRate < 95 ? ' · below 95%' : ''}`}
-                  color={liveUse.successRate !== null && liveUse.successRate < 95 ? 'var(--danger)' : undefined} />
-      </div>
+      <KpiRow label="Developer portal summary">
+        <KpiCard variant="ops" label="Production requests waiting" value={String(queue.length)}
+          tone={queue.length ? 'warning' : 'success'}
+          status={queue.length ? `Oldest ${queue[0].waitingDays} days` : 'Queue is clear'} />
+        <KpiCard variant="ops" label="Keys authenticating" value={String(credentials.filter(usable).length)}
+          status={`${credentials.filter(c => c.state === 'revoked').length} revoked · ${credentials.filter(c => c.state === 'retiring').length} rotating`} />
+        <KpiCard variant="ops" label="Sandbox traffic" value={fmtInt(sandboxUse.calls)}
+          status={sandboxUse.successRate === null ? 'No calls recorded' : `${sandboxUse.successRate}% succeeded`} />
+        <KpiCard variant="ops" label="Production traffic" value={fmtInt(liveUse.calls)}
+          tone={liveUse.successRate !== null && liveUse.successRate < 95 ? 'danger' : undefined}
+          status={liveUse.successRate === null ? 'No calls recorded' : `${liveUse.successRate}% succeeded${liveUse.successRate < 95 ? ' · below 95%' : ''}`} />
+      </KpiRow>
 
-      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-        {([
-          ['apis', `APIs and versions`], ['queue', `Production queue${queue.length ? ` (${queue.length})` : ''}`],
-          ['applications', 'Applications and keys'],
-          ['inbound', `Inbound & events${silentRequired ? ` (${silentRequired})` : ''}`],
-          /* The one interface the marketplace consumes rather than publishes.
-             It sits here because it is an API surface an operator maintains,
-             and it is labelled differently because nobody subscribes to it. */
-          ['com', `Order management${comStuck ? ` (${comStuck})` : ''}`],
-          ['traffic', 'Traffic'],
-        ] as [Tab, string][]).map(([id, label]) => (
-          <button key={id} onClick={() => setTab(id)} style={tabStyle(tab === id)}>{label}</button>
-        ))}
-      </div>
+      {/* The one interface the marketplace consumes rather than publishes
+          ("Order management") sits here because it is an API surface an
+          operator maintains, and it is labelled differently because nobody
+          subscribes to it. */}
+      <Tabs ariaLabel="Developer portal views" panelIdPrefix="dev-panel-" value={tab} onChange={id => setTab(id as Tab)}
+        tabs={[
+          { id: 'apis', label: 'APIs and versions' },
+          { id: 'queue', label: 'Production queue', count: queue.length || undefined },
+          { id: 'applications', label: 'Applications and keys' },
+          { id: 'inbound', label: 'Inbound & events', count: silentRequired || undefined },
+          { id: 'com', label: 'Order management', count: comStuck || undefined },
+          { id: 'traffic', label: 'Traffic' },
+        ]} />
 
+      <div role="tabpanel" id={`dev-panel-${tab}`} aria-labelledby={`dev-panel-${tab}-tab`}
+        style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       {tab === 'apis' && (
         <ApisTab apis={apis} versions={versions} subscriptions={subscriptions}
                  onEdit={setEditApi} onPublishVersion={setPublishing}
@@ -181,6 +177,7 @@ export function OperatorDeveloper() {
       {tab === 'com' && <ComTab />}
 
       {tab === 'traffic' && <TrafficTab admin={admin} />}
+      </div>
 
       {(addingApi || editApi) && (
         <ApiModal api={editApi}
@@ -290,16 +287,16 @@ function ApisTab({ apis, versions, subscriptions, onEdit, onPublishVersion, onDe
                           const warn = sunsetWarning(v)
                           return (
                             <tr key={v.id}>
-                              <Td><strong>{v.version}</strong></Td>
+                              <Td kind="id"><strong>{v.version}</strong></Td>
                               {/* The lifecycle word itself. Mapping it onto
                                   another status made the pill say "pending"
                                   under a version that was deprecated. */}
-                              <Td><StatusPill status={v.lifecycle} /></Td>
-                              <Td style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)' }}>{v.base_path}</Td>
+                              <Td kind="status"><StatusPill status={v.lifecycle} /></Td>
+                              <Td kind="id" style={{ fontFamily: 'var(--font-mono)' }}>{v.base_path}</Td>
                               {/* The published document, which is the thing a
                                   developer asks for and the operator had no
                                   way of seeing was missing. */}
-                              <Td style={{ fontSize: 'var(--text-xs)' }}>
+                              <Td kind="text" nowrap>
                                 {v.spec ? (
                                   <a href={v.spec.file_path} download
                                      style={{ color: 'var(--info)', textDecoration: 'none' }}>
@@ -313,44 +310,39 @@ function ApisTab({ apis, versions, subscriptions, onEdit, onPublishVersion, onDe
                                   </a>
                                 ) : <span style={{ color: 'var(--danger)', fontWeight: 600 }}>none published</span>}
                               </Td>
-                              <Td right>
+                              <Td kind="num">
                                 {v.endpoints.length === 0
                                   ? <span style={{ color: 'var(--danger)', fontWeight: 600 }}>none</span>
                                   : v.endpoints.length}
                               </Td>
-                              <Td right>{callers.length}</Td>
-                              <Td style={{ fontSize: 'var(--text-xs)', maxWidth: '30ch' }}>
+                              <Td kind="num">{callers.length}</Td>
+                              <Td kind="text" style={{ maxWidth: '30ch' }}>
                                 {v.sunset_on
                                   ? <span style={{ color: warn?.tone === 'danger' ? 'var(--danger)' : 'var(--warning)' }}>
                                       {v.sunset_on}{callers.length ? ` · ${callers.length} still calling` : ''}
                                     </span>
                                   : <span style={{ color: 'var(--text-tertiary)' }}>—</span>}
                               </Td>
-                              <Td right>
-                                <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                                  {v.lifecycle === 'draft' && (
-                                    <Btn size="sm" onClick={() => void makeCurrent(v)}>Make current</Btn>
-                                  )}
-                                  {(v.lifecycle === 'current' || v.lifecycle === 'draft') && (
-                                    <Btn variant="secondary" size="sm" onClick={() => onDeprecate(v)}>Deprecate</Btn>
-                                  )}
-                                  {v.lifecycle === 'deprecated' && (() => {
-                                    /* Offering a button that always refuses is
-                                       worse than not offering it. It becomes
-                                       live on the date the callers were given. */
+                              <Td>
+                                {/* Offering a button that always refuses is
+                                    worse than not offering it, so Retire is
+                                    disabled until the date the callers were
+                                    given, and says why. */}
+                                <RowActions label={`${v.api_name} ${v.version}`} actions={[
+                                  v.lifecycle === 'draft' && { id: 'current', label: 'Make current', variant: 'primary', onClick: () => void makeCurrent(v) },
+                                  (v.lifecycle === 'current' || v.lifecycle === 'draft') && { id: 'deprecate', label: 'Deprecate', variant: 'secondary', onClick: () => onDeprecate(v) },
+                                  v.lifecycle === 'deprecated' && (() => {
                                     const left = daysUntil(v.sunset_on)
                                     const early = left !== null && left > 0
-                                    return (
-                                      <Btn variant="danger" size="sm" disabled={early}
-                                           title={early
-                                             ? `Callers were told this runs until ${v.sunset_on} — ${left} days away.`
-                                             : 'The sunset date has passed.'}
-                                           onClick={() => void retire(v)}>
-                                        Retire
-                                      </Btn>
-                                    )
-                                  })()}
-                                </div>
+                                    return {
+                                      id: 'retire', label: 'Retire', variant: 'danger' as const, disabled: early,
+                                      title: early
+                                        ? `Callers were told this runs until ${v.sunset_on} — ${left} days away.`
+                                        : 'The sunset date has passed.',
+                                      onClick: () => void retire(v),
+                                    }
+                                  })(),
+                                ]} />
                               </Td>
                             </tr>
                           )
@@ -427,14 +419,14 @@ function QueueTab({ subscriptions, applications, onDecide }: {
           <Table headers={['Seller', 'API', 'Scopes', 'Decision', 'By', 'When', 'Reason']}>
             {decided.map(s => (
               <tr key={s.id}>
-                <Td>{s.consumer_name}</Td>
-                <Td>{s.api_name} {s.version}</Td>
-                <Td style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)' }}>{s.scopes.join(', ')}</Td>
-                <Td><StatusPill status={s.state} /></Td>
-                <Td style={{ fontSize: 'var(--text-xs)' }}>{s.decided_by}</Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>{fmtDate(s.decided_at)}</Td>
-                <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', maxWidth: '40ch' }}>
-                  {s.decision_note}
+                <Td kind="text">{s.consumer_name}</Td>
+                <Td kind="text" nowrap>{s.api_name} {s.version}</Td>
+                <Td kind="text" style={{ fontFamily: 'var(--font-mono)', maxWidth: '30ch' }}>{s.scopes.join(', ')}</Td>
+                <Td kind="status"><StatusPill status={s.state} /></Td>
+                <Td kind="text" nowrap>{s.decided_by}</Td>
+                <Td kind="date">{fmtDate(s.decided_at)}</Td>
+                <Td kind="text" style={{ maxWidth: '40ch' }} title={s.decision_note ?? undefined}>
+                  <span className="c-td__clamp" style={{ WebkitLineClamp: 2 }}>{s.decision_note}</span>
                 </Td>
               </tr>
             ))}
@@ -511,27 +503,21 @@ function ApplicationsTab({ admin, onSuspend, onIssue, onChanged, onMinted }: {
                   <Table headers={['Environment', 'Client ID', 'Secret', 'State', 'Last used', 'Actions']}>
                     {keys.map(c => (
                       <tr key={c.id}>
-                        <Td><StatusPill status={c.environment} /></Td>
-                        <Td style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)' }}>{c.client_id}</Td>
-                        <Td style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
-                          {maskedSecret(c)}
+                        <Td kind="status"><StatusPill status={c.environment} /></Td>
+                        <Td kind="id" style={{ fontFamily: 'var(--font-mono)' }}>{c.client_id}</Td>
+                        <Td kind="id" style={{ fontFamily: 'var(--font-mono)' }}>
+                          <span className="c-sub">{maskedSecret(c)}</span>
                         </Td>
+                        <Td kind="text" style={{ maxWidth: '32ch' }}>
+                          <div style={{ fontWeight: 600 }}>{KEY_STATE_LABEL[c.state]}</div>
+                          <div className="c-sub">{keyNote(c)}</div>
+                        </Td>
+                        <Td kind="date">{c.last_used_at ? fmtDate(c.last_used_at) : 'never'}</Td>
                         <Td>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                            <span style={{ fontWeight: 600, fontSize: 'var(--text-xs)' }}>{KEY_STATE_LABEL[c.state]}</span>
-                            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', maxWidth: '32ch' }}>
-                              {keyNote(c)}
-                            </span>
-                          </div>
-                        </Td>
-                        <Td right style={{ fontSize: 'var(--text-xs)' }}>{c.last_used_at ? fmtDate(c.last_used_at) : 'never'}</Td>
-                        <Td right>
-                          {usable(c) && (
-                            <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
-                              <Btn variant="secondary" size="sm" onClick={() => void roll(c)}><RefreshCw size={12} /> Rotate</Btn>
-                              <Btn variant="danger" size="sm" onClick={() => void kill(c)}><Ban size={12} /> Revoke</Btn>
-                            </div>
-                          )}
+                          <RowActions label={c.client_id} actions={[
+                            usable(c) && { id: 'rotate', label: 'Rotate', variant: 'secondary', icon: <RefreshCw size={12} />, srOnly: c.client_id, onClick: () => void roll(c) },
+                            usable(c) && { id: 'revoke', label: 'Revoke', variant: 'danger', icon: <Ban size={12} />, srOnly: c.client_id, onClick: () => void kill(c) },
+                          ]} />
                         </Td>
                       </tr>
                     ))}
@@ -579,12 +565,12 @@ function TrafficTab({ admin }: { admin: PortalAdmin }) {
         <Table headers={['Status', 'Calls', 'Share', 'What it means']}>
           {codes.map(({ code, calls: n, share }) => (
             <tr key={code}>
-              <Td><strong style={{
+              <Td kind="id"><strong style={{
                 color: code < 400 ? 'var(--success)' : code < 500 ? 'var(--warning)' : 'var(--danger)',
               }}>{code}</strong></Td>
-              <Td right>{fmtInt(n)}</Td>
-              <Td right>{share < 0.005 && n > 0 ? '<1%' : `${Math.round(share * 100)}%`}</Td>
-              <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>{CODE_MEANING[code] ?? ''}</Td>
+              <Td kind="num">{fmtInt(n)}</Td>
+              <Td kind="num">{share < 0.005 && n > 0 ? '<1%' : `${Math.round(share * 100)}%`}</Td>
+              <Td kind="text">{CODE_MEANING[code] ?? ''}</Td>
             </tr>
           ))}
         </Table>
@@ -597,10 +583,10 @@ function TrafficTab({ admin }: { admin: PortalAdmin }) {
             <Table headers={['When', 'Caller', 'Call', 'Status']}>
               {page.rows.map(c => (
                 <tr key={c.id}>
-                  <Td style={{ fontSize: 'var(--text-xs)' }}>{fmtDate(c.called_at)}</Td>
-                  <Td style={{ fontSize: 'var(--text-xs)' }}>{nameOf(c.application_id)}</Td>
-                  <Td style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)' }}>{c.method} {c.path}</Td>
-                  <Td right><strong style={{ color: c.status_code < 500 ? 'var(--warning)' : 'var(--danger)' }}>{c.status_code}</strong></Td>
+                  <Td kind="date">{fmtDate(c.called_at)}</Td>
+                  <Td kind="text">{nameOf(c.application_id)}</Td>
+                  <Td kind="id" style={{ fontFamily: 'var(--font-mono)' }}>{c.method} {c.path}</Td>
+                  <Td kind="num"><strong style={{ color: c.status_code < 500 ? 'var(--warning)' : 'var(--danger)' }}>{c.status_code}</strong></Td>
                 </tr>
               ))}
             </Table>
@@ -1143,13 +1129,13 @@ function InboundTab({ inbound, health, onChanged }: {
                           <Table headers={['Seller', 'Endpoint', 'URL', 'Environment', 'Auth']}>
                             {h.listeners.map(l => (
                               <tr key={l.endpoint_id}>
-                                <Td>{l.partner_name}</Td>
-                                <Td>{l.endpoint_name}</Td>
-                                <Td style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)' }}>
+                                <Td kind="text">{l.partner_name}</Td>
+                                <Td kind="text">{l.endpoint_name}</Td>
+                                <Td kind="id" style={{ fontFamily: 'var(--font-mono)' }}>
                                   {(l.url ?? '').replace('https://', '')}
                                 </Td>
-                                <Td>{l.env}</Td>
-                                <Td><Id>{l.auth ?? ''}</Id></Td>
+                                <Td kind="text" nowrap>{l.env}</Td>
+                                <Td kind="id"><Id>{l.auth ?? ''}</Id></Td>
                               </tr>
                             ))}
                           </Table>
@@ -1168,18 +1154,18 @@ function InboundTab({ inbound, health, onChanged }: {
         <Table headers={['Seller', 'Endpoint', 'URL', 'Env', 'Auth', 'Subscribed to', 'Retry', 'State']}>
           {inbound.endpoints.map(e => (
             <tr key={e.id}>
-              <Td style={{ fontSize: 'var(--text-xs)' }}>
+              <Td kind="text">
                 {inbound.subscribers.find(s => s.endpoint_id === e.id)?.partner_name ?? e.partner_id}
               </Td>
-              <Td>{e.name}</Td>
-              <Td style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)' }}>{e.url.replace('https://', '')}</Td>
-              <Td>{e.env}</Td>
-              <Td><Id>{e.auth}</Id></Td>
-              <Td style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)', maxWidth: '34ch' }}>
+              <Td kind="text">{e.name}</Td>
+              <Td kind="id" style={{ fontFamily: 'var(--font-mono)' }}>{e.url.replace('https://', '')}</Td>
+              <Td kind="text" nowrap>{e.env}</Td>
+              <Td kind="id"><Id>{e.auth}</Id></Td>
+              <Td kind="text" style={{ fontFamily: 'var(--font-mono)', maxWidth: '34ch' }}>
                 {e.events.join(', ')}
               </Td>
-              <Td style={{ fontSize: 'var(--text-xs)' }}>{e.retry} · {e.timeout_ms}ms</Td>
-              <Td right><StatusPill status={e.enabled ? 'active' : 'paused'} /></Td>
+              <Td kind="text" nowrap>{e.retry} · {e.timeout_ms}ms</Td>
+              <Td kind="status"><StatusPill status={e.enabled ? 'active' : 'paused'} /></Td>
             </tr>
           ))}
         </Table>
@@ -1191,25 +1177,24 @@ function InboundTab({ inbound, health, onChanged }: {
             const tone = DELIVERY_TONE[d.status]
             return (
               <tr key={d.id}>
-                <Td style={{ fontSize: 'var(--text-xs)' }}>{fmtDate(d.delivered_at)}</Td>
-                <Td style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)' }}>
+                <Td kind="date">{fmtDate(d.delivered_at)}</Td>
+                <Td kind="id" style={{ fontFamily: 'var(--font-mono)' }}>
                   {inbound.topics.find(t => t.id === d.topic_id)?.name ?? d.topic_id}
                 </Td>
-                <Td style={{ fontSize: 'var(--text-xs)' }}>
+                <Td kind="text">
                   {inbound.subscribers.find(s => s.partner_id === d.partner_id)?.partner_name ?? '—'}
                 </Td>
-                <Td style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)' }}>{d.reference ?? '—'}</Td>
-                <Td right>{d.attempts}</Td>
-                <Td>
+                <Td kind="id" style={{ fontFamily: 'var(--font-mono)' }}>{d.reference ?? '—'}</Td>
+                <Td kind="num">{d.attempts}</Td>
+                <Td kind="status">
                   <strong style={{
-                    fontSize: 'var(--text-xs)',
                     color: tone === 'ok' ? 'var(--success)' : tone === 'bad' ? 'var(--danger)' : 'var(--text-tertiary)',
                   }}>
                     {d.status}{d.http_status ? ` · ${d.http_status}` : ''}{d.ms ? ` · ${d.ms}ms` : ''}
                   </strong>
                 </Td>
-                <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', maxWidth: '40ch' }}>
-                  {d.detail}
+                <Td kind="text" style={{ maxWidth: '40ch' }} title={d.detail ?? undefined}>
+                  <span className="c-td__clamp" style={{ WebkitLineClamp: 2 }}>{d.detail}</span>
                 </Td>
               </tr>
             )
@@ -1279,14 +1264,6 @@ function IssueKeyModal({ app, subscriptions, onClose, onDone }: {
 
 /* ---- Small pieces --------------------------------------------------------- */
 
-function tabStyle(on: boolean): React.CSSProperties {
-  return {
-    padding: '8px 16px', borderRadius: 'var(--radius)', fontSize: 'var(--text-sm)', fontWeight: 600,
-    background: on ? 'var(--brand-navy)' : 'white', color: on ? 'white' : 'var(--text-secondary)',
-    border: '1px solid var(--border)', cursor: 'pointer',
-  }
-}
-
 const linkStyle: React.CSSProperties = {
   background: 'none', border: 'none', padding: 0, font: 'inherit',
   textDecoration: 'underline', cursor: 'pointer', color: 'inherit',
@@ -1299,7 +1276,7 @@ const headingStyle: React.CSSProperties = {
 
 const codeStyle: React.CSSProperties = {
   margin: 0, padding: '12px 14px', borderRadius: 'var(--radius)',
-  background: 'var(--brand-navy)', color: '#e8eef7',
+  background: 'var(--brand-navy)', color: 'var(--slate-100)',
   fontSize: 'var(--text-xs)', overflowX: 'auto', fontFamily: 'monospace',
 }
 
