@@ -15,9 +15,11 @@ import { supabase } from './supabase'
 import { markFor } from './money'
 import {
   type Section, type Template, type TemplateSection, type Assignment, type Issuer,
-  type Audience, type BillFacts,
+  type Audience, type BillFacts, type BillAdvert, type AdvertBanner, type AdvertDraft, type SectionEdit,
   canDelete, nextReference, validateTemplate, money, issuerFor, issuersByMarket, taxLabelFor,
+  pickAdvert, advertOnBill, noAdvertBecause, validateAdvert,
 } from './billTemplate'
+import { isMissing } from './basketRepo'
 import { statementFacts } from './documentFacts'
 import type { StatementRow } from './documentFacts'
 import { faceOfDocument, regimeFor, scannable } from './einvoice'
@@ -39,20 +41,41 @@ export interface BillTemplateBook {
      whichever template is being edited. */
   samples: Record<Audience, BillFacts | null>
   loadError?: string
+  /* Spec 20 (migration 20261128200000). `rulesReady` is false while
+     `invoice_sections.rule` does not exist; the Sections tab then says so and
+     everything else carries on with `locked`. `advertsState` is 'missing'
+     while `bill_adverts` does not exist. */
+  rulesReady: boolean
+  adverts: BillAdvert[]
+  advertsState: 'ready' | 'missing' | 'error'
+  advertsError?: string
+  /* Every storefront banner, for the placement picker and thumbnails. */
+  banners: AdvertBanner[]
+  markets: string[]
 }
 
 const EMPTY_SAMPLES: Record<Audience, BillFacts | null> =
   { consumer: null, enterprise: null, partner: null }
 
 export async function loadBillTemplates(): Promise<BillTemplateBook> {
-  const [secRes, tplRes, tsRes, asgRes, issRes, mktRes] = await Promise.all([
+  const [secRes, tplRes, tsRes, asgRes, issRes, mktRes, advRes, banRes] = await Promise.all([
     supabase.from('invoice_sections').select('*').order('sort_order'),
     supabase.from('invoice_templates').select('*').order('sort_order'),
     supabase.from('invoice_template_sections').select('*'),
     supabase.from('invoice_template_assignments').select('*').order('id'),
     supabase.from('invoice_issuer').select('*'),
     supabase.from('markets').select('code, sort_order').order('sort_order'),
+    supabase.from('bill_adverts').select('*').order('priority', { ascending: false }),
+    supabase.from('operator_banners')
+      .select('id, name, title, subtitle, cta, accent, image_url, alt, status, starts_at, ends_at')
+      .order('sort_order'),
   ])
+
+  const sections = (secRes.data ?? []) as Section[]
+  const advertsState: BillTemplateBook['advertsState'] =
+    !advRes.error ? 'ready' : isMissing(advRes.error) ? 'missing' : 'error'
+  const adverts = advertsState === 'ready' ? (advRes.data ?? []) as BillAdvert[] : []
+  const banners = (banRes.data ?? []) as AdvertBanner[]
 
   const issuers = issuersByMarket(
     (issRes.data ?? []) as Issuer[],
@@ -63,13 +86,21 @@ export async function loadBillTemplates(): Promise<BillTemplateBook> {
      Kenyan company's KRA PIN above a rupee bill. */
   const issuer = issuerFor('IN', issuers) ?? issuers[0] ?? null
   const book: BillTemplateBook = {
-    sections: (secRes.data ?? []) as Section[],
+    sections,
     templates: (tplRes.data ?? []) as Template[],
     chosen: (tsRes.data ?? []) as TemplateSection[],
     assignments: (asgRes.data ?? []) as Assignment[],
     issuers,
     issuer,
     samples: EMPTY_SAMPLES,
+    /* An empty catalogue says nothing either way; a loaded one without the
+       column is the database before the migration. */
+    rulesReady: sections.length > 0 && sections.every(s => typeof s.rule === 'string'),
+    adverts,
+    advertsState,
+    advertsError: advertsState === 'error' ? advRes.error?.message : undefined,
+    banners,
+    markets: ((mktRes.data ?? []) as { code: string }[]).map(m => m.code),
   }
 
   /* The catalogue is what the screen is for. A sample that fails to load costs
@@ -78,7 +109,8 @@ export async function loadBillTemplates(): Promise<BillTemplateBook> {
   const failed = [secRes.error, tplRes.error, tsRes.error].find(Boolean)
   if (failed) return { ...book, loadError: failed.message }
 
-  book.samples = await loadSamples(issuer, book.templates, book.assignments)
+  book.samples = await loadSamples(issuer, book.templates, book.assignments,
+    advertsState === 'ready' ? { adverts, banners } : null)
   return book
 }
 
@@ -86,6 +118,7 @@ export async function loadBillTemplates(): Promise<BillTemplateBook> {
 
 async function loadSamples(
   issuer: Issuer | null, templates: readonly Template[], assignments: readonly Assignment[],
+  placed: { adverts: readonly BillAdvert[]; banners: readonly AdvertBanner[] } | null,
 ): Promise<Record<Audience, BillFacts | null>> {
   const [bills, invoices, lines, statements, banners, profile, address, account, member, ledger,
          clearance, regimes, taxLabels] =
@@ -150,13 +183,26 @@ async function loadSamples(
     : null
   const terms = issuer?.terms ?? []
 
-  /* The advert draws from whatever is live in the storefront right now. A
-     preview that renders a banner nobody is running is a preview of a document
-     that will never be issued. */
-  const advertFor = (audience: Audience) => {
-    const live = (banners.data ?? []).filter((b: Record<string, unknown>) => b.audience === audience)
-    const b = live[0] as Record<string, string> | undefined
-    return b ? { title: b.title, subtitle: b.subtitle ?? null, cta: b.cta, accent: b.accent || '#0D47A1' } : null
+  /* The advert the next document would actually carry: `pickAdvert`, the
+     mirror of `pick_bill_advert`, for the specimen's market and audience on
+     today's date. Never on an overdue bill. Before 20261128200000 there are
+     no placements, and the preview keeps its old behaviour: the first live
+     storefront banner for a consumer, nothing for anybody else. */
+  const today = todayIso()
+  const advertFor = (
+    audience: Audience, market: string | null, overdue: boolean,
+  ): Pick<BillFacts, 'advert' | 'advertWhy'> => {
+    if (!placed) {
+      if (audience !== 'consumer') return { advert: null }
+      const live = (banners.data ?? []).filter((b: Record<string, unknown>) => b.audience === audience)
+      const b = live[0] as Record<string, string> | undefined
+      return { advert: b ? { title: b.title, subtitle: b.subtitle ?? null, cta: b.cta, accent: b.accent || '#0D47A1' } : null }
+    }
+    const q = { market, audience, on: today, kind: 'bill', overdue }
+    const pick = pickAdvert(q, placed.adverts, placed.banners)
+    if (pick) return { advert: advertOnBill(pick.banner) }
+    const why = noAdvertBecause(q)
+    return why ? { advert: null, advertWhy: why } : { advert: null }
   }
 
   /* What a customer earned and redeemed inside the billing period.
@@ -247,7 +293,8 @@ async function loadSamples(
       rewards: lm
         ? { ...rewardsIn(String(lm.id), bill.period), balance: Number(lm.balance ?? 0) }
         : null,
-      advert: advertFor('consumer'),
+      ...advertFor('consumer', bill.market ?? null,
+        bill.status !== 'paid' && isPast(bill.due, today)),
       paid_already: bill.status === 'paid',
       support, terms,
       howToPay: remit('consumer'),
@@ -306,10 +353,11 @@ async function loadSamples(
       taxRate: Number(inv.tax_rate ?? 0),
       tax, total,
       rewards: null,
-      /* Never on an enterprise document, whatever is live. The template refuses
-         the section; this refuses the content, so a template written for "any"
-         and pointed at a business account cannot smuggle one in. */
-      advert: null,
+      /* Only an enterprise placement prints here, and only once the operator
+         has offered the advert section to enterprise templates; before the
+         migration, never. */
+      ...advertFor('enterprise', inv.market ?? null,
+        inv.status === 'overdue' || (inv.status !== 'paid' && isPast(inv.due, today))),
       paid_already: inv.status === 'paid',
       support, terms,
       howToPay: remit('enterprise'),
@@ -365,6 +413,23 @@ function templateOf(
 ): Template | null {
   const a = assignments.find(x => x.audience === audience && x.party_id === null)
   return a ? templates.find(t => t.id === a.template_id) ?? null : null
+}
+
+/* Local today as YYYY-MM-DD, the operator's today rather than UTC's. */
+function todayIso(): string {
+  const d = new Date()
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+/* Whether a due date ("15 Jun 2026" or ISO) is before today. Unparseable is
+   not overdue. */
+function isPast(due: string | null | undefined, today: string): boolean {
+  if (!due) return false
+  const d = /^\d{4}-\d{2}-\d{2}/.test(due) ? new Date(`${due.slice(0, 10)}T00:00:00`) : new Date(due)
+  if (isNaN(d.getTime())) return false
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` < today
 }
 
 function day(iso: string | null): string {
@@ -683,6 +748,85 @@ export async function saveIssuer(
   await writeAudit(actor, 'bill.issuer.edited', issuer.legal_name, null, 'edited',
     `Billing identity for ${issuer.market ?? issuer.id} changed — it prints on every document issued there from now on`)
   return { ok: true, note: 'Saved. It prints on every document issued in that market from now on.' }
+}
+
+/* ----------------------------------------------- global section rules -- */
+
+/**
+ * The Sections drawer's save: label, note, audiences and rule, in one
+ * database transaction (`save_bill_section`). With `addToTemplates`, the
+ * templates that lack a section being made mandatory are given it first;
+ * without it the database refuses and names them. Audited by the database.
+ */
+export async function saveBillSection(
+  { id, edit, addToTemplates = false }: { id: string; edit: SectionEdit; addToTemplates?: boolean },
+): Promise<Result & { added?: string[] }> {
+  const { data, error } = await supabase.rpc('save_bill_section', {
+    p_section: id, p_label: edit.label, p_note: edit.note,
+    p_audiences: edit.audiences, p_rule: edit.rule, p_add_to_templates: addToTemplates,
+  })
+  if (error) return { ok: false, reason: sectionFriendly(error) }
+  const added = ((data as { added?: string[] } | null)?.added ?? [])
+  return {
+    ok: true, added,
+    note: added.length
+      ? `${edit.label} saved and added to ${added.join(', ')}.`
+      : `${edit.label} saved. It applies to documents issued from now on.`,
+  }
+}
+
+/** One place up (-1) or down (1) in the catalogue's default order. */
+export async function moveBillSection(id: string, dir: -1 | 1): Promise<Result> {
+  const { error } = await supabase.rpc('move_bill_section', { p_section: id, p_dir: dir })
+  if (error) return { ok: false, reason: sectionFriendly(error) }
+  return { ok: true, note: 'Order saved. New templates start in this order; existing ones keep their own.' }
+}
+
+/* ------------------------------------------------------- adverts on bills -- */
+
+/** Add (id null) or edit a placement. Audited by the database. */
+export async function saveBillAdvert(
+  { id, draft }: { id: string | null; draft: AdvertDraft },
+): Promise<Result & { id?: string }> {
+  const check = validateAdvert(draft)
+  if (!check.ok) return check
+  const row = {
+    banner_id: draft.banner_id, market: draft.market, audience: draft.audience,
+    starts_on: draft.starts_on, ends_on: draft.ends_on || null,
+    priority: draft.priority, note: draft.note.trim(),
+  }
+  const { data, error } = id
+    ? await supabase.from('bill_adverts').update(row).eq('id', id).select('id')
+    : await supabase.from('bill_adverts').insert(row).select('id')
+  if (error) return { ok: false, reason: sectionFriendly(error) }
+  if (!data?.length) return { ok: false, reason: ADVERTS_REFUSED }
+  return {
+    ok: true, id: (data[0] as { id: string }).id,
+    note: id ? 'Placement saved.' : 'Placement added. Bills issued in its window carry it when it is the highest priority.',
+  }
+}
+
+/** Pause or resume. A placement is paused, never deleted. */
+export async function setBillAdvertEnabled(id: string, enabled: boolean): Promise<Result> {
+  const { data, error } = await supabase.from('bill_adverts').update({ enabled }).eq('id', id).select('id')
+  if (error) return { ok: false, reason: sectionFriendly(error) }
+  if (!data?.length) return { ok: false, reason: ADVERTS_REFUSED }
+  return { ok: true, note: enabled ? 'Placement resumed.' : 'Placement paused. Bills stop carrying it from the next one issued.' }
+}
+
+const ADVERTS_REFUSED = 'Nothing changed. Only the marketplace operator can change bill sections and adverts.'
+
+/* The database's refusals on these are already sentences; only a missing
+   migration and a permission refusal are rewritten. */
+function sectionFriendly(error: { message?: string; code?: string }): string {
+  if (isMissing(error)) {
+    return 'This needs migration 20261128200000, which is not applied to this database yet.'
+  }
+  const m = (error.message ?? '').replace(/^.*?\bERROR:\s*/i, '').trim()
+  if (/row-level security|permission denied|only the marketplace operator/i.test(m)) return ADVERTS_REFUSED
+  if (/bill_adverts_window_in_order/i.test(m)) return 'The end date is before the start date.'
+  if (/bill_adverts_audience_known/i.test(m)) return 'A placement is for consumer or enterprise bills, never a seller statement.'
+  return m || 'That did not work.'
 }
 
 /* --------------------------------------------------------------- helpers -- */
