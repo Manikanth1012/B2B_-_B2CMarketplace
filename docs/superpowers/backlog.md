@@ -148,7 +148,19 @@ mandatory/optional sections of the template at global level; also do not see the
   dunning or final notices.
 - Claude decided the details (user: "take best decisions").
 
-## Follow-ups for specs 13, 14 and 17 (2026-11-28, queued right after spec 19)
+## Follow-ups for specs 13, 14 and 17 (merged 2026-11-29; migration 20261128100000 to apply)
+
+Done, branch `followups-13-14-17`. Decisions:
+- A payment whose amount differs from its orders' total fails with `refund_due` and appears on Orders under "Refund at the provider", with a "Mark refunded" action (note required, audited).
+- `restate_order` is security definer. Sellers may change only an order part's state and carriage, and cannot move a part to another order.
+- Billing: a month that already has a subscription invoice gets a "Part month" line on the next invoice; a month with none gets an `-S2`. Catch-up is at most ONE month before the billed month, so older missed months are not billed automatically.
+- A scoring fault leaves `score_failed` plus the fault on order_risk, shown on a "Not scored" Risk tab. Flagged counts 30 days from the decision.
+- Band labels read "Low risk" / "Needs review" / "High risk".
+- Sellers can't see orders cancelled after a fraud review.
+- setLineStatus is removed.
+
+Still deferred (ask first): recalling a seller's push, and device/IP signals.
+
 
 The user asked (2026-11-28) to keep specs 13, 14 and 17 in the work list. Their main work is merged and the migrations are applied. What is still open is ticked off in each spec's section below. It will be done as one follow-up spec, on its own branch, with one migration: **Built on branch `followups-13-14-17`, migration `20261128100000` — to be applied by the user** (no live run yet; the self-check runs on apply). Recalling a seller's push and device/IP signals stay deferred.
 - Spec 17:
