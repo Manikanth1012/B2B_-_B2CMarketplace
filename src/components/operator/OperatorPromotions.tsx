@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { Pager, usePaging } from '../Pager'
 import { supabase } from '../../lib/supabase'
 import type { OperatorPromotion } from '../../types'
-import { SectionCard, Table, Td, StatusPill, EmptyState, fmtDate, Btn, Modal, FormField, TextInput, Select, TextArea, toast, ConfirmDialog } from './shared'
+import { SectionCard, Table, Td, StatusPill, EmptyState, fmtDate, Btn, Modal, FormField, TextInput, Select, TextArea, toast, ConfirmDialog, PageHeader, RowActions } from './shared'
 import { useMarket } from '../../lib/MarketContext'
 import { byCurrency, formatGroups, money } from '../../lib/money'
 
@@ -70,15 +70,9 @@ export function OperatorPromotions() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Promotions</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            {activeCount} active · {pausedCount} paused · {formatGroups(spentBy, fmtIn, 'nothing')} of {formatGroups(budgetBy, fmtIn, 'nothing')} budget used
-          </p>
-        </div>
-        <Btn onClick={() => setAddModal(true)}>New promotion</Btn>
-      </div>
+      <PageHeader title="Promotions"
+        description={`${activeCount} active · ${pausedCount} paused · ${formatGroups(spentBy, fmtIn, 'nothing')} of ${formatGroups(budgetBy, fmtIn, 'nothing')} budget used`}
+        actions={<Btn onClick={() => setAddModal(true)}>New promotion</Btn>} />
 
       <SectionCard title="Conditional Discount Rules" subtitle="Conditions + effect + budget. Cost floor enforced in the pricing engine.">
         {promos.length === 0 ? <EmptyState message="No promotions configured" /> : (
@@ -87,21 +81,21 @@ export function OperatorPromotions() {
               const pct = p.budget > 0 ? (p.spent / p.budget * 100).toFixed(0) : '0'
               return (
                 <tr key={p.id}>
-                  <Td>{p.name}</Td>
-                  <Td>{p.description}</Td>
-                  <Td right>{p.effect_type}</Td>
-                  <Td right>{p.effect_type === 'percentage' ? `${p.effect_value}%` : p.effect_type === 'fixed' ? fmtIn(Number(p.effect_value), p.currency) : `${p.effect_value} mo`}</Td>
-                  <Td right>{p.stacking ? 'Yes' : 'No'}</Td>
-                  <Td right>{p.priority}</Td>
-                  <Td right>{fmtIn(Number(p.budget), p.currency)}</Td>
-                  <Td right style={{ color: Number(pct) > 80 ? 'var(--danger)' : Number(pct) > 50 ? 'var(--warning)' : 'var(--success)' }}>{fmtIn(Number(p.spent), p.currency)} ({pct}%)</Td>
-                  <Td right><StatusPill status={p.status} /></Td>
-                  <Td right>
-                    <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
-                      <Btn variant="secondary" size="sm" onClick={() => setEditModal(p)}>Edit</Btn>
-                      <Btn variant="secondary" size="sm" onClick={() => handleToggle(p)}>{p.status === 'active' ? 'Pause' : 'Resume'}</Btn>
-                      <Btn variant="danger" size="sm" onClick={() => handleDelete(p.id)}>Delete</Btn>
-                    </div>
+                  <Td kind="text" style={{ maxWidth: '24ch' }} title={p.name}><span className="c-td__clamp" style={{ WebkitLineClamp: 2 }}>{p.name}</span></Td>
+                  <Td kind="text" style={{ maxWidth: '40ch' }} title={p.description}><span className="c-td__clamp" style={{ WebkitLineClamp: 2 }}>{p.description}</span></Td>
+                  <Td kind="text" nowrap>{p.effect_type}</Td>
+                  <Td kind="num">{p.effect_type === 'percentage' ? `${p.effect_value}%` : p.effect_type === 'fixed' ? fmtIn(Number(p.effect_value), p.currency) : `${p.effect_value} mo`}</Td>
+                  <Td kind="text" nowrap>{p.stacking ? 'Yes' : 'No'}</Td>
+                  <Td kind="num">{p.priority}</Td>
+                  <Td kind="num">{fmtIn(Number(p.budget), p.currency)}</Td>
+                  <Td kind="num" style={{ color: Number(pct) > 80 ? 'var(--danger)' : Number(pct) > 50 ? 'var(--warning)' : 'var(--success)' }}>{fmtIn(Number(p.spent), p.currency)} ({pct}%)</Td>
+                  <Td kind="status"><StatusPill status={p.status} /></Td>
+                  <Td>
+                    <RowActions label={p.name} actions={[
+                      { id: 'edit', label: 'Edit', variant: 'secondary', srOnly: p.name, onClick: () => setEditModal(p) },
+                      { id: 'toggle', label: p.status === 'active' ? 'Pause' : 'Resume', variant: 'secondary', srOnly: p.name, onClick: () => handleToggle(p) },
+                      { id: 'delete', label: 'Delete', variant: 'danger', srOnly: p.name, onClick: () => handleDelete(p.id) },
+                    ]} />
                   </Td>
                 </tr>
               )
