@@ -150,7 +150,7 @@ mandatory/optional sections of the template at global level; also do not see the
 
 ## Follow-ups for specs 13, 14 and 17 (2026-11-28, queued right after spec 19)
 
-The user asked (2026-11-28) to keep specs 13, 14 and 17 in the work list. Their main work is merged and the migrations are applied. What is still open is ticked off in each spec's section below. It will be done as one follow-up spec, on its own branch, with one migration:
+The user asked (2026-11-28) to keep specs 13, 14 and 17 in the work list. Their main work is merged and the migrations are applied. What is still open is ticked off in each spec's section below. It will be done as one follow-up spec, on its own branch, with one migration: **Built on branch `followups-13-14-17`, migration `20261128100000` — to be applied by the user** (no live run yet; the self-check runs on apply). Recalling a seller's push and device/IP signals stay deferred.
 - Spec 17:
   - `settle_payment_attempt` refuses when the orders' total differs from the attempt amount;
   - a seller moving an order part recalculates the order header (`restate_order` as security definer, or an operator-side recalculation);

@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { TriangleAlert, PackageSearch, Truck, CircleSlash } from 'lucide-react'
 import {
   SectionCard, EmptyState, Btn, StatusPill, Table, Td, toast,
-  Modal, FormField, TextInput, TextArea, Select, fmtInt, PageHeader, FilterBar, RowActions,
+  Modal, FormField, TextInput, TextArea, Select, fmtInt, PageHeader, FilterBar, RowActions, fmtDateTime,
 } from './shared'
 import { Tabs } from '../ui/Tabs'
 import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
@@ -13,6 +13,8 @@ import { orderScores } from '../../lib/riskRepo'
 import { bandTone } from '../../lib/risk'
 import { loadOrderBook, advance, stepBack, failOrder, unfail, setTracking, removeOrder } from '../../lib/orderOpsRepo'
 import type { OrderBook } from '../../lib/orderOpsRepo'
+import { loadRefundsDue, markProviderRefundDone } from '../../lib/refundDueRepo'
+import type { RefundDue } from '../../lib/refundDueRepo'
 import {
   buyerKind, BUYER_LABEL, contactLine, showing, atEnd, ageInDays, problemsFor,
   exceptionQueue, linesCharged, canAdvance, searchOrders, rollup,
@@ -77,6 +79,8 @@ export function OperatorOrders() {
 
       <Rollup book={book} today={today} />
 
+      <RefundsDue />
+
       <Tabs ariaLabel="Order views" panelIdPrefix="orders-panel-" value={tab} onChange={id => setTab(id as 'exceptions' | 'all')}
         tabs={[{ id: 'exceptions', label: 'Needs somebody' }, { id: 'all', label: 'The whole book' }]} />
 
@@ -91,6 +95,91 @@ export function OperatorOrders() {
           onClose={() => setOpen(null)} onChanged={reload} />
       )}
     </div>
+  )
+}
+
+/* ------------------------------------------------------- refunds due -- */
+
+/* A payment the provider took whose orders did not come to what was charged
+   (20261128100000): nothing was placed, the unpaid orders are gone, and the
+   money is to be refunded at the provider. Shown until somebody does. */
+export function RefundsDue() {
+  const { fmtIn } = useMarket()
+  const [rows, setRows] = useState<RefundDue[]>([])
+  const [marking, setMarking] = useState<RefundDue | null>(null)
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [refusal, setRefusal] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    void loadRefundsDue().then(r => { if (live) setRows(r) }).catch(() => { /* none shown */ })
+    return () => { live = false }
+  }, [])
+
+  const close = () => { setMarking(null); setNote(''); setRefusal(null) }
+  const confirm = async () => {
+    if (!marking) return
+    const text = note.trim()
+    if (!text) { setRefusal('Say how it was refunded. A note is needed.'); return }
+    setBusy(true)
+    setRefusal(null)
+    const res = await markProviderRefundDone(marking.id, text)
+    setBusy(false)
+    if (!res.ok) { setRefusal(res.reason); return }
+    const done = marking
+    setRows(rs => rs.filter(r => r.id !== done.id))
+    toast(`${done.reference} is marked refunded at the provider.`)
+    close()
+  }
+
+  if (rows.length === 0) return null
+  return (
+    <SectionCard title={`Refund at the provider (${fmtInt(rows.length)})`}
+      subtitle="Payments the provider took that were refused because the orders did not come to what was charged. Nothing was placed; refund each one at the provider, then mark it refunded.">
+      <Table headers={['Payment', 'Provider', 'Amount', 'Why', 'Refused', 'State', '']}>
+        {rows.map(r => (
+          <tr key={r.id}>
+            <Td>
+              <div className="c-mono">{r.reference}</div>
+              {r.gateway_ref && <div className="c-sub c-mono">{r.gateway_ref}</div>}
+            </Td>
+            <Td>
+              <div>{r.provider ?? '—'}</div>
+              {r.instrument && <div className="c-sub">{r.instrument}</div>}
+            </Td>
+            <Td kind="num">{fmtIn(r.amount, r.currency)}</Td>
+            <Td clamp>{r.reason}</Td>
+            <Td kind="date">{r.decided_at ? fmtDateTime(r.decided_at) : '—'}</Td>
+            <Td kind="status"><StatusPill status="rejected" label="Refund due" /></Td>
+            <Td>
+              <RowActions label={r.reference} actions={[
+                { id: 'mark-refunded', label: 'Mark refunded', srOnly: r.reference, onClick: () => { setMarking(r); setNote(''); setRefusal(null) } },
+              ]} />
+            </Td>
+          </tr>
+        ))}
+      </Table>
+
+      <Modal open={marking !== null} onClose={close}
+        title={`Mark ${marking?.reference ?? ''} refunded`}
+        footer={
+          <>
+            <Btn variant="secondary" size="sm" onClick={close}>Not yet</Btn>
+            <Btn variant="primary" size="sm" disabled={busy} onClick={() => { void confirm() }}>
+              {busy ? 'Saving…' : 'Mark refunded'}
+            </Btn>
+          </>
+        }>
+        <p className="c-sub">
+          Only once the provider has refunded {marking ? fmtIn(marking.amount, marking.currency) : 'it'}. The note is kept
+          with the payment and in the audit trail.
+        </p>
+        <FormField label="How it was refunded" required>
+          <TextArea rows={3} value={note} onChange={e => setNote(e.target.value)} />
+        </FormField>
+        {refusal && <p role="alert" className="c-sub">{refusal}</p>}
+      </Modal>
+    </SectionCard>
   )
 }
 

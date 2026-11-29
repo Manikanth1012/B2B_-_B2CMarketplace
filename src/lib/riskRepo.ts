@@ -43,6 +43,16 @@ export interface FlaggedRow extends HeldRow {
   decided_at: string | null
   note: string | null
 }
+/** An order whose scoring failed when it was paid for (20261128100000): placed unscored, with the error. */
+export interface UnscoredRow {
+  order_ref: string
+  buyer: string
+  total: number
+  currency: string
+  status: string
+  fault: string
+  at: string
+}
 export interface AccountRiskRow {
   kind: 'shopper' | 'business'
   id: string
@@ -66,6 +76,8 @@ export interface RuleChange { id: number; rule_id: string; field: string; was: s
 export interface RiskBook {
   held: HeldRow[]
   flagged: FlaggedRow[]
+  /** Empty before 20261128100000, which adds the trace. */
+  unscored: UnscoredRow[]
   accounts: AccountRiskRow[]
   rules: RuleRow[]
   bands: { order: Bands; account: Bands }
@@ -101,14 +113,24 @@ const toRow = (s: Rec, o: Rec): FlaggedRow => ({
 const ORDER_COLS = 'id, order_ref, buyer_name, total, currency, status'
 const SCORE_COLS = 'order_id, score, band, reasons, scored_at, decision, decided_by, decided_at, note'
 
+/**
+ * The Flagged list: orders scored for review in the 30 days to `since`, and
+ * held orders decided in those 30 days. The window runs from the decision for
+ * a decided order, not from when it was scored. Newest first by that date.
+ */
+export function flaggedFilter(since: string): string {
+  const q = `"${since}"`
+  return `and(band.eq.review,decision.is.null,scored_at.gte.${q}),and(decision.not.is.null,decided_at.gte.${q})`
+}
+const flaggedAt = (r: FlaggedRow) => r.decided_at ?? r.scored_at
+
 /** Everything the Risk screen shows. Orders are joined to their scores here, with no foreign-key embed. */
 export async function loadRiskBook(now: Date = new Date()): Promise<Kept<RiskBook>> {
   try {
     const since = new Date(now.getTime() - 30 * 86_400_000).toISOString()
     const [heldOrders, flaggedScores, accounts, rules, settings, changes, profiles, companies] = await Promise.all([
       supabase.from('orders').select(ORDER_COLS).eq('status', 'held'),
-      supabase.from('order_risk').select(SCORE_COLS).or('band.eq.review,and(band.eq.hold,decision.not.is.null)').gte('scored_at', since)
-        .order('scored_at', { ascending: false }),
+      supabase.from('order_risk').select(SCORE_COLS).or(flaggedFilter(since)),
       supabase.from('account_risk').select('kind, id, score, band, reasons, scored_at').order('score', { ascending: false }),
       supabase.from('risk_rules').select('id, applies, label, points, enabled, threshold, unit, sort_order').order('sort_order'),
       supabase.from('risk_settings').select('kind, review_at, hold_at'),
@@ -142,6 +164,27 @@ export async function loadRiskBook(now: Date = new Date()): Promise<Kept<RiskBoo
     const flagged = fs
       .filter(s => orderOf.has(String(s.order_id)) && orderOf.get(String(s.order_id))!.status !== 'held')
       .map(s => toRow(s, orderOf.get(String(s.order_id))!))
+      .sort((a, b) => (flaggedAt(a) < flaggedAt(b) ? 1 : -1))
+
+    /* Scoring faults (20261128100000). Before it the columns do not exist and
+       the list is empty; the rest of the screen reads as before. */
+    const unscored: UnscoredRow[] = []
+    const faults = await supabase.from('order_risk').select('order_id, fault, scored_at')
+      .eq('status', 'score_failed').gte('scored_at', since).order('scored_at', { ascending: false })
+    if (!faults.error && (faults.data ?? []).length > 0) {
+      const fr = (faults.data ?? []) as Rec[]
+      const fo = await supabase.from('orders').select(ORDER_COLS).in('id', fr.map(f => String(f.order_id)))
+      const byId = new Map(((fo.data ?? []) as Rec[]).map(o => [String(o.id), o]))
+      for (const f of fr) {
+        const o = byId.get(String(f.order_id))
+        if (!o) continue
+        unscored.push({
+          order_ref: String(o.order_ref), buyer: String(o.buyer_name ?? 'Unknown buyer'),
+          total: Number(o.total ?? 0), currency: String(o.currency ?? ''), status: String(o.status ?? ''),
+          fault: String(f.fault ?? 'No reason was recorded.'), at: String(f.scored_at),
+        })
+      }
+    }
 
     const shopperName = new Map(((profiles.data ?? []) as Rec[]).map(p => [String(p.user_id), String(p.name ?? '')]))
     const companyName = new Map(((companies.data ?? []) as Rec[]).map(c => [String(c.id), String(c.company ?? c.id)]))
@@ -160,7 +203,7 @@ export async function loadRiskBook(now: Date = new Date()): Promise<Kept<RiskBoo
     return {
       ok: true,
       value: {
-        held, flagged, accounts: accountRows,
+        held, flagged, unscored, accounts: accountRows,
         rules: ((rules.data ?? []) as Rec[]).map(r => ({
           id: String(r.id), applies: r.applies === 'account' ? 'account' : 'order', label: String(r.label ?? r.id),
           points: Number(r.points), enabled: r.enabled === true, threshold: numOrNull(r.threshold),
@@ -240,7 +283,11 @@ export async function orderScores(orderIds: string[]): Promise<Map<string, { sco
   try {
     const { data, error } = await supabase.from('order_risk').select('order_id, score, band').in('order_id', orderIds)
     if (error) return out
-    for (const r of (data ?? []) as Rec[]) out.set(String(r.order_id), { score: Number(r.score), band: r.band as OrderBand })
+    /* A row with no band is a scoring fault (20261128100000), not a score. */
+    for (const r of (data ?? []) as Rec[]) {
+      if (r.band === null || r.band === undefined || r.score === null || r.score === undefined) continue
+      out.set(String(r.order_id), { score: Number(r.score), band: r.band as OrderBand })
+    }
   } catch { /* fail soft */ }
   return out
 }

@@ -1,7 +1,9 @@
-/* Accounts and Credit show an account's risk band in words ("High"), never the
-   raw value ("high") (spec 17, decision 6). */
+/* Accounts and Credit show an account's risk band in words ("High risk"),
+   never the raw value ("high") (spec 17, decision 6; 20261128100000), and a
+   shopper row shows its own band. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 
 vi.mock('../../lib/supabase', () => ({ supabase: {} }))
 vi.mock('../../lib/MarketContext', () => ({
@@ -11,7 +13,9 @@ vi.mock('../../lib/MarketContext', () => ({
   }),
 }))
 vi.mock('../../lib/riskRepo', () => ({
-  accountBands: async () => new Map([['ENT-1', { score: 75, band: 'high' }]]),
+  accountBands: async (kind: string) => (kind === 'shopper'
+    ? new Map([['U-1', { score: 10, band: 'low' }]])
+    : new Map([['ENT-1', { score: 75, band: 'high' }]])),
 }))
 vi.mock('../../lib/accountsRepo', () => ({
   loadAccountBook: async () => ({
@@ -19,7 +23,11 @@ vi.mock('../../lib/accountsRepo', () => ({
       id: 'ENT-1', company: 'Acme Logistics', market: 'IN', segment: 'Mid-market', industry: null,
       status: 'active', terms: 'Net 30', currency: 'INR',
     }],
-    steps: [], credit: [], shoppers: [], waiting: 0, waitingApps: [],
+    steps: [], credit: [], waiting: 0, waitingApps: [],
+    shoppers: [
+      { id: 'CP-1', user_id: 'U-1', name: 'Asha Menon', email: null, market: 'IN', currency: 'INR', tier: null, points: 0, joined: null },
+      { id: 'CP-2', user_id: null, name: 'Ravi Kumar', email: null, market: 'IN', currency: 'INR', tier: null, points: 0, joined: null },
+    ],
   }),
 }))
 vi.mock('../../lib/creditRepo', () => ({
@@ -39,15 +47,25 @@ import { OperatorCredit } from './OperatorCredit'
 afterEach(cleanup)
 
 describe('an account risk band, in words', () => {
-  it('reads "Risk: High" on Accounts', async () => {
+  it('reads "High risk" on Accounts', async () => {
     render(<OperatorAccounts />)
-    expect(await screen.findByText('Risk: High')).toBeTruthy()
-    expect(screen.queryByText('Risk: high')).toBeNull()
+    expect(await screen.findByText('High risk')).toBeTruthy()
+    expect(screen.queryByText(/^high$/)).toBeNull()
   })
 
-  it('reads "Risk: High" on Credit', async () => {
+  it('reads "High risk" on Credit', async () => {
     render(<OperatorCredit />)
-    expect(await screen.findByText('Risk: High')).toBeTruthy()
-    expect(screen.queryByText('Risk: high')).toBeNull()
+    expect(await screen.findByText('High risk')).toBeTruthy()
+    expect(screen.queryByText(/^high$/)).toBeNull()
+  })
+
+  it('shows a shopper row its band, and "Not scored" for one with none', async () => {
+    const user = userEvent.setup()
+    render(<OperatorAccounts />)
+    await user.click(await screen.findByRole('tab', { name: /Retail/ }))
+    const asha = (await screen.findByText('Asha Menon')).closest('tr')!
+    expect(within(asha).getByText('Low risk')).toBeTruthy()
+    const ravi = screen.getByText('Ravi Kumar').closest('tr')!
+    expect(within(ravi).getByText('Not scored')).toBeTruthy()
   })
 })
