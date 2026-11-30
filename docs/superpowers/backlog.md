@@ -148,6 +148,15 @@ mandatory/optional sections of the template at global level; also do not see the
   dunning or final notices.
 - Claude decided the details (user: "take best decisions").
 
+## Spec 21: onboarding steps and documents by region (2026-12-01, queued after spec 20)
+
+Spec `docs/superpowers/specs/2026-12-01-onboarding-requirements-by-region-design.md`. The user asked: "option of modifying/managing different onboarding steps/documents based on the regulatory requirement for the partners as well customers based on the region of business". Claude decided:
+- Versioned requirement sets per audience (seller, business, shopper) and market, with `default` as the fallback.
+- Steps and documents carry a regulatory reference, a condition, a validity period and a sensitivity flag.
+- In-progress applications keep their version. On publish, the operator can ask everyone already approved to provide new documents, each with a deadline task.
+- The operator edits these on a new Onboarding › Requirements tab, with a diff and a preview of what applicants will see.
+- The seed reproduces today's ladders exactly. The market starting templates for IN, AE and KE are drafts only.
+
 ## Follow-ups for specs 13, 14 and 17 (merged 2026-11-29; migration 20261128100000 to apply)
 
 Done, branch `followups-13-14-17`. Decisions:
