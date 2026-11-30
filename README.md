@@ -90,19 +90,20 @@ at the end, so a failure leaves nothing half-applied. Each has a structural test
 (`*.migration.test.ts`) that runs without a database.
 
 Since `20261112600000` the database looks after itself every night. pg_cron runs
-`public.run_nightly()` at 00:30 UTC, with ten jobs (since `20261113600000`), each
-run separately so one failure does not stop the rest:
+`public.run_nightly()` at 00:30 UTC, with eleven jobs (since `20261127400000`), each
+run separately so one failure does not stop the rest. `reminders` runs first, so no other job has moved a date it reads:
 
 | Job | What it does |
 |---|---|
+| reminders | Sends every scheduled notification step that is switched on (n−7, n−1, n+0 … against a dated event: basket abandoned or clearing, invoice due, subscription renewal, agreement notice, quote expiry), once per subject; a reminder held back by the rule's throttle is retried, never lost (`run_reminders`) |
 | agreements | Renews an agreement with auto-renew once its notice deadline passes (`CTR-2014-01` → `CTR-2014-02`) |
 | enterprise subscriptions | Renews an active auto-renew subscription for a year under an agreement in force; ends one that is not renewing once its date has passed |
 | subscriptions | Renews Aventa's own shopper subscriptions |
 | documents | A seller document past its expiry stops counting as accepted, and renewal is requested |
 | payments | A payment nobody answered for 15 minutes expires, and the unpaid orders behind it go (`expire_stale_payments`) |
 | bundle selections | Deletes a priced bundle whose hold ended more than 7 days ago and that no basket, requisition, order or subscription uses |
-| baskets | Checks every basket line against stock again and flags it where it no longer fits; clears baskets untouched for 90 days |
-| invoices | On the 1st, invoices each business account for last month's delivered orders, one line per order line carrying its requisition (`bill_account_orders`), then for last month's subscriptions (`bill_account_subscriptions`), then marks open invoices past their due date overdue (`mark_overdue_invoices`); all three run as `run_invoicing` |
+| baskets | Checks every basket line against stock again and flags it where it no longer fits; clears baskets untouched for their market's clear-after days (Basket rules, 90 unless changed) |
+| invoices | On the 1st, invoices each business account for last month's delivered orders, one line per order line carrying its requisition (`bill_account_orders`), then for last month's subscriptions (`bill_account_subscriptions`), then marks open invoices past their due date overdue (`mark_overdue_invoices`); all three run as `run_invoicing`. Since `20261128100000` a subscription a month's invoice missed is billed as a "Part month" line on the next invoice, or a supplementary `-S2` invoice if that month had none (at most one month of catch-up) |
 | risk | Refreshes every shopper's and business's account risk score (`refresh_account_risk`) |
 | settlements | Closes statements left open after their period, settles every missed month oldest first, then runs today |
 
@@ -167,6 +168,18 @@ One deterministic dataset shared by all four files, so every figure reconciles w
 All synthetic. Fictional operator, partner and buyer names throughout.
 
 ---
+
+## What changed recently (Nov–Dec 2026)
+
+Each item is merged to `main`; the spec or backlog entry says why and what was decided. Migrations are applied by hand (see above).
+
+- **6D Technologies brand**: navy, orange call to action, teal, Poppins, AA-checked (see Branding).
+- **Tidy tables, filters and dashboards (spec 18)**: one alignment rule set for every table (`Td kind`), row actions with a "More" menu (`RowActions`), one-line `FilterBar` with date ranges, KPI cards with a per-currency breakdown, charts in `src/components/ui/charts/`. Operator groups done: Partners & accounts, Commerce, Finance; Service + Platform in review; Governance and dashboards next.
+- **Filters on log screens**: Scheduled jobs (date range up to 90 days, job, status), audit trail, notifications log, dunning, settlement statements, tickets.
+- **Bundle prices per product**: in Compose a bundle each product has its own price between the seller's floor and its normal price; the bundle price is the lines added up (`20261127300000`).
+- **Basket rules and scheduled reminders (spec 19)**: pending / abandoned / cleared days per market (Baskets › Basket rules); notification rules on dated events get n−x / n+x steps per channel (Notifications › Rules › Schedule), sent by the nightly `reminders` job (`20261127400000`).
+- **Spec 13/14/17 follow-ups** (`20261128100000`): a payment that does not match its orders is refused and listed under Orders › Refund at the provider (Mark refunded, audited); a seller's part move restates the order header and a part cannot be moved to another order; part-month and `-S2` subscription billing; a scoring fault leaves a trace (Risk › Not scored); band labels; sellers never see fraud-cancelled orders.
+- **Coming next**: global bill sections (Required by law / Mandatory / Optional) and adverts on bills (spec 20, `20261128200000`); onboarding steps and documents by region (spec 21); then GDPR masking, notification placeholders, e-invoicing authorities, reports. The full queue is in `docs/superpowers/backlog.md`.
 
 ## The journeys work end to end
 
@@ -324,6 +337,8 @@ The static HTML prototypes at the repository root were built to an earlier palet
 ---
 
 ## Design system
+
+> The colour values below are the original revamp's. Since 2026-11-27 the tokens carry the 6D Technologies palette (see Branding); the token names, and everything said here about how they are used, are unchanged. Live reference: the `/design-system` page.
 
 The look is defined by tokens in `src/styles/global.css`. Existing variables were repointed rather than renamed, so the inline styles that read them changed everywhere without touching component files. Spec: [`docs/superpowers/specs/2026-11-04-ui-revamp-foundation-homepage-design.md`](docs/superpowers/specs/2026-11-04-ui-revamp-foundation-homepage-design.md).
 
