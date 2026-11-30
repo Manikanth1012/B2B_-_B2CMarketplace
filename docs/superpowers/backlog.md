@@ -157,7 +157,7 @@ Spec `docs/superpowers/specs/2026-12-01-onboarding-requirements-by-region-design
 - The operator edits these on a new Onboarding › Requirements tab, with a diff and a preview of what applicants will see.
 - The seed reproduces today's ladders exactly. The market starting templates for IN, AE and KE are drafts only.
 
-## Follow-ups for specs 13, 14 and 17 (merged 2026-11-29; migration 20261128100000 to apply)
+## Follow-ups for specs 13, 14 and 17 (merged 2026-11-29; migration 20261128100000 applied 2026-12-01 and verified)
 
 Done, branch `followups-13-14-17`. Decisions:
 - A payment whose amount differs from its orders' total fails with `refund_due` and appears on Orders under "Refund at the provider", with a "Mark refunded" action (note required, audited).
