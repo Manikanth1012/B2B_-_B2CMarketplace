@@ -308,10 +308,11 @@ begin
     if v_count > 0 and (v_odd > 0 or abs(v_owed - a.amount) > 0.01) then
       if v_odd > 0 then
         v_short := format('Paid amount %s %s differs from the orders'' total: %s of the orders on it are in another currency. Nothing was placed; the payment is to be refunded at the provider.',
-                          a.amount, a.currency, v_odd);
+                          round(a.amount, 2), a.currency, v_odd);
       else
+        /* Both to two places: an order total stored as 25 reads "25.00". */
         v_short := format('Paid amount %s %s differs from the orders'' total %s %s. Nothing was placed; the payment is to be refunded at the provider.',
-                          a.amount, a.currency, v_owed, a.currency);
+                          round(a.amount, 2), a.currency, round(v_owed, 2), a.currency);
       end if;
 
       update payment_attempts
