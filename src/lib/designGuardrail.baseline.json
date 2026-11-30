@@ -1,8 +1,8 @@
 {
   "total": {
-    "fontSize": 213,
-    "hex": 103,
-    "radius": 59
+    "fontSize": 185,
+    "hex": 96,
+    "radius": 56
   },
   "files": {
     "components/AccountView.tsx": {
@@ -176,9 +176,9 @@
       "radius": 0
     },
     "components/operator/OperatorBanners.tsx": {
-      "fontSize": 15,
-      "hex": 4,
-      "radius": 2
+      "fontSize": 0,
+      "hex": 1,
+      "radius": 0
     },
     "components/operator/OperatorBillTemplates.tsx": {
       "fontSize": 0,
@@ -200,34 +200,14 @@
       "hex": 1,
       "radius": 1
     },
-    "components/operator/OperatorContracts.tsx": {
-      "fontSize": 5,
-      "hex": 0,
-      "radius": 1
-    },
     "components/operator/OperatorDashboard.tsx": {
       "fontSize": 6,
-      "hex": 0,
-      "radius": 0
-    },
-    "components/operator/OperatorDeveloper.tsx": {
-      "fontSize": 0,
-      "hex": 1,
-      "radius": 0
-    },
-    "components/operator/OperatorDisputes.tsx": {
-      "fontSize": 8,
       "hex": 0,
       "radius": 0
     },
     "components/operator/OperatorKnowledge.tsx": {
       "fontSize": 8,
       "hex": 0,
-      "radius": 0
-    },
-    "components/operator/OperatorNotifications.tsx": {
-      "fontSize": 0,
-      "hex": 3,
       "radius": 0
     },
     "components/operator/OperatorReviews.tsx": {
