@@ -20,11 +20,21 @@ import { round2 } from './money'
 export type Check = { ok: true; note?: string } | { ok: false; reason: string }
 export type Audience = 'consumer' | 'enterprise' | 'partner'
 
+/* How firmly a section is required (migration 20261128200000).
+     statutory  — required by law on every template; never changed.
+     mandatory  — the operator requires it on every template offered one of
+                  its audiences.
+     optional   — the template decides.
+   `locked` is the database's mirror of `rule === 'statutory'`. */
+export type SectionRule = 'statutory' | 'mandatory' | 'optional'
+
 export interface Section {
   id: string
   label: string
   note: string
   locked: boolean
+  /* Absent before 20261128200000 is applied; `ruleOf` falls back to `locked`. */
+  rule?: SectionRule
   audiences: Audience[]
   /* The catalogue's own order. Only a starting position now — where a section
      actually sits on a document is `TemplateSection.sort_order`, which is per
@@ -270,12 +280,15 @@ export function offeredTo(section: Section, audience: Template['audience']): boo
  * operator who has just been stopped wants to know what they were stopped from
  * doing.
  */
-export function canRemove(section: Section): Check {
-  if (section.locked) {
+export function canRemove(section: Section, audience?: Template['audience']): Check {
+  if (section.locked || ruleOf(section) === 'statutory') {
     return {
       ok: false,
       reason: `${section.label} cannot be switched off. A document without both parties, the tax breakdown and a summary that reconciles is not a bill.`,
     }
+  }
+  if (audience && mandatoryOn(section, audience)) {
+    return { ok: false, reason: mandatoryReason(section, audience) }
   }
   return { ok: true }
 }
@@ -400,6 +413,12 @@ export function validateTemplate(
   const missing = all.filter(s => s.locked && !ids.includes(s.id))
   if (missing.length) {
     return { ok: false, reason: `${missing.map(s => s.label).join(' and ')} cannot be switched off.` }
+  }
+  /* Mandatory is the operator's rule rather than the law's, and it says so:
+     the reader is sent to the Sections tab rather than told it is a bill. */
+  const required = all.filter(s => !s.locked && mandatoryOn(s, draft.audience) && !ids.includes(s.id))
+  if (required.length) {
+    return { ok: false, reason: mandatoryReason(required[0], draft.audience) }
   }
 
   const wrong = all.filter(s => ids.includes(s.id) && !offeredTo(s, draft.audience))
@@ -538,7 +557,15 @@ export interface BillFacts {
   tax: number
   total: number
   rewards: { earned: number; balance: number; redeemed: number } | null
-  advert: { title: string; subtitle: string | null; cta: string; accent: string } | null
+  /* The advert `pickAdvert` (and `pick_bill_advert` in the database) chose for
+     this bill, or null. `image_url` and `alt` are the storefront banner's own. */
+  advert: {
+    title: string; subtitle: string | null; cta: string; accent: string
+    image_url?: string | null; alt?: string | null
+  } | null
+  /* Why there is no advert on this bill, when the reason is the bill's own
+     (an overdue balance, a dunning notice) rather than an empty schedule. */
+  advertWhy?: string
   paid_already: boolean
   /* Null when the issuing entity has published no way to be reached. The
      section then renders nothing rather than an empty heading, and `suppressed`
@@ -619,6 +646,7 @@ export function suppressed(ids: readonly string[], facts: BillFacts): { id: stri
     howtopay: 'this template carries no remittance instructions',
     fiscal: 'this document was raised in a market that requires no fiscal clearance, or has not been cleared yet',
   }
+  if (facts.advertWhy) reasons.advert = facts.advertWhy
   return ids
     .filter(id => !showing.has(id))
     .map(id => ({ id, why: reasons[id] ?? 'it has nothing to show on this bill' }))
@@ -644,4 +672,345 @@ export function money(n: number): string {
   const rounded = round2(n)
   const abs = Math.abs(rounded).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   return `${rounded < 0 ? '-' : ''}${abs}`
+}
+
+/* ------------------------------------------------ global section rules -- */
+
+/* Spec 20. The section catalogue is global; these are the rules the Sections
+   tab edits and `guard_invoice_section()` enforces (20261128200000). Each one
+   here is the database's rule, so the screen can explain a refusal before it
+   is made. */
+
+export const ALL_AUDIENCES: readonly Audience[] = ['consumer', 'enterprise', 'partner']
+
+export const RULE_LABEL: Record<SectionRule, string> = {
+  statutory: 'Required by law',
+  mandatory: 'Mandatory',
+  optional: 'Optional',
+}
+
+export const AUDIENCE_LABEL: Record<Audience, string> = {
+  consumer: 'Consumer',
+  enterprise: 'Enterprise',
+  partner: 'Seller',
+}
+
+/** The rule, falling back to `locked` where the migration is not applied. */
+export function ruleOf(section: Pick<Section, 'locked' | 'rule'>): SectionRule {
+  return section.rule ?? (section.locked ? 'statutory' : 'optional')
+}
+
+/**
+ * Whether a template written for `audience` is one the section's rule applies
+ * to. A template for one audience is in scope when the section is offered to
+ * it; an 'any' template only when the section is offered to all three, because
+ * it may be sent to any of them. So an advert made mandatory for consumers
+ * never lands on the regulator format.
+ */
+export function inScope(audiences: readonly Audience[], audience: Template['audience']): boolean {
+  if (audience === 'any') return ALL_AUDIENCES.every(a => audiences.includes(a))
+  return audiences.includes(audience)
+}
+
+/** Mandatory (not statutory) on a template written for this audience. */
+export function mandatoryOn(section: Section, audience: Template['audience']): boolean {
+  return ruleOf(section) === 'mandatory' && !section.custom && inScope(section.audiences, audience)
+}
+
+/** Statutory or mandatory on a template written for this audience. */
+export function requiredOn(section: Section, audience: Template['audience']): boolean {
+  return ruleOf(section) === 'statutory' || mandatoryOn(section, audience)
+}
+
+function mandatoryReason(section: Section, audience: Template['audience']): string {
+  const who = audience === 'any' ? 'every' : `every ${audience}`
+  return `${section.label} is mandatory on ${who} template. Make it optional on the Sections tab first.`
+}
+
+/** The templates that carry this section. */
+export function templatesUsing(
+  section: Pick<Section, 'id'>, templates: readonly Template[], chosen: readonly TemplateSection[],
+): Template[] {
+  const on = new Set(chosen.filter(c => c.section_id === section.id).map(c => c.template_id))
+  return templates.filter(t => on.has(t.id))
+}
+
+/** The templates in scope for these audiences that lack the section: the ones
+    "Add to the N templates" adds it to. Mirrors `bill_section_missing_from`. */
+export function templatesLacking(
+  section: Pick<Section, 'id'>, audiences: readonly Audience[],
+  templates: readonly Template[], chosen: readonly TemplateSection[],
+): Template[] {
+  const on = new Set(chosen.filter(c => c.section_id === section.id).map(c => c.template_id))
+  return templates.filter(t => inScope(audiences, t.audience) && !on.has(t.id))
+}
+
+export interface SectionEdit {
+  label: string
+  note: string
+  rule: SectionRule
+  audiences: Audience[]
+}
+
+export type SectionVerdict =
+  | { ok: true; lacking: Template[] }
+  | { ok: false; reason: string }
+
+/**
+ * Whether an edit to a section can be saved, and which templates would have
+ * to take it ("Add to the N templates") when it is made mandatory.
+ *
+ * Refused, as the database refuses: a statutory section's rule or audiences
+ * changing, anything becoming statutory, an empty label or audience list, a
+ * custom section made mandatory, and an audience taken away while templates
+ * of that audience carry the section (named).
+ */
+export function checkSectionEdit(
+  section: Section, edit: SectionEdit,
+  templates: readonly Template[], chosen: readonly TemplateSection[],
+): SectionVerdict {
+  const was = ruleOf(section)
+  if (!edit.label.trim()) {
+    return { ok: false, reason: 'A section needs a label. It is what the template editor lists it by.' }
+  }
+  if (was === 'statutory') {
+    if (edit.rule !== 'statutory') {
+      return { ok: false, reason: `${section.label} is required by law. Its rule cannot be changed: a tax document without it is not a bill.` }
+    }
+    const same = edit.audiences.length === section.audiences.length
+      && section.audiences.every(a => edit.audiences.includes(a))
+    if (!same) {
+      return { ok: false, reason: `${section.label} is required by law on every document, so who it is offered to cannot change.` }
+    }
+    return { ok: true, lacking: [] }
+  }
+  if (edit.rule === 'statutory') {
+    return { ok: false, reason: `${section.label} cannot be made a legal requirement from configuration. Which sections the law requires is fixed in code.` }
+  }
+  if (!edit.audiences.length) {
+    return { ok: false, reason: `${section.label} has to be offered to at least one audience.` }
+  }
+  if (section.custom && edit.rule === 'mandatory') {
+    return { ok: false, reason: 'A section written for one template stays optional.' }
+  }
+  const gone = section.audiences.filter(a => !edit.audiences.includes(a))
+  if (gone.length) {
+    const users = templatesUsing(section, templates, chosen)
+      .filter(t => t.audience !== 'any' && gone.includes(t.audience as Audience))
+    if (users.length) {
+      return {
+        ok: false,
+        reason: `${section.label} cannot stop being offered to ${gone.join(' and ')} while these templates carry it: ${users.map(t => t.name).join(', ')}. Take it off them first.`,
+      }
+    }
+  }
+  const lacking = edit.rule === 'mandatory'
+    ? templatesLacking(section, edit.audiences, templates, chosen)
+    : []
+  return { ok: true, lacking }
+}
+
+/**
+ * The catalogue order with one section moved a place among the built-ins, or
+ * null where the database would refuse it (`move_bill_section`): nothing moves
+ * past the top blocks, and the summary stays above what follows the total.
+ */
+export function catalogueMove(
+  sections: readonly Section[], id: string, dir: -1 | 1,
+): string[] | null {
+  const ids = sections.filter(s => !s.custom)
+    .sort((a, b) => a.sort_order - b.sort_order).map(s => s.id)
+  const i = ids.indexOf(id)
+  const j = i + dir
+  if (i < 0 || j < 0 || j >= ids.length) return null
+  const by = new Map(sections.map(s => [s.id, s]))
+  const me = by.get(ids[i])!
+  const other = by.get(ids[j])!
+  if ((me.anchor === 'top') !== (other.anchor === 'top')) return null
+  if ((me.anchor === 'after' && other.id === 'summary') || (other.anchor === 'after' && me.id === 'summary')) return null
+  const next = [...ids]
+  ;[next[i], next[j]] = [next[j], next[i]]
+  return next
+}
+
+/* ------------------------------------------------------- adverts on bills -- */
+
+/** One placement of a storefront banner on bills (`bill_adverts`). */
+export interface BillAdvert {
+  id: string
+  banner_id: string
+  /* Null: every market. */
+  market: string | null
+  audience: 'consumer' | 'enterprise'
+  starts_on: string
+  ends_on: string | null
+  /* Higher wins. */
+  priority: number
+  enabled: boolean
+  note: string
+  created_by: string | null
+  created_on: string | null
+  edited_by: string | null
+  edited_on: string | null
+}
+
+/** What a bill needs from a storefront banner (`operator_banners`). */
+export interface AdvertBanner {
+  id: string
+  name?: string | null
+  title: string
+  subtitle: string | null
+  cta: string
+  accent: string | null
+  image_url: string | null
+  alt: string | null
+  status: 'draft' | 'scheduled' | 'live' | 'paused' | 'ended'
+  starts_at: string | null
+  ends_at: string | null
+}
+
+export interface AdvertQuery {
+  market: string | null
+  audience: Audience
+  /* 'YYYY-MM-DD'. */
+  on: string
+  /* 'bill' or 'invoice' may carry an advert; a dunning or final notice, or
+     anything else, never does. */
+  kind?: string
+  overdue?: boolean
+}
+
+/** The kinds of document an advert may print on. Mirrors pick_bill_advert. */
+export const ADVERT_KINDS: readonly string[] = ['bill', 'invoice']
+
+/** Whether a banner is running on a date: live or scheduled, inside its own
+    window. A paused, ended or draft banner drops out by itself. */
+export function bannerRunning(b: AdvertBanner, on: string): boolean {
+  if (b.status !== 'live' && b.status !== 'scheduled') return false
+  if (b.starts_at && b.starts_at.slice(0, 10) > on) return false
+  if (b.ends_at && b.ends_at.slice(0, 10) < on) return false
+  return true
+}
+
+/** Whether a placement itself covers a date. */
+export function placementLive(a: BillAdvert, on: string): boolean {
+  return a.enabled && a.starts_on <= on && (!a.ends_on || a.ends_on >= on)
+}
+
+/**
+ * The advert a bill carries, or null. The TypeScript mirror of
+ * `pick_bill_advert` (20261128200000), which is the source of truth: the
+ * highest-priority enabled placement live on the date, for the market (or
+ * every market) and audience, whose banner is running. Ties go to the
+ * placement for the bill's own market, then the latest start, then the id.
+ *
+ * Never on a dunning or final notice, never on a bill with an overdue
+ * balance, never for a seller.
+ */
+export function pickAdvert(
+  q: AdvertQuery, placements: readonly BillAdvert[], banners: readonly AdvertBanner[],
+): { placement: BillAdvert; banner: AdvertBanner } | null {
+  if (noAdvertBecause(q)) return null
+  const by = new Map(banners.map(b => [b.id, b]))
+  const live = placements
+    .filter(a => a.audience === q.audience
+      && (a.market === null || a.market === q.market)
+      && placementLive(a, q.on))
+    .filter(a => { const b = by.get(a.banner_id); return !!b && bannerRunning(b, q.on) })
+    .sort((a, b) =>
+      (b.priority - a.priority)
+      || (Number(a.market === null) - Number(b.market === null))
+      || (a.starts_on < b.starts_on ? 1 : a.starts_on > b.starts_on ? -1 : 0)
+      || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  const placement = live[0]
+  return placement ? { placement, banner: by.get(placement.banner_id)! } : null
+}
+
+/** Why a bill of this kind carries no advert, when the reason is the bill
+    rather than the schedule. Null when it may carry one. */
+export function noAdvertBecause(q: AdvertQuery): string | null {
+  if (q.overdue) return 'this bill carries an overdue balance, and an offer is never printed beside a debt'
+  if (!ADVERT_KINDS.includes((q.kind ?? 'bill').toLowerCase())) return 'a dunning or final notice never carries an offer'
+  if (q.audience !== 'consumer' && q.audience !== 'enterprise') return 'a seller statement never carries an offer'
+  return null
+}
+
+/** The advert as a bill prints it. */
+export function advertOnBill(b: AdvertBanner): NonNullable<BillFacts['advert']> {
+  return {
+    title: b.title, subtitle: b.subtitle ?? null, cta: b.cta, accent: b.accent || '#0D47A1',
+    image_url: b.image_url, alt: b.alt,
+  }
+}
+
+export interface AdvertDraft {
+  banner_id: string
+  market: string | null
+  audience: 'consumer' | 'enterprise' | 'partner'
+  starts_on: string
+  ends_on: string | null
+  /* Null while the field is empty: an empty box is not a priority of 0. */
+  priority: number | null
+  note: string
+}
+
+/** Whether a placement can be saved. Mirrors the table's constraints. */
+export function validateAdvert(d: AdvertDraft): Check {
+  if (!d.banner_id) return { ok: false, reason: 'Choose the storefront banner the bill prints.' }
+  if (d.audience === 'partner') {
+    return { ok: false, reason: 'A seller statement never carries an advert: the marketplace pays the seller and does not sell to them on it.' }
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d.starts_on)) return { ok: false, reason: 'A placement needs a start date.' }
+  if (d.ends_on && d.ends_on < d.starts_on) return { ok: false, reason: 'The end date is before the start date.' }
+  if (d.priority === null || !Number.isInteger(d.priority) || d.priority < 0 || d.priority > 100) {
+    return { ok: false, reason: 'Priority is a whole number from 0 to 100. Higher wins.' }
+  }
+  if (d.audience === 'enterprise') {
+    return {
+      ok: true,
+      note: 'An advertisement on an enterprise or seller document is unusual. A procurement team did not ask to be sold to on an invoice, and some contracts forbid it outright.',
+    }
+  }
+  return { ok: true }
+}
+
+/** What a placement is doing on a date, in words. */
+export function advertState(
+  a: BillAdvert, banner: AdvertBanner | undefined, today: string,
+): { label: string; tone: 'success' | 'warning' | 'info' | 'neutral' } {
+  if (!a.enabled) return { label: 'Paused', tone: 'warning' }
+  if (a.ends_on && a.ends_on < today) return { label: 'Ended', tone: 'neutral' }
+  if (a.starts_on > today) return { label: 'Scheduled', tone: 'info' }
+  if (!banner || !bannerRunning(banner, today)) return { label: 'Banner not running', tone: 'warning' }
+  return { label: 'Running', tone: 'success' }
+}
+
+/** A document date ("01 Nov 2026" or ISO) as YYYY-MM-DD, or null. */
+export function isoDate(s: string | null | undefined): string | null {
+  if (!s) return null
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10)
+  const d = new Date(s)
+  if (isNaN(d.getTime())) return null
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+/**
+ * The question asked of `pick_bill_advert` for one document. One function for
+ * the issued bill and the operator's preview of it, so the two cannot ask
+ * different questions: the document's own market and issue date, and overdue
+ * when it is marked overdue or unpaid past its due date.
+ */
+export function advertQueryFor(
+  doc: { market?: string | null; issued?: string | null; due?: string | null; status?: string | null },
+  audience: Audience, kind: 'bill' | 'invoice', today: string,
+): AdvertQuery {
+  const due = isoDate(doc.due)
+  return {
+    market: doc.market ?? null,
+    audience,
+    on: isoDate(doc.issued) ?? today,
+    kind,
+    overdue: doc.status === 'overdue' || (doc.status !== 'paid' && !!due && due < today),
+  }
 }

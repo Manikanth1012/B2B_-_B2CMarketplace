@@ -219,12 +219,16 @@ export function BillDocument(
           ...blockStyle,
           background: `${facts.advert.accent}12`, borderLeft: `3px solid ${facts.advert.accent}`,
         }}>
+          {facts.advert.image_url && (
+            <img src={facts.advert.image_url} alt={facts.advert.alt ?? ''}
+              style={{ display: 'block', width: '100%', maxHeight: 96, objectFit: 'cover', borderRadius: 'var(--radius-sm)', marginBottom: 6 }} />
+          )}
           <strong style={{ ...blockHead, color: facts.advert.accent }}>{facts.advert.title}</strong>
           <div style={tiny}>
             {facts.advert.subtitle}
             {facts.advert.subtitle && <br />}
             <strong>{facts.advert.cta} →</strong>
-            <br />Drawn from the live storefront banners. Never printed on a dunning or final notice.
+            <br />Chosen by the bill advert placements. Never printed on a dunning or final notice, or beside an overdue balance.
           </div>
         </div>
       )}

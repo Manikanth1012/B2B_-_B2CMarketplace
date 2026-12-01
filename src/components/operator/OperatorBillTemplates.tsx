@@ -10,6 +10,8 @@ import { StatusBadge } from '../ui/StatusBadge'
 import { Callout } from '../OnboardingJourney'
 import { BillDocument } from '../BillDocument'
 import { OperatorClearance } from './OperatorClearance'
+import { BillSectionsTab } from './BillSectionsTab'
+import { BillAdvertsTab } from './BillAdvertsTab'
 import {
   loadBillTemplates, saveTemplate, duplicateTemplate, deleteTemplate,
   assignTemplate, removeOverride, saveIssuer, addCustomSection, removeCustomSection,
@@ -18,7 +20,7 @@ import type { BillTemplateBook, Draft } from '../../lib/billTemplateRepo'
 import {
   sectionsOn, offeredTo, canRemove, canAdd, warningsFor, validateTemplate,
   nextReference, referencePattern, validateNumbering, canDelete, usedBy, suppressed, templateFor,
-  moved, orderProblem,
+  moved, orderProblem, requiredOn,
 } from '../../lib/billTemplate'
 import type { Template, Audience, Section } from '../../lib/billTemplate'
 
@@ -42,7 +44,7 @@ const AUDIENCES: (Audience | 'any')[] = ['consumer', 'enterprise', 'partner', 'a
 export function OperatorBillTemplates() {
   const [book, setBook] = useState<BillTemplateBook | null>(null)
   const [editing, setEditing] = useState<Template | 'new' | null>(null)
-  const [tab, setTab] = useState<'templates' | 'assignments' | 'identity' | 'clearance'>('templates')
+  const [tab, setTab] = useState<'templates' | 'sections' | 'adverts' | 'assignments' | 'identity' | 'clearance'>('templates')
 
   const reload = useCallback(async () => setBook(await loadBillTemplates()), [])
   useEffect(() => { void reload() }, [reload])
@@ -85,6 +87,8 @@ export function OperatorBillTemplates() {
       <Tabs ariaLabel="Template views" panelIdPrefix="bill-templates-panel-" value={tab} onChange={id => setTab(id as typeof tab)}
         tabs={[
           { id: 'templates', label: 'Templates' },
+          { id: 'sections', label: 'Sections' },
+          { id: 'adverts', label: 'Bill adverts' },
           { id: 'assignments', label: 'Who gets what' },
           { id: 'identity', label: 'Billing identity' },
           { id: 'clearance', label: 'Statutory clearance' },
@@ -92,6 +96,8 @@ export function OperatorBillTemplates() {
 
       <div role="tabpanel" id={`bill-templates-panel-${tab}`} aria-labelledby={`bill-templates-panel-${tab}-tab`} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       {tab === 'templates' && <TemplateList book={book} onEdit={setEditing} onChanged={reload} />}
+      {tab === 'sections' && <BillSectionsTab book={book} onChanged={reload} />}
+      {tab === 'adverts' && <BillAdvertsTab book={book} onChanged={reload} />}
       {tab === 'assignments' && <Assignments book={book} onChanged={reload} />}
       {tab === 'identity' && <BillingIdentity book={book} onChanged={reload} />}
       {tab === 'clearance' && <OperatorClearance />}
@@ -208,9 +214,10 @@ function TemplateEditor(
     template
       ? sectionsOn(template, book.sections, book.chosen).map(s => s.id)
       /* A new template starts as a document somebody could actually send:
-         the four that cannot come off, plus the ones whose absence the
-         warnings would immediately complain about. */
-      : ['masthead', 'parties', 'hero', 'subs', 'usage', 'tax', 'summary', 'howtopay', 'support'])
+         every section required on a consumer document (by law or by the
+         operator's rule on the Sections tab), plus the ones whose absence the
+         warnings would immediately complain about, in catalogue order. */
+      : startingIds(book.sections))
   const [saving, setSaving] = useState(false)
 
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft(d => ({ ...d, [k]: v }))
@@ -228,7 +235,7 @@ function TemplateEditor(
 
   const toggle = (s: Section) => {
     if (ids.includes(s.id)) {
-      const check = canRemove(s)
+      const check = canRemove(s, draft.audience)
       if (!check.ok) { toast(check.reason, 'error'); return }
       setIds(prev => prev.filter(x => x !== s.id))
     } else {
@@ -389,13 +396,13 @@ function TemplateEditor(
                     <span style={{ minWidth: 0, flex: 1 }}>
                       <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--text)' }}>
                         {n + 1}. {s.label}
-                        {s.locked && <Lock size={11} style={{ marginLeft: 6, verticalAlign: '-1px', color: 'var(--text-tertiary)' }} />}
+                        {requiredOn(s, draft.audience) && <Lock size={11} aria-label={s.locked ? 'Required by law' : 'Mandatory'} style={{ marginLeft: 6, verticalAlign: '-1px', color: 'var(--text-tertiary)' }} />}
                       </span>
                       <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
                         {s.custom ? s.body : s.note}
                       </span>
                     </span>
-                    {!s.locked && (
+                    {!requiredOn(s, draft.audience) && (
                       <Btn variant="secondary" size="sm"
                         onClick={() => (s.custom ? void dropCustom(s) : toggle(s))}>
                         {s.custom ? 'Delete' : 'Remove'}
@@ -800,6 +807,15 @@ function BillingIdentity({ book, onChanged }: { book: BillTemplateBook; onChange
   )
 }
 
+
+/* What a new template starts with. */
+function startingIds(sections: readonly Section[]): string[] {
+  const base = new Set(['masthead', 'parties', 'hero', 'subs', 'usage', 'tax', 'summary', 'howtopay', 'support'])
+  return sections
+    .filter(s => !s.custom && (base.has(s.id) || requiredOn(s, 'consumer')))
+    .sort((a, b) => a.sort_order - b.sort_order)
+    .map(s => s.id)
+}
 
 /* The list with two entries exchanged, for asking `orderProblem` why an arrow
    is disabled. `moved` returns null on a refused move and null cannot say
