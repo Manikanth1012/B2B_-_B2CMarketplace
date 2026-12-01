@@ -301,4 +301,4 @@ textarea.c-input { resize: vertical; min-height: 88px; height: auto; padding: 10
    colour, never by a smaller size (spec 18, rule 7). */
 .c-sub { color: var(--slate-600); }
 .c-section-pad { padding: var(--space-5); }
-.c-mono { font-family: var(--font-mono); }
+.c-mono { font-family: var(--font-mono, ui-monospace, monospace); }
