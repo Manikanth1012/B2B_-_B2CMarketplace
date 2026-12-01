@@ -6,8 +6,7 @@
  * Accounts. `extraFilters` is where the operator's own filters go.
  */
 import type React from 'react'
-import { Search } from 'lucide-react'
-import { SectionCard, Table, Td, StatusPill, EmptyState, Select, fmtDate, fmtInt } from '../operator/shared'
+import { SectionCard, Table, Td, StatusPill, EmptyState, Select, FilterBar, fmtDate, fmtInt } from '../operator/shared'
 import { enquiryState } from '../../lib/enquiries'
 import type { Enquiry, Role } from '../../lib/enquiries'
 import { CHIPS, TYPE_LABEL, chipCounts, filterEnquiries } from '../../lib/enquiryList'
@@ -67,26 +66,16 @@ export function EnquiryList({
             </button>
           ))}
         </div>
-        <div className="enq-filters__row">
-          <label className="enq-filter">
-            <span className="enq-filter__label">Type</span>
-            <Select value={type} onChange={e => onType(e.target.value as TypeFilter)}>
-              <option value="all">Every type</option>
-              <option value="quote">Quotes</option>
-              <option value="demo">Demos</option>
-              <option value="sales">Sales</option>
-            </Select>
-          </label>
+        <FilterBar ariaLabel="Enquiry filters"
+          search={{ value: query, onChange: onQuery, placeholder: 'Subject, reference, who answers…', ariaLabel: 'Search enquiries' }}>
+          <Select aria-label="Type" value={type} onChange={e => onType(e.target.value as TypeFilter)}>
+            <option value="all">Every type</option>
+            <option value="quote">Quotes</option>
+            <option value="demo">Demos</option>
+            <option value="sales">Sales</option>
+          </Select>
           {extraFilters}
-          <label className="enq-filter enq-filter--grow">
-            <span className="enq-filter__label">Search</span>
-            <span className="enq-search">
-              <Search size={14} aria-hidden="true" className="enq-search__icon" />
-              <input className="c-input enq-search__input" type="search" value={query}
-                onChange={e => onQuery(e.target.value)} placeholder="Subject, reference, who answers…" />
-            </span>
-          </label>
-        </div>
+        </FilterBar>
       </div>
 
       {/* Straight under the screen's h1, so an h2, not the card's usual h3. */}
@@ -100,17 +89,17 @@ export function EnquiryList({
               const isOpen = openId === e.id
               return (
                 <tr key={e.id} className={`enq-row${isOpen ? ' is-open' : ''}`}>
-                  <Td>
+                  <Td kind="id">
                     <button type="button" className="enq-row__open" onClick={() => onOpen(e.id)}
                       aria-expanded={isOpen} aria-label={`Open ${TYPE_LABEL[e.type].toLowerCase()} enquiry ${e.id}: ${e.subject}`}>
                       <span className="enq-row__type">{TYPE_LABEL[e.type]}</span>
                       <span className="enq-row__id">{e.id}</span>
                     </button>
                   </Td>
-                  <Td>{e.subject}</Td>
-                  <Td>{answerer(e)}</Td>
-                  <Td>{fmtDate(e.updated_at)}</Td>
-                  <Td><StatusPill status={state} /></Td>
+                  <Td kind="text" clamp={2} title={e.subject}>{e.subject}</Td>
+                  <Td kind="text" nowrap>{answerer(e)}</Td>
+                  <Td kind="date">{fmtDate(e.updated_at)}</Td>
+                  <Td kind="status"><StatusPill status={state} /></Td>
                 </tr>
               )
             })}

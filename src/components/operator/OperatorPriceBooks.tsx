@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BookMarked } from 'lucide-react'
-import { SectionCard, Btn, Table, Td, EmptyState, StatusPill, FormField, TextInput, Select, toast } from './shared'
+import { SectionCard, Btn, Table, Td, EmptyState, StatusPill, Select, FilterBar, PageHeader, RowActions, toast } from './shared'
 import { Callout } from '../OnboardingJourney'
 import { useMarket } from '../../lib/MarketContext'
 import { loadAccountBook } from '../../lib/accountsRepo'
@@ -158,33 +158,22 @@ export function OperatorPriceBooks() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Price books</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px', maxWidth: '84ch' }}>
-          Each business account's own prices, per listing, currency and dates. An account is charged its
-          price, never under the seller's floor and never over the published price. Prices are not edited:
-          setting a new one ends whatever it overlaps, so every requisition raised at the old price can
-          still be explained.
-        </p>
-      </div>
+      <PageHeader title="Price books"
+        description="Each business account's own prices, per listing, currency and dates. An account is charged its price, never under the seller's floor and never over the published price. Prices are not edited: setting a new one ends whatever it overlaps, so every requisition raised at the old price can still be explained." />
 
       <SectionCard title="Account" pad>
         {accountsError && <Callout tone="danger" title="The accounts did not load">{accountsError}</Callout>}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
-          <FormField label="Find an account" hint="By company name or account id.">
-            <TextInput type="search" value={search} onChange={e => setSearch(e.target.value)} />
-          </FormField>
-          <FormField label="Account">
-            <Select value={accountId} onChange={e => {
-              setAccountId(e.target.value); setStanding('current'); setCurrency('all')
-              setSetting(false); setPromoting(false); setEnding(null); setQuote(null)
-            }}>
-              <option value="">{accounts === null ? 'Loading accounts…' : `Choose an account (${matches.length})`}</option>
-              {matches.map(a => <option key={a.id} value={a.id}>{a.company} — {a.id}</option>)}
-              {account && !matches.includes(account) && <option value={account.id}>{account.company} — {account.id}</option>}
-            </Select>
-          </FormField>
-        </div>
+        <FilterBar ariaLabel="Choose an account"
+          search={{ value: search, onChange: setSearch, placeholder: 'Find an account by company name or account id', ariaLabel: 'Find an account' }}>
+          <Select aria-label="Account" style={{ width: '320px' }} value={accountId} onChange={e => {
+            setAccountId(e.target.value); setStanding('current'); setCurrency('all')
+            setSetting(false); setPromoting(false); setEnding(null); setQuote(null)
+          }}>
+            <option value="">{accounts === null ? 'Loading accounts…' : `Choose an account (${matches.length})`}</option>
+            {matches.map(a => <option key={a.id} value={a.id}>{a.company} — {a.id}</option>)}
+            {account && !matches.includes(account) && <option value={account.id}>{account.company} — {account.id}</option>}
+          </Select>
+        </FilterBar>
       </SectionCard>
 
       {!account ? (
@@ -212,18 +201,16 @@ export function OperatorPriceBooks() {
               <Callout tone="danger" title="Part of the book did not load">{data.error}</Callout>
             </div>
           )}
-          <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', padding: '12px 16px' }}>
-            <FormField label="Standing">
-              <Select value={standing} onChange={e => setStanding(e.target.value as StandingFilter)}>
+          <div style={{ padding: '12px 16px' }}>
+            <FilterBar ariaLabel="Price filters">
+              <Select aria-label="Standing" value={standing} onChange={e => setStanding(e.target.value as StandingFilter)}>
                 {FILTERS.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
               </Select>
-            </FormField>
-            <FormField label="Currency">
-              <Select value={currency} onChange={e => setCurrency(e.target.value)}>
+              <Select aria-label="Currency" value={currency} onChange={e => setCurrency(e.target.value)}>
                 <option value="all">Every currency</option>
                 {currenciesOnBook.map(c => <option key={c} value={c}>{c}</option>)}
               </Select>
-            </FormField>
+            </FilterBar>
           </div>
           {data.prices.length === 0 ? (
             <EmptyState icon={<BookMarked size={24} />}
@@ -231,7 +218,7 @@ export function OperatorPriceBooks() {
           ) : rows.length === 0 ? (
             <EmptyState message="No prices match these filters." />
           ) : (
-            <Table headers={['Listing', 'Currency', 'Account price', 'Published · floor today', 'Charged today', 'Window', 'Source', 'Standing', '']}>
+            <Table headers={['Listing', 'Currency', { label: 'Account price', align: 'right' }, { label: 'Published · floor today', align: 'right' }, { label: 'Charged today', align: 'right' }, 'Window', 'Source', 'Standing', 'Actions']}>
               {rows.map(p => {
                 const s = standingOf(p, today)
                 const name = nameOf(p.product_id)
@@ -241,52 +228,54 @@ export function OperatorPriceBooks() {
                 const charged = today_ ? shelfPrice(today_.price, today_.floor_price, p) : null
                 return (
                   <tr key={p.id}>
-                    <Td style={{ maxWidth: '26ch' }}>
-                      <strong style={{ fontSize: 'var(--text-sm)' }}>{name}</strong>
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+                    <Td kind="text" style={{ maxWidth: '26ch' }}>
+                      <strong><span className="c-td__clamp" style={{ WebkitLineClamp: 2 }} title={name}>{name}</span></strong>
+                      <div className="c-sub">
                         {seller ?? 'Not on the business shelf today'} · {p.id}
                       </div>
                     </Td>
-                    <Td>{p.currency}</Td>
-                    <Td right>{fmt(p.unit_price, p.currency)}</Td>
-                    <Td right>
+                    <Td kind="id">{p.currency}</Td>
+                    <Td kind="num">{fmt(p.unit_price, p.currency)}</Td>
+                    <Td kind="num">
                       {today_
-                        ? <>{fmt(today_.price, p.currency)}<div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+                        ? <>{fmt(today_.price, p.currency)}<div className="c-sub">
                             floor {today_.floor_price === null ? 'none' : fmt(today_.floor_price, p.currency)}</div></>
-                        : <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>No published price</span>}
+                        : <span className="c-sub">No published price</span>}
                     </Td>
-                    <Td right>
+                    <Td kind="num">
                       {!live ? '—' : !charged ? '—' : (
                         <>
                           {fmt(charged.price, p.currency)}
                           {charged.clamp !== 'none' && (
-                            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--warning)', fontWeight: 600 }}>
+                            <div style={{ color: 'var(--warning)', fontWeight: 600 }}>
                               {charged.clamp === 'floor' ? 'held at floor' : 'published is lower'}
                             </div>
                           )}
                           {s === 'scheduled' && (
-                            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>at today's figures</div>
+                            <div className="c-sub">at today's figures</div>
                           )}
                         </>
                       )}
                     </Td>
-                    <Td style={{ fontSize: 'var(--text-xs)' }}>
+                    <Td kind="text" style={{ maxWidth: '26ch' }}>
                       {s === 'withdrawn'
                         ? `Withdrawn before ${day(p.starts_on)}`
                         : `${day(p.starts_on)} – ${p.ends_on ? day(p.ends_on) : 'no end'}`}
                       {p.end_reason && (
-                        <div style={{ color: 'var(--text-secondary)', maxWidth: '24ch' }}>{p.end_reason}</div>
+                        <div className="c-sub">{p.end_reason}</div>
                       )}
                     </Td>
-                    <Td style={{ fontSize: 'var(--text-xs)' }}>
+                    <Td kind="text" nowrap>
                       {p.source === 'quote' ? `From quote ${p.quote_ref ?? ''}`.trim() : 'Negotiated'}
                     </Td>
-                    <Td><StatusPill status={priceStandingStatus(s)} label={s} /></Td>
+                    <Td kind="status"><StatusPill status={priceStandingStatus(s)} label={s} /></Td>
                     <Td>
-                      {live && p.account_id === account.id && (
-                        <Btn size="sm" variant="secondary" className="pb-target" onClick={() => setEnding(p)}
-                          aria-label={`End ${p.id}, ${name} in ${p.currency}`}>End</Btn>
-                      )}
+                      <RowActions label={p.id} actions={[
+                        live && p.account_id === account.id && {
+                          id: 'end', label: 'End', variant: 'secondary', srOnly: `${name} in ${p.currency} from ${day(p.starts_on)}`,
+                          onClick: () => setEnding(p),
+                        },
+                      ]} />
                     </Td>
                   </tr>
                 )

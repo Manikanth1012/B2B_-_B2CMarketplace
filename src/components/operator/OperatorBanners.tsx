@@ -2,8 +2,10 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { Plus, Pause, Play, Trash2, Pencil, TriangleAlert, Image as ImageIcon, ExternalLink } from 'lucide-react'
 import {
   SectionCard, EmptyState, Btn, Modal, FormField, TextInput, Select,
-  Table, Td, toast, fmtInt, StatCard,
+  Table, Td, toast, fmtInt, PageHeader, RowActions,
 } from './shared'
+import { Tabs } from '../ui/Tabs'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
 import { loadBanners, saveBanner, setBannerStatus, deleteBanner } from '../../lib/bannerRepo'
 import type { BannerSnapshot } from '../../lib/bannerRepo'
@@ -21,10 +23,12 @@ import { BANNERS as LIBRARY } from '../../lib/assets'
    everybody. So the console shows the thing itself while it is being written. */
 
 const ACTOR = 'Marketplace operations'
+/** The accent a new banner starts with (a data default, saved with the banner). */
+const DEFAULT_ACCENT = '#1b3a6b'
 const today = () => new Date().toISOString().slice(0, 10)
 
 const STATUS_INK: Record<string, string> = {
-  live: 'var(--success)', scheduled: 'var(--info, #2a78d6)', draft: 'var(--text-tertiary)',
+  live: 'var(--success)', scheduled: 'var(--info)', draft: 'var(--text-tertiary)',
   paused: 'var(--warning)', ended: 'var(--text-tertiary)',
 }
 
@@ -66,15 +70,9 @@ export function OperatorBanners() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Storefront banners</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            {live.length} live across {snap.slots.length} slots · {snap.banners.length} in total
-          </p>
-        </div>
-        <Btn onClick={() => setEditing('new')}><Plus size={14} /> New banner</Btn>
-      </div>
+      <PageHeader title="Storefront banners"
+        description={`${live.length} live across ${snap.slots.length} slots · ${snap.banners.length} in total`}
+        actions={<Btn onClick={() => setEditing('new')}><Plus size={14} /> New banner</Btn>} />
 
       {snap.loadError && <Callout tone="danger" title="Some of this screen did not load">{snap.loadError}</Callout>}
 
@@ -95,27 +93,21 @@ export function OperatorBanners() {
         </Callout>
       ))}
 
-      <div className="stat-row">
-        <StatCard label="Live now" value={String(live.length)}
-                  sublabel={`${snap.banners.filter(b => b.status === 'draft').length} drafts, ${snap.banners.filter(b => b.status === 'scheduled').length} scheduled`} />
-        <StatCard label="Impressions" value={fmtInt(totalImpressions)} sublabel="Across every banner ever run" />
-        <StatCard label="Click-through" value={totalImpressions === 0 ? '—' : `${Math.round((totalClicks / totalImpressions) * 1000) / 10}%`}
-                  sublabel={`${fmtInt(totalClicks)} clicks`} />
-        <StatCard label={`Attributed revenue, in ${reportingCurrency}`} value={report(totalRevenue)}
-                  sublabel="Orders that began with a banner" color="var(--success)" />
-      </div>
+      <KpiRow label="Banner summary">
+        <KpiCard variant="ops" label="Live now" value={String(live.length)}
+          status={`${snap.banners.filter(b => b.status === 'draft').length} drafts, ${snap.banners.filter(b => b.status === 'scheduled').length} scheduled`} />
+        <KpiCard variant="ops" label="Impressions" value={fmtInt(totalImpressions)} status="Across every banner ever run" />
+        <KpiCard variant="ops" label="Click-through" value={totalImpressions === 0 ? '—' : `${Math.round((totalClicks / totalImpressions) * 1000) / 10}%`}
+          status={`${fmtInt(totalClicks)} clicks`} />
+        <KpiCard variant="money" label="Attributed revenue" unit={reportingCurrency} value={report(totalRevenue)}
+          tone="success" context="Orders that began with a banner" />
+      </KpiRow>
 
-      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-        {([['banners', `Banners (${snap.banners.length})`], ['slots', `Slots (${snap.slots.length})`]] as const).map(([id, label]) => (
-          <button key={id} onClick={() => setTab(id)} style={{
-            padding: '8px 15px', borderRadius: 'var(--radius)', cursor: 'pointer',
-            fontSize: 'var(--text-sm)', fontWeight: 600, border: '1px solid var(--border)',
-            background: tab === id ? 'var(--brand-navy)' : 'white',
-            color: tab === id ? 'white' : 'var(--text-secondary)',
-          }}>{label}</button>
-        ))}
-      </div>
+      <Tabs ariaLabel="Banner views" panelIdPrefix="banners-panel-" value={tab} onChange={id => setTab(id as 'banners' | 'slots')}
+        tabs={[{ id: 'banners', label: 'Banners', count: snap.banners.length }, { id: 'slots', label: 'Slots', count: snap.slots.length }]} />
 
+      <div role="tabpanel" id={`banners-panel-${tab}`} aria-labelledby={`banners-panel-${tab}-tab`}
+        style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       {tab === 'slots' && (
         <SectionCard title="Where advertising may run"
                      subtitle="A slot decides the artwork size, how many banners share it, and whether it can target a person at all">
@@ -125,35 +117,35 @@ export function OperatorBanners() {
               return (
                 <div key={s.id} style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
                   <div style={{ display: 'flex', gap: '10px', alignItems: 'center', padding: '10px 13px', background: 'var(--bg-alt)', flexWrap: 'wrap' }}>
-                    <strong style={{ fontSize: 'var(--text-sm)' }}>{s.label}</strong>
-                    <span style={{ fontSize: '11px', color: 'var(--text-tertiary)' }}>{s.surface}</span>
-                    <span style={{ marginLeft: 'auto', fontSize: '11px', fontWeight: 700, fontFamily: 'ui-monospace, monospace' }}>
+                    <strong>{s.label}</strong>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{s.surface}</span>
+                    <span style={{ marginLeft: 'auto', fontSize: 'var(--text-xs)', fontWeight: 700, fontFamily: 'ui-monospace, monospace' }}>
                       {s.width}×{s.height}
                     </span>
                     <span style={{
-                      fontSize: '10px', fontWeight: 700, padding: '2px 8px', borderRadius: 'var(--radius-full)',
-                      background: o.over ? 'var(--danger-bg)' : 'white',
+                      fontSize: 'var(--text-xs)', fontWeight: 700, padding: '2px 8px', borderRadius: 'var(--radius-full)',
+                      background: o.over ? 'var(--danger-bg)' : 'var(--surface)',
                       color: o.over ? 'var(--danger)' : 'var(--text-secondary)',
                     }}>
                       {o.running} of {o.max} in rotation
                     </span>
                     {!s.personal_targeting && (
-                      <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--warning)' }}>No personal targeting</span>
+                      <span style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--warning)' }}>No personal targeting</span>
                     )}
                   </div>
-                  <div style={{ padding: '10px 13px', fontSize: '11px', color: 'var(--text-secondary)' }}>{s.note}</div>
+                  <div style={{ padding: '10px 13px', fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>{s.note}</div>
                   {o.share.length > 0 && (
                     <div style={{ padding: '0 13px 11px' }}>
-                      <div style={{ fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em', color: 'var(--text-tertiary)', marginBottom: '5px' }}>
+                      <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.03em', color: 'var(--text-tertiary)', marginBottom: '5px' }}>
                         Share of the rotation
                       </div>
                       {o.share.map(x => (
                         <div key={x.id} style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '3px' }}>
-                          <span style={{ fontSize: '11px', flex: 1, minWidth: 0 }}>{x.name}</span>
-                          <div style={{ width: '120px', height: '6px', borderRadius: '3px', background: 'var(--border-light)', overflow: 'hidden' }}>
+                          <span style={{ fontSize: 'var(--text-xs)', flex: 1, minWidth: 0 }}>{x.name}</span>
+                          <div style={{ width: '120px', height: '6px', borderRadius: 'var(--radius-sm)', background: 'var(--border-light)', overflow: 'hidden' }}>
                             <div style={{ width: `${x.pct}%`, height: '100%', background: 'var(--brand-navy)' }} />
                           </div>
-                          <span style={{ fontSize: '10px', width: '38px', textAlign: 'right', color: 'var(--text-secondary)' }}>{x.pct}%</span>
+                          <span style={{ fontSize: 'var(--text-xs)', width: '38px', textAlign: 'right', color: 'var(--text-secondary)' }}>{x.pct}%</span>
                         </div>
                       ))}
                     </div>
@@ -171,12 +163,12 @@ export function OperatorBanners() {
         return (
           <SectionCard key={s.id} title={s.label}
                        subtitle={`${s.width}×${s.height} · ${occupancy(s, snap.banners).running} of ${s.max_banners} in rotation`}>
-            <Table headers={['Banner', 'Audience', 'Schedule', 'Weight', 'Seen', 'CTR', 'Revenue', 'State', '']}>
+            <Table headers={['Banner', 'Audience', 'Schedule', { label: 'Weight', align: 'right' }, { label: 'Seen', align: 'right' }, { label: 'CTR', align: 'right' }, { label: 'Revenue', align: 'right' }, 'State', 'Actions']}>
               {mine.map(b => {
                 const m = metrics(b)
                 return (
                   <tr key={b.id}>
-                    <Td>
+                    <Td kind="text" style={{ maxWidth: '32ch' }}>
                       <div style={{ display: 'flex', gap: '9px', alignItems: 'center' }}>
                         {b.image_url
                           ? <img src={b.image_url} alt="" style={{ width: '64px', height: '30px', objectFit: 'cover', borderRadius: 'var(--radius-sm)', flexShrink: 0 }} />
@@ -184,40 +176,37 @@ export function OperatorBanners() {
                               <ImageIcon size={13} style={{ color: 'var(--danger)' }} />
                             </div>}
                         <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 700, fontSize: 'var(--text-xs)' }}>{b.name ?? b.title}</div>
-                          <div style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>
+                          <div style={{ fontWeight: 700 }}>
+                            <span className="c-td__clamp" style={{ WebkitLineClamp: 2 }} title={b.name ?? b.title}>{b.name ?? b.title}</span>
+                          </div>
+                          <div className="c-sub">
                             <ExternalLink size={9} style={{ display: 'inline', verticalAlign: '-1px' }} />{' '}
                             {destinationLabel(b, productName)}
                           </div>
                         </div>
                       </div>
                     </Td>
-                    <Td><span style={{ fontSize: '11px' }}>{b.audience}</span>
-                        <div style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>{b.region}</div></Td>
-                    <Td><span style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>
-                      {b.starts_at ?? '—'} → {b.ends_at ?? 'open'}
-                    </span></Td>
-                    <Td right>{b.weight}</Td>
-                    <Td right>{b.impressions === 0 ? '—' : fmtInt(b.impressions)}</Td>
-                    <Td right>{m.ctr === null ? '—' : `${m.ctr}%`}</Td>
-                    <Td right>{Number(b.revenue) === 0 ? '—' : fmtIn(Number(b.revenue), b.currency ?? reportingCurrency)}</Td>
-                    <Td>
-                      <span style={{ fontSize: '10px', fontWeight: 800, color: STATUS_INK[b.status] }}>{b.status}</span>
+                    <Td kind="text" nowrap>{b.audience}
+                        <div className="c-sub">{b.region}</div></Td>
+                    <Td kind="date">{b.starts_at ?? '—'} → {b.ends_at ?? 'open'}</Td>
+                    <Td kind="num">{b.weight}</Td>
+                    <Td kind="num">{b.impressions === 0 ? '—' : fmtInt(b.impressions)}</Td>
+                    <Td kind="num">{m.ctr === null ? '—' : `${m.ctr}%`}</Td>
+                    <Td kind="num">{Number(b.revenue) === 0 ? '—' : fmtIn(Number(b.revenue), b.currency ?? reportingCurrency)}</Td>
+                    <Td kind="status">
+                      <span style={{ fontWeight: 800, color: STATUS_INK[b.status] }}>{b.status}</span>
                     </Td>
                     <Td>
-                      <div style={{ display: 'flex', gap: '4px' }}>
-                        <Btn size="sm" variant="secondary" onClick={() => setEditing(b)}><Pencil size={12} /></Btn>
-                        {b.status === 'live'
-                          ? <Btn size="sm" variant="secondary" title="Pause"
-                                 onClick={() => act(() => setBannerStatus({ id: b.id, status: 'paused', actor: ACTOR }), 'Paused')}><Pause size={12} /></Btn>
-                          : (b.status === 'paused' || b.status === 'draft') &&
-                            <Btn size="sm" variant="secondary" title="Set live"
-                                 onClick={() => act(() => setBannerStatus({ id: b.id, status: 'live', actor: ACTOR }), 'Live')}><Play size={12} /></Btn>}
-                        {b.impressions === 0 && (
-                          <Btn size="sm" variant="danger" title="Delete"
-                               onClick={() => act(() => deleteBanner({ id: b.id, actor: ACTOR }), 'Deleted')}><Trash2 size={12} /></Btn>
-                        )}
-                      </div>
+                      <RowActions label={b.name ?? b.title} actions={[
+                        { id: 'edit', label: 'Edit', variant: 'secondary', icon: <Pencil size={12} />, srOnly: b.name ?? b.title, onClick: () => setEditing(b) },
+                        b.status === 'live'
+                          ? { id: 'status', label: 'Pause', variant: 'secondary', icon: <Pause size={12} />, srOnly: b.name ?? b.title,
+                              onClick: () => void act(() => setBannerStatus({ id: b.id, status: 'paused', actor: ACTOR }), 'Paused') }
+                          : (b.status === 'paused' || b.status === 'draft') && { id: 'status', label: 'Set live', variant: 'secondary', icon: <Play size={12} />, srOnly: b.name ?? b.title,
+                              onClick: () => void act(() => setBannerStatus({ id: b.id, status: 'live', actor: ACTOR }), 'Live') },
+                        b.impressions === 0 && { id: 'delete', label: 'Delete', variant: 'danger', icon: <Trash2 size={12} />, srOnly: b.name ?? b.title,
+                          onClick: () => void act(() => deleteBanner({ id: b.id, actor: ACTOR }), 'Deleted') },
+                      ]} />
                     </Td>
                   </tr>
                 )
@@ -228,6 +217,7 @@ export function OperatorBanners() {
       })}
 
       {tab === 'banners' && snap.banners.length === 0 && <EmptyState message="No banners yet" />}
+      </div>
 
       {editing && (
         <BannerEditor
@@ -259,7 +249,7 @@ export function BannerPreview({ draft, slot, width = 520 }: {
 }) {
   const ratio = slot ? slot.height / slot.width : 0.22
   const height = Math.round(width * ratio)
-  const accent = draft.accent ?? '#1b3a6b'
+  const accent = draft.accent ?? DEFAULT_ACCENT
 
   return (
     <div style={{
@@ -322,7 +312,7 @@ function BannerEditor({ snap, banner, onClose, onSave }: {
     weight: banner?.weight ?? 50, status: banner?.status ?? 'draft',
     starts_at: banner?.starts_at ?? null, ends_at: banner?.ends_at ?? null,
     destination: banner?.destination ?? 'retail', destination_ref: banner?.destination_ref ?? null,
-    accent: banner?.accent ?? '#1b3a6b', image_url: banner?.image_url ?? null, alt: banner?.alt ?? '',
+    accent: banner?.accent ?? DEFAULT_ACCENT, image_url: banner?.image_url ?? null, alt: banner?.alt ?? '',
   }))
   /* Measured from the file the browser actually loaded, not declared by hand.
      A size somebody typed is a size nobody checked. */
@@ -396,7 +386,7 @@ function BannerEditor({ snap, banner, onClose, onSave }: {
         {/* ---- artwork ---- */}
         <div>
           <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, marginBottom: '4px' }}>Artwork</div>
-          <p style={{ fontSize: '11px', color: 'var(--text-tertiary)', margin: '0 0 7px' }}>
+          <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', margin: '0 0 7px' }}>
             {slot ? `${slot.label} wants ${slot.width}×${slot.height}. ` : ''}
             Pick from the marketplace library or give a path. Whatever you choose is measured and checked
             against the slot before it can run.
@@ -409,7 +399,7 @@ function BannerEditor({ snap, banner, onClose, onSave }: {
                         padding: 0, border: draft.image_url === url ? '2px solid var(--brand-navy)' : '1px solid var(--border)',
                         borderRadius: 'var(--radius-sm)', cursor: 'pointer', background: 'none', lineHeight: 0,
                       }}>
-                <img src={url} alt="" style={{ width: '72px', height: '34px', objectFit: 'cover', borderRadius: '3px' }} />
+                <img src={url} alt="" style={{ width: '72px', height: '34px', objectFit: 'cover', borderRadius: 'var(--radius-sm)' }} />
               </button>
             ))}
           </div>
@@ -417,7 +407,7 @@ function BannerEditor({ snap, banner, onClose, onSave }: {
                      placeholder="/assets/mp/banner-01.webp" />
           {artwork && (
             <div style={{
-              marginTop: '6px', fontSize: '11px', fontWeight: 600,
+              marginTop: '6px', fontSize: 'var(--text-xs)', fontWeight: 600,
               color: artwork.blocking ? 'var(--danger)' : /under size/.test(artwork.message) ? 'var(--warning)' : 'var(--success)',
             }}>
               {artwork.blocking && <TriangleAlert size={12} style={{ display: 'inline', verticalAlign: '-2px', marginRight: '4px' }} />}
@@ -434,7 +424,7 @@ function BannerEditor({ snap, banner, onClose, onSave }: {
           </div>
           <div style={{ flex: '0 1 130px' }}>
             <FormField label="Accent">
-              <input type="color" value={draft.accent ?? '#1b3a6b'}
+              <input type="color" value={draft.accent ?? DEFAULT_ACCENT}
                      onChange={e => set('accent', e.target.value)}
                      aria-label="Accent colour"
                      style={{ width: '100%', height: '34px', border: '1px solid var(--border)', borderRadius: 'var(--radius)', cursor: 'pointer', background: 'white' }} />

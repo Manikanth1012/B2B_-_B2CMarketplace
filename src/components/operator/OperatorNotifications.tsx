@@ -5,9 +5,14 @@ import {
   Bell, Plus, Pencil, Eye, TriangleAlert as AlertTriangle, Lock,
 } from 'lucide-react'
 import {
-  SectionCard, StatCard, Btn, Modal, FormField, TextInput, TextArea, Select,
+  SectionCard, Btn, Modal, FormField, TextInput, TextArea, Select,
   Table, Td, EmptyState, toast, fmtInt, StatusPill, FilterBar, DateRangeFilter,
+  PageHeader, RowActions,
 } from './shared'
+import { Tabs } from '../ui/Tabs'
+import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
+import { useMarket } from '../../lib/MarketContext'
+import { rankingIn } from '../../lib/money'
 import { Callout } from '../OnboardingJourney'
 import { MIGRATION_NOTICE, NO_SCHEDULE, ScheduleSection, scheduleBlock } from './RuleSchedule'
 import type { ScheduleState } from './RuleSchedule'
@@ -60,6 +65,8 @@ export function OperatorNotifications() {
   const [persona, setPersona] = useState<Persona>('consumer')
   const [editing, setEditing] = useState<{ rule: Rule; isNew: boolean } | null>(null)
   const [wording, setWording] = useState<Template | null>(null)
+  /* Above the loading guard: a hook after an early return runs on some renders and not others. */
+  const { book: moneyBook } = useMarket()
 
   /* Spec 19: the steps of rules on dated events. Before the migration the table is
      not there; the rest of the screen carries on and the Schedule says so. */
@@ -81,6 +88,11 @@ export function OperatorNotifications() {
   const gaps = missingTemplates(book.rules, book.templates)
   const summary = deliverySummary(book.log)
   const silent = silentRules(book.rules, book.log)
+  /* Ranking only: which currency leads the card. Nothing is added across
+     currencies, and rates already loaded are all that is read. */
+  const home = moneyBook.currencies.find(c => c.is_reporting)?.code ?? 'USD'
+  const spend = groupsToKpi(summary.spend.map(x => ({ currency: x.currency, total: { amount: x.amount } })),
+    money, '—', rankingIn(home, moneyBook.rates, new Date().toISOString().slice(0, 10)))
 
   const startNew = () => {
     const free = availableEvents(book.events, book.rules, persona)
@@ -103,15 +115,9 @@ export function OperatorNotifications() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Notifications</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            What the platform says, to whom, on which channel — and what it actually said.
-          </p>
-        </div>
-        {tab === 'rules' && <Btn onClick={startNew}><Plus size={14} /> New rule</Btn>}
-      </div>
+      <PageHeader title="Notifications"
+        description="What the platform says, to whom, on which channel, and what it actually said."
+        actions={tab === 'rules' ? <Btn onClick={startNew}><Plus size={14} /> New rule</Btn> : undefined} />
 
       {book.loadError && <Callout tone="danger" title="Some of this did not load">{book.loadError}</Callout>}
 
@@ -122,26 +128,21 @@ export function OperatorNotifications() {
         switched off.
       </Callout>
 
-      <div className="stat-row">
-        <StatCard label="Live rules" value={fmtInt(book.rules.filter(r => r.enabled).length)}
-                  sublabel={`${fmtInt(book.rules.filter(r => r.mandatory).length)} cannot be switched off · ${fmtInt(book.rules.filter(r => !r.enabled).length)} paused`} />
-        <StatCard label="Reached its recipient" value={summary.rate === null ? '—' : `${summary.rate}%`}
-                  sublabel={`${fmtInt(summary.delivered)} of ${fmtInt(summary.attempted)} attempted · ${fmtInt(summary.suppressed)} deliberately not sent${summary.rate === null ? '' : summary.rate < 95 ? ' · below the 95% target' : ' · on target'}`}
-                  color={summary.rate !== null && summary.rate < 95 ? 'var(--warning)' : 'var(--success)'} />
+      <KpiRow label="Notification summary">
+        <KpiCard variant="ops" label="Live rules" value={fmtInt(book.rules.filter(r => r.enabled).length)}
+          status={`${fmtInt(book.rules.filter(r => r.mandatory).length)} cannot be switched off · ${fmtInt(book.rules.filter(r => !r.enabled).length)} paused`} />
+        <KpiCard variant="ops" label="Reached its recipient" value={summary.rate === null ? '—' : `${summary.rate}%`}
+          tone={summary.rate === null ? undefined : summary.rate < 95 ? 'warning' : 'success'}
+          status={`${fmtInt(summary.delivered)} of ${fmtInt(summary.attempted)} attempted · ${fmtInt(summary.suppressed)} deliberately not sent${summary.rate === null ? '' : summary.rate < 95 ? ' · below the 95% target' : ' · on target'}`} />
         {/* Per currency, never one number. Route Mobile bills Kenya in
             shillings and India in rupees; adding those together produces a
             figure that is not money anywhere. */}
-        <StatCard label="Spent on messages"
-                  value={summary.spend.length === 0 ? '—'
-                    : summary.spend.length === 1 ? money(summary.spend[0].amount, summary.spend[0].currency)
-                    : `${summary.spend.length} currencies`}
-                  sublabel={summary.spend.length > 1
-                    ? spendLine(summary.spend, money)
-                    : 'In-app costs nothing to carry; SMS is the whole bill'} />
-        <StatCard label="Nothing written" value={fmtInt(gaps.length)}
-                  sublabel={gaps.length ? 'Rules that would fire and say nothing' : 'Every rule can say something on every channel it uses'}
-                  color={gaps.length ? 'var(--danger)' : 'var(--success)'} />
-      </div>
+        <KpiCard variant="money" label="Spent on messages" unit={spend.unit} value={spend.value} breakdown={spend.breakdown}
+          context="In-app costs nothing to carry; SMS is the whole bill" />
+        <KpiCard variant="ops" label="Nothing written" value={fmtInt(gaps.length)}
+          tone={gaps.length ? 'danger' : 'success'}
+          status={gaps.length ? 'Rules that would fire and say nothing' : 'Every rule can say something on every channel it uses'} />
+      </KpiRow>
 
       {gaps.length > 0 && (
         <Callout tone="danger" title={`${gaps.length} rule and channel pairs have no wording`}>
@@ -150,27 +151,22 @@ export function OperatorNotifications() {
         </Callout>
       )}
 
-      <div style={{ display: 'flex', gap: '4px', borderBottom: '1px solid var(--border)', flexWrap: 'wrap' }}>
-        {TABS.map(t => (
-          <button key={t.id} onClick={() => setTab(t.id)} style={{
-            padding: '10px 16px', border: 'none', background: 'none', cursor: 'pointer',
-            fontSize: 'var(--text-sm)', fontWeight: tab === t.id ? 700 : 500,
-            color: tab === t.id ? 'var(--brand-accent-dark)' : 'var(--text-tertiary)',
-            borderBottom: tab === t.id ? '2px solid var(--brand-accent-dark)' : '2px solid transparent',
-          }}>{t.label}</button>
-        ))}
-      </div>
+      <Tabs ariaLabel="Notification views" panelIdPrefix="notif-panel-" value={tab} onChange={id => setTab(id as Tab)}
+        tabs={TABS.map(t => ({ id: t.id, label: t.label }))} />
 
-      {tab === 'rules' && (
-        <RulesTab book={book} persona={persona} onPersona={setPersona}
-                  onEdit={r => setEditing({ rule: { ...r }, isNew: false })}
-                  onReload={reload} silent={silent}
-                  schedule={schedule} onSchedule={reloadSchedule} />
-      )}
-      {tab === 'wording' && <WordingTab book={book} onEdit={setWording} />}
-      {tab === 'channels' && <ChannelsTab book={book} onReload={reload} />}
-      {tab === 'recipients' && <RecipientsTab book={book} />}
-      {tab === 'history' && <HistoryTab book={book} />}
+      <div role="tabpanel" id={`notif-panel-${tab}`} aria-labelledby={`notif-panel-${tab}-tab`}
+        style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        {tab === 'rules' && (
+          <RulesTab book={book} persona={persona} onPersona={setPersona}
+                    onEdit={r => setEditing({ rule: { ...r }, isNew: false })}
+                    onReload={reload} silent={silent}
+                    schedule={schedule} onSchedule={reloadSchedule} />
+        )}
+        {tab === 'wording' && <WordingTab book={book} onEdit={setWording} />}
+        {tab === 'channels' && <ChannelsTab book={book} onReload={reload} />}
+        {tab === 'recipients' && <RecipientsTab book={book} />}
+        {tab === 'history' && <HistoryTab book={book} />}
+      </div>
 
       {editing && (
         <RuleModal book={book} rule={editing.rule} isNew={editing.isNew} schedule={schedule}
@@ -224,20 +220,13 @@ function RulesTab({ book, persona, onPersona, onEdit, onReload, silent, schedule
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-        {(['operator', 'partner', 'enterprise', 'consumer'] as Persona[]).map(p => (
-          <button key={p} onClick={() => onPersona(p)} style={{
-            padding: '6px 14px', borderRadius: 'var(--radius-full)', cursor: 'pointer',
-            border: `1px solid ${persona === p ? 'var(--brand-accent-dark)' : 'var(--border)'}`,
-            background: persona === p ? 'var(--brand-accent-dark)' : 'var(--surface)',
-            color: persona === p ? '#fff' : 'var(--text-secondary)',
-            fontSize: 'var(--text-sm)', fontWeight: 600,
-          }}>
-            {PERSONA_LABEL[p]} · {book.rules.filter(r => r.persona === p).length}
-          </button>
-        ))}
-      </div>
+      <Tabs ariaLabel="Audience" panelIdPrefix="notif-rules-" value={persona} onChange={id => onPersona(id as Persona)}
+        tabs={(['operator', 'partner', 'enterprise', 'consumer'] as Persona[]).map(p => ({
+          id: p, label: PERSONA_LABEL[p], count: book.rules.filter(r => r.persona === p).length,
+        }))} />
 
+      <div role="tabpanel" id={`notif-rules-${persona}`} aria-labelledby={`notif-rules-${persona}-tab`}
+        style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <SectionCard title={`What ${PERSONA_LABEL[persona].toLowerCase()} are told`}
                    subtitle="Every line is something the platform will interrupt somebody for. The reason column is why that is justified.">
         {rules.length === 0 ? <EmptyState message="No rules for this persona yet" /> : (
@@ -246,43 +235,41 @@ function RulesTab({ book, persona, onPersona, onEdit, onReload, silent, schedule
               const gaps = r.kinds.filter(k => !book.templates.some(t => t.rule_id === r.id && t.kind_id === k))
               return (
                 <tr key={r.id}>
-                  <Td>
+                  <Td kind="text">
                     <div style={{ fontWeight: 600 }}>{r.name}</div>
-                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', maxWidth: '230px', lineHeight: 1.4 }}>{r.why}</div>
+                    <div className="c-sub" style={{ maxWidth: '230px', lineHeight: 1.4 }}>{r.why}</div>
                   </Td>
                   {/* Capped: the event name is a phrase and was taking 201px of a
                       nine-column table, which is what pushed Actions past the
                       edge. It wraps rather than widening. */}
-                  <Td right style={{ fontSize: 'var(--text-xs)', maxWidth: '130px' }}>{events.get(r.event_id)?.label ?? r.event_id}</Td>
-                  <Td right style={{ fontSize: 'var(--text-xs)' }}>{r.audience}</Td>
-                  <Td right>
-                    <div style={{ display: 'flex', gap: '4px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                  <Td kind="text" style={{ maxWidth: '130px' }}>{events.get(r.event_id)?.label ?? r.event_id}</Td>
+                  <Td kind="text">{r.audience}</Td>
+                  <Td kind="status">
+                    <div style={{ display: 'flex', gap: '4px', justifyContent: 'flex-start', flexWrap: 'wrap' }}>
                       {orderKinds(r.kinds).map(k => (
                         <KindChip key={k} kind={k} bad={gaps.includes(k)} />
                       ))}
                     </div>
                   </Td>
-                  <Td right style={{ fontSize: 'var(--text-xs)' }}>{r.throttle}</Td>
-                  <Td right>
+                  <Td kind="text">{r.throttle}</Td>
+                  <Td kind="text">
                     <span style={{
-                      fontSize: 'var(--text-xs)', fontWeight: 600,
+                      fontWeight: 600,
                       color: r.severity === 'high' ? 'var(--danger)' : r.severity === 'low' ? 'var(--text-tertiary)' : 'var(--text-secondary)',
                     }}>{r.severity}</span>
                   </Td>
-                  <Td right style={{ fontSize: 'var(--text-xs)' }}>{r.last_sent ?? '—'}</Td>
-                  <Td right>
+                  <Td kind="date">{r.last_sent ?? '—'}</Td>
+                  <Td kind="text">
                     {r.mandatory
-                      ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--info)' }}><Lock size={11} /> always on</span>
-                      : <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: r.enabled ? 'var(--success)' : 'var(--text-tertiary)' }}>{r.enabled ? 'on' : 'paused'}</span>}
+                      ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 600, color: 'var(--info)' }}><Lock size={11} /> always on</span>
+                      : <span style={{ fontWeight: 600, color: r.enabled ? 'var(--success)' : 'var(--text-tertiary)' }}>{r.enabled ? 'on' : 'paused'}</span>}
                   </Td>
-                  <Td right>
-                    <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
-                      <Btn variant="secondary" size="sm" onClick={() => onEdit(r)}><Pencil size={12} /> Edit</Btn>
-                      {!r.mandatory && (
-                        <Btn variant="secondary" size="sm" onClick={() => toggle(r)}>{r.enabled ? 'Pause' : 'Resume'}</Btn>
-                      )}
-                      <Btn variant="danger" size="sm" onClick={() => remove(r)}>Delete</Btn>
-                    </div>
+                  <Td>
+                    <RowActions label={r.name} actions={[
+                      { id: 'edit', label: 'Edit', variant: 'secondary', icon: <Pencil size={12} />, srOnly: `rule ${r.id}`, onClick: () => onEdit(r) },
+                      !r.mandatory && { id: 'toggle', label: r.enabled ? 'Pause' : 'Resume', variant: 'secondary', srOnly: `rule ${r.id}`, onClick: () => toggle(r) },
+                      { id: 'delete', label: 'Delete', variant: 'danger', onClick: () => remove(r) },
+                    ]} />
                   </Td>
                 </tr>
               )
@@ -291,6 +278,8 @@ function RulesTab({ book, persona, onPersona, onEdit, onReload, silent, schedule
           <div style={{ padding: '0 18px 12px' }}><Pager page={rulesPage} noun="rules" /></div></>
         )}
       </SectionCard>
+
+      </div>
 
       {datedRules.length > 0 && schedule.missing && (
         <Callout tone="info" title="Reminder schedules">{MIGRATION_NOTICE} Until the migration is applied, rules on dated events send only when their event happens.</Callout>
@@ -409,7 +398,7 @@ function RuleModal({ book, rule, isNew, schedule, onClose, onSaved }: {
                         padding: '6px 12px', borderRadius: 'var(--radius-full)', cursor: 'pointer',
                         border: `1px solid ${on ? 'var(--brand-accent-dark)' : 'var(--border)'}`,
                         background: on ? 'var(--brand-accent-dark)' : 'var(--surface)',
-                        color: on ? '#fff' : dead ? 'var(--text-tertiary)' : 'var(--text-secondary)',
+                        color: on ? 'var(--surface)' : dead ? 'var(--text-tertiary)' : 'var(--text-secondary)',
                         fontSize: 'var(--text-sm)', fontWeight: 600,
                       }}>
                 {k.label}{dead ? ' — no gateway' : ''}
@@ -496,42 +485,41 @@ function WordingTab({ book, onEdit }: { book: NotificationBook; onEdit: (t: Temp
         is refused rather than truncated on somebody's handset.
       </Callout>
 
-      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-        {(['all', 'operator', 'partner', 'enterprise', 'consumer'] as const).map(p => (
-          <button key={p} onClick={() => setPersona(p)} style={{
-            padding: '6px 14px', borderRadius: 'var(--radius-full)', cursor: 'pointer',
-            border: `1px solid ${persona === p ? 'var(--brand-accent-dark)' : 'var(--border)'}`,
-            background: persona === p ? 'var(--brand-accent-dark)' : 'var(--surface)',
-            color: persona === p ? '#fff' : 'var(--text-secondary)',
-            fontSize: 'var(--text-sm)', fontWeight: 600,
-          }}>{p === 'all' ? 'Everything' : PERSONA_LABEL[p]}</button>
-        ))}
-      </div>
+      <Tabs ariaLabel="Audience" panelIdPrefix="notif-wording-" value={persona} onChange={id => setPersona(id as Persona | 'all')}
+        tabs={(['all', 'operator', 'partner', 'enterprise', 'consumer'] as const).map(p => ({
+          id: p, label: p === 'all' ? 'Everything' : PERSONA_LABEL[p],
+        }))} />
 
+      <div role="tabpanel" id={`notif-wording-${persona}`} aria-labelledby={`notif-wording-${persona}-tab`}>
       <SectionCard title={`${rows.length} messages`} subtitle="What actually arrives, per rule per channel.">
-        <><Table headers={['Rule', 'Who', 'Channel', 'Subject', 'Length', 'Last edited', '']}>
+        <><Table headers={['Rule', 'Who', 'Channel', 'Subject', 'Length', 'Last edited', 'Actions']}>
           {wordingPage.rows.map(({ t, r }) => {
             const k = kinds.get(t.kind_id)
             const over = k?.max_chars != null && t.body.length > k.max_chars
             return (
               <tr key={t.id}>
-                <Td>{r.name}</Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>{PERSONA_LABEL[r.persona]}</Td>
-                <Td right><KindChip kind={t.kind_id} /></Td>
-                <Td right style={{ fontSize: 'var(--text-xs)', maxWidth: '260px' }}>{t.subject}</Td>
-                <Td right style={{ color: over ? 'var(--danger)' : undefined, fontWeight: over ? 700 : undefined }}>
+                <Td kind="text">{r.name}</Td>
+                <Td kind="text">{PERSONA_LABEL[r.persona]}</Td>
+                <Td kind="status"><KindChip kind={t.kind_id} /></Td>
+                <Td kind="text" style={{ maxWidth: '260px' }}>{t.subject}</Td>
+                <Td kind="num" style={{ color: over ? 'var(--danger)' : undefined, fontWeight: over ? 700 : undefined }}>
                   {t.body.length}{k?.max_chars != null ? ` / ${k.max_chars}` : ''}
                 </Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>
+                <Td kind="date">
                   {t.edited_on ? `${t.edited_on}${t.edited_by ? ` · ${t.edited_by}` : ''}` : 'never — generated'}
                 </Td>
-                <Td right><Btn variant="secondary" size="sm" onClick={() => onEdit(t)}><Pencil size={12} /> Edit</Btn></Td>
+                <Td>
+                  <RowActions label={r.name} actions={[
+                    { id: 'edit', label: 'Edit', variant: 'secondary', icon: <Pencil size={12} />, srOnly: `${r.name}, ${t.kind_id}`, onClick: () => onEdit(t) },
+                  ]} />
+                </Td>
               </tr>
             )
           })}
         </Table>
         <div style={{ padding: '0 18px 12px' }}><Pager page={wordingPage} noun="templates" /></div></>
       </SectionCard>
+      </div>
     </div>
   )
 }
@@ -666,19 +654,19 @@ function ChannelsTab({ book, onReload }: { book: NotificationBook; onReload: () 
             const chain = failoverChain(g.id, book.integrations).slice(1)
             return (
               <tr key={g.id}>
-                <Td>
+                <Td kind="text">
                   <div style={{ fontWeight: 600 }}>{g.name}</div>
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                  <div className="c-sub">
                     {g.transport ?? 'no transport named'} · {g.enabled ? 'enabled' : 'disabled'}
                   </div>
                 </Td>
-                <Td right>{g.kind ? <KindChip kind={g.kind} /> : <span style={{ color: 'var(--warning)' }}>not mapped</span>}</Td>
-                <Td right style={{ fontSize: 'var(--text-xs)', maxWidth: '220px', wordBreak: 'break-all' }}>
+                <Td kind="status">{g.kind ? <KindChip kind={g.kind} /> : <span style={{ color: 'var(--warning)' }}>not mapped</span>}</Td>
+                <Td kind="text" style={{ maxWidth: '220px', wordBreak: 'break-all' }}>
                   {ci?.endpoint
                     ? `${ci.endpoint}${ci.port && !ci.endpoint.startsWith('http') ? `:${ci.port}` : ''}`
                     : <span style={{ color: 'var(--danger)' }}>none</span>}
                 </Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>
+                <Td kind="text">
                   {!ci ? '—' : ci.auth_mode === 'none' ? 'none needed'
                     : ci.secret_hint
                       /* The last four and the date, because a credential you can
@@ -686,16 +674,16 @@ function ChannelsTab({ book, onReload }: { book: NotificationBook; onReload: () 
                       ? `${ci.auth_mode} · ends ${ci.secret_hint}${ci.secret_set_on ? ` · set ${ci.secret_set_on}` : ''}`
                       : <span style={{ color: 'var(--danger)' }}>{ci.auth_mode}, none loaded</span>}
                 </Td>
-                <Td right style={{ fontSize: 'var(--text-xs)', maxWidth: '180px', wordBreak: 'break-word' }}>
+                <Td kind="text" style={{ maxWidth: '180px', wordBreak: 'break-word' }}>
                   {!g.has_receipt ? 'none claimed'
                     : ci?.dlr_url ? ci.dlr_url
                     : <span style={{ color: 'var(--danger)' }}>claimed, nowhere to arrive</span>}
                 </Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>
+                <Td kind="text">
                   {chain.length === 0 ? '—'
                     : `${chain.map(nameOf).join(' → ')} · after ${ci?.retry_attempts ?? 0} ${ci?.retry_backoff ?? ''} retries`}
                 </Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>
+                <Td kind="status">
                   <StatusPill status={ci?.status ?? 'not_configured'} />
                   <div style={{ color: 'var(--text-tertiary)', marginTop: '2px' }}>
                     {ci?.last_test_at
@@ -706,15 +694,13 @@ function ChannelsTab({ book, onReload }: { book: NotificationBook; onReload: () 
                     <div style={{ color: 'var(--danger)', marginTop: '2px', maxWidth: '200px' }}>{gaps[0]}</div>
                   )}
                 </Td>
-                <Td right>
-                  <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                    <Btn variant="secondary" size="sm" onClick={() => setWiring(g)}>Configure</Btn>
-                    <Btn variant="secondary" size="sm" onClick={() => setPricing(g)}>Rates</Btn>
-                    <Btn variant="secondary" size="sm" disabled={testing === g.id}
-                         onClick={() => void runTest(g.id)}>
-                      {testing === g.id ? 'Checking…' : 'Check'}
-                    </Btn>
-                  </div>
+                <Td>
+                  <RowActions label={g.name} actions={[
+                    { id: 'check', label: testing === g.id ? 'Checking…' : 'Check', variant: 'secondary',
+                      disabled: testing === g.id, srOnly: g.name, onClick: () => void runTest(g.id) },
+                    { id: 'configure', label: 'Configure', variant: 'secondary', srOnly: g.name, onClick: () => setWiring(g) },
+                    { id: 'rates', label: 'Rates', variant: 'secondary', srOnly: g.name, onClick: () => setPricing(g) },
+                  ]} />
                 </Td>
               </tr>
             )
@@ -727,20 +713,20 @@ function ChannelsTab({ book, onReload }: { book: NotificationBook; onReload: () 
         <Table headers={['Gateway', 'Destination', 'Rate', 'Billed by', 'From', 'Note']}>
           {book.rates.filter(r => !r.effective_to).map(r => (
             <tr key={r.id}>
-              <Td>{nameOf(r.channel_id)}</Td>
-              <Td right style={{ fontSize: 'var(--text-xs)' }}>
+              <Td kind="text">{nameOf(r.channel_id)}</Td>
+              <Td kind="text">
                 {r.destination === 'default'
                   ? <span style={{ color: 'var(--text-tertiary)' }}>anywhere not quoted</span>
                   : r.destination}
               </Td>
-              <Td right>{money(r.unit_rate, r.currency)}</Td>
-              <Td right style={{ fontSize: 'var(--text-xs)' }}>
+              <Td kind="num">{money(r.unit_rate, r.currency)}</Td>
+              <Td kind="text">
                 {r.segment_chars
                   ? `segment of ${r.segment_chars} chars (${r.multipart_chars ?? r.segment_chars} concatenated)`
                   : 'the message'}
               </Td>
-              <Td right style={{ fontSize: 'var(--text-xs)' }}>{r.effective_from}</Td>
-              <Td right style={{ fontSize: 'var(--text-xs)', maxWidth: '240px' }}>{r.note ?? '—'}</Td>
+              <Td kind="date">{r.effective_from}</Td>
+              <Td kind="text" style={{ maxWidth: '240px' }}>{r.note ?? '—'}</Td>
             </tr>
           ))}
         </Table>
@@ -756,20 +742,20 @@ function ChannelsTab({ book, onReload }: { book: NotificationBook; onReload: () 
             const dead = k.id !== 'inapp' && live.length === 0 && rules.length > 0
             return (
               <tr key={k.id}>
-                <Td>
+                <Td kind="text">
                   <div style={{ fontWeight: 600 }}>{k.label}</div>
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', maxWidth: '320px', lineHeight: 1.4 }}>{k.note}</div>
+                  <div className="c-sub" style={{ maxWidth: '320px', lineHeight: 1.4 }}>{k.note}</div>
                 </Td>
-                <Td right>{k.max_chars === null ? 'none' : `${k.max_chars} chars`}</Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>{k.needs === 'none' ? '—' : `a verified ${k.needs}`}</Td>
-                <Td right style={{ fontSize: 'var(--text-xs)', color: dead ? 'var(--danger)' : undefined, fontWeight: dead ? 700 : undefined }}>
+                <Td kind="num">{k.max_chars === null ? 'none' : `${k.max_chars} chars`}</Td>
+                <Td kind="text">{k.needs === 'none' ? '—' : `a verified ${k.needs}`}</Td>
+                <Td kind="text" style={{ color: dead ? 'var(--danger)' : undefined, fontWeight: dead ? 700 : undefined }}>
                   {k.id === 'inapp' ? 'none needed' : gws.length === 0 ? 'nothing mapped' : `${live.length} of ${gws.length} on — ${live.map(g => g.name).join(', ') || 'all disabled'}`}
                 </Td>
-                <Td right>{rules.length}</Td>
-                <Td right>{stats ? fmtInt(stats.sent) : 0}</Td>
-                <Td right style={{ color: stats && stats.failed ? 'var(--danger)' : undefined }}>{stats ? fmtInt(stats.failed) : 0}</Td>
-                <Td right>{stats ? fmtInt(stats.suppressed) : 0}</Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>
+                <Td kind="num">{rules.length}</Td>
+                <Td kind="num">{stats ? fmtInt(stats.sent) : 0}</Td>
+                <Td kind="num" style={{ color: stats && stats.failed ? 'var(--danger)' : undefined }}>{stats ? fmtInt(stats.failed) : 0}</Td>
+                <Td kind="num">{stats ? fmtInt(stats.suppressed) : 0}</Td>
+                <Td kind="num">
                   {stats && stats.spend.length ? spendLine(stats.spend, money) : '—'}
                 </Td>
               </tr>
@@ -783,11 +769,11 @@ function ChannelsTab({ book, onReload }: { book: NotificationBook; onReload: () 
           <Table headers={['Gateway', 'Carries', 'Messages', 'Segments', 'Cost']}>
             {gatewayUse.map(g => (
               <tr key={g.id}>
-                <Td>{g.name}</Td>
-                <Td right>{g.kind ? <KindChip kind={g.kind} /> : <span style={{ color: 'var(--warning)' }}>not mapped</span>}</Td>
-                <Td right>{fmtInt(g.messages)}</Td>
-                <Td right>{fmtInt(g.segments)}</Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>
+                <Td kind="text">{g.name}</Td>
+                <Td kind="status">{g.kind ? <KindChip kind={g.kind} /> : <span style={{ color: 'var(--warning)' }}>not mapped</span>}</Td>
+                <Td kind="num">{fmtInt(g.messages)}</Td>
+                <Td kind="num">{fmtInt(g.segments)}</Td>
+                <Td kind="num">
                   {g.spend.length ? spendLine(g.spend, money) : '—'}
                 </Td>
               </tr>
@@ -802,16 +788,16 @@ function ChannelsTab({ book, onReload }: { book: NotificationBook; onReload: () 
           <Table headers={['When', 'Gateway', 'By', 'Result', 'What it found']}>
             {book.tests.slice(0, 24).map(t => (
               <tr key={t.id}>
-                <Td style={{ fontSize: 'var(--text-xs)', whiteSpace: 'nowrap' }}>{when(t.ran_at)}</Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>{nameOf(t.channel_id)}</Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>{t.ran_by}</Td>
-                <Td right>
+                <Td kind="date">{when(t.ran_at)}</Td>
+                <Td kind="text">{nameOf(t.channel_id)}</Td>
+                <Td kind="text">{t.ran_by}</Td>
+                <Td kind="status">
                   <StatusPill status={t.ok ? 'passed' : 'failed'} />
                   {t.ms != null && (
-                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{t.ms}ms</div>
+                    <div className="c-sub">{t.ms}ms</div>
                   )}
                 </Td>
-                <Td right style={{ fontSize: 'var(--text-xs)', maxWidth: '420px' }}>
+                <Td kind="text" style={{ maxWidth: '420px' }}>
                   {(t.checks ?? []).map((c, i) => <div key={i}>{t.ok ? '✓' : '✗'} {c}</div>)}
                 </Td>
               </tr>
@@ -1038,13 +1024,13 @@ function RatesModal({ gateway, book, onClose, onSaved }: {
       <Table headers={['Destination', 'Rate', 'Billed by', 'From', 'Note']}>
         {live.map(r => (
           <tr key={r.id}>
-            <Td>{r.destination === 'default' ? 'anywhere not quoted' : r.destination}</Td>
-            <Td right>{money(r.unit_rate, r.currency)}</Td>
-            <Td right style={{ fontSize: 'var(--text-xs)' }}>
+            <Td kind="text">{r.destination === 'default' ? 'anywhere not quoted' : r.destination}</Td>
+            <Td kind="num">{money(r.unit_rate, r.currency)}</Td>
+            <Td kind="text">
               {r.segment_chars ? `${r.segment_chars} char segment` : 'the message'}
             </Td>
-            <Td right style={{ fontSize: 'var(--text-xs)' }}>{r.effective_from}</Td>
-            <Td right style={{ fontSize: 'var(--text-xs)' }}>{r.note ?? '—'}</Td>
+            <Td kind="date">{r.effective_from}</Td>
+            <Td kind="text">{r.note ?? '—'}</Td>
           </tr>
         ))}
       </Table>
@@ -1074,7 +1060,7 @@ function RatesModal({ gateway, book, onClose, onSaved }: {
             {q.priced ? (
               <div style={{ fontSize: 'var(--text-sm)' }}>
                 <strong>{money(q.amount, q.currency)}</strong>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                <div className="c-sub">
                   {q.segments} segment{q.segments === 1 ? '' : 's'} at {money(q.rate.unit_rate, q.currency)}
                   {q.fellBack && ' · on the default rate, not a quote for this market'}
                 </div>
@@ -1202,19 +1188,19 @@ function RecipientsTab({ book }: { book: NotificationBook }) {
               const who = nameRecipient(ownerKey(p), book.recipients)
               return (
                 <tr key={p.id}>
-                  <Td>
+                  <Td kind="text">
                     <span style={{ color: who.known ? undefined : 'var(--text-tertiary)' }}>{who.name}</span>
                     {who.ref && (
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                      <div className="c-sub">
                         {who.ref}{p.scope === 'partner' ? ' · whole account' : ''}
                       </div>
                     )}
                   </Td>
-                  <Td right>{r?.name ?? p.rule_id}</Td>
-                  <Td right style={{ fontSize: 'var(--text-xs)' }}>
+                  <Td kind="text">{r?.name ?? p.rule_id}</Td>
+                  <Td kind="text">
                     {who.detail || (r ? PERSONA_LABEL[r.persona] : '—')}
                   </Td>
-                  <Td right style={{ fontSize: 'var(--text-xs)' }}>{p.updated_on ?? '—'}</Td>
+                  <Td kind="date">{p.updated_on ?? '—'}</Td>
                 </tr>
               )
             })}
@@ -1237,27 +1223,27 @@ function RecipientsTab({ book }: { book: NotificationBook }) {
                 const e = r ? effective(r, p) : null
                 return (
                   <tr key={p.id}>
-                    <Td>
+                    <Td kind="text">
                       {r?.name ?? p.rule_id}
-                      {r?.mandatory && <span style={{ marginLeft: '6px', fontSize: 'var(--text-xs)', color: 'var(--info)' }}>always on</span>}
+                      {r?.mandatory && <span style={{ marginLeft: '6px', color: 'var(--info)' }}>always on</span>}
                     </Td>
-                    <Td right>
+                    <Td kind="text">
                       <span style={{ fontWeight: 600, color: p.enabled ? 'var(--success)' : 'var(--text-tertiary)' }}>
                         {p.enabled ? 'yes' : 'no'}
                       </span>
                     </Td>
-                    <Td right>
-                      <div style={{ display: 'flex', gap: '4px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                    <Td kind="status">
+                      <div style={{ display: 'flex', gap: '4px', justifyContent: 'flex-start', flexWrap: 'wrap' }}>
                         {orderKinds(p.kinds).map(k => <KindChip key={k} kind={k} />)}
                         {p.kinds.length === 0 && <span style={{ color: 'var(--text-tertiary)' }}>—</span>}
                       </div>
                     </Td>
-                    <Td right>
-                      <div style={{ display: 'flex', gap: '4px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                    <Td kind="status">
+                      <div style={{ display: 'flex', gap: '4px', justifyContent: 'flex-start', flexWrap: 'wrap' }}>
                         {r ? orderKinds(r.kinds).map(k => <KindChip key={k} kind={k} muted />) : null}
                       </div>
                     </Td>
-                    <Td right style={{ fontSize: 'var(--text-xs)' }}>
+                    <Td kind="date">
                       {e?.customised ? (p.updated_on ?? 'yes') : 'as set'}
                     </Td>
                   </tr>
@@ -1327,14 +1313,14 @@ function HistoryTab({ book }: { book: NotificationBook }) {
             {logPage.rows.map(e => (
               <>
                 <tr key={e.id} onClick={() => setOpen(open === e.id ? null : e.id)} style={{ cursor: 'pointer' }}>
-                  <Td style={{ fontSize: 'var(--text-xs)', whiteSpace: 'nowrap' }}>{when(e.sent_at)}</Td>
-                  <Td right style={{ fontSize: 'var(--text-xs)' }}>{PERSONA_LABEL[e.persona]}</Td>
-                  <Td right style={{ fontSize: 'var(--text-xs)' }}>{e.recipient}</Td>
-                  <Td right><KindChip kind={e.kind_id} /></Td>
-                  <Td right style={{ maxWidth: '260px' }}>{e.subject}</Td>
-                  <Td right style={{ fontSize: 'var(--text-xs)' }}>{rules.get(e.rule_id ?? '')?.name ?? '—'}</Td>
-                  <Td right><OutcomePill state={e.state} /></Td>
-                  <Td right style={{ fontSize: 'var(--text-xs)' }}>
+                  <Td kind="date">{when(e.sent_at)}</Td>
+                  <Td kind="text">{PERSONA_LABEL[e.persona]}</Td>
+                  <Td kind="text">{e.recipient}</Td>
+                  <Td kind="status"><KindChip kind={e.kind_id} /></Td>
+                  <Td kind="text" style={{ maxWidth: '260px' }}>{e.subject}</Td>
+                  <Td kind="text">{rules.get(e.rule_id ?? '')?.name ?? '—'}</Td>
+                  <Td kind="status"><OutcomePill state={e.state} /></Td>
+                  <Td kind="num">
                     {e.cost > 0 && e.cost_currency ? (
                       <>
                         {money(e.cost, e.cost_currency)}
