@@ -373,3 +373,77 @@ export function move<T extends { sort_order: number }>(items: readonly T[], inde
 export function canRemoveStep(content: VersionContent): boolean {
   return content.length > 1
 }
+
+/* ------------------------------------------------- one step, one document -- */
+
+/** Field → what is wrong with it. Empty when the item can be saved. */
+export type FieldErrors = Record<string, string>
+
+/**
+ * What is wrong with one step, field by field, as its drawer shows it.
+ * `others` are the version's other steps (not this one), for the key check.
+ */
+export function validateStep(
+  step: Pick<RequirementStep, 'key' | 'name' | 'target_days' | 'tasks'>,
+  others: readonly Pick<RequirementStep, 'key'>[] = [],
+): FieldErrors {
+  const out: FieldErrors = {}
+  const key = (step.key ?? '').trim()
+  if (!key) out.key = 'Give the step a key.'
+  else if (!KEY.test(key)) out.key = 'Lower-case letters, digits, - or _, starting with a letter or digit.'
+  else if (others.some(o => o.key === key)) out.key = `Another step already has the key ${key}.`
+  if (!step.name?.trim()) out.name = 'Give the step a name.'
+  if (!Number.isInteger(step.target_days) || step.target_days < 0) out.target_days = 'A whole number of days, 0 or more.'
+
+  const seen = new Set<string>()
+  for (const [i, t] of (step.tasks ?? []).entries()) {
+    const n = i + 1
+    if (!KEY.test(t.key ?? '')) out[`tasks.${i}.key`] = `Task ${n}: lower-case letters, digits, - or _.`
+    else if (seen.has(t.key)) out[`tasks.${i}.key`] = `Task ${n}: another task has the key ${t.key}.`
+    seen.add(t.key)
+    if (!t.title?.trim()) out[`tasks.${i}.title`] = `Task ${n}: give it a title.`
+    if (!Number.isInteger(t.days) || t.days < 0) out[`tasks.${i}.days`] = `Task ${n}: a whole number of days, 0 or more.`
+  }
+  return out
+}
+
+const TYPE = /^[a-z0-9]+$/
+
+/**
+ * What is wrong with one document, field by field, as its drawer shows it.
+ * `otherKeys` are every other document key in the version: a key is unique
+ * across the version, because an application keeps one file per key.
+ */
+export function validateDocument(
+  doc: Pick<RequirementDocument, 'key' | 'label' | 'validity_months' | 'max_mb' | 'accepted_types'>,
+  otherKeys: readonly string[] = [],
+): FieldErrors {
+  const out: FieldErrors = {}
+  const key = (doc.key ?? '').trim()
+  if (!key) out.key = 'Give the document a key.'
+  else if (!KEY.test(key)) out.key = 'Lower-case letters, digits, - or _, starting with a letter or digit.'
+  else if (otherKeys.includes(key)) out.key = `Another document in this version already has the key ${key}.`
+  if (!doc.label?.trim()) out.label = 'Give the document a label.'
+  if (doc.validity_months !== null && doc.validity_months !== undefined
+      && (!Number.isInteger(doc.validity_months) || doc.validity_months < 1)) {
+    out.validity_months = 'At least 1 whole month, or leave it empty for no expiry.'
+  }
+  if (!(typeof doc.max_mb === 'number' && Number.isFinite(doc.max_mb) && doc.max_mb > 0)) {
+    out.max_mb = 'More than 0 MB.'
+  }
+  const types = (doc.accepted_types ?? []).map(t => t.trim()).filter(Boolean)
+  if (types.length === 0) out.accepted_types = 'Name at least one file type, e.g. pdf.'
+  else if (types.some(t => !TYPE.test(t))) out.accepted_types = 'File types are extensions without the dot, e.g. pdf, jpg.'
+  return out
+}
+
+/** "pdf, .JPG png" → ['pdf', 'jpg', 'png']. */
+export function parseTypes(text: string): string[] {
+  return [...new Set(text.split(/[\s,;]+/).map(t => t.trim().replace(/^\./, '').toLowerCase()).filter(Boolean))]
+}
+
+/** How a market is named on screen. */
+export function marketName(code: string, markets: readonly { code: string; name: string }[] = []): string {
+  if (code === DEFAULT_MARKET) return 'Default'
+  return markets.find(m => m.code === code)?.name ?? code
+}

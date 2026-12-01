@@ -171,3 +171,39 @@
 .op-rules__preview-subject { font-size: var(--text-sm); font-weight: 700; color: var(--text); }
 .op-rules__preview-body { font-size: var(--text-sm); color: var(--text-secondary); white-space: pre-wrap; margin-top: 6px; line-height: 1.5; }
 .op-rules__tpl { border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+
+/* Onboarding › Requirements (op-req): spec 21. */
+.op-req { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.op-req__pad { padding: 16px 20px; }
+.op-req__pad-top { padding-top: 8px; }
+.op-req__spin { margin: 0 auto; }
+.op-req__p { margin: 0 0 8px; }
+.op-req__sub { margin: 0; color: var(--text-secondary); font-size: var(--text-xs); }
+.op-req__lead { margin: 0 0 12px; color: var(--text); font-size: var(--text-sm); line-height: 1.5; }
+.op-req__h { margin: 0; font-size: var(--text-sm); font-weight: 700; color: var(--text); }
+.op-req__actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.op-req__refused { margin: 0; color: var(--danger); font-size: var(--text-sm); font-weight: 600; }
+.op-req__flag { color: var(--warning); }
+.op-req__err { margin: -12px 0 12px; }
+.op-req__num { width: 88px; }
+.op-req__form { display: flex; flex-direction: column; gap: 4px; }
+.op-req__toggles { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.op-req__tasks { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px; margin: 0 0 16px; display: flex; flex-direction: column; gap: 12px; }
+.op-req__task { border-top: 1px solid var(--border-light); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.op-req__task:first-of-type { border-top: none; padding-top: 0; }
+.op-req__apply { display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-alt); }
+.op-req__steps { list-style: none; margin: 0; padding: 0; }
+.op-req__step { border-bottom: 1px solid var(--border-light); padding-bottom: 12px; }
+.op-req__step-head { padding: 14px 20px 8px; display: flex; flex-direction: column; gap: 2px; }
+.op-req__step-head--edit { flex-direction: row; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.op-req__step-head--edit > div:first-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.op-req__step-name { font-size: var(--text-sm); font-weight: 700; color: var(--text); }
+.op-req__doc { display: block; font-weight: 600; color: var(--text); }
+.op-req__note { display: block; color: var(--text-secondary); font-size: var(--text-xs); margin-top: 2px; }
+.op-req__badges { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.op-req__row--flag { background: var(--warning-bg); }
+.op-req__pv-steps, .op-req__pv-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: var(--text-sm); }
+.op-req__pv-list { margin-top: 6px; gap: 4px; }
+.op-req__pv-label { font-weight: 600; color: var(--text); }
+.op-req__pv-note { display: block; color: var(--text-secondary); font-size: var(--text-xs); }
+.op-onb__panel { display: flex; flex-direction: column; gap: 20px; }

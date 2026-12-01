@@ -4,6 +4,7 @@ import { SectionCard, EmptyState, Btn, Modal, FormField, TextInput, TextArea, Se
 import { TechChecklist } from '../TechChecklist'
 import { JourneyRail, GateDetail, Callout } from '../OnboardingJourney'
 import { EvidenceLink } from '../EvidenceLink'
+import { OnboardingFollowups } from '../OnboardingFollowups'
 import type { Viewer } from '../../lib/evidence'
 import {
   loadOnboarding, registerEndpoint, setEndpointAuth, sendTestCall, runSandboxOrder,
@@ -97,6 +98,8 @@ export function PartnerOnboarding({ partnerId }: { partnerId: string }) {
           {progress.failed ? ` · stopped at ${progress.failed.gate.name}` : ''}
         </p>
       </div>
+
+      <OnboardingFollowups partnerId={partnerId} />
 
       {progress.complete && (
         <Callout tone="success" title="Every gate is cleared">

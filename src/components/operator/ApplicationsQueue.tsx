@@ -34,7 +34,7 @@ import {
 import { Callout } from '../OnboardingJourney'
 import { GATES } from '../../lib/onboarding'
 import {
-  loadDeskApplications, loadFields, loadDocumentKinds, acceptApplication, withdrawApplication,
+  loadDeskApplications, loadFields, loadDocumentKinds, loadDeskDocumentKinds, acceptApplication, withdrawApplication,
 } from '../../lib/partnerApplicationRepo'
 import {
   deskQueue, waitingDays, canAccept, answerSheet, progress, sizeOf,
@@ -55,6 +55,9 @@ export function ApplicationsQueue({ onAccepted }: {
   const [documents, setDocuments] = useState<Record<string, UploadedDocument[]>>({})
   const [fields, setFields] = useState<FieldSpec[]>([])
   const [kinds, setKinds] = useState<DocumentKind[]>([])
+  /* Each application's documents from the requirement version it was stamped
+     with (spec 21); null before that migration, when one list per kind serves. */
+  const [stamped, setStamped] = useState<Record<string, DocumentKind[]> | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [openId, setOpenId] = useState<string | null>(null)
@@ -64,10 +67,11 @@ export function ApplicationsQueue({ onAccepted }: {
     /* Both kinds, because the queue holds both. Filtering per row rather than
        loading one set and rendering the other kind against it — a business
        application read through the seller form reports every question missing. */
-    const [desk, sellerF, bizF, sellerK, bizK] = await Promise.all([
+    const [desk, sellerF, bizF, sellerK, bizK, perApp] = await Promise.all([
       loadDeskApplications(),
       loadFields('seller'), loadFields('business'),
       loadDocumentKinds('seller'), loadDocumentKinds('business'),
+      loadDeskDocumentKinds(),
     ])
     const f = [...sellerF, ...bizF]
     const k = [...sellerK, ...bizK]
@@ -76,6 +80,7 @@ export function ApplicationsQueue({ onAccepted }: {
     setDocuments(desk.documents)
     setFields(f)
     setKinds(k)
+    setStamped(perApp)
     setLoadError(desk.loadError ?? null)
     setLoading(false)
   }, [])
@@ -91,6 +96,7 @@ export function ApplicationsQueue({ onAccepted }: {
   }
 
   const q = deskQueue(apps)
+  const kindsOf = (a: DeskApplication) => stamped?.[a.id] ?? kinds.filter(k => k.kind_of === a.kind_of)
   const open = apps.find(a => a.id === openId) ?? null
 
   return (
@@ -124,19 +130,19 @@ export function ApplicationsQueue({ onAccepted }: {
             <div style={{ borderRight: '1px solid var(--border-light)', maxHeight: '520px', overflowY: 'auto' }}>
               <Group title="Waiting on the desk" icon={<Inbox size={13} />} rows={q.waiting}
                      openId={openId} onOpen={setOpenId} fields={fields} answers={answers}
-                     kinds={kinds} documents={documents} empty="Nothing to decide" />
+                     kindsOf={kindsOf} documents={documents} empty="Nothing to decide" />
               <Group title="Still being filled in" icon={<Clock size={13} />} rows={q.drafts}
                      openId={openId} onOpen={setOpenId} fields={fields} answers={answers}
-                     kinds={kinds} documents={documents} empty="Nobody part-way through" />
+                     kindsOf={kindsOf} documents={documents} empty="Nobody part-way through" />
               <Group title="Decided" icon={<CheckIcon size={13} />} rows={q.decided}
                      openId={openId} onOpen={setOpenId} fields={fields} answers={answers}
-                     kinds={kinds} documents={documents} empty="Nothing decided yet" />
+                     kindsOf={kindsOf} documents={documents} empty="Nothing decided yet" />
             </div>
 
             <div style={{ padding: '16px', minWidth: 0 }}>
               {open
                 ? <Detail app={open} fields={fields} answers={answers[open.id] ?? {}}
-                          kinds={kinds} documents={documents[open.id] ?? []}
+                          kinds={kindsOf(open)} documents={documents[open.id] ?? []}
                           onDecide={accept => setDeciding({ app: open, accept })} />
                 : <EmptyState message="Pick an application to read what they sent" />}
             </div>
@@ -148,7 +154,7 @@ export function ApplicationsQueue({ onAccepted }: {
         <DecideModal
           app={deciding.app} accept={deciding.accept}
           fields={fields} answers={answers[deciding.app.id] ?? {}}
-          kinds={kinds} documents={documents[deciding.app.id] ?? []}
+          kinds={kindsOf(deciding.app)} documents={documents[deciding.app.id] ?? []}
           onClose={() => setDeciding(null)}
           onDone={async (partnerId) => {
             setDeciding(null)
@@ -163,7 +169,7 @@ export function ApplicationsQueue({ onAccepted }: {
 
 /* ---------------------------------------------------------------- the list -- */
 
-function Group({ title, icon, rows, openId, onOpen, fields, answers, kinds, documents, empty }: {
+function Group({ title, icon, rows, openId, onOpen, fields, answers, kindsOf, documents, empty }: {
   title: string
   icon: React.ReactNode
   rows: DeskApplication[]
@@ -171,7 +177,7 @@ function Group({ title, icon, rows, openId, onOpen, fields, answers, kinds, docu
   onOpen: (id: string) => void
   fields: FieldSpec[]
   answers: Record<string, Answers>
-  kinds: DocumentKind[]
+  kindsOf: (a: DeskApplication) => DocumentKind[]
   documents: Record<string, UploadedDocument[]>
   empty: string
 }) {
@@ -190,7 +196,7 @@ function Group({ title, icon, rows, openId, onOpen, fields, answers, kinds, docu
         <div style={{ padding: '12px 16px', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{empty}</div>
       ) : rows.map(a => {
         const mine = fields.filter(f => f.kind_of === a.kind_of)
-        const myKinds = kinds.filter(k => k.kind_of === a.kind_of)
+        const myKinds = kindsOf(a)
         const p = progress(mine, answers[a.id] ?? {}, myKinds, documents[a.id] ?? [])
         const days = waitingDays(a)
         return (
@@ -235,7 +241,7 @@ function Detail({ app, fields, answers, kinds, documents, onDecide }: {
   /* This application's own questions and documents. The queue holds both kinds
      and reading one through the other's form reports everything missing. */
   const mine = fields.filter(f => f.kind_of === app.kind_of)
-  const myKinds = kinds.filter(k => k.kind_of === app.kind_of)
+  const myKinds = kinds
   const sheet = answerSheet(mine, answers, myKinds, documents)
   const allowed = canAccept(app, mine, answers, myKinds, documents)
   const p = progress(mine, answers, myKinds, documents)
@@ -385,7 +391,7 @@ function DecideModal({ app, accept, fields, answers, kinds, documents, onClose, 
   const [busy, setBusy] = useState(false)
   const markets = (answers['apply-markets'] ?? '').split(',').map(s => s.trim()).filter(Boolean)
   const mine = fields.filter(f => f.kind_of === app.kind_of)
-  const myKinds = kinds.filter(k => k.kind_of === app.kind_of)
+  const myKinds = kinds
   const allowed = canAccept(app, mine, answers, myKinds, documents)
 
   const go = async () => {

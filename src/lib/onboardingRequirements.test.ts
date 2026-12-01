@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   resolveVersion, diffVersions, applicantView, validateVersion, documentBadges, requirementOf,
-  acceptLabel, move, canRemoveStep,
+  acceptLabel, move, canRemoveStep, validateStep, validateDocument, parseTypes, marketName,
 } from './onboardingRequirements'
 import type { PublishedSet, RequirementDocument, RequirementStep, VersionContent } from './onboardingRequirements'
 
@@ -204,5 +204,33 @@ describe('small rules', () => {
     expect(move(list, 0, -1).map(x => x.k)).toEqual(['a', 'b', 'c'])
     expect(canRemoveStep([step('a')])).toBe(false)
     expect(canRemoveStep([step('a'), step('b')])).toBe(true)
+  })
+})
+
+describe('one step and one document, field by field', () => {
+  it('passes a good step, and names each bad field', () => {
+    expect(validateStep(step('kyc'), [step('apply')])).toEqual({})
+    const e = validateStep({ key: 'KYC!', name: ' ', target_days: 1.5, tasks: [
+      { key: 'a', title: '', detail: '', owner: 'Partner', days: 1 },
+      { key: 'a', title: 'B', detail: '', owner: 'Partner', days: -1 },
+    ] })
+    expect(Object.keys(e).sort()).toEqual(['key', 'name', 'target_days', 'tasks.0.title', 'tasks.1.days', 'tasks.1.key'])
+    expect(validateStep(step('kyc'), [step('kyc')]).key).toMatch(/already has the key kyc/)
+  })
+
+  it('passes a good document, and names each bad field', () => {
+    expect(validateDocument(doc('pan'), ['inc'])).toEqual({})
+    expect(validateDocument(doc('inc'), ['inc']).key).toMatch(/already has the key inc/)
+    const e = validateDocument({ key: '', label: '', validity_months: 0, max_mb: 0, accepted_types: [] })
+    expect(Object.keys(e).sort()).toEqual(['accepted_types', 'key', 'label', 'max_mb', 'validity_months'])
+    expect(validateDocument(doc('x', { accepted_types: ['.pdf'] })).accepted_types).toMatch(/without the dot/)
+    expect(validateDocument(doc('x', { validity_months: null }))).toEqual({})
+  })
+
+  it('reads file types as typed, and names markets', () => {
+    expect(parseTypes('pdf, .JPG png  pdf')).toEqual(['pdf', 'jpg', 'png'])
+    expect(marketName('default')).toBe('Default')
+    expect(marketName('IN', [{ code: 'IN', name: 'India' }])).toBe('India')
+    expect(marketName('ZZ')).toBe('ZZ')
   })
 })

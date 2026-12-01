@@ -33,7 +33,7 @@ import { GATES, SLA_DAYS } from '../../lib/onboarding'
 import {
   stepsOf, canSubmit, progress, resumeAt, validateStart,
   optionsOf, splitMulti, toggleMulti, looksLikeReference,
-  sizeOf, docTypesLabel, DOC_ACCEPT, DOC_MAX_BYTES,
+  sizeOf, docTypesLabel, DOC_MAX_BYTES, acceptOf, maxBytesOf,
 } from '../../lib/partnerApplication'
 import type {
   Answers, Application, ApplicationKind, Credentials, DocumentKind, FieldSpec,
@@ -167,6 +167,9 @@ export function ApplyToSell({ kindOf = 'seller', startAt = 'start', onLeave, onS
     setBusy(false)
     if (!res.ok) { toast(res.reason, 'error'); return }
     setCreds(res.value)
+    /* The documents of the requirement version this application was stamped
+       with as it started (spec 21), which a later version never changes. */
+    setKinds(await loadDocumentKinds(kindOf, { reference: res.value.reference, code: res.value.access_code }))
     setApp(null)
     setAnswers({})
     setDocs([])
@@ -190,10 +193,14 @@ export function ApplyToSell({ kindOf = 'seller', startAt = 'start', onLeave, onS
     setAnswers(res.value.answers)
     /* The documents come back too, or resuming would land somebody on the first
        gate whose certificate they already uploaded. */
-    const already = await loadApplicationDocuments(back.reference, back.access_code)
+    const [already, stamped] = await Promise.all([
+      loadApplicationDocuments(back.reference, back.access_code),
+      loadDocumentKinds(kindOf, { reference: back.reference, code: back.access_code }),
+    ])
     setDocs(already)
+    setKinds(stamped)
     setSent(res.value.application.state !== 'draft')
-    setStep(resumeAt(stepsOf(fields, res.value.answers, kinds, already)))
+    setStep(resumeAt(stepsOf(fields, res.value.answers, stamped, already)))
     setStage(res.value.application.state === 'draft' ? 'form' : 'done')
   }
 
@@ -269,8 +276,10 @@ export function ApplyToSell({ kindOf = 'seller', startAt = 'start', onLeave, onS
               creds={creds}
               onUpload={async (kind, file) => {
                 setSaving(s => new Set(s).add(kind))
+                const rules = kinds.find(k => k.id === kind)
                 const res = await uploadApplicationDocument({
                   reference: creds.reference, code: creds.access_code, kind, file,
+                  rules: rules ? { accepted_types: rules.accepted_types, max_mb: rules.max_mb } : undefined,
                 })
                 setSaving(s => { const n = new Set(s); n.delete(kind); return n })
                 if (!res.ok) { toast(res.reason, 'error'); return }
@@ -663,7 +672,10 @@ function StepCard({
             Documents this gate reads
           </div>
           <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', margin: '0 0 10px', lineHeight: 1.5 }}>
-            {docTypesLabel()}, up to {sizeOf(DOC_MAX_BYTES)} each. One file per item — uploading a
+            {/* Each document says its own types and size once they come from a
+                requirement version (spec 21); the old list shares one rule. */}
+            {step.documents.every(d => d.kind.accepted_types?.length) ? '' : `${docTypesLabel()}, up to ${sizeOf(DOC_MAX_BYTES)} each. `}
+            One file per item — uploading a
             second replaces the first, because a gate reading two certificates of incorporation has
             to work out which one counts.
           </p>
@@ -803,13 +815,22 @@ function DocumentRow({ kind, file, busy, onUpload, onRemove }: {
       <span style={{ flex: '1 1 240px', minWidth: 0 }}>
         <span style={{ display: 'block', fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text)' }}>
           {kind.label}
-          {!kind.required && (
+          {kind.condition ? (
+            <span style={{ fontWeight: 400, color: 'var(--text-tertiary)' }}> · conditional: {kind.condition}</span>
+          ) : !kind.required ? (
             <span style={{ fontWeight: 400, color: 'var(--text-tertiary)' }}> · only if it applies</span>
-          )}
+          ) : kind.accepted_types ? (
+            <span style={{ fontWeight: 400, color: 'var(--text-tertiary)' }}> · required</span>
+          ) : null}
         </span>
         {kind.note && (
           <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px', lineHeight: 1.45 }}>
             {kind.note}
+          </span>
+        )}
+        {kind.accepted_types && kind.accepted_types.length > 0 && (
+          <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>
+            {docTypesLabel(kind)}, up to {sizeOf(maxBytesOf(kind))}
           </span>
         )}
         {file && (
@@ -829,7 +850,8 @@ function DocumentRow({ kind, file, busy, onUpload, onRemove }: {
         }}>
           {file ? 'Replace' : 'Upload'}
           <input
-            type="file" accept={DOC_ACCEPT} disabled={busy}
+            type="file" accept={acceptOf(kind)} disabled={busy}
+            aria-label={`${file ? 'Replace' : 'Upload'} ${kind.label}`}
             style={{ display: 'none' }}
             onChange={e => {
               const f = e.target.files?.[0]

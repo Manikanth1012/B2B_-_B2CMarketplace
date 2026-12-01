@@ -79,3 +79,8 @@
    so it outranks product-detail.css's `.pd--compact .pd__buy { position: static }`,
    which is imported later; the consumer page is untouched. */
 @media (min-width: 1024px) { .c-modal .pd--compact .pd__buy { position: sticky; top: 0; } }
+
+/* Documents asked of an approved seller or business after approval (spec 21). */
+.onb-followups { margin: 4px 0 0 16px; padding: 0; font-size: var(--text-sm); }
+.onb-followups__late { color: var(--danger); }
+.onb-followups__note { margin: 6px 0 0; font-size: var(--text-xs); color: var(--text-secondary); }

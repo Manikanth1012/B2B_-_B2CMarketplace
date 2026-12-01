@@ -133,8 +133,18 @@ export interface DocumentKind {
   gate_id: string
   label: string
   note: string | null
+  /** Blocks submission: required and unconditional. A conditional document is
+      asked for, but the desk decides whether it applies (spec 21). */
   required: boolean
   sort_order: number
+  /* From the application's requirement version (spec 21); absent on the old
+     application_document_kinds path, which keeps DOC_TYPES and DOC_MAX_BYTES. */
+  /** Asked only when this holds; the desk decides. */
+  condition?: string | null
+  /** Extensions without the dot, e.g. ['pdf', 'jpg']. */
+  accepted_types?: string[]
+  max_mb?: number
+  regulatory_reference?: string | null
 }
 
 /** One the applicant has actually uploaded. */
@@ -163,8 +173,9 @@ export const DOC_MAX_BYTES = 15 * 1024 * 1024
 
 export const DOC_ACCEPT = DOC_TYPES.flatMap(t => [t.mime, ...t.ext]).join(',')
 
-export function docTypesLabel(): string {
-  const names = DOC_TYPES.map(t => t.label)
+export function docTypesLabel(rules?: Pick<DocumentKind, 'accepted_types'>): string {
+  const names = typesOf(rules).map(t => t.label)
+  if (names.length === 1) return names[0]
   return `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
 }
 
@@ -181,24 +192,52 @@ export function sizeOf(bytes: number): string {
  * of ordinary files — a PDF dragged from some file managers arrives as `''`,
  * and refusing it would refuse the single most common document on the list.
  */
-export function validateDocument(file: { name: string; type: string; size: number }): Check {
+export function validateDocument(
+  file: { name: string; type: string; size: number },
+  rules?: Pick<DocumentKind, 'accepted_types' | 'max_mb'>,
+): Check {
   const name = file.name || 'That file'
   if (file.size === 0) {
     return { ok: false, reason: `${name} is empty. Check it saved before uploading it.` }
   }
-  if (file.size > DOC_MAX_BYTES) {
+  const max = maxBytesOf(rules)
+  if (file.size > max) {
     return {
       ok: false,
-      reason: `${name} is ${sizeOf(file.size)} — the limit is ${sizeOf(DOC_MAX_BYTES)}. A scan at 300dpi is usually well under it; try exporting the PDF again rather than photographing every page.`,
+      reason: `${name} is ${sizeOf(file.size)} — the limit is ${sizeOf(max)}. A scan at 300dpi is usually well under it; try exporting the PDF again rather than photographing every page.`,
     }
   }
   const lower = file.name.toLowerCase()
-  const ok = DOC_TYPES.some(t =>
-    (file.type && file.type === t.mime) || t.ext.some(e => lower.endsWith(e)))
+  const ok = typesOf(rules).some(t =>
+    (file.type && t.mime && file.type === t.mime) || t.ext.some(e => lower.endsWith(e)))
   if (!ok) {
-    return { ok: false, reason: `${name} is not a ${docTypesLabel()}. Scan or export it as one of those.` }
+    return { ok: false, reason: `${name} is not a ${docTypesLabel(rules)}. Scan or export it as one of those.` }
   }
   return { ok: true }
+}
+
+/* ------------------------------------------- per document (spec 21) -- */
+
+/* The extensions a requirement version names, as DOC_TYPES-shaped entries.
+   A known one keeps its MIME type and spellings (jpg is also .jpeg); an
+   unknown one is matched on its extension alone. */
+function typesOf(rules?: Pick<DocumentKind, 'accepted_types'>): { mime: string; ext: string[]; label: string }[] {
+  const named = (rules?.accepted_types ?? []).map(t => t.trim().replace(/^\./, '').toLowerCase()).filter(Boolean)
+  if (named.length === 0) return DOC_TYPES
+  return named.map(t => DOC_TYPES.find(d => d.ext.includes(`.${t}`))
+    ?? { mime: '', ext: [`.${t}`], label: t.toUpperCase() })
+    .filter((t, i, all) => all.indexOf(t) === i)
+}
+
+/** The largest file a document takes, in bytes. */
+export function maxBytesOf(rules?: Pick<DocumentKind, 'max_mb'>): number {
+  const mb = Number(rules?.max_mb)
+  return Number.isFinite(mb) && mb > 0 ? Math.round(mb * 1024 * 1024) : DOC_MAX_BYTES
+}
+
+/** The file picker's `accept` for one document. */
+export function acceptOf(rules?: Pick<DocumentKind, 'accepted_types'>): string {
+  return typesOf(rules).flatMap(t => [t.mime, ...t.ext].filter(Boolean)).join(',')
 }
 
 /** Lowercase, no spaces, nothing that changes meaning in a URL. The directory

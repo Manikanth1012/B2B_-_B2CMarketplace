@@ -177,6 +177,11 @@ textarea.c-input { resize: vertical; min-height: 88px; height: auto; padding: 10
 }
 .c-btn--tertiary:disabled { background: transparent; border-color: transparent; }
 .c-btn[aria-busy="true"] { cursor: progress; }
+/* Focusable but inert (a reorder arrow at the end of its list): looks disabled, keeps focus. */
+.c-btn[aria-disabled="true"], .c-btn[aria-disabled="true"]:hover:not(:disabled), .c-btn[aria-disabled="true"]:active:not(:disabled) {
+  background: var(--slate-100); color: var(--text-secondary); border-color: var(--slate-200); cursor: not-allowed;
+}
+.c-btn--tertiary[aria-disabled="true"], .c-btn--tertiary[aria-disabled="true"]:hover:not(:disabled) { background: transparent; border-color: transparent; }
 
 @media (prefers-reduced-motion: reduce) {
   .c-btn { transition: none; }

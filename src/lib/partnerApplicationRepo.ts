@@ -127,11 +127,127 @@ export async function submitApplication(reference: string, code: string): Promis
    application's pack is opened by `openEvidence` with no second code path. */
 const BUCKET = 'evidence'
 
-/** What the desk asks for, for one kind of applicant. Public, like the form. */
-export async function loadDocumentKinds(kind: ApplicationKind = 'seller'): Promise<DocumentKind[]> {
+/* A Postgres or PostgREST error meaning the requirements migration
+   (20261201100000) is not applied: the function or table is not there. */
+type PgError = { message?: string; code?: string } | null | undefined
+const isMissing = (e: PgError): boolean => {
+  if (!e) return false
+  const m = (e.message ?? '').toLowerCase()
+  return e.code === '42P01' || e.code === '42883' || e.code === '42703'
+    || e.code === 'PGRST202' || e.code === 'PGRST205' || e.code === 'PGRST200'
+    || m.includes('does not exist') || m.includes('schema cache')
+}
+
+/* A requirement version's document, as the form and the desk read it. The
+   key is the kind id (version 1's keys are the old kind ids), the step key
+   the gate. `required` stays "blocks submission": a conditional document is
+   asked for, but the desk decides whether it applies, so it never holds the
+   form, as `submit_application` never refuses over it. */
+function toKind(kind: ApplicationKind, r: Record<string, unknown>): DocumentKind {
+  const condition = typeof r.condition === 'string' && r.condition.trim() ? r.condition.trim() : null
+  return {
+    id: String(r.key), kind_of: kind, gate_id: String(r.step_key ?? ''), label: String(r.label),
+    note: (r.applicant_note as string | null) ?? null,
+    required: Boolean(r.required) && condition === null,
+    sort_order: Number(r.sort_order ?? 0),
+    condition,
+    accepted_types: Array.isArray(r.accepted_types) ? (r.accepted_types as unknown[]).map(String) : undefined,
+    max_mb: r.max_mb === null || r.max_mb === undefined ? undefined : Number(r.max_mb),
+    regulatory_reference: (r.regulatory_reference as string | null) ?? null,
+  }
+}
+
+/** Before migration 20261201100000: the one global list. */
+async function legacyDocumentKinds(kind: ApplicationKind): Promise<DocumentKind[]> {
   const { data } = await supabase
     .from('application_document_kinds').select('*').eq('kind_of', kind).order('sort_order')
   return (data ?? []) as DocumentKind[]
+}
+
+const DOC_COLUMNS = 'key, label, applicant_note, regulatory_reference, required, condition, accepted_types, max_mb, sort_order, step:onboarding_requirement_steps(key, sort_order)'
+
+/* A version's documents straight off the tables: published and retired ones
+   are public, a draft only the operator's. Ordered as the form asks them. */
+async function versionDocumentKinds(
+  kind: ApplicationKind, versionIds: readonly string[],
+): Promise<{ ok: true; value: Map<string, DocumentKind[]> } | { ok: false; missing: boolean }> {
+  const out = new Map<string, DocumentKind[]>(versionIds.map(v => [v, []]))
+  if (versionIds.length === 0) return { ok: true, value: out }
+  const { data, error } = await supabase.from('onboarding_requirement_documents')
+    .select(`version_id, ${DOC_COLUMNS}`).in('version_id', [...versionIds])
+  if (error) return { ok: false, missing: isMissing(error) }
+  const rows = ((data ?? []) as Record<string, unknown>[]).map(r => {
+    const step = (r.step ?? {}) as Record<string, unknown>
+    return { r: { ...r, step_key: step.key } as Record<string, unknown>, stepSort: Number(step.sort_order ?? 0) }
+  })
+  rows.sort((a, b) => a.stepSort - b.stepSort || Number(a.r.sort_order ?? 0) - Number(b.r.sort_order ?? 0))
+  for (const { r } of rows) out.get(String(r.version_id))?.push(toKind(kind, r))
+  return { ok: true, value: out }
+}
+
+/**
+ * What the form asks for, for one kind of applicant. Public, like the form.
+ *
+ * With the application's credentials, the documents of the requirement
+ * version the application was stamped with when it started (spec 21): a
+ * version published since never moves the goalposts mid-application. Without
+ * them, what a new application in `market` (else default) would be asked.
+ * Before migration 20261201100000 is applied, the old global list.
+ */
+export async function loadDocumentKinds(
+  kind: ApplicationKind = 'seller',
+  creds?: { reference: string; code: string } | null,
+  market?: string | null,
+): Promise<DocumentKind[]> {
+  if (creds) {
+    const { data, error } = await supabase.rpc('application_requirement_documents', {
+      p_ref: creds.reference.trim().toUpperCase(), p_code: normaliseCode(creds.code),
+    })
+    if (!error) return ((data ?? []) as Record<string, unknown>[]).map(r => toKind(kind, r))
+    if (isMissing(error)) return legacyDocumentKinds(kind)
+    /* Anything else (a credential the function refused): what a new
+       application would be asked, rather than an empty checklist. */
+  }
+  const resolved = await supabase.rpc('resolve_requirement_version', { p_audience: kind, p_market: market ?? null })
+  if (resolved.error) return isMissing(resolved.error) ? legacyDocumentKinds(kind) : []
+  const version = typeof resolved.data === 'string' ? resolved.data : null
+  if (!version) return legacyDocumentKinds(kind)
+  const docs = await versionDocumentKinds(kind, [version])
+  if (!docs.ok) return docs.missing ? legacyDocumentKinds(kind) : []
+  return docs.value.get(version) ?? []
+}
+
+/**
+ * The desk's view: each application's documents, from the version it was
+ * stamped with (an application stamped before the migration was asked
+ * version 1 of default). Null before migration 20261201100000 is applied,
+ * when the desk falls back to one list per kind.
+ */
+export async function loadDeskDocumentKinds(): Promise<Record<string, DocumentKind[]> | null> {
+  const apps = await supabase.from('applications').select('id, kind_of, requirement_version_id')
+  if (apps.error) return null
+  const rows = (apps.data ?? []) as { id: string; kind_of: ApplicationKind; requirement_version_id: string | null }[]
+
+  const legacy: Partial<Record<ApplicationKind, string | null>> = {}
+  for (const k of new Set(rows.filter(r => !r.requirement_version_id).map(r => r.kind_of))) {
+    const { data, error } = await supabase.rpc('legacy_requirement_version', { p_audience: k })
+    if (error) return null
+    legacy[k] = typeof data === 'string' ? data : null
+  }
+  const versionOf = (r: typeof rows[number]) => r.requirement_version_id ?? legacy[r.kind_of] ?? null
+
+  const out: Record<string, DocumentKind[]> = {}
+  for (const kind of ['seller', 'business'] as ApplicationKind[]) {
+    const mine = rows.filter(r => r.kind_of === kind)
+    const ids = [...new Set(mine.map(versionOf).filter((v): v is string => !!v))]
+    const docs = await versionDocumentKinds(kind, ids)
+    if (!docs.ok) return null
+    for (const r of mine) {
+      const v = versionOf(r)
+      if (v) out[r.id] = docs.value.get(v) ?? []
+    }
+  }
+  return out
 }
 
 export async function loadApplicationDocuments(
@@ -156,11 +272,13 @@ export async function loadApplicationDocuments(
  * certificates of incorporation is a question nobody should have to answer.
  */
 export async function uploadApplicationDocument(
-  { reference, code, kind, file }: {
+  { reference, code, kind, file, rules }: {
     reference: string; code: string; kind: string; file: File
+    /** The document's own accepted types and size (spec 21); the server stays the authority. */
+    rules?: Pick<DocumentKind, 'accepted_types' | 'max_mb'>
   },
 ): Promise<Check> {
-  const check = validateDocument(file)
+  const check = validateDocument(file, rules)
   if (!check.ok) return check
 
   const ref = reference.trim().toUpperCase()

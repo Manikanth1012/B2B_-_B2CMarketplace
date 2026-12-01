@@ -7,6 +7,7 @@ import {
   CODE_ALPHABET, CODE_LENGTH,
   deskQueue, waitingDays, canAccept, answerSheet,
   documentsOutstanding, validateDocument, documentPath, safeDocName, DOC_MAX_BYTES,
+  acceptOf, docTypesLabel, maxBytesOf,
 } from './partnerApplication'
 import type {
   FieldSpec, StartDraft, Answers, DeskApplication, DocumentKind, UploadedDocument,
@@ -344,6 +345,33 @@ describe('a file the applicant chose', () => {
     const out = validateDocument(file({ size: DOC_MAX_BYTES + 1 }))
     expect(out.ok).toBe(false)
     expect(out.ok === false && out.reason).toMatch(/15\.0 MB/)
+  })
+})
+
+describe('a document with its own types and size (spec 21)', () => {
+  const file = (over: Partial<{ name: string; type: string; size: number }> = {}) =>
+    ({ name: 'licence.pdf', type: 'application/pdf', size: 500_000, ...over })
+  const rules = { accepted_types: ['pdf'], max_mb: 2 }
+
+  it('takes only the types the version names, and says which', () => {
+    expect(validateDocument(file(), rules).ok).toBe(true)
+    const png = validateDocument(file({ name: 'licence.png', type: 'image/png' }), rules)
+    expect(png.ok === false && png.reason).toMatch(/is not a PDF\./)
+    expect(validateDocument(file({ name: 'scan.jpeg', type: '' }), { accepted_types: ['jpg'] }).ok).toBe(true)
+  })
+
+  it('holds the version’s size, not the global 15 MB', () => {
+    const big = validateDocument(file({ size: 3 * 1024 * 1024 }), rules)
+    expect(big.ok === false && big.reason).toMatch(/limit is 2\.0 MB/)
+    expect(maxBytesOf(rules)).toBe(2 * 1024 * 1024)
+    expect(maxBytesOf({})).toBe(DOC_MAX_BYTES)
+  })
+
+  it('builds the picker and the words from the same list', () => {
+    expect(acceptOf({ accepted_types: ['pdf', 'jpg'] })).toBe('application/pdf,.pdf,image/jpeg,.jpg,.jpeg')
+    expect(acceptOf({ accepted_types: ['docx'] })).toBe('.docx')
+    expect(docTypesLabel({ accepted_types: ['pdf', 'png'] })).toBe('PDF or PNG')
+    expect(docTypesLabel()).toBe('PDF, JPEG, PNG or HEIC')
   })
 })
 
