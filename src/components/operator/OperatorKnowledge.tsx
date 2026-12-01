@@ -482,7 +482,7 @@ function ReaderPicker(
         </div>
       )}
 
-      <TextInput value={q} onChange={e => setQ(e.target.value)}
+      <TextInput value={q} onChange={e => setQ(e.target.value)} aria-label="Search readers"
                  placeholder={`Search ${eligible.length} readers by name or id…`} />
 
       <div className="kb-picker__list">
@@ -659,7 +659,7 @@ function ArticleEditor(
                       the old fields alongside the new ones — a block carrying
                       both prose and a URL is one nobody can say the meaning
                       of. The heading survives, because it is the same heading. */}
-                  <Select value={block.kind}
+                  <Select aria-label={`Block ${i + 1} kind`} value={block.kind}
                     onChange={e => set('body', draft.body.map((b, j) => j === i
                       ? { ...blankBlock(e.target.value as KbBlockKind), heading: b.heading }
                       : b))}>
@@ -669,7 +669,7 @@ function ArticleEditor(
                   </Select>
                 </div>
                 <div className="kb-block__heading">
-                  <TextInput value={block.heading} placeholder="Heading"
+                  <TextInput value={block.heading} placeholder="Heading" aria-label={`Block ${i + 1} heading`}
                     onChange={e => edit({ heading: e.target.value })} />
                 </div>
                 <div className="kb-block__move">

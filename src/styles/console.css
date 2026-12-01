@@ -221,7 +221,8 @@ textarea.c-input { resize: vertical; min-height: 88px; height: auto; padding: 10
 .c-filterbar__search { flex: 1 1 240px; min-width: 200px; }
 .c-filterbar__filters { display: flex; align-items: center; gap: var(--space-2); flex: 0 1 auto; min-width: 0; }
 .c-filterbar__filters > * { flex: 0 0 auto; width: var(--filter-w, 180px); }
-.c-filterbar__filters > .c-daterange, .c-filterbar__filters > .ui-toggle, .c-filterbar__filters > .c-btn { width: auto; }
+.c-filterbar__filters > .c-daterange, .c-filterbar__filters > .ui-toggle, .c-filterbar__filters > .c-btn, .c-filterbar__filters > .c-chips { width: auto; }
+.c-chips { display: flex; align-items: center; gap: var(--space-2); flex-wrap: nowrap; }
 .c-filterbar__actions { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; flex: none; }
 .c-filterbar .c-field { margin-bottom: 0; }
 .c-filterbar .c-btn, .c-filterbar .c-btn--sm { height: var(--control-h); min-height: var(--control-h); }
@@ -301,4 +302,4 @@ textarea.c-input { resize: vertical; min-height: 88px; height: auto; padding: 10
    colour, never by a smaller size (spec 18, rule 7). */
 .c-sub { color: var(--slate-600); }
 .c-section-pad { padding: var(--space-5); }
-.c-mono { font-family: var(--font-mono, ui-monospace, monospace); }
+.c-mono { font-family: var(--font-mono); }

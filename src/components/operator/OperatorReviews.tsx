@@ -129,7 +129,7 @@ export function OperatorReviews() {
                 const s = screenings.get(r.id)
                 const worst = s?.worst ?? null
                 const flagTone = worst === 'serious' ? 'danger' : worst === 'suspect' ? 'warning' : null
-                const tinted = tab === 'pending' ? flagTone : null
+                const tinted = tab === 'pending' ? (worst === 'note' ? 'note' : flagTone) : null
                 const product = products[r.product_id]
 
                 return (
@@ -176,7 +176,7 @@ export function OperatorReviews() {
                         {/* A refusal must carry its reason, so the reason is chosen
                             before the button rather than asked for afterwards. */}
                         <div className="gov-card__foot-reason">
-                          <Select
+                          <Select aria-label={`Reason for refusing ${r.title}`}
                             value={reason[r.id] ?? ''}
                             onChange={(e) => setReason({ ...reason, [r.id]: e.target.value as RejectReason })}
                           >

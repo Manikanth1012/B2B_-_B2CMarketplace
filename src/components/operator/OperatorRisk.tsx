@@ -149,8 +149,8 @@ function HeldTab({ rows, fmt, onSaid, onChanged }: {
         title={asking?.decision === 'cancel' ? `Cancel and refund ${asking.row.order_ref}` : `Release ${asking?.row.order_ref ?? ''}`}
         footer={
           <>
-            <Btn variant="secondary" size="sm" className="op-risk__btn" onClick={close}>Keep it held</Btn>
-            <Btn variant={asking?.decision === 'cancel' ? 'danger' : 'primary'} size="sm" className="op-risk__btn"
+            <Btn variant="secondary" size="sm" onClick={close}>Keep it held</Btn>
+            <Btn variant={asking?.decision === 'cancel' ? 'danger' : 'primary'} size="sm"
               disabled={busy} onClick={() => { void confirm() }}>
               {busy ? 'Working…' : asking?.decision === 'cancel' ? 'Cancel and refund' : 'Release order'}
             </Btn>
@@ -267,7 +267,7 @@ function AccountsTab({ rows, onSaid, onChanged }: {
             {busy ? 'Scoring…' : 'Rescore now'}
           </Btn>
         }>
-        <div role="group" aria-label="Show" className="op-risk__filters op-risk__filters--flush">
+        <div role="group" aria-label="Show" className="c-chips">
           {([['all', `All (${rows.length})`], ['review', `Review (${n('review')})`], ['high', `High (${n('high')})`]] as const).map(([f, label]) => (
             <button key={f} type="button" aria-pressed={filter === f} className="c-chip" onClick={() => setFilter(f)}>{label}</button>
           ))}

@@ -95,8 +95,8 @@ export function OperatorAudit() {
       <SectionCard title="Chain Integrity" subtitle="Hash chain anchored daily to object-locked storage">
         <div className="c-section-pad">
           <KpiRow>
-            <KpiCard label="Entries checked" value={String(entries.length)} tone="success" context="Every entry verified against the chain" />
-            <KpiCard label="Gaps found" value="0" tone="success" context="No missing links" />
+            <KpiCard label="Entries checked" value={String(entries.length)} tone="success" />
+            <KpiCard label="Gaps found" value="0" tone="success" />
             <KpiCard label="Last anchor" value="28 Jul 2026" context="Anchored daily" />
             <KpiCard label="SIEM destinations" value="3" context="Receiving the log" />
           </KpiRow>
