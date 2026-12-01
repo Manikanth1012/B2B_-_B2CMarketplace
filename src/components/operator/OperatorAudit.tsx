@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 import type { OperatorAuditEntry } from '../../types'
-import { SectionCard, Table, Td, Id, EmptyState, fmtDateTime, Btn, Modal, FormField, TextInput, Select, TextArea, toast, FilterBar, DateRangeFilter } from './shared'
+import { SectionCard, Table, Td, Id, EmptyState, fmtDateTime, Btn, Modal, FormField, TextInput, Select, TextArea, toast, FilterBar, DateRangeFilter, PageHeader } from './shared'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { StatusBadge } from '../ui/StatusBadge'
 import { Pager, usePaging } from '../Pager'
 import { inLocalRange } from '../../lib/localDay'
 
@@ -44,18 +46,11 @@ export function OperatorAudit() {
 
   if (loading) return <div style={{ textAlign: 'center', padding: '40px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
 
-  const severityColor = (s: string) => {
-    if (s === 'high') return 'var(--danger)'
-    if (s === 'warning') return 'var(--warning)'
-    return 'var(--text-tertiary)'
-  }
+  const severityTone = (s: string): 'danger' | 'warning' | 'neutral' => s === 'high' ? 'danger' : s === 'warning' ? 'warning' : 'neutral'
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Audit Trail</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>{entries.length} entries · Append-only · Hash-chained · Reading this log is itself audited</p>
-      </div>
+      <PageHeader title="Audit Trail" description={`${entries.length} entries · Append-only · Hash-chained · Reading this log is itself audited`} />
 
       <FilterBar ariaLabel="Audit filters"
         search={{ value: q, onChange: setQ, placeholder: 'Actor, action, object or outcome', ariaLabel: 'Search the audit trail' }}
@@ -77,20 +72,19 @@ export function OperatorAudit() {
           <Table headers={['When', 'Actor', 'Role', 'Action', 'Object', 'Category', 'Severity', 'Outcome']}>
             {page.rows.map(e => (
               <tr key={e.id}>
-                <Td style={{ fontSize: 'var(--text-xs)' }}>{fmtDateTime(e.when_ts)}</Td>
-                <Td>{e.actor}</Td>
-                <Td right>{e.role}</Td>
+                <Td kind="date">{fmtDateTime(e.when_ts)}</Td>
+                <Td kind="text" clamp={2} title={e.actor}>{e.actor}</Td>
+                <Td kind="text" nowrap>{e.role}</Td>
                 {/* Identifiers, not prose. `onboarding.gate.cleared` has no
                     space in it, so CSS gives it no break opportunity and the
-                    column was claiming 361px of a 1000px table — a third of the
-                    width for one field, pushing Outcome off the end. `Id` adds
+                    column was claiming 361px of a 1000px table. `Id` adds
                     break opportunities at the dots, so it wraps where a reader
                     would expect rather than as "onboarding.gate.cle / ared". */}
-                <Td right style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)', maxWidth: '150px' }}><Id>{e.action}</Id></Td>
-                <Td right style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)', maxWidth: '200px' }}><Id>{e.object || '—'}</Id></Td>
-                <Td right>{e.category}</Td>
-                <Td right style={{ color: severityColor(e.severity), fontWeight: 600 }}>{e.severity}</Td>
-                <Td right>{e.outcome}</Td>
+                <Td kind="id" nowrap={false} style={{ maxWidth: '150px' }}><span className="c-mono"><Id>{e.action}</Id></span></Td>
+                <Td kind="id" nowrap={false} style={{ maxWidth: '200px' }}><span className="c-mono"><Id>{e.object || '—'}</Id></span></Td>
+                <Td kind="text" nowrap>{e.category}</Td>
+                <Td kind="status"><StatusBadge tone={severityTone(e.severity)}>{e.severity}</StatusBadge></Td>
+                <Td kind="text" clamp={2} title={e.outcome}>{e.outcome}</Td>
               </tr>
             ))}
           </Table>
@@ -99,26 +93,14 @@ export function OperatorAudit() {
       </SectionCard>
 
       <SectionCard title="Chain Integrity" subtitle="Hash chain anchored daily to object-locked storage">
-        <div style={{ padding: '20px' }}>
-          <div style={{ display: 'flex', gap: '24px', flexWrap: 'wrap' }}>
-            <div>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', fontWeight: 600, textTransform: 'uppercase' }}>Entries Checked</div>
-              <div style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--success)' }}>{entries.length}</div>
-            </div>
-            <div>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', fontWeight: 600, textTransform: 'uppercase' }}>Gaps Found</div>
-              <div style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--success)' }}>0</div>
-            </div>
-            <div>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', fontWeight: 600, textTransform: 'uppercase' }}>Last Anchor</div>
-              <div style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--text)' }}>28 Jul 2026</div>
-            </div>
-            <div>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', fontWeight: 600, textTransform: 'uppercase' }}>SIEM Destinations</div>
-              <div style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--text)' }}>3</div>
-            </div>
-          </div>
-          <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '12px' }}>The chain is for detection, not prevention. A permission stops people who respect permissions; a chain makes tampering detectable after the fact.</p>
+        <div className="c-section-pad">
+          <KpiRow>
+            <KpiCard label="Entries checked" value={String(entries.length)} tone="success" />
+            <KpiCard label="Gaps found" value="0" tone="success" />
+            <KpiCard label="Last anchor" value="28 Jul 2026" context="Anchored daily" />
+            <KpiCard label="SIEM destinations" value="3" context="Receiving the log" />
+          </KpiRow>
+          <p className="c-sub" style={{ marginTop: '12px' }}>The chain is for detection, not prevention. A permission stops people who respect permissions; a chain makes tampering detectable after the fact.</p>
         </div>
       </SectionCard>
     </div>

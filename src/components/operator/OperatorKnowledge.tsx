@@ -5,8 +5,11 @@ import {
 } from 'lucide-react'
 import {
   SectionCard, Table, Td, EmptyState, Btn, Modal, FormField, TextInput, TextArea,
-  Select, toast, ConfirmDialog, StatCard,
+  Select, toast, ConfirmDialog, PageHeader, RowActions, FilterBar,
 } from './shared'
+import { Tabs } from '../ui/Tabs'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { StatusBadge } from '../ui/StatusBadge'
 import { Callout } from '../OnboardingJourney'
 import { Pager, usePaging } from '../Pager'
 import {
@@ -49,7 +52,7 @@ export function OperatorKnowledge() {
   const reload = useCallback(async () => setBook(await loadKbAdmin()), [])
   useEffect(() => { void reload() }, [reload])
 
-  if (!book) return <div style={{ textAlign: 'center', padding: '40px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
+  if (!book) return <div className="gov-loading"><div className="spinner" /></div>
   if (book.loadError) return <Callout tone="danger" title="The knowledge base did not load">{book.loadError}</Callout>
 
   if (editing) {
@@ -66,51 +69,37 @@ export function OperatorKnowledge() {
   const warnings = kbWarnings(book.articles, book.faqs)
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Knowledge base</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px', maxWidth: '72ch' }}>
-            What each audience can read, and who each piece is published to. One article can be
-            published to more than one — the same policy written twice is two policies waiting to
-            disagree.
-          </p>
-        </div>
-        {tab === 'articles' && <Btn onClick={() => setEditing('new')}><Plus size={14} style={{ marginRight: 6 }} />New article</Btn>}
-      </div>
+    <div className="gov-page">
+      <PageHeader title="Knowledge base"
+        description="What each audience can read, and who each piece is published to. One article can be published to more than one — the same policy written twice is two policies waiting to disagree."
+        actions={tab === 'articles' ? <Btn onClick={() => setEditing('new')}><Plus size={14} />New article</Btn> : undefined} />
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '12px' }}>
+      <KpiRow>
         {coverage(book).map(c => (
-          <StatCard key={c.persona} label={personaLabel(c.persona)}
+          <KpiCard key={c.persona} label={personaLabel(c.persona)}
             value={`${c.articles} + ${c.faqs}`}
-            sublabel={`articles and questions${c.drafts ? ` · ${c.drafts} draft${c.drafts === 1 ? '' : 's'}` : ''}`} />
+            context={`articles and questions${c.drafts ? ` · ${c.drafts} draft${c.drafts === 1 ? '' : 's'}` : ''}`} />
         ))}
-      </div>
+      </KpiRow>
 
       {warnings.map((w, i) => (
         <Callout key={i} tone={w.level === 'warn' ? 'warning' : 'info'}
           title={w.level === 'warn' ? 'Somebody has nothing to read' : 'Worth a look'}>{w.text}</Callout>
       ))}
 
-      <div style={{ display: 'flex', gap: '4px', borderBottom: '1px solid var(--border)', flexWrap: 'wrap' }}>
-        {([
-          ['articles', `Articles (${book.articles.length})`],
-          ['faqs', `FAQs (${book.faqs.length})`],
-          ['read', 'Read it'],
-        ] as const).map(([id, label]) => (
-          <button key={id} onClick={() => setTab(id)} style={{
-            padding: '8px 14px', border: 'none', background: 'none', cursor: 'pointer',
-            fontSize: 'var(--text-sm)', fontWeight: tab === id ? 700 : 500,
-            color: tab === id ? 'var(--brand-navy)' : 'var(--text-tertiary)',
-            borderBottom: `2px solid ${tab === id ? 'var(--brand-navy)' : 'transparent'}`,
-            marginBottom: '-1px',
-          }}>{label}</button>
-        ))}
-      </div>
+      <Tabs ariaLabel="Knowledge base" panelIdPrefix="kb-panel-" value={tab}
+        onChange={id => setTab(id as typeof tab)}
+        tabs={[
+          { id: 'articles', label: 'Articles', count: book.articles.length },
+          { id: 'faqs', label: 'FAQs', count: book.faqs.length },
+          { id: 'read', label: 'Read it' },
+        ]} />
 
-      {tab === 'articles' && <Articles book={book} onEdit={setEditing} onChanged={reload} />}
-      {tab === 'faqs' && <Faqs book={book} onChanged={reload} />}
-      {tab === 'read' && <ReadIt book={book} as={readAs} onChangeAs={setReadAs} />}
+      <div role="tabpanel" id={`kb-panel-${tab}`} aria-labelledby={`kb-panel-${tab}-tab`} className="gov-page">
+        {tab === 'articles' && <Articles book={book} onEdit={setEditing} onChanged={reload} />}
+        {tab === 'faqs' && <Faqs book={book} onChanged={reload} />}
+        {tab === 'read' && <ReadIt book={book} as={readAs} onChangeAs={setReadAs} />}
+      </div>
     </div>
   )
 }
@@ -149,20 +138,20 @@ function ReadIt(
     .filter(x => x.personas.includes(as) && (x.audience_ids ?? []).length > 0).length
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+    <div className="kb-stack">
       <SectionCard title="Read it as they do"
         subtitle="The same screen the audience gets, with their articles and their questions.">
-        <div style={{ padding: '12px', display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
-          <div style={{ minWidth: '220px' }}>
-            <FormField label="As">
+        <div className="kb-readas">
+          <div className="kb-readas__as">
+            <FormField compact label="As">
               <Select value={as} onChange={e => onChangeAs(e.target.value as Persona)}>
                 {PERSONAS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
               </Select>
             </FormField>
           </div>
           {candidates.length > 0 && (
-            <div style={{ minWidth: '260px', flex: 1 }}>
-              <FormField label="Standing in for"
+            <div className="kb-readas__whom">
+              <FormField compact label="Standing in for"
                 hint={addressed > 0
                   ? `${addressed} ${addressed === 1 ? 'piece is' : 'pieces are'} addressed to particular readers here. Pick one to see what they see.`
                   : 'Nothing here is addressed to anybody in particular, so everyone in this audience sees the same thing.'}>
@@ -215,29 +204,26 @@ function Articles(
 
   return (
     <>
-      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-        <div style={{ flex: 1, minWidth: '220px' }}>
-          <TextInput value={q} onChange={e => setQ(e.target.value)} placeholder="Search articles…" />
-        </div>
-        <div style={{ width: '220px' }}>
-          <Select value={who} onChange={e => setWho(e.target.value)}>
-            <option value="">Every audience</option>
-            {PERSONAS.map(p => <option key={p.id} value={p.id}>Published to {p.label}</option>)}
-          </Select>
-        </div>
-      </div>
+      <FilterBar ariaLabel="Article filters"
+        search={{ value: q, onChange: setQ, placeholder: 'Search articles…', ariaLabel: 'Search articles' }}
+        summary={who || q ? `${shown.length} of ${book.articles.length} articles match` : undefined}>
+        <Select aria-label="Audience" value={who} onChange={e => setWho(e.target.value)}>
+          <option value="">Every audience</option>
+          {PERSONAS.map(p => <option key={p.id} value={p.id}>Published to {p.label}</option>)}
+        </Select>
+      </FilterBar>
 
       <SectionCard title="Articles" subtitle="Ticking an audience publishes to it immediately — no need to open the editor">
         {shown.length === 0 ? <EmptyState message="Nothing matches that" /> : (
-          <Table headers={['Article', 'Kind', 'Published to', 'Files', 'Updated', 'Status', '']}>
+          <Table headers={['Article', 'Kind', 'Published to', 'Files', 'Updated', 'Status', 'Actions']}>
             {page.rows.map(a => (
-              <tr key={a.id} style={{ borderBottom: '1px solid var(--border-light)' }}>
-                <Td>
-                  <div style={{ fontWeight: 600 }}>{a.title}</div>
-                  <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', maxWidth: '54ch' }}>{a.summary}</div>
+              <tr key={a.id}>
+                <Td kind="text" style={{ maxWidth: '54ch' }}>
+                  <strong>{a.title}</strong>
+                  <div className="c-sub">{a.summary}</div>
                 </Td>
-                <Td>{kbKind(a.kind).label}</Td>
-                <Td>
+                <Td kind="text" nowrap>{kbKind(a.kind).label}</Td>
+                <Td kind="text">
                   <AudiencePicker
                     personas={a.personas}
                     disabled={false}
@@ -247,36 +233,25 @@ function Articles(
                     }))}
                   />
                 </Td>
-                <Td right>
+                <Td kind="num">
                   {assetsFor(book.assets, a.id).length
-                    ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--text-xs)' }}>
-                        <Paperclip size={11} />{assetsFor(book.assets, a.id).length}
-                      </span>
-                    : <span style={{ color: 'var(--text-tertiary)' }}>—</span>}
+                    ? <span className="kb-files"><Paperclip size={12} />{assetsFor(book.assets, a.id).length}</span>
+                    : <span className="c-sub">—</span>}
                 </Td>
-                <Td>{a.updated ?? '—'}</Td>
+                <Td kind="date">{a.updated ?? '—'}</Td>
+                <Td kind="status">
+                  <StatusBadge tone={a.status === 'published' ? 'success' : 'neutral'}>{a.status === 'published' ? 'live' : 'draft'}</StatusBadge>
+                </Td>
                 <Td>
-                  <span style={{
-                    ...pill,
-                    background: a.status === 'published' ? 'var(--success-bg)' : 'var(--bg-alt)',
-                    color: a.status === 'published' ? 'var(--success)' : 'var(--text-tertiary)',
-                  }}>{a.status === 'published' ? 'live' : 'draft'}</span>
-                </Td>
-                <Td right>
-                  <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
-                    <Btn size="sm" variant="secondary" onClick={() => onEdit(a)}>
-                      <Pencil size={12} style={{ marginRight: 4 }} />Edit
-                    </Btn>
-                    <Btn size="sm" variant="secondary"
-                      onClick={() => act(() => setArticleStatus({
+                  <RowActions label={a.title} actions={[
+                    { id: 'edit', label: 'Edit', variant: 'secondary', icon: <Pencil size={12} />, srOnly: a.title, onClick: () => onEdit(a) },
+                    { id: 'status', label: a.status === 'published' ? 'Hold' : 'Publish', variant: 'secondary', srOnly: a.title,
+                      icon: a.status === 'published' ? <EyeOff size={12} /> : <Eye size={12} />,
+                      onClick: () => act(() => setArticleStatus({
                         article: a, status: a.status === 'published' ? 'held' : 'published', actor: ACTOR,
-                      }))}>
-                      {a.status === 'published'
-                        ? <><EyeOff size={12} style={{ marginRight: 4 }} />Hold</>
-                        : <><Eye size={12} style={{ marginRight: 4 }} />Publish</>}
-                    </Btn>
-                    <Btn size="sm" variant="danger" onClick={() => setRemoving(a)}><Trash2 size={12} /></Btn>
-                  </div>
+                      })) },
+                    { id: 'delete', label: 'Delete', variant: 'danger', icon: <Trash2 size={12} />, srOnly: a.title, onClick: () => setRemoving(a) },
+                  ]} />
                 </Td>
               </tr>
             ))}
@@ -326,37 +301,29 @@ function Faqs({ book, onChanged }: { book: KbAdminBook; onChanged: () => Promise
         answering it — which is the most useful thing this screen can tell you.
       </Callout>
 
-      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
-        <div style={{ width: '220px' }}>
-          <Select value={who} onChange={e => setWho(e.target.value)}>
-            <option value="">Every audience</option>
-            {PERSONAS.map(p => <option key={p.id} value={p.id}>Asked by {p.label}</option>)}
-          </Select>
-        </div>
-        <Btn size="sm" style={{ marginLeft: 'auto' }} onClick={() => setEditing('new')}>
-          <Plus size={13} style={{ marginRight: 5 }} />New question
-        </Btn>
-      </div>
+      <FilterBar ariaLabel="Question filters"
+        actions={<Btn onClick={() => setEditing('new')}><Plus size={13} />New question</Btn>}>
+        <Select aria-label="Audience" value={who} onChange={e => setWho(e.target.value)}>
+          <option value="">Every audience</option>
+          {PERSONAS.map(p => <option key={p.id} value={p.id}>Asked by {p.label}</option>)}
+        </Select>
+      </FilterBar>
 
       <SectionCard title="Common questions" subtitle={`${shown.length} of ${book.faqs.length}`}>
         {shown.length === 0 ? <EmptyState message="No questions for that audience yet" /> : (
-          <Table headers={['Question', 'Topic', 'Asked by', 'Asked', 'Helpful', 'Status', '']}>
+          <Table headers={['Question', 'Topic', 'Asked by', 'Asked', 'Helpful', 'Status', 'Actions']}>
             {page.rows.map(f => {
               const rate = helpfulness(f)
               const article = f.article_id ? book.articles.find(a => a.id === f.article_id) : null
               return (
-                <tr key={f.id} style={{ borderBottom: '1px solid var(--border-light)' }}>
-                  <Td>
-                    <div style={{ fontWeight: 600, maxWidth: '46ch' }}>{f.question}</div>
-                    <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', maxWidth: '56ch' }}>{f.answer}</div>
-                    {article && (
-                      <div style={{ fontSize: '11px', color: 'var(--brand-navy)', marginTop: 2 }}>
-                        opens {article.title}
-                      </div>
-                    )}
+                <tr key={f.id}>
+                  <Td kind="text" style={{ maxWidth: '56ch' }}>
+                    <strong>{f.question}</strong>
+                    <div className="c-sub">{f.answer}</div>
+                    {article && <div className="c-sub">opens {article.title}</div>}
                   </Td>
-                  <Td>{f.topic}</Td>
-                  <Td>
+                  <Td kind="text" nowrap>{f.topic}</Td>
+                  <Td kind="text">
                     <AudiencePicker
                       personas={f.personas}
                       disabled={false}
@@ -366,24 +333,20 @@ function Faqs({ book, onChanged }: { book: KbAdminBook; onChanged: () => Promise
                       }))}
                     />
                   </Td>
-                  <Td right>{f.asked.toLocaleString()}</Td>
-                  <Td right>
+                  <Td kind="num">{f.asked.toLocaleString()}</Td>
+                  <Td kind="num">
                     {rate === null
-                      ? <span style={{ color: 'var(--text-tertiary)' }}>nobody has said</span>
-                      : <span style={{ color: rate < 60 ? 'var(--warning)' : 'var(--text)' }}>{rate}%</span>}
+                      ? <span className="c-sub">nobody has said</span>
+                      : <span className={rate < 60 ? 'kb-low' : undefined}>{rate}%</span>}
+                  </Td>
+                  <Td kind="status">
+                    <StatusBadge tone={f.status === 'published' ? 'success' : 'neutral'}>{f.status === 'published' ? 'live' : 'draft'}</StatusBadge>
                   </Td>
                   <Td>
-                    <span style={{
-                      ...pill,
-                      background: f.status === 'published' ? 'var(--success-bg)' : 'var(--bg-alt)',
-                      color: f.status === 'published' ? 'var(--success)' : 'var(--text-tertiary)',
-                    }}>{f.status === 'published' ? 'live' : 'draft'}</span>
-                  </Td>
-                  <Td right>
-                    <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
-                      <Btn size="sm" variant="secondary" onClick={() => setEditing(f)}><Pencil size={12} /></Btn>
-                      <Btn size="sm" variant="danger" onClick={() => setRemoving(f)}><Trash2 size={12} /></Btn>
-                    </div>
+                    <RowActions label={f.question} actions={[
+                      { id: 'edit', label: 'Edit', variant: 'secondary', icon: <Pencil size={12} />, srOnly: f.question, onClick: () => setEditing(f) },
+                      { id: 'delete', label: 'Delete', variant: 'danger', icon: <Trash2 size={12} />, srOnly: f.question, onClick: () => setRemoving(f) },
+                    ]} />
                   </Td>
                 </tr>
               )
@@ -435,20 +398,14 @@ function AudiencePicker(
   },
 ) {
   return (
-    <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+    <div className="kb-chips kb-chips--tight">
       {READERS.map(p => {
         const on = personas.includes(p)
         return (
-          <button key={p} disabled={disabled}
-            title={personaLabel(p)}
+          <button key={p} type="button" disabled={disabled}
+            title={personaLabel(p)} aria-pressed={on}
             onClick={() => onChange(on ? personas.filter(x => x !== p) : [...personas, p])}
-            style={{
-              padding: '2px 8px', borderRadius: 'var(--radius-full)',
-              fontSize: '10px', fontWeight: 700, cursor: disabled ? 'not-allowed' : 'pointer',
-              border: `1px solid ${on ? 'var(--brand-navy)' : 'var(--border)'}`,
-              background: on ? 'var(--brand-navy)' : 'white',
-              color: on ? 'white' : 'var(--text-tertiary)',
-            }}>
+            className="kb-chip kb-chip--sm">
             {personaLabel(p).split(' ')[0]}
           </button>
         )
@@ -495,66 +452,55 @@ function ReaderPicker(
 
   if (personas.length === 0) {
     return (
-      <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', margin: 0 }}>
+      <p className="c-sub kb-flush">
         Tick an audience above first — a named reader has to be somebody in one of them.
       </p>
     )
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-      <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', margin: 0, lineHeight: 1.5 }}>
+    <div className="kb-picker">
+      <p className="kb-picker__lead">
         {chosen.length === 0
           ? `Nobody named, so this reaches every one of ${personas.map(personaLabel).join(' and ')}. Name somebody to narrow it to them alone.`
           : `Only these ${chosen.length} will see it. Everyone else in ${personas.map(personaLabel).join(' and ')} will not.`}
       </p>
 
       {chosen.length > 0 && (
-        <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+        <div className="kb-chips">
           {chosen.map(id => {
             const r = readers.find(x => x.id === id)
             const orphaned = orphans.includes(id)
             return (
-              <button key={id} disabled={disabled} onClick={() => toggle(id)}
+              <button key={id} type="button" disabled={disabled} onClick={() => toggle(id)}
                 title={orphaned ? 'Not in any audience ticked above — this would reach nobody' : 'Remove'}
-                style={{
-                  display: 'inline-flex', alignItems: 'center', gap: '5px',
-                  padding: '3px 9px', borderRadius: 'var(--radius-full)',
-                  border: `1px solid ${orphaned ? 'var(--danger)' : 'var(--brand-navy)'}`,
-                  background: orphaned ? 'var(--danger-bg)' : 'var(--brand-navy)',
-                  color: orphaned ? 'var(--danger)' : 'white',
-                  fontSize: '11px', fontWeight: 700, cursor: 'pointer',
-                }}>
-                {r?.name ?? id} <X size={10} />
+                className={`kb-chosen${orphaned ? ' kb-chosen--orphan' : ''}`}>
+                {r?.name ?? id} <X size={12} />
               </button>
             )
           })}
         </div>
       )}
 
-      <TextInput value={q} onChange={e => setQ(e.target.value)}
+      <TextInput value={q} onChange={e => setQ(e.target.value)} aria-label="Search readers"
                  placeholder={`Search ${eligible.length} readers by name or id…`} />
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', maxHeight: '190px', overflowY: 'auto' }}>
+      <div className="kb-picker__list">
         {shown.length === 0 && (
-          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>Nobody matches that.</span>
+          <span className="c-sub">Nobody matches that.</span>
         )}
         {shown.map(r => {
           const on = chosen.includes(r.id)
           return (
-            <button key={r.id} disabled={disabled} onClick={() => toggle(r.id)}
-              style={{
-                display: 'flex', alignItems: 'center', gap: '9px', width: '100%',
-                padding: '6px 9px', textAlign: 'left', cursor: 'pointer',
-                border: `1px solid ${on ? 'var(--brand-navy)' : 'var(--border-light)'}`,
-                borderRadius: 'var(--radius-sm)', background: on ? 'var(--bg-alt)' : 'white',
-              }}>
-              <span style={{ width: 13, flexShrink: 0, color: 'var(--brand-navy)' }}>
+            <button key={r.id} type="button" disabled={disabled} onClick={() => toggle(r.id)}
+              aria-pressed={on}
+              className={`kb-reader${on ? ' kb-reader--on' : ''}`}>
+              <span className="kb-reader__tick">
                 {on && <Check size={13} />}
               </span>
-              <span style={{ flex: 1, minWidth: 0 }}>
-                <span style={{ display: 'block', fontSize: 'var(--text-xs)', fontWeight: 700 }}>{r.name}</span>
-                <span style={{ display: 'block', fontSize: '10px', color: 'var(--text-tertiary)' }}>
+              <span className="kb-reader__text">
+                <span className="kb-reader__name">{r.name}</span>
+                <span className="c-sub kb-reader__note">
                   {personaLabel(r.persona)} · {r.note}
                 </span>
               </span>
@@ -562,7 +508,7 @@ function ReaderPicker(
           )
         })}
         {!needle && eligible.length > shown.length && (
-          <span style={{ fontSize: '10px', color: 'var(--text-tertiary)', padding: '4px 9px' }}>
+          <span className="c-sub kb-picker__more">
             {eligible.length - shown.length} more — search to find them.
           </span>
         )}
@@ -596,13 +542,12 @@ function ArticleEditor(
   const pointing = article ? book.faqs.filter(f => f.article_id === article.id) : []
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-        <Btn variant="secondary" size="sm" onClick={onCancel}><ArrowLeft size={13} style={{ marginRight: 5 }} />Back</Btn>
-        <h2 style={{ fontSize: 'var(--text-xl)', fontWeight: 800 }}>{article ? article.title : 'New article'}</h2>
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: '8px' }}>
-          <Btn variant="secondary" size="sm" onClick={onCancel}>Cancel</Btn>
-          <Btn size="sm" disabled={saving || !verdict.ok} onClick={async () => {
+    <div className="kb-editor">
+      <div><Btn variant="secondary" size="sm" onClick={onCancel}><ArrowLeft size={13} />Back</Btn></div>
+      <PageHeader title={article ? article.title : 'New article'}
+        actions={<>
+          <Btn variant="secondary" onClick={onCancel}>Cancel</Btn>
+          <Btn disabled={saving || !verdict.ok} onClick={async () => {
             setSaving(true)
             const res = await saveArticle({ id: article?.id ?? null, draft, actor: ACTOR })
             setSaving(false)
@@ -610,8 +555,7 @@ function ArticleEditor(
             toast(res.note ?? 'Saved')
             await onDone()
           }}>{saving ? 'Saving…' : article ? 'Save' : 'Create it'}</Btn>
-        </div>
-      </div>
+        </>} />
 
       {!verdict.ok
         ? <Callout tone="danger" title="This cannot be saved yet">{(verdict as { ok: false; reason: string }).reason}</Callout>
@@ -625,7 +569,7 @@ function ArticleEditor(
       )}
 
       <SectionCard pad title="What it says">
-        <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: '0 16px' }}>
+        <div className="kb-title-grid">
           <FormField label="Title" required>
             <TextInput value={draft.title} onChange={e => set('title', e.target.value)} />
           </FormField>
@@ -650,22 +594,18 @@ function ArticleEditor(
 
       <SectionCard pad title="Who it is published to"
         subtitle="One article can be the same article for two audiences. Writing it twice is how two copies of one policy drift apart.">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+        <div className="kb-aud">
           {PERSONAS.map(p => {
             const on = draft.personas.includes(p.id)
             return (
-              <label key={p.id} style={{
-                display: 'flex', gap: '10px', alignItems: 'flex-start',
-                padding: '8px 10px', borderRadius: 'var(--radius)',
-                background: on ? 'var(--info-bg)' : 'transparent', cursor: 'pointer',
-              }}>
-                <input type="checkbox" checked={on} style={{ marginTop: 3 }}
+              <label key={p.id} className={`kb-aud__row${on ? ' kb-aud__row--on' : ''}`}>
+                <input type="checkbox" checked={on}
                   onChange={() => set('personas', on
                     ? draft.personas.filter(x => x !== p.id)
                     : [...draft.personas, p.id])} />
                 <span>
-                  <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--text)' }}>{p.label}</span>
-                  <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{p.note}</span>
+                  <span className="kb-aud__label">{p.label}</span>
+                  <span className="c-sub kb-aud__note">{p.note}</span>
                 </span>
               </label>
             )
@@ -674,7 +614,7 @@ function ArticleEditor(
         {/* Narrowing, not a second audience. The two conditions are ANDed here
             and in the database, so somebody named who is not in a ticked
             audience is somebody the article reaches nobody through. */}
-        <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--border-light)' }}>
+        <div className="kb-narrow">
           <FormField label="Anybody in particular?"
             hint="Leave empty for everybody in the audiences above. Name readers to address it to them alone.">
             <ReaderPicker
@@ -686,7 +626,7 @@ function ArticleEditor(
           </FormField>
         </div>
 
-        <div style={{ marginTop: '14px' }}>
+        <div className="kb-status">
           <FormField label="Status">
             <Select value={draft.status} onChange={e => set('status', e.target.value as ArticleDraft['status'])}>
               <option value="held">Draft — nobody sees it</option>
@@ -712,18 +652,14 @@ function ArticleEditor(
               j === i ? ({ ...b, ...patch } as KbBlock) : b))
           const why = blockProblem(block)
           return (
-            <div key={i} style={{
-              border: `1px solid ${why ? 'var(--warning)' : 'var(--border-light)'}`,
-              borderRadius: 'var(--radius)', padding: '10px', marginBottom: '10px',
-              display: 'flex', flexDirection: 'column', gap: '8px',
-            }}>
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                <div style={{ width: '130px', flexShrink: 0 }}>
+            <div key={i} className={`kb-block${why ? ' kb-block--warn' : ''}`}>
+              <div className="kb-block__head">
+                <div className="kb-block__kind">
                   {/* Changing the kind rebuilds the block rather than keeping
                       the old fields alongside the new ones — a block carrying
                       both prose and a URL is one nobody can say the meaning
                       of. The heading survives, because it is the same heading. */}
-                  <Select value={block.kind}
+                  <Select aria-label={`Block ${i + 1} kind`} value={block.kind}
                     onChange={e => set('body', draft.body.map((b, j) => j === i
                       ? { ...blankBlock(e.target.value as KbBlockKind), heading: b.heading }
                       : b))}>
@@ -732,21 +668,21 @@ function ArticleEditor(
                     ))}
                   </Select>
                 </div>
-                <div style={{ flex: 1 }}>
-                  <TextInput value={block.heading} placeholder="Heading"
+                <div className="kb-block__heading">
+                  <TextInput value={block.heading} placeholder="Heading" aria-label={`Block ${i + 1} heading`}
                     onChange={e => edit({ heading: e.target.value })} />
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                  <Btn size="sm" variant="secondary" disabled={i === 0}
+                <div className="kb-block__move">
+                  <Btn size="sm" variant="secondary" disabled={i === 0} aria-label="Move block up"
                     onClick={() => set('body', swapAt(draft.body, i, i - 1))}>
                     <ChevronUp size={12} />
                   </Btn>
-                  <Btn size="sm" variant="secondary" disabled={i === draft.body.length - 1}
+                  <Btn size="sm" variant="secondary" disabled={i === draft.body.length - 1} aria-label="Move block down"
                     onClick={() => set('body', swapAt(draft.body, i, i + 1))}>
                     <ChevronDown size={12} />
                   </Btn>
                 </div>
-                <Btn size="sm" variant="secondary" disabled={draft.body.length === 1}
+                <Btn size="sm" variant="secondary" disabled={draft.body.length === 1} aria-label="Remove block"
                   onClick={() => set('body', draft.body.filter((_, j) => j !== i))}>
                   <Trash2 size={12} />
                 </Btn>
@@ -767,8 +703,7 @@ function ArticleEditor(
                   <TextInput value={block.caption ?? ''} placeholder="Caption (optional)"
                     onChange={e => edit({ caption: e.target.value } as Partial<KbBlock>)} />
                   {block.src && (
-                    <img src={block.src} alt={block.alt}
-                      style={{ maxWidth: '260px', borderRadius: 'var(--radius)', border: '1px solid var(--border-light)' }} />
+                    <img src={block.src} alt={block.alt} className="kb-block__img" />
                   )}
                 </>
               )}
@@ -785,18 +720,18 @@ function ArticleEditor(
               {/* Said here, beside the block, rather than as a toast when they
                   press Save and have to work out which of nine blocks it meant. */}
               {why && (
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--warning)', lineHeight: 1.5 }}>
+                <div className="kb-block__why">
                   {why}
                 </div>
               )}
             </div>
           )
         })}
-        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+        <div className="kb-chips">
           {(Object.keys(BLOCK_LABEL) as KbBlockKind[]).map(k => (
             <Btn key={k} size="sm" variant="secondary"
               onClick={() => set('body', [...draft.body, blankBlock(k)])}>
-              <Plus size={13} style={{ marginRight: 5 }} />{BLOCK_LABEL[k]}
+              <Plus size={13} />{BLOCK_LABEL[k]}
             </Btn>
           ))}
         </div>
@@ -840,13 +775,13 @@ function FaqModal(
       <FormField label="The answer" required>
         <TextArea rows={4} value={draft.answer} onChange={e => set('answer', e.target.value)} />
       </FormField>
-      <div style={{ display: 'flex', gap: '12px' }}>
-        <div style={{ flex: 1 }}>
+      <div className="kb-pair">
+        <div>
           <FormField label="Topic" hint="Questions are grouped by this on the reader's tab.">
             <TextInput value={draft.topic} onChange={e => set('topic', e.target.value)} />
           </FormField>
         </div>
-        <div style={{ flex: 1 }}>
+        <div>
           <FormField label="Status">
             <Select value={draft.status} onChange={e => set('status', e.target.value as FaqDraft['status'])}>
               <option value="held">Draft</option>
@@ -857,20 +792,14 @@ function FaqModal(
       </div>
 
       <FormField label="Asked by" hint="It appears on the FAQ tab of everyone ticked.">
-        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+        <div className="kb-chips">
           {PERSONAS.map(p => {
             const on = draft.personas.includes(p.id)
             return (
-              <button key={p.id} onClick={() => set('personas', on
+              <button key={p.id} type="button" aria-pressed={on} onClick={() => set('personas', on
                 ? draft.personas.filter(x => x !== p.id)
                 : [...draft.personas, p.id])}
-                style={{
-                  padding: '5px 12px', borderRadius: 'var(--radius-full)',
-                  fontSize: 'var(--text-xs)', fontWeight: 600, cursor: 'pointer',
-                  border: `1px solid ${on ? 'var(--brand-navy)' : 'var(--border)'}`,
-                  background: on ? 'var(--brand-navy)' : 'white',
-                  color: on ? 'white' : 'var(--text-secondary)',
-                }}>{p.label}</button>
+                className="kb-chip">{p.label}</button>
             )
           })}
         </div>
@@ -904,12 +833,6 @@ function FaqModal(
     </Modal>
   )
 }
-
-const pill: React.CSSProperties = {
-  padding: '2px 9px', borderRadius: 'var(--radius-full)',
-  fontSize: '10px', fontWeight: 700,
-}
-
 
 /* Two blocks exchanged. The order is the order a reader meets them in, so it
    has to be something an author can change without deleting and retyping. */
