@@ -253,3 +253,6 @@
 .gov-page { display: flex; flex-direction: column; gap: 20px; }
 .gov-card__foot-hint { color: var(--text-tertiary); font-size: var(--text-xs); flex: 1; min-width: 200px; }
 .gov-panel { border-top: 1px solid var(--border-light); }
+.gov-pager { padding: 0 18px 12px; }
+.gov-card__foot--plain { background: transparent; }
+.gov-quote__text { padding: 0; margin-top: 4px; }

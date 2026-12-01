@@ -4,8 +4,9 @@ import { MessageSquareWarning, ThumbsUp, ThumbsDown, FileText } from 'lucide-rea
 import { supabase } from '../../lib/supabase'
 import {
   SectionCard, EmptyState, Btn, Modal, FormField, TextArea, Select,
-  Table, Td, toast, fmtDate, StatCard,
+  Table, Td, toast, fmtDate, PageHeader,
 } from './shared'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
 import {
   summarise, bySurface, themes, byPersona, triage, canClose, REASONS, SURFACE_LABEL,
@@ -21,15 +22,6 @@ import type { Feedback, FeedbackState } from '../../lib/contentFeedback'
    can pick up, where a percentage makes none. */
 
 const ACTOR = 'Content desk'
-
-const STATE_INK: Record<FeedbackState, string> = {
-  new: 'var(--warning)', triaged: 'var(--info, #2a78d6)',
-  actioned: 'var(--success)', declined: 'var(--text-tertiary)',
-}
-
-
-/* Figures in a column line up digit for digit. */
-const NUM: React.CSSProperties = { fontVariantNumeric: 'tabular-nums' }
 
 export function OperatorContentFeedback() {
   const [items, setItems] = useState<Feedback[] | null>(null)
@@ -58,7 +50,7 @@ export function OperatorContentFeedback() {
      early return runs on some renders and not others. */
   const page = usePaging(bySurface(items ?? []))
 
-  if (!items) return <div style={{ textAlign: 'center', padding: '40px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
+  if (!items) return <div className="gov-loading"><div className="spinner" /></div>
 
   const nameOf = (ref: string) => titles[ref] ?? ref
   const stats = summarise(items)
@@ -68,14 +60,9 @@ export function OperatorContentFeedback() {
   const shown = triage(openOnly ? items.filter(f => f.state === 'new' || f.state === 'triaged') : items)
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Content feedback</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-          What readers say about the marketplace's own words — help articles, marketplace pages,
-          product descriptions and banner copy
-        </p>
-      </div>
+    <div className="gov-page">
+      <PageHeader title="Content feedback"
+        description="What readers say about the marketplace's own words — help articles, marketplace pages, product descriptions and banner copy" />
 
       <Callout tone="info">
         This is not a review queue. A review is a buyer's opinion of something a seller sells, and it gets
@@ -84,30 +71,30 @@ export function OperatorContentFeedback() {
         of it is a status somebody set to make a number go down.
       </Callout>
 
-      <div className="stat-row">
-        <StatCard label="Awaiting a decision" value={String(stats.awaiting)}
-                  sublabel="Undecided, oldest and most misleading first"
-                  color={stats.awaiting > 0 ? 'var(--warning)' : undefined} />
-        <StatCard label="Found it helpful"
-                  value={stats.helpfulPct === null ? '—' : `${stats.helpfulPct}%`}
-                  sublabel={`${stats.helpful} of ${stats.total} responses`} />
-        <StatCard label="Pages with complaints" value={String(surfaces.filter(s => s.unhelpful > 0).length)}
-                  sublabel="Ranked by how many readers each let down" />
-        <StatCard label="Fixed" value={String(stats.actioned)}
-                  sublabel="Closed with a note saying what changed" color="var(--success)" />
-      </div>
+      <KpiRow>
+        <KpiCard label="Awaiting a decision" value={String(stats.awaiting)}
+                 tone={stats.awaiting > 0 ? 'warning' : undefined}
+                 context="Undecided, oldest and most misleading first" />
+        <KpiCard label="Found it helpful"
+                 value={stats.helpfulPct === null ? '—' : `${stats.helpfulPct}%`}
+                 context={`${stats.helpful} of ${stats.total} responses`} />
+        <KpiCard label="Pages with complaints" value={String(surfaces.filter(s => s.unhelpful > 0).length)}
+                 context="Ranked by how many readers each let down" />
+        <KpiCard label="Fixed" value={String(stats.actioned)} tone="success"
+                 context="Closed with a note saying what changed" />
+      </KpiRow>
 
       {/* Who is unhappy. Sellers are the ones nobody usually asks and the ones
           who read the same six pages until they are fluent. */}
       <SectionCard title="By whose eyes" subtitle="The same page fails different readers differently">
-        <div style={{ padding: '14px 20px', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+        <div className="gov-tiles">
           {personas.map(p => (
-            <div key={p.persona} style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '11px 14px', minWidth: '190px' }}>
-              <div style={{ fontSize: 'var(--text-xs)', fontWeight: 800, textTransform: 'capitalize' }}>{p.persona}</div>
-              <div style={{ fontSize: 'var(--text-lg)', fontWeight: 800, color: (p.helpfulPct ?? 100) < 40 ? 'var(--danger)' : 'var(--text)' }}>
+            <div key={p.persona} className="gov-tile">
+              <div className="gov-tile__name">{p.persona}</div>
+              <div className={`gov-tile__value${(p.helpfulPct ?? 100) < 40 ? ' gov-tile__value--bad' : ''}`}>
                 {p.helpfulPct === null ? '—' : `${p.helpfulPct}% helpful`}
               </div>
-              <div style={{ fontSize: '11px', color: 'var(--text-tertiary)' }}>
+              <div className="gov-tile__sub">
                 {p.total} response{p.total === 1 ? '' : 's'} · {p.awaiting} awaiting
               </div>
             </div>
@@ -118,22 +105,22 @@ export function OperatorContentFeedback() {
       {themeRows.length > 0 && (
         <SectionCard title="What is actually wrong"
                      subtitle="Themes across every complaint, with what each one implies about the fix">
-          <div style={{ padding: '14px 20px', display: 'flex', flexDirection: 'column', gap: '9px' }}>
+          <div className="gov-stack gov-stack--tight">
             {themeRows.map(t => (
-              <div key={t.reason} style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '11px 13px' }}>
-                <div style={{ display: 'flex', gap: '9px', alignItems: 'baseline', flexWrap: 'wrap' }}>
-                  <strong style={{ fontSize: 'var(--text-sm)' }}>{t.label}</strong>
-                  <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-secondary)' }}>
+              <div key={t.reason} className="gov-theme">
+                <div className="gov-theme__head">
+                  <strong className="gov-theme__name">{t.label}</strong>
+                  <span className="gov-theme__count">
                     {t.count} of the complaints ({t.pct}%)
                   </span>
-                  <span style={{ fontSize: '10px', color: 'var(--text-tertiary)', marginLeft: 'auto' }}>
+                  <span className="gov-card__meta gov-card__meta--end">
                     {t.surfaces.map(s => SURFACE_LABEL[s]).join(' · ')}
                   </span>
                 </div>
-                <div style={{ marginTop: '4px', height: '5px', borderRadius: '3px', background: 'var(--border-light)', overflow: 'hidden' }}>
-                  <div style={{ width: `${t.pct}%`, height: '100%', background: 'var(--brand-navy)' }} />
+                <div className="gov-theme__bar">
+                  <div style={{ width: `${t.pct}%` }} />
                 </div>
-                <p style={{ fontSize: '11px', color: 'var(--text-secondary)', margin: '5px 0 0' }}>{t.fix}</p>
+                <p className="gov-theme__fix">{t.fix}</p>
               </div>
             ))}
           </div>
@@ -145,93 +132,83 @@ export function OperatorContentFeedback() {
         {/* Paged rather than `.slice(0, 12)`, which dropped the thirteenth
             worst-performing piece of content off the end of a table headed
             "which content is failing" and said nothing about having done it. */}
-        <><Table headers={['Content', 'Type', { label: 'Responses', align: 'right' }, { label: 'Complaints', align: 'right' }, { label: 'Helpful', align: 'right' }, 'Read by', 'Commonest complaint', { label: 'Open', align: 'right' }]}>
+        <><Table headers={['Content', 'Type', 'Responses', 'Complaints', 'Helpful', 'Read by', 'Commonest complaint', 'Open']}>
           {/* One type size across the row (the table's own), so every cell sits
               on the same line; secondary columns are told apart by colour, not
               by shrinking them. Figures are tabular so the columns line up. */}
           {page.rows.map(s => (
             <tr key={`${s.surface}-${s.ref}`}>
-              <Td>
-                <div style={{ fontWeight: 700 }}>{nameOf(s.ref)}</div>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>{s.ref}</div>
+              <Td kind="text">
+                <strong>{nameOf(s.ref)}</strong>
+                <div className="c-sub">{s.ref}</div>
               </Td>
-              <Td>{SURFACE_LABEL[s.surface]}</Td>
-              <Td right style={NUM}>{s.total}</Td>
-              <Td right style={NUM}>
-                <span style={{ fontWeight: 700, color: s.unhelpful > 1 ? 'var(--danger)' : 'var(--text)' }}>{s.unhelpful}</span>
+              <Td kind="text" nowrap>{SURFACE_LABEL[s.surface]}</Td>
+              <Td kind="num">{s.total}</Td>
+              <Td kind="num">
+                <strong className={s.unhelpful > 1 ? 'gov-bad' : undefined}>{s.unhelpful}</strong>
               </Td>
-              <Td right style={NUM}>{s.helpfulPct === null ? '—' : `${s.helpfulPct}%`}</Td>
-              <Td style={{ color: 'var(--text-secondary)' }}>{s.personas.join(', ')}</Td>
-              <Td style={{ color: s.topReason ? 'var(--text-secondary)' : 'var(--text-tertiary)' }}>
+              <Td kind="num">{s.helpfulPct === null ? '—' : `${s.helpfulPct}%`}</Td>
+              <Td kind="text" clamp={2} title={s.personas.join(', ')}>{s.personas.join(', ')}</Td>
+              <Td kind="text" clamp={2} title={s.topReason ? REASONS[s.topReason].label : 'None'}>
                 {s.topReason ? REASONS[s.topReason].label : 'None'}
               </Td>
-              <Td right style={NUM}>{s.awaiting === 0 ? '—' : s.awaiting}</Td>
+              <Td kind="num">{s.awaiting === 0 ? '—' : s.awaiting}</Td>
             </tr>
           ))}
         </Table>
-        <div style={{ padding: '0 18px 12px' }}><Pager page={page} noun="pieces of content" /></div></>
+        <div className="gov-pager"><Pager page={page} noun="pieces of content" /></div></>
       </SectionCard>
 
       <SectionCard
         title={openOnly ? `The queue (${shown.length})` : `Everything (${shown.length})`}
         subtitle="Undecided first, then whichever misleads readers most, then whoever has waited longest"
         action={
-          <label style={{ display: 'flex', gap: '6px', alignItems: 'center', fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+          <label className="gov-check">
             <input type="checkbox" checked={openOnly} onChange={e => setOpenOnly(e.target.checked)} />
             Only what is still open
           </label>
         }>
         {shown.length === 0 ? <EmptyState message="Nothing outstanding" /> : (
-          <div style={{ padding: '14px 20px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div className="gov-stack gov-stack--tight">
             {shown.map(f => (
-              <div key={f.id} style={{
-                border: `1px solid ${f.state === 'new' ? 'var(--warning)' : 'var(--border)'}`,
-                borderRadius: 'var(--radius-md)', overflow: 'hidden',
-              }}>
-                <div style={{
-                  display: 'flex', gap: '9px', alignItems: 'center', padding: '9px 12px', flexWrap: 'wrap',
-                  background: f.state === 'new' ? 'var(--warning-bg)' : 'var(--bg-alt)',
-                  borderBottom: '1px solid var(--border-light)',
-                }}>
+              <div key={f.id} className={`gov-card${f.state === 'new' ? ' gov-card--warning' : ''}`}>
+                <div className={`gov-card__head${f.state === 'new' ? ' gov-card__head--warning' : ''}`}>
                   {f.helpful
-                    ? <ThumbsUp size={13} style={{ color: 'var(--success)' }} />
-                    : <ThumbsDown size={13} style={{ color: 'var(--danger)' }} />}
-                  <FileText size={12} style={{ color: 'var(--text-tertiary)' }} />
-                  <strong style={{ fontSize: 'var(--text-xs)' }}>{nameOf(f.ref)}</strong>
-                  <span style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>
+                    ? <ThumbsUp size={13} className="gov-good" />
+                    : <ThumbsDown size={13} className="gov-bad" />}
+                  <FileText size={12} className="gov-card__head-icon" />
+                  <strong>{nameOf(f.ref)}</strong>
+                  <span className="gov-card__meta">
                     {SURFACE_LABEL[f.surface]} · {f.ref}
                   </span>
-                  <span style={{
-                    fontSize: '10px', fontWeight: 700, padding: '1px 7px', borderRadius: 'var(--radius-full)',
-                    background: 'white', color: f.helpful ? 'var(--success)' : 'var(--danger)',
-                  }}>
+                  <span className={`gov-pill ${f.helpful ? 'gov-pill--good' : 'gov-pill--bad'}`}>
                     {REASONS[f.reason].label}
                   </span>
-                  <span style={{ marginLeft: 'auto', fontSize: '10px', color: 'var(--text-tertiary)' }}>
+                  <span className="gov-card__meta gov-card__meta--end">
                     {f.author} · {f.persona} · {fmtDate(f.submitted)}
                   </span>
-                  <span style={{ fontSize: '10px', fontWeight: 800, color: STATE_INK[f.state] }}>{f.state}</span>
+                  <span className={`gov-state gov-state--${f.state}`}>{f.state}</span>
                 </div>
 
                 {f.comment && (
-                  <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', margin: 0, padding: '10px 12px', lineHeight: 1.55 }}>
+                  <p className="gov-card__text gov-card__text--sm">
                     “{f.comment}”
                   </p>
                 )}
 
                 {f.action_taken && (
-                  <div style={{ padding: '8px 12px', borderTop: '1px solid var(--border-light)', background: 'var(--bg-alt)' }}>
-                    <div style={{ fontSize: '10px', fontWeight: 700, color: f.state === 'declined' ? 'var(--text-tertiary)' : 'var(--success)' }}>
+                  <div className="gov-card__note">
+                    <div className={`gov-card__note-title${f.state === 'declined' ? ' gov-card__note-title--muted' : ''}`}>
                       {f.state === 'declined' ? 'Declined' : 'Fixed'} by {f.reviewed_by}
                       {f.reviewed_at ? ` · ${fmtDate(f.reviewed_at)}` : ''}
                     </div>
-                    <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{f.action_taken}</div>
+                    <div className="c-sub">{f.action_taken}</div>
                   </div>
                 )}
 
                 {(f.state === 'new' || f.state === 'triaged') && !f.helpful && (
-                  <div style={{ display: 'flex', gap: '8px', padding: '9px 12px', borderTop: '1px solid var(--border-light)', flexWrap: 'wrap', alignItems: 'center' }}>
-                    <span style={{ fontSize: '11px', color: 'var(--text-tertiary)', flex: 1, minWidth: '200px' }}>
+                  <div className="gov-card__foot gov-card__foot--plain">
+                    <span className="gov-card__foot-hint">
                       {REASONS[f.reason].fix}
                     </span>
                     <Btn size="sm" onClick={() => setDeciding(f)}>Close it out</Btn>
@@ -281,15 +258,15 @@ function CloseDialog({ item, title, onClose, onSaved }: {
           } finally { setBusy(false) }
         }}>Save</Btn>
       </>}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      <div className="gov-form">
         <Callout tone="info" title={REASONS[item.reason].label}>{REASONS[item.reason].fix}</Callout>
 
         {item.comment && (
-          <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '11px 13px' }}>
-            <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', fontWeight: 700 }}>
+          <div className="gov-quote">
+            <div className="gov-card__meta">
               {item.author} · {item.persona} · {fmtDate(item.submitted)}
             </div>
-            <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', margin: '4px 0 0', lineHeight: 1.55 }}>
+            <p className="gov-card__text gov-card__text--sm gov-quote__text">
               “{item.comment}”
             </p>
           </div>
