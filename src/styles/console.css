@@ -300,4 +300,5 @@ textarea.c-input { resize: vertical; min-height: 88px; height: auto; padding: 10
 /* A cell's second line (an id, an email, a market and date): secondary by
    colour, never by a smaller size (spec 18, rule 7). */
 .c-sub { color: var(--slate-600); }
+.c-section-pad { padding: var(--space-5); }
 .c-mono { font-family: var(--font-mono); }
