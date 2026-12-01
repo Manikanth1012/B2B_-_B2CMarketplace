@@ -37,18 +37,24 @@ const op = (i: number, name: string) => db.calls[i].ops.find(o => o[0] === name)
 beforeEach(() => { db.calls.length = 0; db.results.length = 0; db.rpc.mockClear() })
 
 describe('sets and versions', () => {
-  it('lists sets with their published version, default first', async () => {
+  it('lists sets with their published version: default first, then seller, business, shopper', async () => {
     db.results.push(
-      { data: [{ id: 's2', audience: 'seller', market: 'IN' }, { id: 's1', audience: 'seller', market: 'default' }], error: null },
+      { data: [
+        { id: 's5', audience: 'shopper', market: 'default' },
+        { id: 's2', audience: 'seller', market: 'IN' },
+        { id: 's4', audience: 'business', market: 'AE' },
+        { id: 's3', audience: 'business', market: 'default' },
+        { id: 's1', audience: 'seller', market: 'default' },
+        { id: 's6', audience: 'seller', market: 'AE' },
+      ], error: null },
       { data: [{ id: 'v1', set_id: 's1' }], error: null },
     )
     const r = await listSets()
     expect(db.calls.map(c => c.table)).toEqual(['onboarding_requirement_sets', 'onboarding_requirement_versions'])
     expect(op(1, 'eq')).toEqual(['state', 'published'])
-    expect(r).toEqual({ ok: true, value: [
-      { id: 's1', audience: 'seller', market: 'default', published: 'v1' },
-      { id: 's2', audience: 'seller', market: 'IN', published: null },
-    ] })
+    expect(r.ok && r.value.map(s => s.id)).toEqual(['s1', 's3', 's5', 's6', 's2', 's4'])
+    expect(r.ok && r.value[0]).toEqual({ id: 's1', audience: 'seller', market: 'default', published: 'v1' })
+    expect(r.ok && r.value[4].published).toBeNull()
   })
 
   it('lists a set’s versions newest first', async () => {
@@ -131,9 +137,16 @@ describe('drafts', () => {
     expect(op(0, 'insert')).toEqual([{ step_id: 'st1', ...d }])
     expect(added.ok && added.value.regulatory_reference).toBe('Tax Procedures Act 2015')
 
-    db.results.push({ data: { id: 'd1', step_id: 'st2', ...d }, error: null })
+    db.results.push({ data: { version_id: 'v9' }, error: null }, { data: { version_id: 'v9' }, error: null },
+      { data: { id: 'd1', step_id: 'st2', ...d }, error: null })
     await updateDocument('d1', { stepId: 'st2', required: false })
-    expect(op(1, 'update')).toEqual([{ required: false, step_id: 'st2' }])
+    expect(db.calls.slice(1, 3).map(c => c.table)).toEqual(['onboarding_requirement_documents', 'onboarding_requirement_steps'])
+    expect(op(3, 'update')).toEqual([{ required: false, step_id: 'st2' }])
+
+    db.results.push({ data: { version_id: 'v9' }, error: null }, { data: { version_id: 'v1' }, error: null })
+    const across = await updateDocument('d1', { stepId: 'st-other' })
+    expect(across).toEqual({ ok: false, missing: false, error: 'A document moves between steps of its own version only.' })
+    expect(db.calls.slice(4).some(c => c.ops.some(o => o[0] === 'update'))).toBe(false)
 
     db.results.push({ data: null, error: { message: 'Document ke-kra-pin belongs to a published version and cannot be changed. Make a new version.', code: 'P0001' } })
     const refused = await removeDocument('d1')
@@ -150,11 +163,11 @@ describe('drafts', () => {
 
 describe('publishing and retiring', () => {
   it('publishes through the function and reads back what it did', async () => {
-    db.results.push({ data: { version_id: 'v9', version: 2, retired: 'v1', repaper: [{ key: 'ke-kra-pin', label: 'KRA PIN' }], followups: 3 }, error: null })
+    db.results.push({ data: { version_id: 'v9', version: 2, retired: 'v1', repaper: [{ key: 'ke-kra-pin', label: 'KRA PIN' }], followups: 3, unplaced: ['PTR-1009'], unplaced_included: false }, error: null })
     const r = await publishVersion('v9', 'KRA PIN for Kenya', true)
     expect(db.calls[0].table).toBe('rpc:publish_requirement_version')
     expect(op(0, 'args')).toEqual([{ p_version: 'v9', p_note: 'KRA PIN for Kenya', p_apply_to_existing: true, p_deadline_days: 30 }])
-    expect(r).toEqual({ ok: true, value: { versionId: 'v9', version: 2, retired: 'v1', repaper: [{ key: 'ke-kra-pin', label: 'KRA PIN' }], followups: 3 } })
+    expect(r).toEqual({ ok: true, value: { versionId: 'v9', version: 2, retired: 'v1', repaper: [{ key: 'ke-kra-pin', label: 'KRA PIN' }], followups: 3, unplaced: ['PTR-1009'], unplacedIncluded: false } })
   })
 
   it('retires through the function, and says why when refused', async () => {

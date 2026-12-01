@@ -165,7 +165,8 @@ function docsOf(content: VersionContent): Map<string, { doc: RequirementDocument
   return out
 }
 
-const unconditionallyRequired = (d: RequirementDocument | undefined) => !!d && d.required && !d.condition
+/* A blank condition is no condition, as the database trims it to null. */
+const unconditionallyRequired = (d: RequirementDocument | undefined) => !!d && d.required && !d.condition?.trim()
 
 /** What changed from `before` (null: nothing published) to `after`. */
 export function diffVersions(before: VersionContent | null, after: VersionContent): VersionDiff {

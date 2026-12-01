@@ -115,8 +115,10 @@ comment on table public.onboarding_requirement_versions is
    guard, audit, copy and key check for no gain; the shape is checked here. */
 create or replace function public.requirement_tasks_valid(p_tasks jsonb)
 returns boolean language sql immutable set search_path = public as $$
-  select jsonb_typeof(p_tasks) = 'array'
-     and not exists (
+  /* The type first, in a CASE, so a non-array fails the check rather than
+     erroring in jsonb_array_elements. */
+  select case when p_tasks is null or jsonb_typeof(p_tasks) <> 'array' then false else (
+     not exists (
        select 1 from jsonb_array_elements(p_tasks) t
         where jsonb_typeof(t) <> 'object'
            or coalesce(btrim(t ->> 'key'), '') !~ '^[a-z0-9][a-z0-9_-]*$'
@@ -125,6 +127,7 @@ returns boolean language sql immutable set search_path = public as $$
            or coalesce(t ->> 'days', '') !~ '^[0-9]+$')
      and (select count(*) from jsonb_array_elements(p_tasks))
        = (select count(distinct t ->> 'key') from jsonb_array_elements(p_tasks) t)
+  ) end
 $$;
 
 create table if not exists public.onboarding_requirement_steps (
@@ -419,6 +422,9 @@ begin
   if v_version is null then
     raise exception 'A document is filed under a step, and that step does not exist.';
   end if;
+  if tg_op = 'UPDATE' and v_version is distinct from old.version_id then
+    raise exception 'Document % moves between steps of its own version only.', old.key;
+  end if;
   new.version_id := v_version;
   v_state := public.requirement_version_state(v_version);
   if v_state is distinct from 'draft' then
@@ -445,7 +451,13 @@ begin
     raise exception 'Only the marketplace changes a follow-up.';
   end if;
   if tg_op = 'DELETE' then
-    raise exception 'A follow-up is closed (done), never removed.';
+    /* Refused through the API only. A partner or account removed by the
+       operator (or a session with nobody signed in) takes its follow-ups
+       with it: the cascade runs as the table owner, one trigger level down. */
+    if current_user::text in ('anon', 'authenticated') and pg_trigger_depth() <= 1 then
+      raise exception 'A follow-up is closed (done), never removed.';
+    end if;
+    return old;
   end if;
   if tg_op = 'INSERT' then
     new.created_at := now();
@@ -589,6 +601,10 @@ create policy "operator_all_onboarding_followups" on public.onboarding_followups
   using (public.current_persona() = 'operator') with check (public.current_persona() = 'operator');
 create policy "partner_read_onboarding_followups" on public.onboarding_followups
   for select to authenticated using (partner_id is not null and partner_id = public.current_partner_id());
+/* A business account reads its own. */
+drop policy if exists "account_read_onboarding_followups" on public.onboarding_followups;
+create policy "account_read_onboarding_followups" on public.onboarding_followups
+  for select to authenticated using (account_id is not null and account_id = public.current_account_id());
 
 drop policy if exists "operator_all_requirement_templates" on public.onboarding_requirement_templates;
 create policy "operator_all_requirement_templates" on public.onboarding_requirement_templates
@@ -596,6 +612,21 @@ create policy "operator_all_requirement_templates" on public.onboarding_requirem
   using (public.current_persona() = 'operator') with check (public.current_persona() = 'operator');
 
 grant execute on function public.requirement_tasks_valid(jsonb) to anon, authenticated;
+
+/* Table privileges, said explicitly rather than left to the platform's
+   defaults (as 20261127400000 does). Row level security and the guards still
+   decide which rows and which changes. */
+revoke all on public.onboarding_requirement_sets, public.onboarding_requirement_versions,
+              public.onboarding_requirement_steps, public.onboarding_requirement_documents from anon;
+grant select on public.onboarding_requirement_sets, public.onboarding_requirement_versions,
+                public.onboarding_requirement_steps, public.onboarding_requirement_documents to anon;
+grant select, insert, update, delete on public.onboarding_requirement_sets, public.onboarding_requirement_versions,
+                public.onboarding_requirement_steps, public.onboarding_requirement_documents to authenticated;
+revoke all on public.onboarding_followups from anon;
+revoke insert, delete, truncate, references, trigger on public.onboarding_followups from authenticated;
+grant select, update on public.onboarding_followups to authenticated;
+revoke all on public.onboarding_requirement_templates from anon;
+grant all on public.onboarding_requirement_templates to authenticated;
 
 /* The old ladders stay, as version 1's source, and are read-only from now on:
    their operator write policies go (reads stay open), so nobody edits a list
@@ -653,6 +684,8 @@ language sql stable security definer set search_path = public as $$
     from public.onboarding_requirement_documents d
     join public.onboarding_requirement_steps s on s.id = d.step_id
    where d.version_id = p_version
+     and (public.requirement_version_state(p_version) <> 'draft'
+          or public.current_persona() = 'operator' or public.is_scheduler())
 $$;
 
 revoke all on function public.resolve_requirement_version(text, text) from public;
@@ -681,6 +714,27 @@ comment on column public.enterprise_accounts.requirement_version_id is
 comment on column public.consumer_profile.requirement_version_id is
   'The shopper requirement version in force when they registered. Null: before 20261201100000 (version 1 of default).';
 
+/* A country as somebody wrote it, as a market code: the code itself, the
+   market's name, or a common alias ('UAE'), trimmed and in any case. Null
+   when it is none of the marketplace's markets. */
+create or replace function public.market_code_of(p_country text)
+returns text language sql stable security definer set search_path = public as $$
+  select m.code
+    from public.markets m
+   where upper(btrim(coalesce(p_country, ''))) <> ''
+     and (upper(m.code) = upper(btrim(p_country))
+          or lower(m.name) = lower(btrim(p_country))
+          or m.code = (select a.code from (values
+               ('UAE', 'AE'), ('U.A.E.', 'AE'), ('U.A.E', 'AE'), ('EMIRATES', 'AE'), ('UNITED ARAB EMIRATES', 'AE'),
+               ('INDIA', 'IN'), ('BHARAT', 'IN'), ('KENYA', 'KE')) as a(alias, code)
+                        where a.alias = upper(btrim(p_country))))
+   order by (upper(m.code) = upper(btrim(p_country))) desc, m.code
+   limit 1
+$$;
+
+revoke all on function public.market_code_of(text) from public;
+grant execute on function public.market_code_of(text) to anon, authenticated;
+
 create or replace function public.stamp_requirement_version() returns trigger
 language plpgsql security definer set search_path = public as $$
 <<sv>>
@@ -692,7 +746,7 @@ begin
   if tg_table_name = 'applications' then
     new.requirement_version_id := public.resolve_requirement_version(new.kind_of, new.country);
   elsif tg_table_name = 'partners' then
-    v_market := coalesce(new.market, (select m.code from public.markets m where m.name = new.country limit 1));
+    v_market := coalesce(new.market, public.market_code_of(new.country));
     new.requirement_version_id := public.resolve_requirement_version('seller', v_market);
   elsif tg_table_name = 'enterprise_accounts' then
     new.requirement_version_id := public.resolve_requirement_version('business', new.market);
@@ -716,6 +770,13 @@ create trigger enterprise_accounts_stamp_requirement_version before insert on pu
 drop trigger if exists consumer_profile_stamp_requirement_version on public.consumer_profile;
 create trigger consumer_profile_stamp_requirement_version before insert on public.consumer_profile
   for each row execute function public.stamp_requirement_version();
+
+/* Sellers accepted from an application were never given a market (only a
+   country). Backfilled once, by the same resolver accept_application now
+   uses; a seller whose country is none of the markets stays null. */
+update public.partners p
+   set market = public.market_code_of(p.country)
+ where p.market is null and public.market_code_of(p.country) is not null;
 
 /* What an applicant is asked to upload, for their own application. */
 create or replace function public.application_requirement_documents(p_ref text, p_code text)
@@ -1067,6 +1128,10 @@ language sql stable security definer set search_path = public as $$
   select n.key, n.label
     from public.onboarding_requirement_documents n
    where n.version_id = p_new and n.required and n.condition is null
+     and (public.requirement_version_state(p_new) <> 'draft'
+          or public.current_persona() = 'operator' or public.is_scheduler())
+     and (p_old is null or public.requirement_version_state(p_old) <> 'draft'
+          or public.current_persona() = 'operator' or public.is_scheduler())
      and not exists (
        select 1 from public.onboarding_requirement_documents o
         where o.version_id = p_old and o.key = n.key and o.required and o.condition is null
@@ -1090,6 +1155,7 @@ declare
   v_keys  jsonb;
   v_follow integer := 0;
   v_scope text[];
+  v_unplaced jsonb := '[]'::jsonb;
 begin
   if public.current_persona() is distinct from 'operator' then
     raise exception 'Only the marketplace publishes onboarding requirements.';
@@ -1125,9 +1191,11 @@ begin
        set state = 'retired', retired_at = now(), retired_by = v_actor
      where id = v_prev.id;
   end if;
+  /* Takes effect on publish: scheduled publishing (a future effective date)
+     is not supported yet, so whatever the draft held is overwritten. */
   update public.onboarding_requirement_versions
      set state = 'published', published_at = now(), published_by = v_actor,
-         effective_from = greatest(coalesce(effective_from, current_date), current_date),
+         effective_from = current_date,
          note = btrim(p_note)
    where id = v.id;
   perform set_config('aventa.requirement_publish', '', true);
@@ -1146,15 +1214,30 @@ begin
       v_scope := array[s.market];
     end if;
 
+    /* Accounts whose market cannot be told. A default set speaks for them
+       too (they are on default, having no market of their own); a market's
+       set cannot place them, and the result names them either way. */
+    if s.audience = 'seller' then
+      select coalesce(jsonb_agg(p0.id order by p0.id), '[]'::jsonb) into v_unplaced
+        from public.partners p0
+       where p0.status = 'live' and coalesce(p0.market, public.market_code_of(p0.country)) is null;
+    else
+      select coalesce(jsonb_agg(a0.id order by a0.id), '[]'::jsonb) into v_unplaced
+        from public.enterprise_accounts a0
+       where a0.status = 'active' and a0.market is null;
+    end if;
+
+    /* One audit line for the publish (below), not one per follow-up. */
+    perform set_config('aventa.requirement_quiet', 'on', true);
     if s.audience = 'seller' then
       insert into public.onboarding_followups
         (audience, partner_id, market, version_id, document_key, document_label, reason, due_on, state, created_by, note)
       select 'seller', p.id, p.mkt, v.id, k ->> 'key', k ->> 'label', 'Document needed',
              current_date + p_deadline_days, 'open', v_actor, btrim(p_note)
-        from (select p0.id, coalesce(p0.market, (select m.code from public.markets m where m.name = p0.country limit 1)) as mkt
+        from (select p0.id, coalesce(p0.market, public.market_code_of(p0.country)) as mkt
                 from public.partners p0 where p0.status = 'live') p
         cross join jsonb_array_elements(v_keys) k
-       where p.mkt = any (v_scope)
+       where (p.mkt = any (v_scope) or (p.mkt is null and s.market = 'default'))
          and not exists (select 1 from public.onboarding_followups f
                           where f.partner_id = p.id and f.document_key = k ->> 'key' and f.state <> 'done');
     else
@@ -1164,11 +1247,13 @@ begin
              current_date + p_deadline_days, 'open', v_actor, btrim(p_note)
         from public.enterprise_accounts a
         cross join jsonb_array_elements(v_keys) k
-       where a.status = 'active' and a.market = any (v_scope)
+       where a.status = 'active'
+         and (a.market = any (v_scope) or (a.market is null and s.market = 'default'))
          and not exists (select 1 from public.onboarding_followups f
                           where f.account_id = a.id and f.document_key = k ->> 'key' and f.state <> 'done');
     end if;
     get diagnostics v_follow = row_count;
+    perform set_config('aventa.requirement_quiet', '', true);
   end if;
 
   insert into public.operator_audit_log
@@ -1178,12 +1263,13 @@ begin
      'Onboarding requirements published',
      'onboarding_requirements:' || s.audience || ':' || s.market, 'Onboarding', 'info',
      case when v_prev.id is null then 'none published' else 'version ' || v_prev.version end,
-     format('version %s: %s (%s required document(s) new or changed; %s follow-up(s) due in %s days)',
-            v.version, btrim(p_note), jsonb_array_length(v_keys), v_follow, p_deadline_days),
+     format('version %s: %s (%s required document(s) new or changed; %s follow-up(s) due in %s days; %s account(s) with no market)',
+            v.version, btrim(p_note), jsonb_array_length(v_keys), v_follow, p_deadline_days, jsonb_array_length(v_unplaced)),
      'success');
 
   return jsonb_build_object('version_id', v.id, 'version', v.version, 'audience', s.audience, 'market', s.market,
-                            'retired', v_prev.id, 'repaper', v_keys, 'followups', v_follow);
+                            'retired', v_prev.id, 'repaper', v_keys, 'followups', v_follow,
+                            'unplaced', v_unplaced, 'unplaced_included', s.market = 'default');
 end $$;
 
 /* Retire a published version: the market falls back to default. Default's own
@@ -1432,6 +1518,8 @@ begin
   end if;
 
   v_ver := public.effective_requirement_version(app.requirement_version_id, app.kind_of);
+  select s.key into v_first from onboarding_requirement_steps s
+   where s.version_id = v_ver and s.is_gate order by s.sort_order, s.key limit 1;
 
   select count(*) into n from public.requirement_documents_of(v_ver) k
    where k.required and k.condition is null
@@ -1549,9 +1637,10 @@ begin
   /* ---- a seller, which is what this function used to only do ---- */
   v_partner := 'PTR-' || nextval('partner_ref_seq')::text;
 
-  insert into partners (id, name, type, status, country, contact, email, joined, tier, tier_id, requirement_version_id)
+  insert into partners (id, name, type, status, country, contact, email, joined, tier, tier_id, requirement_version_id, market)
   values (v_partner, app.company, app.kind, 'onboarding', v_country,
-          app.contact_name, app.email, to_char(now(), 'DD Mon YYYY'), 'Bronze', 'bronze', v_ver);
+          app.contact_name, app.email, to_char(now(), 'DD Mon YYYY'), 'Bronze', 'bronze', v_ver,
+          public.market_code_of(app.country));
 
   perform open_partner_journey(
     v_partner,
@@ -1559,7 +1648,7 @@ begin
       || case when coalesce(trim(p_note), '') = '' then '' else ': ' || trim(p_note) end,
     app.contact_name, app.submitted_on,
     array(select f.label from application_fields f
-           where f.gate_id = 'apply' and f.required and f.kind_of = 'seller'
+           where f.gate_id = v_first and f.required and f.kind_of = 'seller'
            order by f.sort_order));
 
   insert into onboarding_documents (id, gate_id, partner_id, name, kind, size, uploaded_by, uploaded_at, sort_order, path)
@@ -1575,8 +1664,6 @@ begin
     join public.requirement_documents_of(v_ver) k on k.key = d.kind_id
    where d.application_id = app.id;
 
-  select s.key into v_first from onboarding_requirement_steps s
-   where s.version_id = v_ver and s.is_gate order by s.sort_order, s.key limit 1;
   insert into onboarding_tasks (id, partner_id, gate_id, title, detail, owner, due)
   select 'OB-' || replace(v_partner, 'PTR-', '') || '-' || (t.value ->> 'key'),
          v_partner, s.key, t.value ->> 'title', coalesce(t.value ->> 'detail', ''), t.value ->> 'owner',
@@ -1622,6 +1709,7 @@ end $function$
      - a live seller's onboarding document (`doc-<partner>-<key>`, as
        accept_application files it) older than its version's
        validity_months gets one open 'Expired' follow-up, due in 30 days;
+       (not again once the operator has closed one after that upload expired);
      - an open follow-up past its deadline is marked overdue, which flags the
        account and suspends nothing.
    Seeded versions give no document a validity, so the first is empty until
@@ -1661,6 +1749,11 @@ begin
              and (od.uploaded_at + make_interval(months => k.validity_months))::date < p_as_of) x
    where not exists (select 1 from public.onboarding_followups f
                       where f.partner_id = x.partner_id and f.document_key = x.key and f.state <> 'done')
+     /* Closed by the operator after this upload had expired: the desk has
+        dealt with it, and the night does not ask again for the same file. */
+     and not exists (select 1 from public.onboarding_followups f
+                      where f.partner_id = x.partner_id and f.document_key = x.key and f.state = 'done'
+                        and f.done_at > x.uploaded_at + make_interval(months => x.validity_months))
    order by x.partner_id, x.key;
   get diagnostics v_expired = row_count;
 
@@ -1698,6 +1791,7 @@ declare
   v_partner text;
   v_ver2    integer;
   v_scope   text[];
+  v_lp      record;
 begin
   if not public.is_scheduler() then
     raise exception 'This session (%) is not one the schedule runs as, so the checks below would be refused.', session_user;
@@ -1906,8 +2000,9 @@ begin
     end if;
     select s.id into v_step from public.onboarding_requirement_steps s
      where s.version_id = v_draft order by s.sort_order limit 1;
-    insert into public.onboarding_requirement_documents (step_id, version_id, key, label, required, sort_order)
-    values (v_step, v_draft, 'zz-selfcheck-doc', 'Self-check certificate', true, 999);
+    insert into public.onboarding_requirement_documents (step_id, version_id, key, label, required, validity_months, sort_order)
+    values (v_step, v_draft, 'zz-selfcheck-doc', 'Self-check certificate', true, 12, 999);
+    update public.onboarding_requirement_versions v set effective_from = current_date + 40 where v.id = v_draft;
 
     /* Who apply-to-existing should reach: live sellers in every market on default. */
     select array_agg(m.code) into v_scope from public.markets m
@@ -1916,7 +2011,8 @@ begin
                         where ms.audience = 'seller' and ms.market = m.code and mv.state = 'published');
     select count(*) into v_m from public.partners p
      where p.status = 'live'
-       and coalesce(p.market, (select m.code from public.markets m where m.name = p.country limit 1)) = any (coalesce(v_scope, '{}'::text[]))
+       and (coalesce(p.market, public.market_code_of(p.country)) = any (coalesce(v_scope, '{}'::text[]))
+            or coalesce(p.market, public.market_code_of(p.country)) is null)
        and not exists (select 1 from public.onboarding_followups f
                         where f.partner_id = p.id and f.document_key = 'zz-selfcheck-doc' and f.state <> 'done');
 
@@ -1927,7 +2023,9 @@ begin
        or (select v.state from public.onboarding_requirement_versions v where v.id = v_cur) <> 'retired'
        or (select v.retired_at from public.onboarding_requirement_versions v where v.id = v_cur) is null
        or (v_res ->> 'version')::integer <> v_ver2
-       or public.resolve_requirement_version('seller', 'default') is distinct from v_draft then
+       or public.resolve_requirement_version('seller', 'default') is distinct from v_draft
+       or (select v.effective_from from public.onboarding_requirement_versions v where v.id = v_draft) is distinct from current_date
+       or not (v_res ? 'unplaced') or (v_res ->> 'unplaced_included')::boolean is distinct from true then
       raise exception 'publishing did not make the draft version % the published one and retire the last (%)', v_ver2, v_res;
     end if;
     if not exists (select 1 from public.operator_audit_log a
@@ -1935,6 +2033,11 @@ begin
                       and a.action = 'Onboarding requirements published' and a.category = 'Onboarding'
                       and a.after_val like 'version ' || v_ver2 || ': Self-check: one more document%') then
       raise exception 'publishing is not in the audit log';
+    end if;
+    if exists (select 1 from public.operator_audit_log a
+                where a.category = 'Onboarding' and a.object like 'onboarding_followups:%'
+                  and a.after_val like '%zz-selfcheck-doc%') then
+      raise exception 'publishing wrote an audit line per follow-up as well as its summary';
     end if;
     if jsonb_array_length(v_res -> 'repaper') <> 1 or (v_res -> 'repaper' -> 0 ->> 'key') <> 'zz-selfcheck-doc' then
       raise exception 'publishing did not find exactly the one new required document (%)', v_res;
@@ -1998,6 +2101,37 @@ begin
         raise exception 'the night did not mark a missed deadline overdue (%)', v_res;
       end if;
       perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+    end if;
+
+    /* The night asks for an expired upload once, and not again after the
+       operator closes it. On a live seller stamped with the new version
+       (whose self-check document is valid for 12 months), holding that
+       document uploaded two years ago. */
+    select p.id, g.id as gate into v_lp
+      from public.partners p join public.onboarding_gates g on g.partner_id = p.id
+     where p.status = 'live' order by p.id, g.id limit 1;
+    if v_lp.id is null then
+      raise notice 'REQUIREMENTS SELF-CHECK: no live seller with a gate, so the expiry re-open check did not run.';
+    else
+      perform set_config('request.jwt.claims', null, true);
+      update public.partners p set requirement_version_id = v_draft where p.id = v_lp.id;
+      insert into public.onboarding_documents (id, gate_id, partner_id, name, kind, size, uploaded_by, uploaded_at, sort_order)
+      values ('doc-' || v_lp.id || '-zz-selfcheck-doc', v_lp.gate, v_lp.id, 'Self-check certificate', 'PDF', '1 KB',
+              'Self-check', now() - interval '2 years', 999)
+      on conflict (id) do update set uploaded_at = excluded.uploaded_at;
+      delete from public.onboarding_followups f where f.partner_id = v_lp.id and f.document_key = 'zz-selfcheck-doc';
+      v_res := public.lapse_expired_documents(current_date);
+      if (select count(*) from public.onboarding_followups f
+           where f.partner_id = v_lp.id and f.document_key = 'zz-selfcheck-doc' and f.reason = 'Expired' and f.state = 'open') <> 1 then
+        raise exception 'the night did not ask for an expired upload (%)', v_res;
+      end if;
+      update public.onboarding_followups f set state = 'done'
+       where f.partner_id = v_lp.id and f.document_key = 'zz-selfcheck-doc';
+      v_res := public.lapse_expired_documents(current_date);
+      if (select count(*) from public.onboarding_followups f
+           where f.partner_id = v_lp.id and f.document_key = 'zz-selfcheck-doc' and f.state <> 'done') <> 0 then
+        raise exception 'the night re-opened an expired upload the operator had closed (%)', v_res;
+      end if;
     end if;
 
     /* 6: a shopper reads the published requirements and writes nothing. */

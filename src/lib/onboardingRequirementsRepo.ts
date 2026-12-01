@@ -17,6 +17,7 @@
 import { supabase } from './supabase'
 import { isMissing } from './basketRepo'
 import type { Kept } from './basketRepo'
+import { AUDIENCES } from './onboardingRequirements'
 import type {
   Audience, PublishedSet, RequirementDocument, RequirementSet, RequirementStep, RequirementTask,
   RequirementVersion, VersionContent, VersionState,
@@ -102,7 +103,10 @@ export async function listSets(): Promise<Kept<PublishedSet[]>> {
       id: String(s.id), audience: String(s.audience) as Audience, market: String(s.market),
       published: pub.get(String(s.id)) ?? null,
     }))
-    rows.sort((a, b) => (a.market === 'default' ? -1 : b.market === 'default' ? 1 : a.market.localeCompare(b.market)))
+    /* Default first, then by audience (seller, business, shopper), then market. */
+    const aud = (a: Audience) => AUDIENCES.indexOf(a)
+    rows.sort((a, b) => (Number(b.market === 'default') - Number(a.market === 'default'))
+      || aud(a.audience) - aud(b.audience) || a.market.localeCompare(b.market))
     return { ok: true, value: rows }
   } catch (e) {
     return fail(e)
@@ -267,7 +271,21 @@ export async function updateDocument(
 ): Promise<Kept<RequirementDocument>> {
   try {
     const row = documentRow(patch)
-    if (patch.stepId) row.step_id = patch.stepId
+    if (patch.stepId) {
+      /* A document moves between steps of its own version only (the database refuses the rest too). */
+      const [doc, step] = await Promise.all([
+        supabase.from('onboarding_requirement_documents').select('version_id').eq('id', documentId).single(),
+        supabase.from('onboarding_requirement_steps').select('version_id').eq('id', patch.stepId).single(),
+      ])
+      if (doc.error) return fail(doc.error)
+      if (step.error) return fail(step.error)
+      const from = (doc.data as Record<string, unknown> | null)?.version_id
+      const to = (step.data as Record<string, unknown> | null)?.version_id
+      if (!from || from !== to) {
+        return { ok: false, missing: false, error: 'A document moves between steps of its own version only.' }
+      }
+      row.step_id = patch.stepId
+    }
     const { data, error } = await supabase.from('onboarding_requirement_documents')
       .update(row).eq('id', documentId).select(DOCUMENT).single()
     if (error) return fail(error)
@@ -312,6 +330,10 @@ export interface PublishResult {
   versionId: string
   version: number
   retired: string | null
+  /** Accounts whose market could not be told. */
+  unplaced: string[]
+  /** True for a default set, which asks them too. */
+  unplacedIncluded: boolean
   /** Required documents new or changed against what the accounts were asked. */
   repaper: { key: string; label: string }[]
   followups: number
@@ -335,6 +357,8 @@ export async function publishVersion(
           ? (r.repaper as Record<string, unknown>[]).map(x => ({ key: String(x.key), label: String(x.label) }))
           : [],
         followups: Number(r.followups ?? 0),
+        unplaced: Array.isArray(r.unplaced) ? (r.unplaced as unknown[]).map(String) : [],
+        unplacedIncluded: r.unplaced_included === true,
       },
     }
   } catch (e) {

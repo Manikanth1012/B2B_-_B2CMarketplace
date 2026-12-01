@@ -21,6 +21,30 @@ function fn(src: string, name: string): string {
 }
 
 describe('onboarding requirements by region, as a migration', () => {
+  it('grants table privileges explicitly', () => {
+    const c = squash(code)
+    expect(c).toContain('grant select on public.onboarding_requirement_sets, public.onboarding_requirement_versions, public.onboarding_requirement_steps, public.onboarding_requirement_documents to anon;')
+    expect(c).toContain('grant select, insert, update, delete on public.onboarding_requirement_sets, public.onboarding_requirement_versions, public.onboarding_requirement_steps, public.onboarding_requirement_documents to authenticated;')
+    expect(c).toContain('grant select, update on public.onboarding_followups to authenticated;')
+    expect(c).toContain('grant all on public.onboarding_requirement_templates to authenticated;')
+    expect(c).toContain('create policy "account_read_onboarding_followups"')
+  })
+
+  it('resolves a country to a market and backfills sellers without one', () => {
+    const m = fn(code, 'market_code_of')
+    expect(m).toContain("('uae', 'ae')")
+    expect(m).toContain('lower(m.name) = lower(btrim(p_country))')
+    expect(squash(code)).toContain('update public.partners p set market = public.market_code_of(p.country) where p.market is null')
+  })
+
+  it('shows drafts only to the operator, checks tasks type first, and keeps documents in their version', () => {
+    expect(fn(code, 'requirement_documents_of')).toContain("public.current_persona() = 'operator'")
+    expect(fn(code, 'requirement_repaper_keys')).toContain("public.current_persona() = 'operator'")
+    expect(fn(code, 'requirement_tasks_valid')).toContain("select case when p_tasks is null or jsonb_typeof(p_tasks) <> 'array' then false")
+    expect(fn(code, 'guard_requirement_document')).toContain('moves between steps of its own version only')
+    expect(fn(code, 'guard_onboarding_followup')).toContain('pg_trigger_depth() <= 1')
+  })
+
   it('is one transaction that checks itself last, as the schedule, rolled back with zz999', () => {
     const c = code.trim()
     expect(c.startsWith('begin;')).toBe(true)
@@ -87,10 +111,18 @@ describe('onboarding requirements by region, as a migration', () => {
     expect(p).toContain("'onboarding requirements published'")
     expect(p).toContain('public.requirement_repaper_keys(v.id, v_cmp)')
     expect(p).toContain("p0.status = 'live'")
-    expect(p).toContain("a.status = 'active' and a.market = any (v_scope)")
+    expect(p).toContain("(a.market = any (v_scope) or (a.market is null and s.market = 'default'))")
     expect(p).toContain('current_date + p_deadline_days')
     expect(code).toContain('p_version uuid, p_note text, p_apply_to_existing boolean, p_deadline_days integer default 30')
     expect(fn(code, 'retire_requirement_version')).toContain("if s.market = 'default' then")
+    /* Takes effect on publish; scheduled publishing is not supported yet. */
+    expect(p).toContain('effective_from = current_date,')
+    /* Null-market accounts: asked by a default set, reported either way. */
+    expect(p).toContain("(p.mkt is null and s.market = 'default')")
+    expect(p).toContain("(a.market is null and s.market = 'default')")
+    expect(p).toContain("'unplaced', v_unplaced")
+    /* One audit line per publish, not one per follow-up. */
+    expect(p.indexOf("set_config('aventa.requirement_quiet', 'on', true)")).toBeLessThan(p.indexOf('insert into public.onboarding_followups'))
   })
 
   it('resolves a market to its own published version, else default’s', () => {
@@ -140,7 +172,10 @@ describe('onboarding requirements by region, as a migration', () => {
     const accept = fn(code, 'accept_application')
     expect(accept).toContain('v_ver := public.effective_requirement_version(app.requirement_version_id, app.kind_of);')
     expect(accept).toContain("'on-hold', 0, app.country, v_ver")
-    expect(accept).toContain("'bronze', 'bronze', v_ver")
+    expect(accept).toContain("'bronze', 'bronze', v_ver,")
+    expect(accept).toContain('public.market_code_of(app.country)')
+    expect(accept).toContain('where f.gate_id = v_first and f.required')
+    expect(accept).not.toContain("f.gate_id = 'apply'")
     expect(accept).toContain('case when l.is_gate then l.key end')
     expect(accept).not.toMatch(/from (application_document_kinds|business_onboarding_ladder|onboarding_task_ladder)\b/)
     expect(accept).not.toContain('join application_document_kinds')
@@ -161,6 +196,8 @@ describe('onboarding requirements by region, as a migration', () => {
     expect(now).toContain('k.validity_months is not null')
     expect(now).toContain("'doc-' || p.id || '-' || k.key")
     expect(now).toContain("set state = 'overdue'")
+    expect(now).toContain("f.state = 'done'")
+    expect(now).toContain('f.done_at > x.uploaded_at + make_interval(months => x.validity_months)')
     expect(now).toContain("if public.current_persona() is distinct from 'operator' and not public.is_scheduler() then")
   })
 })

@@ -88,6 +88,14 @@ describe('the diff between versions', () => {
     expect(d.repaperKeys).toEqual(['tax'])
   })
 
+  it('treats a blank condition as none, as the database does', () => {
+    const v2 = structuredClone(v1)
+    v2[0].documents[1] = { ...v2[0].documents[1], required: true, condition: '   ' }
+    const d = diffVersions(v1, v2)
+    expect(d.documents.changed.find(c => c.key === 'ubo')!.requiredAdded).toBe(true)
+    expect(d.repaperKeys).toContain('ubo')
+  })
+
   it('reports a document moved between steps, and validity as a different ask', () => {
     const v2: VersionContent = [
       step('kyc', [doc('inc'), doc('ubo', { required: false }), doc('bank', { validity_months: 12 })]),
