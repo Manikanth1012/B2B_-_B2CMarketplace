@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react'
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Minus } from 'lucide-react'
 import { Sparkline } from './charts/Sparkline'
 
 /**
@@ -12,7 +12,7 @@ import { Sparkline } from './charts/Sparkline'
  * standing bare. In a `KpiRow` the cards share one height and the label,
  * value and foot line sit at the same place on each.
  */
-export function KpiCard({ label, value, delta, icon, children, unit, context, variant, series, breakdown, status, tone }: {
+export function KpiCard({ label, value, delta, icon, children, unit, context, variant, series, breakdown, status, tone, link }: {
   label: string
   icon?: ReactNode
   value: string
@@ -31,6 +31,11 @@ export function KpiCard({ label, value, delta, icon, children, unit, context, va
   status?: string
   /** Colours the value: `warning` for something waiting, `success` for something healthy, `danger` for money or risk owed. */
   tone?: 'warning' | 'success' | 'danger'
+  /** Where the figure is worked: a link at the card's foot ("Open tickets"). A
+      link rather than a clickable card, so the card stays a figure to read and
+      the way on is one named control. `srOnly` finishes its name for a screen
+      reader when the visible words lean on the card. */
+  link?: { label: string; onClick: () => void; srOnly?: string }
 }) {
   const Icon = delta?.direction === 'up' ? ArrowUpRight : delta?.direction === 'down' ? ArrowDownRight : Minus
   return (
@@ -63,6 +68,12 @@ export function KpiCard({ label, value, delta, icon, children, unit, context, va
       )}
       {series && <Sparkline values={series} className="kpi-card__spark" />}
       {children}
+      {link && (
+        <button type="button" className="kpi-card__link" onClick={link.onClick}>
+          {link.label}{link.srOnly && <span className="sr-only"> {link.srOnly}</span>}
+          <ArrowRight size={14} aria-hidden="true" />
+        </button>
+      )}
     </div>
   )
 }

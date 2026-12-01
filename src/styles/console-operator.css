@@ -55,38 +55,8 @@
 }
 
 /* ---------- Dashboard ---------- */
-.op-dash { display: flex; flex-direction: column; gap: 16px; }
 
-/* A stat card that goes somewhere fills its bento cell like one that doesn't. */
-.op-go { display: flex; border-radius: var(--radius-card); }
-.op-go > * { flex: 1; }
-.op-go[role="link"] { cursor: pointer; }
-.op-go[role="link"]:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-
-.op-alert {
-  display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px;
-  background: #FEF3C7; color: #92400E; font-size: var(--text-sm); line-height: 1.5;
-}
-.op-alert__icon { flex-shrink: 0; margin-top: 1px; }
-.op-alert__actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
-.op-alert--clear { background: var(--success-bg); color: var(--success); }
-
-.op-quick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 16px; }
-/* Alone on its row (no alerts beside it) it has five columns, one per link. */
-.op-quick--wide { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-/* An odd last link takes the whole row rather than leaving a gap beside it. */
-.op-quick:not(.op-quick--wide) > :last-child:nth-child(odd) { grid-column: 1 / -1; }
-@media (max-width: 1199px) { .op-quick > :last-child:nth-child(odd) { grid-column: 1 / -1; } }
-@media (max-width: 1199px) { .op-quick--wide { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 767px) { .op-quick, .op-quick--wide { grid-template-columns: 1fr; } }
-.op-quick__link {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius);
-  background: #fff; color: var(--text); font: inherit; font-size: var(--text-sm); font-weight: 600;
-  cursor: pointer; text-align: left;
-}
-.op-quick__link:hover { border-color: var(--blue); background: var(--bg-alt); }
-.op-quick__link:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+/* The dashboard's own sections are the shared .dash classes (ui.css). */
 
 /* Scheduled jobs: one card per night, a row per job. */
 .op-jobs { display: flex; flex-direction: column; gap: 16px; }

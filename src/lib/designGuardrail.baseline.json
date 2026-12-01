@@ -1,6 +1,6 @@
 {
   "total": {
-    "fontSize": 144,
+    "fontSize": 138,
     "hex": 93,
     "radius": 51
   },
@@ -194,11 +194,6 @@
       "fontSize": 0,
       "hex": 1,
       "radius": 3
-    },
-    "components/operator/OperatorDashboard.tsx": {
-      "fontSize": 6,
-      "hex": 0,
-      "radius": 0
     },
     "components/operator/PartnerMarkets.tsx": {
       "fontSize": 7,

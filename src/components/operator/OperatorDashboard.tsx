@@ -1,13 +1,19 @@
 import { useState, useEffect } from 'react'
-import { TrendingUp, TrendingDown, TriangleAlert, ArrowRight } from 'lucide-react'
+import type React from 'react'
 import { supabase } from '../../lib/supabase'
 import type { OperatorProfile, OperatorTicket, SettlementStatement, Category, OperatorListing } from '../../types'
-import { StatCard, SectionCard, Table, Td, StatusPill, PriorityPill, fmtInt, Btn } from './shared'
+import { SectionCard, Table, Td, StatusPill, PriorityPill, fmtInt, Btn, PageHeader, RowActions } from './shared'
 import { useMarket } from '../../lib/MarketContext'
-import { ColumnChart, DonutChart, SERIES, seriesColour } from './charts'
-import { monthlyStats, verticalSplit, inversionInsight, type MonthRow, type VerticalRow } from '../../lib/operatorStats'
+import { ColumnChart, BarChart, compactNumber } from '../ui/charts'
+import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
+import { AttentionList, QuickLinks, type MaybeAttention } from '../ui/Attention'
+import { Spinner } from '../ui/Spinner'
+import { monthlyStats, inversionInsight, type MonthRow, type VerticalRow } from '../../lib/operatorStats'
+import { byCurrency, money, rankingIn, type Money } from '../../lib/money'
+import { loadRefundsDue, type RefundDue } from '../../lib/refundDueRepo'
 import type { OperatorView } from '../../types/view'
-import { BentoGrid, BentoCell } from '../ui'
+
+type Go = (v: OperatorView, opts?: { focus?: string }) => void
 
 /* Views that exist today, and nothing else: a shortcut to a screen that is not
    there would be the dashboard promising something the console cannot do. */
@@ -17,16 +23,19 @@ const QUICK_ACTIONS: { to: OperatorView; label: string }[] = [
   { to: 'op-tickets', label: 'Tickets & SLA' },
   { to: 'op-onboarding', label: 'Onboarding' },
   { to: 'op-enquiries', label: 'Enquiries' },
+  { to: 'op-partners', label: 'Partners' },
 ]
 
-/* A dashboard lists work. It was listing it and then stopping: the operator
-   could read that five settlements were awaiting approval and had no way to
-   open one — every drill-down meant navigating to the other screen and
-   finding the row again by eye.
-   Every figure and every row here now goes to the place the decision is made,
-   carrying which record it was about. */
+interface HeldOrder { id: string; order_ref: string; total: number; currency: string }
+
+/* A dashboard lists work. Every figure and every row here goes to the place
+   the decision is made, carrying which record it was about.
+
+   Spec 18: the four figures that matter most, then what is waiting on the
+   operator in the order it should be done, then the charts, then the two
+   working lists. Shortcuts sit beside the waiting work as secondary links. */
 export function OperatorDashboard(
-  { onNavigate }: { onNavigate?: (v: OperatorView, opts?: { focus?: string }) => void } = {},
+  { onNavigate }: { onNavigate?: Go } = {},
 ) {
   const [profile, setProfile] = useState<OperatorProfile | null>(null)
   const [tickets, setTickets] = useState<OperatorTicket[]>([])
@@ -36,10 +45,14 @@ export function OperatorDashboard(
   const [categories, setCategories] = useState<Category[]>([])
   const [queue, setQueue] = useState<OperatorListing[]>([])
   const [applications, setApplications] = useState(0)
+  /* Null when the read failed: the card then says it does not know, not "0". */
+  const [held, setHeld] = useState<HeldOrder[] | null>([])
+  const [refundsDue, setRefundsDue] = useState<RefundDue[]>([])
   const [loading, setLoading] = useState(true)
   const { book: moneyBook, fmtIn } = useMarket()
 
   useEffect(() => {
+    let live = true
     Promise.all([
       supabase.from('operator_profile').select('*').maybeSingle(),
       supabase.from('support_tickets').select('*').order('sort_order'),
@@ -49,7 +62,10 @@ export function OperatorDashboard(
       supabase.from('categories').select('*').order('sort_order'),
       supabase.from('operator_listings').select('*').eq('status', 'pending'),
       supabase.from('partners').select('id, status').in('status', ['onboarding', 'review']),
-    ]).then(([p, t, s, m, v, c, l, a]) => {
+      /* The Risk screen's own read of held orders, narrowed to what a count and a total need. */
+      supabase.from('orders').select('id, order_ref, total, currency').eq('status', 'held'),
+    ]).then(([p, t, s, m, v, c, l, a, h]) => {
+      if (!live) return
       if (p.data) setProfile(p.data as OperatorProfile)
       if (t.data) setTickets(t.data as OperatorTicket[])
       if (s.data) setStatements(s.data as SettlementStatement[])
@@ -58,315 +74,284 @@ export function OperatorDashboard(
       if (c.data) setCategories(c.data as Category[])
       if (l.data) setQueue(l.data as OperatorListing[])
       setApplications((a.data ?? []).length)
+      setHeld(h.error ? null : ((h.data ?? []) as Record<string, unknown>[]).map(o => ({
+        id: String(o.id), order_ref: String(o.order_ref), total: Number(o.total ?? 0), currency: String(o.currency ?? ''),
+      })))
       setLoading(false)
     })
+    /* Never throws; none when the column is not there yet. */
+    void loadRefundsDue().then(r => { if (live) setRefundsDue(r) })
+    return () => { live = false }
   }, [])
 
-  if (loading) return <div style={{ textAlign: 'center', padding: '40px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
+  if (loading) return <div className="dash__loading"><Spinner size={24} label="Loading the dashboard" /></div>
   if (!profile) return null
 
-  /* Every figure on this screen is a reporting figure: the tables hold one
-     currency (`20260802400000` made them say which) and the aggregate over
-     three markets has already been converted into it. So there is nothing to
-     group here — there is something to label, which is the opposite mistake to
-     the one the wallets screen was making. */
+  /* The profile, monthly and marketplace tables hold one currency, the
+     reporting one, and the aggregate over three markets is already converted
+     into it — so those figures are labelled, not grouped. Settlements, held
+     orders and refunds are each in their own money and are grouped (rule 9):
+     never added together across currencies. */
   const reportingCurrency = profile.currency ?? moneyBook.currencies.find(c => c.is_reporting)?.code ?? 'USD'
   const report = (n: number, currency?: string) => fmtIn(Number(n), currency ?? reportingCurrency)
+  const today = new Date().toISOString().slice(0, 10)
+  const rank = rankingIn(reportingCurrency, moneyBook.rates, today)
+  const go: Go = (v, opts) => onNavigate?.(v, opts)
 
   const openTickets = tickets.filter(t => t.status === 'open')
   const breachedTickets = tickets.filter(t => t.breached)
   const stats = monthlyStats(months)
-  const split = verticalSplit(verticals, categories)
   const insight = inversionInsight(verticals, categories)
-  const gmvTrendNum = (profile.forecast_gmv - profile.gmv) / profile.gmv * 100
-  const gmvTrend = gmvTrendNum.toFixed(1)
+  const gmvTrendNum = profile.gmv ? (profile.forecast_gmv - profile.gmv) / profile.gmv * 100 : 0
+
+  const dueGroups = byCurrency(statements.map(st => money(Number(st.net), st.currency ?? reportingCurrency)))
+  const due = groupsToKpi(dueGroups, fmtIn, '—', rank)
+  const heldGroups = byCurrency((held ?? []).map(o => money(o.total, o.currency)))
+  const refundGroups = byCurrency(refundsDue.map(r => money(r.amount, r.currency)))
+  const groupsLine = (gs: readonly { currency: string; total: Money }[]) =>
+    gs.map(g => fmtIn(g.total.amount, g.currency)).join(' · ')
+
+  /* The marketplaces in their own order, each keyed by its id so it keeps its
+     colour on every chart in the app. */
+  const markets = [...categories].sort((a, b) => a.sort_order - b.sort_order)
+    .map(c => ({ c, v: verticals.find(x => x.category_id === c.id) }))
+    .filter((x): x is { c: Category; v: VerticalRow } => !!x.v)
+  const marketCurrency = verticals.find(v => v.currency)?.currency ?? reportingCurrency
+  const short = (c: Category) => c.name.split(' ')[0]
 
   const handleApproveSettlement = async (id: string) => {
     await supabase.from('settlement_statements').update({
       status: 'approved', approved_by: 'Finance Team', approved_at: new Date().toISOString(),
     }).eq('id', id)
-    setStatements(prev => prev.filter(s => s.id !== id))
+    setStatements(prev => prev.filter(st => st.id !== id))
   }
 
-  const hasAlerts = queue.length > 0 || applications > 0
-  const quickActions = (
-    <SectionCard title="Quick actions" subtitle="Jump to the screens you use most">
-      <div className={`op-quick${hasAlerts ? '' : ' op-quick--wide'}`}>
-        {QUICK_ACTIONS.map(q => (
-          <button key={q.to} type="button" className="op-quick__link" onClick={() => onNavigate?.(q.to)}>
-            {q.label}
-            <ArrowRight size={16} aria-hidden="true" />
-          </button>
-        ))}
-      </div>
-    </SectionCard>
-  )
+  /* Exceptions, most urgent first: what is already wrong or owed to somebody,
+     then decisions waiting, then things to keep an eye on. Only what is
+     non-zero is listed. */
+  const n = (count: number, one: string, many: string) => `${fmtInt(count)} ${count === 1 ? one : many}`
+  const attention: MaybeAttention[] = [
+    profile.sla_breaches > 0 && {
+      id: 'sla', tone: 'danger',
+      title: `${n(profile.sla_breaches, 'ticket is', 'tickets are')} past the SLA`,
+      detail: `${fmtInt(profile.open_tickets)} tickets open in all`,
+      action: { label: 'Open Tickets & SLA', onClick: () => go('op-tickets') },
+    },
+    held && held.length > 0 && {
+      id: 'held', tone: 'danger',
+      title: `${n(held.length, 'order is', 'orders are')} held for a fraud review`,
+      detail: `${groupsLine(heldGroups)} · release or cancel on the Risk screen`,
+      action: { label: 'Open Risk', onClick: () => go('op-risk') },
+    },
+    refundsDue.length > 0 && {
+      id: 'refund-due', tone: 'danger',
+      title: `${n(refundsDue.length, 'payment is', 'payments are')} to be refunded at the provider`,
+      detail: `${groupsLine(refundGroups)} · taken, then refused because the orders did not match`,
+      action: { label: 'Open Orders', onClick: () => go('op-orders') },
+    },
+    profile.dunning_cases > 0 && {
+      id: 'dunning', tone: 'warning',
+      title: `${n(profile.dunning_cases, 'account is', 'accounts are')} in collections for overdue payments`,
+      detail: 'Active dunning cases',
+      action: { label: 'Open Dunning', onClick: () => go('op-dunning') },
+    },
+    statements.length > 0 && {
+      id: 'settlements', tone: 'warning',
+      title: `${n(statements.length, 'settlement statement is', 'settlement statements are')} awaiting approval`,
+      detail: `${groupsLine(dueGroups)} net to partners`,
+      action: { label: 'Open Settlement Runs', onClick: () => go('op-settlement') },
+    },
+    queue.length > 0 && {
+      id: 'listings', tone: 'warning',
+      title: `${n(queue.length, 'listing is', 'listings are')} waiting for catalogue review`,
+      action: { label: 'Review the first listing', onClick: () => go('op-catalogue', { focus: queue[0].product_id }) },
+    },
+    applications > 0 && {
+      id: 'applications', tone: 'warning',
+      title: `${n(applications, 'partner application is', 'partner applications are')} in onboarding or review`,
+      action: { label: 'Open partner onboarding', onClick: () => go('op-onboarding') },
+    },
+    profile.refund_requests > 0 && {
+      id: 'refunds', tone: 'info',
+      title: `${n(profile.refund_requests, 'refund request is', 'refund requests are')} pending a decision`,
+      action: { label: 'Open Refunds', onClick: () => go('op-refunds') },
+    },
+    profile.churn_risk > 0 && {
+      id: 'churn', tone: 'info',
+      title: `${n(profile.churn_risk, 'account is', 'accounts are')} flagged as a churn risk`,
+      action: { label: 'Open Dunning', onClick: () => go('op-dunning') },
+    },
+  ]
 
   return (
-    <div className="op-dash">
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Operator Dashboard</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>{profile.operator_name} · Marketplace overview</p>
+    <div className="dash">
+      <PageHeader title="Operator dashboard"
+        description={`${profile.operator_name} · marketplace overview · figures in ${reportingCurrency} unless marked`} />
+
+      <KpiRow label="Marketplace summary">
+        {/* A rollup over orders placed in several currencies, already converted:
+            a reporting figure, labelled as one, not cash in the bank. */}
+        <KpiCard variant="money" label="Gross value (GMV)" unit={reportingCurrency} value={report(profile.gmv)}
+          series={months.length > 1 ? months.map(m => Number(m.gross)) : undefined}
+          status={`${fmtInt(profile.total_orders)} orders · ${report(profile.avg_order_value)} average`}
+          context={`Commission ${report(profile.commission)} · ${profile.commission_rate}% blended take`} />
+        {/* Statements are in the partner's own money: the largest leads, the rest are listed. */}
+        <KpiCard variant="money" label="Settlements awaiting approval" unit={due.unit} value={due.value} breakdown={due.breakdown}
+          tone={statements.length > 0 ? 'warning' : undefined}
+          status={statements.length === 0 ? 'Nothing waiting' : `${n(statements.length, 'statement', 'statements')}, net to partners`}
+          link={{ label: 'Settlement Runs', srOnly: 'for the statements awaiting approval', onClick: () => go('op-settlement') }} />
+        <KpiCard variant="ops" label="Open tickets" value={fmtInt(profile.open_tickets)}
+          tone={profile.sla_breaches > 0 ? 'danger' : undefined}
+          status={profile.sla_breaches === 0 ? 'No SLA breaches' : n(profile.sla_breaches, 'SLA breach', 'SLA breaches')}
+          link={{ label: 'Tickets & SLA', srOnly: 'for the open tickets', onClick: () => go('op-tickets') }} />
+        <KpiCard variant="risk" label="Held for fraud review" value={held === null ? '—' : fmtInt(held.length)}
+          status={held === null ? 'Held orders could not be read' : held.length === 0 ? 'Nothing held' : groupsLine(heldGroups)}
+          context="Released or cancelled on the Risk screen"
+          link={{ label: 'Risk', srOnly: 'for the held orders', onClick: () => go('op-risk') }} />
+      </KpiRow>
+
+      <div className="dash__split">
+        <SectionCard level={2} title="Needs attention" subtitle="What is waiting on you, most urgent first">
+          <AttentionList items={attention} />
+        </SectionCard>
+        <SectionCard level={2} title="Quick actions" subtitle="The screens you use most">
+          <QuickLinks links={QUICK_ACTIONS.map(q => ({
+            id: q.to, label: q.label, onClick: () => go(q.to),
+            meta: q.to === 'op-partners' ? `${fmtInt(profile.active_partners)} active · ${fmtInt(profile.pending_applications)} pending` : undefined,
+          }))} />
+        </SectionCard>
       </div>
 
-      <BentoGrid cols={4}>
-        {/* A rollup over orders placed in rupees, shillings and dirhams. It is
-            already converted — that is what a reporting figure is — and now it
-            says so, because "$4.2m GMV" and "$4.2m in the bank" are different
-            claims and the screen was making the second one by accident. */}
-        <BentoCell>
-          <StatCard label={`Total GMV, in ${reportingCurrency}`} value={report(profile.gmv)}
-                    sublabel={`${fmtInt(profile.total_orders)} orders · ${report(profile.avg_order_value)} avg`} color="var(--brand-navy)" />
-        </BentoCell>
-        <BentoCell>
-          <StatCard label={`Commission, in ${reportingCurrency}`} value={report(profile.commission)}
-                    sublabel={`${profile.commission_rate}% blended take`} color="var(--brand-accent-dark)" />
-        </BentoCell>
-        <BentoCell>
-          <Go to="op-partners" go={onNavigate}>
-            <StatCard label="Active Partners" value={fmtInt(profile.active_partners)} sublabel={`${profile.pending_applications} pending applications`} />
-          </Go>
-        </BentoCell>
-        <BentoCell>
-          <Go to="op-tickets" go={onNavigate}>
-            <StatCard label="Open Tickets" value={fmtInt(profile.open_tickets)} sublabel={`${profile.sla_breaches} SLA breaches`} color={profile.sla_breaches > 0 ? 'var(--danger)' : undefined} />
-          </Go>
-        </BentoCell>
-        <BentoCell>
-          <Go to="op-settlement" go={onNavigate}>
-            <StatCard label="Settlements Due" value={fmtInt(profile.settlement_due)} sublabel="Awaiting approval" color="var(--warning)" />
-          </Go>
-        </BentoCell>
-        <BentoCell>
-          <Go to="op-refunds" go={onNavigate}>
-            <StatCard label="Refund Requests" value={fmtInt(profile.refund_requests)} sublabel="Pending decision" />
-          </Go>
-        </BentoCell>
-        <BentoCell>
-          <Go to="op-dunning" go={onNavigate}>
-            <StatCard label="Dunning Cases" value={fmtInt(profile.dunning_cases)} sublabel="Active collections" color="var(--danger)" />
-          </Go>
-        </BentoCell>
-        <BentoCell>
-          <Go to="op-dunning" go={onNavigate}>
-            <StatCard label="Churn Risk" value={fmtInt(profile.churn_risk)} sublabel="Accounts flagged" color="var(--warning)" />
-          </Go>
-        </BentoCell>
-      </BentoGrid>
-
-      {/* What is actually waiting on this person, first — the prototype leads with
-          it, and a dashboard that opens with a chart buries the work. It is the
-          "Operational alerts" card now; the quick actions beside it go only to
-          screens that already exist. */}
-      {hasAlerts && <BentoGrid cols={4}>
-          <BentoCell span={2}>
-            <SectionCard title="Operational alerts" subtitle="Work waiting on you">
-              <div className="op-alert">
-                <TriangleAlert size={17} className="op-alert__icon" />
-                <div>
-                  <strong>{queue.length} listing{queue.length === 1 ? '' : 's'} and {applications} partner application{applications === 1 ? '' : 's'} are waiting on you.</strong>
-                  <div className="op-alert__actions">
-                    {queue.length > 0 && (
-                      <Btn size="sm" variant="secondary" onClick={() => onNavigate?.('op-catalogue', { focus: queue[0].product_id })}>
-                        Review the first listing
-                      </Btn>
-                    )}
-                    {applications > 0 && (
-                      <Btn size="sm" variant="secondary" onClick={() => onNavigate?.('op-onboarding')}>
-                        Open partner onboarding
-                      </Btn>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </SectionCard>
-          </BentoCell>
-        <BentoCell span={2}>{quickActions}</BentoCell>
-      </BentoGrid>}
-      {/* With nothing waiting there is no alerts card to sit beside, and a
-          half-width card left half the row empty. It takes the whole row. */}
-      {!hasAlerts && quickActions}
-
-      <SectionCard title="Marketplace categories" subtitle="One platform, one settlement engine, six commercial propositions">
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: '12px', padding: '4px' }}>
-          {categories.map((c, i) => {
-            const v = verticals.find(x => x.category_id === c.id)
-            return (
-              <div key={c.id} style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '12px', borderLeft: `3px solid ${seriesColour(i)}` }}>
-                <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700 }}>{c.name}</div>
-                <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{c.audience}</div>
-                {v && (
-                  <div style={{ marginTop: '8px', fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
-                    <div style={{ fontWeight: 700, color: 'var(--text)' }}>{report(v.gross, v.currency)}</div>
-                    <div>{fmtInt(v.orders)} orders</div>
-                  </div>
-                )}
-              </div>
-            )
-          })}
+      {markets.length > 0 && (
+        <div className="dash__split">
+          <SectionCard level={2} title="Orders and gross value by marketplace"
+            subtitle={`Two measures, two charts: never one axis carrying both. Gross value in ${marketCurrency}.`}>
+            <div className="dash__pair">
+              <ColumnChart caption="Orders" label="Orders by marketplace" yLabel="Orders" xLabel="Marketplace"
+                format={fmtInt} tickFormat={compactNumber}
+                data={markets.map(({ c, v }) => ({ label: short(c), value: v.orders, key: c.id }))} />
+              <ColumnChart caption="Gross value" label={`Gross value by marketplace, in ${marketCurrency}`}
+                yLabel={`Gross value (${marketCurrency})`} xLabel="Marketplace"
+                format={x => report(x, marketCurrency)} tickFormat={compactNumber}
+                data={markets.map(({ c, v }) => ({ label: short(c), value: Number(v.gross), key: c.id }))} />
+            </div>
+            {insight && <p className="dash__note dash__note--flush">{insight}</p>}
+          </SectionCard>
+          <SectionCard level={2} title="Commission mix"
+            subtitle={`Commission by marketplace, largest first · ${report(profile.commission)} in all`}>
+            <div className="dash__body">
+              <BarChart label={`Commission by marketplace, in ${marketCurrency}, ranked`} share
+                format={x => report(x, marketCurrency)}
+                data={markets.map(({ c, v }) => ({ label: short(c), value: Number(v.commission), key: c.id }))} />
+            </div>
+          </SectionCard>
         </div>
-      </SectionCard>
+      )}
 
-      <SectionCard
-        title="Gross value by month"
-        subtitle="The two views reconcile: the last three months sum exactly to the 90-day figure above"
-      >
-        <div style={{ padding: '4px 4px 0' }}>
-          <ColumnChart
-            label="Gross merchandise value by month"
-            data={months.map(m => ({ label: m.month.split(' ')[0], value: Number(m.gross), muted: m.aggregated, note: `${fmtInt(m.orders)} orders` }))}
-          />
-          <div style={{ display: 'flex', gap: '24px', flexWrap: 'wrap', marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--border-light)' }}>
-            <Figure label="Average month" value={report(stats.average)} />
-            <Figure label="Best month" value={report(stats.best?.gross ?? 0)} sub={stats.best?.month} />
-            <Figure label="Orders" value={fmtInt(stats.orders)} />
-            <div style={{ flex: 1 }} />
+      {months.length > 0 && (
+        <SectionCard level={2} title="Gross value by month"
+          subtitle="The two views reconcile: the last three months sum exactly to the 90-day figure above">
+          <div className="dash__body">
+            <ColumnChart label={`Gross merchandise value by month, in ${reportingCurrency}`} yLabel={`Gross value (${reportingCurrency})`}
+              format={x => report(x)} tickFormat={compactNumber}
+              data={months.map(m => ({ label: m.month.split(' ')[0], value: Number(m.gross), muted: m.aggregated, note: `${fmtInt(m.orders)} orders` }))} />
+            <dl className="dash__figures">
+              <Figure label="Average month" value={report(stats.average)} />
+              <Figure label="Best month" value={report(stats.best?.gross ?? 0)} sub={stats.best?.month} />
+              <Figure label="Orders" value={fmtInt(stats.orders)} />
+            </dl>
             {/* A chart that mixes carried-forward aggregates with line-level months
                 without saying so is claiming a precision it does not have. */}
-            <div style={{ maxWidth: '340px' }}>
-              <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Where the numbers come from</div>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                {stats.aggregated} months are monthly aggregates, shown faded; the most recent {stats.lineLevel} are computed from orders held at line level.
-              </div>
-            </div>
-          </div>
-        </div>
-      </SectionCard>
-
-      <BentoGrid cols={3}>
-        <BentoCell span={2}>
-        <SectionCard title="Order count against gross value" subtitle="Two measures, two charts — never one axis carrying both">
-          <div style={{ padding: '4px' }}>
-            <ColumnChart label="Orders by marketplace" data={split.orders} format={fmtInt} colour={SERIES[0]} />
-            <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', margin: '10px 0 14px' }}>Orders</div>
-            <ColumnChart label="Gross value by marketplace" data={split.gross} colour={SERIES[2]} />
-            <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', margin: '10px 0 0' }}>Gross value</div>
-            <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', lineHeight: 1.55, marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border-light)' }}>
-              {insight}
+            <p className="dash__note">
+              Where the numbers come from: {stats.aggregated} months are monthly aggregates, shown faded; the most
+              recent {stats.lineLevel} are computed from orders held at line level.
             </p>
           </div>
         </SectionCard>
-        </BentoCell>
+      )}
 
-        <BentoCell>
-        <SectionCard title="Revenue mix" subtitle="Commission by marketplace">
-          <div style={{ padding: '8px 4px' }}>
-            <DonutChart
-              label="Commission by marketplace"
-              data={split.commission}
-              centre={report(profile.commission)}
-              centreSub="commission"
-            />
-          </div>
-        </SectionCard>
-        </BentoCell>
-      </BentoGrid>
-
-      <SectionCard title="Revenue Forecast" subtitle={`Linear trend × seasonal index · Backtest error: ${profile.forecast_accuracy}%`}>
-        <div style={{ padding: '20px' }}>
-          <div style={{ display: 'flex', gap: '32px', flexWrap: 'wrap' }}>
-            <div>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', fontWeight: 600, textTransform: 'uppercase' }}>Projected GMV</div>
-              <div style={{ fontSize: 'var(--text-3xl)', fontWeight: 800, color: 'var(--brand-navy)', marginTop: '4px' }}>{report(profile.forecast_gmv)}</div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '4px' }}>
-                {gmvTrendNum > 0 ? <TrendingUp size={14} style={{ color: 'var(--success)' }} /> : <TrendingDown size={14} style={{ color: 'var(--danger)' }} />}
-                <span style={{ fontSize: 'var(--text-xs)', color: gmvTrendNum > 0 ? 'var(--success)' : 'var(--danger)', fontWeight: 600 }}>{gmvTrendNum > 0 ? '+' : ''}{gmvTrend}%</span>
-              </div>
-            </div>
-            <div>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', fontWeight: 600, textTransform: 'uppercase' }}>Projected Commission</div>
-              <div style={{ fontSize: 'var(--text-3xl)', fontWeight: 800, color: 'var(--brand-accent-dark)', marginTop: '4px' }}>{report(profile.forecast_commission)}</div>
-            </div>
-          </div>
-          <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '12px' }}>
+      <SectionCard level={2} title="Revenue forecast" subtitle={`Linear trend × seasonal index · Backtest error: ${profile.forecast_accuracy}%`}>
+        <div className="dash__body">
+          <dl className="dash__figures dash__figures--flush">
+            <Figure label="Projected GMV" value={report(profile.forecast_gmv)}
+              sub={`${gmvTrendNum > 0 ? '+' : ''}${gmvTrendNum.toFixed(1)}% on current GMV`} />
+            <Figure label="Projected commission" value={report(profile.forecast_commission)} />
+          </dl>
+          <p className="dash__note">
             Method: linear trend over trailing 6 months adjusted by seasonal index. Planning input, not a board-pack figure. Assumptions: partner mix unchanged, no category launch or withdrawal, no pricing change.
           </p>
         </div>
       </SectionCard>
 
-      <BentoGrid cols={2}>
-        <BentoCell>
-        <SectionCard title="Pending Settlements"
+      <div className="dash__halves">
+        <SectionCard level={2} title="Pending settlements"
           subtitle={`${statements.length} awaiting approval · a row opens the statement`}
           action={statements.length > 0
-            ? <div style={{ display: 'flex', gap: '6px' }}>
-                <Btn variant="secondary" size="sm" onClick={() => onNavigate?.('op-settlement')}>See all</Btn>
-                <Btn variant="success" size="sm" onClick={() => statements.forEach(s => handleApproveSettlement(s.id))}>Approve all</Btn>
+            ? <div className="c-row-actions">
+                <Btn variant="secondary" size="sm" onClick={() => go('op-settlement')}>See all</Btn>
+                <Btn variant="success" size="sm" onClick={() => statements.forEach(st => { void handleApproveSettlement(st.id) })}>Approve all</Btn>
               </div>
             : undefined}
         >
-          <Table headers={['Partner', 'Period', 'Gross', 'Net', 'Action']}>
-            {statements.slice(0, 5).map(s => (
-              <tr key={s.id} onClick={() => onNavigate?.('op-settlement', { focus: s.id })}
-                  style={rowStyle(!!onNavigate)}
-                  title={onNavigate ? `Open ${s.partner_name} in Settlement Runs` : undefined}>
-                <Td>{s.partner_name}</Td>
-                <Td right>{s.period}</Td>
-                <Td right>{fmtIn(Number(s.gross), s.currency ?? reportingCurrency)}</Td>
-                <Td right>{fmtIn(Number(s.net), s.currency ?? reportingCurrency)}</Td>
-                {/* Stops the row's own click from firing behind it — approving
-                    and opening are different intentions. */}
-                <Td right><Btn variant="success" size="sm"
-                  onClick={e => { e.stopPropagation(); void handleApproveSettlement(s.id) }}>Approve</Btn></Td>
+          <Table headers={['Partner', 'Period', 'Gross', 'Net', 'Actions']}>
+            {statements.slice(0, 5).map(st => (
+              <tr key={st.id} onClick={() => go('op-settlement', { focus: st.id })}
+                  {...rowKeys(!!onNavigate, () => go('op-settlement', { focus: st.id }))}
+                  className={onNavigate ? 'dash__row-link' : undefined}
+                  title={onNavigate ? `Open ${st.partner_name} in Settlement Runs` : undefined}>
+                <Td clamp>{st.partner_name}</Td>
+                <Td kind="date">{st.period}</Td>
+                <Td kind="num">{fmtIn(Number(st.gross), st.currency ?? reportingCurrency)}</Td>
+                <Td kind="num">{fmtIn(Number(st.net), st.currency ?? reportingCurrency)}</Td>
+                {/* Approving and opening are different intentions: the button
+                    stops the row's own click from firing behind it. */}
+                <Td>
+                  <RowActions label={st.partner_name} actions={[
+                    { id: 'approve', label: 'Approve', variant: 'success', srOnly: st.partner_name, onClick: () => { void handleApproveSettlement(st.id) } },
+                  ]} />
+                </Td>
               </tr>
             ))}
           </Table>
         </SectionCard>
-        </BentoCell>
 
-        <BentoCell>
-        <SectionCard title="Open Tickets"
+        <SectionCard level={2} title="Open tickets"
           subtitle={`${openTickets.length} open · ${breachedTickets.length} breached · a row opens the ticket`}
-          action={<Btn variant="secondary" size="sm" onClick={() => onNavigate?.('op-tickets')}>See all</Btn>}>
+          action={<Btn variant="secondary" size="sm" onClick={() => go('op-tickets')}>See all</Btn>}>
           <Table headers={['Subject', 'Priority', 'Status', 'Owner']}>
             {openTickets.slice(0, 5).map(t => (
-              <tr key={t.id} onClick={() => onNavigate?.('op-tickets', { focus: t.id })}
-                  style={rowStyle(!!onNavigate)}
+              <tr key={t.id} onClick={() => go('op-tickets', { focus: t.id })}
+                  {...rowKeys(!!onNavigate, () => go('op-tickets', { focus: t.id }))}
+                  className={onNavigate ? 'dash__row-link' : undefined}
                   title={onNavigate ? 'Open this ticket' : undefined}>
-                <Td>{t.subject}</Td>
-                <Td right><PriorityPill priority={t.priority} /></Td>
-                <Td right><StatusPill status={t.status} /></Td>
-                <Td right>{t.owner || 'Unassigned'}</Td>
+                <Td clamp>{t.subject}</Td>
+                <Td kind="status"><PriorityPill priority={t.priority} /></Td>
+                <Td kind="status"><StatusPill status={t.status} /></Td>
+                <Td clamp>{t.owner || 'Unassigned'}</Td>
               </tr>
             ))}
           </Table>
         </SectionCard>
-        </BentoCell>
-      </BentoGrid>
+      </div>
     </div>
   )
 }
 
-/* A stat card that goes somewhere. Wrapped rather than given an onClick of its
-   own, so `StatCard` stays a thing that shows a number and every other use of
-   it is untouched. */
-function Go(
-  { to, go, children }: {
-    to: OperatorView
-    go?: (v: OperatorView, opts?: { focus?: string }) => void
-    children: React.ReactNode
-  },
-) {
-  if (!go) return <>{children}</>
-  return (
-    <div role="link" tabIndex={0} className="op-go"
-      onClick={() => go(to)}
-      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(to) } }}>
-      {children}
-    </div>
-  )
-}
-
-function rowStyle(clickable: boolean): React.CSSProperties {
-  return clickable ? { cursor: 'pointer' } : {}
+/* A row that opens its record answers Enter as well as a click. The row's
+   buttons keep their own Enter (RowActions stops it reaching the row). */
+function rowKeys(clickable: boolean, open: () => void) {
+  if (!clickable) return {}
+  return {
+    tabIndex: 0,
+    onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); open() } },
+  }
 }
 
 function Figure({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div>
-      <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{label}</div>
-      <div style={{ fontSize: 'var(--text-lg)', fontWeight: 800, color: 'var(--text)' }}>{value}</div>
-      {sub && <div style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>{sub}</div>}
+    <div className="dash__figure">
+      <dt>{label}</dt>
+      <dd>{value}{sub && <span className="dash__figure-sub"> · {sub}</span>}</dd>
     </div>
   )
 }
