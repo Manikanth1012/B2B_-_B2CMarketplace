@@ -138,7 +138,7 @@ the lines added up (read-only) with the saving, and "Apply % off to all" fills t
 `bundle-line-prices`; migration `20261127300000_a_bundle_line_carries_its_price.sql` (`product_components.unit_price`,
 with DB guards: per line floor..price, operator only, lines add up on insert/update/delete and on bundle price edits) — applied by the user 2026-11-28 (column verified readable). Also fixed: createBundle and composePack now set floor_price/list_price (NOT NULL since 20260731130000 — both inserts were refused before).
 
-## Spec 20 — global bill sections and adverts on bills (2026-11-28, queued after spec 19)
+## Spec 20 — global bill sections and adverts on bills (merged 2026-12-01; migration 20261128200000 to apply)
 
 Spec `docs/superpowers/specs/2026-11-28-bill-sections-and-bill-adverts-design.md`. User: "cannot see page to configure the
 mandatory/optional sections of the template at global level; also do not see the place for banner/advertisement".
@@ -146,7 +146,13 @@ mandatory/optional sections of the template at global level; also do not see the
   Mandatory / Optional. Plus label, note, audiences and default order.
 - A Bill adverts tab: placements of storefront banners on bills, by market, audience, dates and priority, never on
   dunning or final notices.
-- Claude decided the details (user: "take best decisions").
+- Claude decided the details (user: "take best decisions"). As built:
+- Five sections are Required by law (fiscal included). `locked` mirrors the rule.
+- Templates are saved in one transaction through the `save_template` RPC, and deferred constraint triggers refuse a template missing a mandatory section.
+- Real consumer bills, enterprise invoices and the preview all pick the advert with `pick_bill_advert`, which never shows one on dunning, final or overdue documents.
+- A banner placed on bills can't be deleted; pause or end it instead.
+- A duplicated template leaves out custom sections.
+- Not built: a drag handle; Up/Down buttons only.
 
 ## Spec 21: onboarding steps and documents by region (2026-12-01, queued after spec 20)
 
