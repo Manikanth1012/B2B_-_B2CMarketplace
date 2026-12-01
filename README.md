@@ -174,7 +174,7 @@ All synthetic. Fictional operator, partner and buyer names throughout.
 Each item is merged to `main`; the spec or backlog entry says why and what was decided. Migrations are applied by hand (see above).
 
 - **6D Technologies brand**: navy, orange call to action, teal, Poppins, AA-checked (see Branding).
-- **Tidy tables, filters and dashboards (spec 18)**: one alignment rule set for every table (`Td kind`), row actions with a "More" menu (`RowActions`), one-line `FilterBar` with date ranges, KPI cards with a per-currency breakdown, charts in `src/components/ui/charts/`. Operator groups done: Partners & accounts, Commerce, Finance; Service + Platform in review; Governance and dashboards next.
+- **Tidy tables, filters and dashboards (spec 18)**: one alignment rule set for every table (`Td kind`), row actions with a "More" menu (`RowActions`), one-line `FilterBar` with date ranges, KPI cards with a per-currency breakdown, charts in `src/components/ui/charts/`. Operator groups done: Partners & accounts, Commerce, Finance, Service + Platform; Governance and dashboards next.
 - **Filters on log screens**: Scheduled jobs (date range up to 90 days, job, status), audit trail, notifications log, dunning, settlement statements, tickets.
 - **Bundle prices per product**: in Compose a bundle each product has its own price between the seller's floor and its normal price; the bundle price is the lines added up (`20261127300000`).
 - **Basket rules and scheduled reminders (spec 19)**: pending / abandoned / cleared days per market (Baskets › Basket rules); notification rules on dated events get n−x / n+x steps per channel (Notifications › Rules › Schedule), sent by the nightly `reminders` job (`20261127400000`).
