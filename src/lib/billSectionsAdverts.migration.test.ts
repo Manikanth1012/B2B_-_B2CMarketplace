@@ -151,7 +151,12 @@ describe('fix round 1', () => {
     const st = fn(mig, 'save_template')
     expect(st).toContain("if public.current_persona() is distinct from 'operator' then")
     expect(st).toContain('delete from public.invoice_template_sections ts')
-    expect(st).toContain('for st.v_n in reverse array_length(p_sections, 1) .. 1 loop')
+    /* A plain integer loop variable: a label-qualified one (st.v_n) would be a
+       new variable, and the body would read the outer null one. */
+    expect(st).toContain('for i_pos in reverse array_length(p_sections, 1) .. 1 loop')
+    expect(st).toContain('ts.section_id = p_sections[i_pos]')
+    expect(st).not.toMatch(/for\s+\w+\.\w+\s+in\s/)
+    expect(mig).toContain("notify pgrst, 'reload schema';")
     expect(st).toContain('set constraints public.invoice_templates_mandatory, public.invoice_template_sections_mandatory immediate;')
     expect(flat).toContain('grant execute on function public.save_template(jsonb, text[]) to authenticated;')
   })

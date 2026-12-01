@@ -623,8 +623,11 @@ export async function removeCustomSection(id: string): Promise<Result> {
  * built-in would make it undeletable the moment they changed their mind.
  */
 export async function duplicateTemplate(
-  { source, ids, actor }: { source: Template; ids: readonly string[]; actor: string },
+  { source, ids: allIds, actor }: { source: Template; ids: readonly string[]; actor: string },
 ): Promise<Result & { id?: string }> {
+  /* A custom section belongs to the template it was written for, so the copy
+     takes only the shared sections; the operator adds custom ones afresh. */
+  const ids = allIds.filter(s => !s.startsWith('custom:'))
   const id = `BT-${Date.now().toString(36).toUpperCase().slice(-5)}`
   const copy = {
     ...source, id, name: `${source.name} (copy)`, system: false,

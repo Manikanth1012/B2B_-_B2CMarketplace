@@ -644,13 +644,16 @@ begin
 
   select greatest(coalesce(max(ts.sort_order), 0), st.v_park + array_length(p_sections, 1)) + 1000 into st.v_base
     from public.invoice_template_sections ts where ts.template_id = st.v_id;
-  for st.v_n in reverse array_length(p_sections, 1) .. 1 loop
-    update public.invoice_template_sections ts set sort_order = st.v_base + st.v_n
-     where ts.template_id = st.v_id and ts.section_id = p_sections[st.v_n];
+  /* An integer FOR declares its own variable: a label-qualified name here
+     would be a new variable called "st.v_n", and the body's st.v_n the
+     outer, null one. So a plain loop variable. */
+  for i_pos in reverse array_length(p_sections, 1) .. 1 loop
+    update public.invoice_template_sections ts set sort_order = st.v_base + i_pos
+     where ts.template_id = st.v_id and ts.section_id = p_sections[i_pos];
   end loop;
-  for st.v_n in 1 .. array_length(p_sections, 1) loop
-    update public.invoice_template_sections ts set sort_order = st.v_n
-     where ts.template_id = st.v_id and ts.section_id = p_sections[st.v_n];
+  for i_pos in 1 .. array_length(p_sections, 1) loop
+    update public.invoice_template_sections ts set sort_order = i_pos
+     where ts.template_id = st.v_id and ts.section_id = p_sections[i_pos];
   end loop;
 
   set constraints public.invoice_templates_mandatory, public.invoice_template_sections_mandatory immediate;
@@ -1245,5 +1248,10 @@ begin
     null;
   end;
 end $$;
+
+/* So the API sees save_template and pick_bill_advert straight away, rather
+   than the app falling back to the request-by-request path while the
+   deferred checks already exist. */
+notify pgrst, 'reload schema';
 
 commit;
