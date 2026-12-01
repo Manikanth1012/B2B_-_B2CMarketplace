@@ -130,6 +130,21 @@ Still open:
 - [x] Nothing moves an invoice from open to overdue after its due date (as before). Done in spec 14.
 - [ ] Seller settlement lines and ledger postings are not written for the new orders.
 
+## Paused 2026-12-01 (user asked to stop and save tokens for the week)
+
+Where everything stands; nothing half-merged on main:
+- **Main** is clean and pushed. Migration waiting for the user: `20261128200000` (spec 20, bill sections and adverts).
+- **Spec 18 dashboards**: branch `ui-sweep`, worktree `scratchpad/wt-ui`.
+  - Committed: operator dashboard (cb7a910), seller dashboard (a129327).
+  - The business-buyer dashboard is half done, staged but not committed.
+  - Next: finish the enterprise dashboard, review, merge.
+- **Spec 21 onboarding by region**: branch `onboarding-requirements`, worktree `scratchpad/wt-onb`.
+  - Backend, its review fixes and the UI are all done, and main is merged in. Tests pass (only the two timezone failures).
+  - Not yet: the final whole-branch review. It was stopped before it reported, so run it again, then merge.
+  - Migration `20261201100000` goes to the user after that.
+  - Known UI points: the apply form names steps from fixed lists, and the follow-ups view shows ids rather than names.
+- **Queue after that**: partner, enterprise and storefront screens; delete-confirmation follow-up; GDPR masking; notification placeholders; e-invoicing authorities; reports; spec 15; reorder lists; pay on account; business units; usage billing; more synthetic data including customers.
+
 ## Bundle line prices (2026-11-27, merged; migration 20261127300000 applied 2026-11-28)
 
 User: "while creating a bundle I do not get the option of choosing a discounted price for each product". Chosen:
