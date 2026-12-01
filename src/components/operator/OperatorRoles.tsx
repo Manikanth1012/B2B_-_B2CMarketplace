@@ -2,7 +2,9 @@ import { useState, useEffect } from 'react'
 import { Pager, usePaging } from '../Pager'
 import { supabase } from '../../lib/supabase'
 import type { OperatorRole, OperatorUser } from '../../types'
-import { SectionCard, Table, Td, StatusPill, EmptyState, fmtDateTime, Btn, Modal, FormField, TextInput, Select, TextArea, toast, ConfirmDialog } from './shared'
+import { SectionCard, Table, Td, StatusPill, EmptyState, fmtDateTime, Btn, Modal, FormField, TextInput, Select, TextArea, toast, PageHeader, RowActions } from './shared'
+import { Tabs } from '../ui/Tabs'
+import { StatusBadge } from '../ui/StatusBadge'
 import {
   byArea, matching, levelOf, summarise, validateRole, emptyCapabilities, fillGaps,
 } from '../../lib/operatorAccess'
@@ -43,7 +45,7 @@ export function OperatorRoles() {
   const rolesPage = usePaging(roles)
   const usersPage = usePaging(users)
 
-  if (loading) return <div style={{ textAlign: 'center', padding: '40px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
+  if (loading) return <div className="gov-loading"><div className="spinner" /></div>
 
   const refreshRoles = async () => {
     const { data } = await supabase.from('operator_roles').select('*').order('sort_order')
@@ -100,22 +102,17 @@ export function OperatorRoles() {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Roles & Users</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>{roles.length} roles · {users.length} users · Capability matrix</p>
-        </div>
-        <Btn onClick={() => tab === 'roles' ? setAddRoleModal(true) : setAddUserModal(true)}>{tab === 'roles' ? 'New role' : 'Invite user'}</Btn>
-      </div>
+    <div className="gov-page">
+      <PageHeader title="Roles & Users"
+        description={`${roles.length} roles · ${users.length} users · Capability matrix`}
+        actions={<Btn onClick={() => tab === 'roles' ? setAddRoleModal(true) : setAddUserModal(true)}>{tab === 'roles' ? 'New role' : 'Invite user'}</Btn>} />
 
-      <div style={{ display: 'flex', gap: '8px' }}>
-        {[{ id: 'roles' as const, label: 'Roles' }, { id: 'users' as const, label: 'Users' }].map(t => (
-          <button key={t.id} onClick={() => setTab(t.id)} style={{ padding: '8px 16px', borderRadius: 'var(--radius)', fontSize: 'var(--text-sm)', fontWeight: 600, background: tab === t.id ? 'var(--brand-navy)' : 'white', color: tab === t.id ? 'white' : 'var(--text-secondary)', border: '1px solid var(--border)', cursor: 'pointer' }}>{t.label}</button>
-        ))}
-      </div>
+      <Tabs ariaLabel="Roles and users" panelIdPrefix="roles-panel-" value={tab}
+        onChange={id => setTab(id as typeof tab)}
+        tabs={[{ id: 'roles', label: 'Roles' }, { id: 'users', label: 'Users' }]} />
 
       {tab === 'roles' && (
+        <div role="tabpanel" id="roles-panel-roles" aria-labelledby="roles-panel-roles-tab">
         <SectionCard title="Role Matrix" subtitle="13 roles · Built-ins can be edited but not deleted">
           {roles.length === 0 ? <EmptyState message="No roles defined" /> : (
             <><Table headers={['Role', 'Description', 'Assigned', 'Audit Scope', 'Capabilities', 'Actions']}>
@@ -127,50 +124,53 @@ export function OperatorRoles() {
                 const held = summarise(r.capabilities, caps)
                 return (
                   <tr key={r.id}>
-                    <Td>{r.name}{r.is_builtin && <span style={{ fontSize: '10px', color: 'var(--text-tertiary)', marginLeft: '4px' }}>built-in</span>}</Td>
-                    <Td>{r.description}</Td>
-                    <Td right>{r.assigned_count}</Td>
-                    <Td right>{r.audit_categories.length} {r.audit_categories.length === 1 ? 'category' : 'categories'}</Td>
-                    <Td right>{held.text}</Td>
-                    <Td right>
-                      <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
-                        <Btn variant="secondary" size="sm" onClick={() => setEditRole(r)}>Edit</Btn>
-                        <Btn variant="danger" size="sm" onClick={() => handleDeleteRole(r.id)}>Delete</Btn>
-                      </div>
+                    <Td kind="text">{r.name}{r.is_builtin && <span className="c-sub"> built-in</span>}</Td>
+                    <Td kind="text" clamp={2} title={r.description}>{r.description}</Td>
+                    <Td kind="num">{r.assigned_count}</Td>
+                    <Td kind="text" nowrap>{r.audit_categories.length} {r.audit_categories.length === 1 ? 'category' : 'categories'}</Td>
+                    <Td kind="text" clamp={2} title={held.text}>{held.text}</Td>
+                    <Td>
+                      <RowActions label={r.name} actions={[
+                        { id: 'edit', label: 'Edit', variant: 'secondary', srOnly: r.name, onClick: () => setEditRole(r) },
+                        { id: 'delete', label: 'Delete', variant: 'danger', srOnly: r.name, onClick: () => handleDeleteRole(r.id) },
+                      ]} />
                     </Td>
                   </tr>
                 )
               })}
             </Table>
-            <div style={{ padding: '0 18px 12px' }}><Pager page={rolesPage} noun="roles" /></div></>
+            <div className="gov-pager"><Pager page={rolesPage} noun="roles" /></div></>
           )}
         </SectionCard>
+        </div>
       )}
 
       {tab === 'users' && (
+        <div role="tabpanel" id="roles-panel-users" aria-labelledby="roles-panel-users-tab">
         <SectionCard title="User Directory" subtitle="All operator staff">
           {users.length === 0 ? <EmptyState message="No users" /> : (
             <><Table headers={['Name', 'Email', 'Role', 'MFA', 'Status', 'Last Active', 'Actions']}>
               {usersPage.rows.map(u => (
                 <tr key={u.id}>
-                  <Td>{u.name}</Td>
-                  <Td right style={{ fontSize: 'var(--text-xs)' }}>{u.email}</Td>
-                  <Td right>{u.role_name}</Td>
-                  <Td right>{u.mfa_enabled ? <span style={{ color: 'var(--success)', fontWeight: 600, fontSize: 'var(--text-xs)' }}>Enabled</span> : <span style={{ color: 'var(--text-tertiary)', fontSize: 'var(--text-xs)' }}>Off</span>}</Td>
-                  <Td right><StatusPill status={u.status} /></Td>
-                  <Td right style={{ fontSize: 'var(--text-xs)' }}>{fmtDateTime(u.last_active)}</Td>
-                  <Td right>
-                    <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
-                      <Btn variant="secondary" size="sm" onClick={() => setEditUser(u)}>Edit</Btn>
-                      <Btn variant="danger" size="sm" onClick={() => handleDeleteUser(u.id)}>Remove</Btn>
-                    </div>
+                  <Td kind="text" clamp={2} title={u.name}>{u.name}</Td>
+                  <Td kind="text" clamp={2} title={u.email}>{u.email}</Td>
+                  <Td kind="text" nowrap>{u.role_name}</Td>
+                  <Td kind="status">{u.mfa_enabled ? <StatusBadge tone="success">Enabled</StatusBadge> : <StatusBadge tone="neutral">Off</StatusBadge>}</Td>
+                  <Td kind="status"><StatusPill status={u.status} /></Td>
+                  <Td kind="date">{fmtDateTime(u.last_active)}</Td>
+                  <Td>
+                    <RowActions label={u.name} actions={[
+                      { id: 'edit', label: 'Edit', variant: 'secondary', srOnly: u.name, onClick: () => setEditUser(u) },
+                      { id: 'remove', label: 'Remove', variant: 'danger', srOnly: u.name, onClick: () => handleDeleteUser(u.id) },
+                    ]} />
                   </Td>
                 </tr>
               ))}
             </Table>
-            <div style={{ padding: '0 18px 12px' }}><Pager page={usersPage} noun="users" /></div></>
+            <div className="gov-pager"><Pager page={usersPage} noun="users" /></div></>
           )}
         </SectionCard>
+        </div>
       )}
 
       {(editRole || addRoleModal) && <RoleModal role={editRole} caps={caps} cats={cats} onClose={() => { setEditRole(null); setAddRoleModal(false) }} onSave={handleSaveRole} />}
@@ -185,10 +185,6 @@ export function OperatorRoles() {
 const LEVEL_LABEL: Record<CapabilityLevel, string> = {
   none: 'None', read: 'Read', scoped: 'Scoped', full: 'Full',
 }
-const LEVEL_TINT: Record<CapabilityLevel, string> = {
-  none: 'var(--text-tertiary)', read: 'var(--info)', scoped: '#B26A00', full: 'var(--success)',
-}
-
 function LevelPicker({ value, scopable, onChange }: {
   value: CapabilityLevel; scopable: boolean; onChange: (l: CapabilityLevel) => void
 }) {
@@ -200,15 +196,10 @@ function LevelPicker({ value, scopable, onChange }: {
     ? ['none', 'read', 'scoped', 'full']
     : ['none', 'read', 'full']
   return (
-    <div role="group" style={{ display: 'flex', border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
+    <div role="group" className="gov-level">
       {options.map(l => (
         <button key={l} type="button" onClick={() => onChange(l)} aria-pressed={value === l}
-          style={{
-            padding: '4px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer',
-            border: 'none', borderLeft: l === options[0] ? 'none' : '1px solid var(--border)',
-            background: value === l ? LEVEL_TINT[l] : 'white',
-            color: value === l ? 'white' : 'var(--text-tertiary)',
-          }}>{LEVEL_LABEL[l]}</button>
+          className={`gov-level__opt gov-level__opt--${l}`}>{LEVEL_LABEL[l]}</button>
       ))}
     </div>
   )
@@ -267,7 +258,7 @@ function RoleModal({ role, caps, cats, onClose, onSave }: {
   return (
     <Modal open onClose={onClose} title={role ? 'Edit Role' : 'New Role'}
       footer={<>
-        <span style={{ flex: 1, fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+        <span className="gov-modal-sum">
           {total.text}{form.audit_categories.length > 0
             ? ` · ${form.audit_categories.length} audit ${form.audit_categories.length === 1 ? 'category' : 'categories'}`
             : ''}
@@ -282,66 +273,53 @@ function RoleModal({ role, caps, cats, onClose, onSave }: {
           and a typo saved cleanly as a role scoped to nothing. */}
       <FormField label="Audit categories"
         hint="Which parts of the audit trail this role may read. Leave empty for none.">
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+        <div className="gov-chips">
           {cats.map(c => {
             const on = form.audit_categories.includes(c.id)
             return (
               <button key={c.id} type="button" onClick={() => toggleCategory(c.id)} title={c.covers}
-                aria-pressed={on}
-                style={{
-                  padding: '5px 10px', borderRadius: 'var(--radius-full)', cursor: 'pointer',
-                  fontSize: '12px', fontWeight: 600,
-                  border: `1px solid ${on ? 'var(--brand-navy)' : 'var(--border)'}`,
-                  background: on ? 'var(--brand-navy)' : 'white',
-                  color: on ? 'white' : 'var(--text-secondary)',
-                }}>{c.label}</button>
+                aria-pressed={on} className="gov-chipbtn">{c.label}</button>
             )
           })}
         </div>
       </FormField>
 
-      <div style={{ marginTop: '16px' }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '12px', marginBottom: '4px' }}>
-          <h4 style={{ fontSize: 'var(--text-sm)', fontWeight: 700 }}>Capabilities</h4>
-          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{total.text}</span>
+      <div className="gov-caps">
+        <div className="gov-caps__head">
+          <h4 className="gov-caps__title">Capabilities</h4>
+          <span className="c-sub">{total.text}</span>
         </div>
-        <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginBottom: '10px' }}>
+        <p className="c-sub gov-caps__intro">
           Everything this console can do. Read is look but do not change; Scoped is act, but only within the seller,
           market or queue the holder is assigned. A few cannot be scoped.
         </p>
 
         <TextInput value={filter} onChange={(e) => setFilter(e.target.value)}
-          placeholder="Filter — name, area, or what it covers (try “webhooks”)" style={{ marginBottom: '10px' }} />
+          placeholder="Filter — name, area, or what it covers (try “webhooks”)" aria-label="Filter capabilities" className="gov-caps__filter" />
 
         {shown.length === 0
           ? <EmptyState message={`Nothing matches “${filter}”. The console has ${caps.length} capabilities.`} />
           : byArea(shown).map(group => (
-            <div key={group.area} style={{ marginBottom: '14px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                <h5 style={{ fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-tertiary)' }}>{group.area}</h5>
+            <div key={group.area} className="gov-caps__area">
+              <div className="gov-caps__area-head">
+                <h5 className="gov-caps__area-title">{group.area}</h5>
                 {/* Granting a whole area at once. Eight areas beats twenty-eight
                     rows when the intent is "everything in support". */}
-                <div style={{ display: 'flex', gap: '6px' }}>
-                  <button type="button" onClick={() => setArea(group.area, 'full')}
-                    style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: '11px', fontWeight: 700, color: 'var(--brand-accent-dark)' }}>All</button>
-                  <button type="button" onClick={() => setArea(group.area, 'none')}
-                    style={{ border: 'none', background: 'none', cursor: 'pointer', fontSize: '11px', fontWeight: 700, color: 'var(--text-tertiary)' }}>None</button>
+                <div className="gov-caps__area-actions">
+                  <button type="button" onClick={() => setArea(group.area, 'full')} className="gov-linkbtn gov-linkbtn--accent">All</button>
+                  <button type="button" onClick={() => setArea(group.area, 'none')} className="gov-linkbtn">None</button>
                 </div>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+              <div className="gov-caps__list">
                 {group.caps.map(c => {
                   const level = levelOf(form.capabilities, c.id)
                   return (
-                    <div key={c.id} style={{
-                      display: 'flex', alignItems: 'center', gap: '12px', padding: '6px 8px',
-                      borderRadius: 'var(--radius)',
-                      background: level === 'none' ? 'transparent' : 'rgba(0, 198, 181, 0.05)',
-                    }}>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--text)' }}>{c.label}</div>
+                    <div key={c.id} className={`gov-cap${level === 'none' ? '' : ' gov-cap--on'}`}>
+                      <div className="gov-cap__text">
+                        <div className="gov-cap__label">{c.label}</div>
                         {/* The sentence that stops anybody having to go and look
                             it up. `mor` is the reason this line exists. */}
-                        <div style={{ fontSize: '11px', color: 'var(--text-tertiary)' }}>{c.covers}</div>
+                        <div className="c-sub">{c.covers}</div>
                       </div>
                       <LevelPicker value={level} scopable={c.scopable}
                         onChange={(l) => setLevel(c.id, l)} />
@@ -383,7 +361,7 @@ function UserModal({ user, roles, onClose, onSave }: { user: OperatorUser | null
         </Select>
       </FormField>
       <FormField label="MFA enabled">
-        <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: 'var(--text-sm)', cursor: 'pointer' }}><input type="checkbox" checked={form.mfa_enabled} onChange={(e) => setForm({ ...form, mfa_enabled: e.target.checked })} /> Require MFA for this user</label>
+        <label className="gov-check gov-check--md"><input type="checkbox" checked={form.mfa_enabled} onChange={(e) => setForm({ ...form, mfa_enabled: e.target.checked })} /> Require MFA for this user</label>
       </FormField>
     </Modal>
   )

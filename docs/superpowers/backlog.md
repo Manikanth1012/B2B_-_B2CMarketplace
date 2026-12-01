@@ -138,7 +138,7 @@ the lines added up (read-only) with the saving, and "Apply % off to all" fills t
 `bundle-line-prices`; migration `20261127300000_a_bundle_line_carries_its_price.sql` (`product_components.unit_price`,
 with DB guards: per line floor..price, operator only, lines add up on insert/update/delete and on bundle price edits) — applied by the user 2026-11-28 (column verified readable). Also fixed: createBundle and composePack now set floor_price/list_price (NOT NULL since 20260731130000 — both inserts were refused before).
 
-## Spec 20 — global bill sections and adverts on bills (2026-11-28, queued after spec 19)
+## Spec 20 — global bill sections and adverts on bills (merged 2026-12-01; migration 20261128200000 to apply)
 
 Spec `docs/superpowers/specs/2026-11-28-bill-sections-and-bill-adverts-design.md`. User: "cannot see page to configure the
 mandatory/optional sections of the template at global level; also do not see the place for banner/advertisement".
@@ -146,7 +146,13 @@ mandatory/optional sections of the template at global level; also do not see the
   Mandatory / Optional. Plus label, note, audiences and default order.
 - A Bill adverts tab: placements of storefront banners on bills, by market, audience, dates and priority, never on
   dunning or final notices.
-- Claude decided the details (user: "take best decisions").
+- Claude decided the details (user: "take best decisions"). As built:
+- Five sections are Required by law (fiscal included). `locked` mirrors the rule.
+- Templates are saved in one transaction through the `save_template` RPC, and deferred constraint triggers refuse a template missing a mandatory section.
+- Real consumer bills, enterprise invoices and the preview all pick the advert with `pick_bill_advert`, which never shows one on dunning, final or overdue documents.
+- A banner placed on bills can't be deleted; pause or end it instead.
+- A duplicated template leaves out custom sections.
+- Not built: a drag handle; Up/Down buttons only.
 
 ## Spec 21: onboarding steps and documents by region (2026-12-01, queued after spec 20)
 
@@ -232,7 +238,10 @@ Spec `docs/superpowers/specs/2026-11-27-alignment-sweep-and-dashboards-design.md
   Ledger, Bill templates, Markets; KpiCard `tone="danger"`; Menu items carry a visible hint and stay focusable when
   disabled; tab counts in en-US grouping. Logged: the Wallets drawer is not a dialog and its rows are not
   keyboard-openable (pre-existing, WCAG 2.1.1) — own task.
-- [ ] Operator group 4 (Service + Platform + Governance); dashboards (operator, partner, enterprise); partner/enterprise screens; storefront.
+- [ ] Follow-up (behaviour change, not part of the visual sweep): deleting a promotion, channel, storefront banner or notification rule happens with no confirmation (`ConfirmDialog` is imported but not used in Channels and Promotions). Add a confirmation with the item's name.
+- [x] Part 6a, operator group 4 Service + Platform (merged 2026-12-01): Tickets, Enquiries (shared EnquiryList: partner and enterprise get the FilterBar too), Disputes, Agreements, Price books, Developer, Promotions, Banners, Notifications (older parts), Channels, Scheduled jobs. Clamped cells keep their hover text.
+- [x] Part 6b, operator group 4 Governance (merged 2026-12-01): Audit, Reviews, Content feedback, Roles & Users, Shelves & Rules, Risk, Knowledge base. `--font-mono` token defined (about 25 code/id spots had been rendering in the sans font). Every operator screen is now through the sweep.
+- [ ] Dashboards (operator, partner, enterprise), then partner, enterprise and storefront screens; dashboards (operator, partner, enterprise); partner/enterprise screens; storefront.
 - Deferred minors: Donut has no keyboard focus (hidden table covers screen readers); a Menu whose items are all
   disabled looks dead; `Td clamp` hover title only for plain-string children; menu arrow keys bubble to the row.
 

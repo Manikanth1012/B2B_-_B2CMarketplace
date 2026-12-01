@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 import { CONTENT_FEEDBACK_CATEGORY } from '../../lib/kbRepo'
 import type { OperatorTicket } from '../../types'
-import { SectionCard, Table, Td, StatusPill, PriorityPill, EmptyState, fmtDateTime, Btn, Modal, FormField, TextInput, TextArea, Select, toast, ConfirmDialog, FilterBar } from './shared'
+import { SectionCard, Table, Td, StatusPill, PriorityPill, EmptyState, fmtDateTime, Btn, Modal, FormField, TextInput, TextArea, Select, toast, ConfirmDialog, FilterBar, PageHeader } from './shared'
 import { TriangleAlert as AlertTriangle, Clock } from 'lucide-react'
 import { AttachmentList } from '../AttachmentList'
 import { loadAttachments } from '../../lib/attachmentRepo'
@@ -184,25 +184,20 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Tickets & SLA</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', marginTop: '4px' }}>
-            {openCount} open · {breachedCount} breached · {service.filter(t => t.escalated).length} escalated
-          </p>
-          <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>
-            {consent.awaiting} waiting on the requester to agree · {consent.confirmed} closed on their word ·{' '}
-            {consent.offline} on ours · {consent.auto} unanswered
-            {consent.bounced > 0 && ` · ${consent.bounced} sent back more than once`}
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
+      <PageHeader title="Tickets & SLA"
+        description={`${openCount} open · ${breachedCount} breached · ${service.filter(t => t.escalated).length} escalated`}
+        actions={<>
           {/* The sweep exists because a resolved ticket nobody answers would
               otherwise sit in 'resolved' for ever. It names what it closed. */}
           <Btn variant="secondary" onClick={handleSweep}>Close the unanswered</Btn>
           <Btn onClick={() => setAddModal(true)}>New ticket</Btn>
-        </div>
-      </div>
+        </>}>
+        <p className="c-sub">
+          {consent.awaiting} waiting on the requester to agree · {consent.confirmed} closed on their word ·{' '}
+          {consent.offline} on ours · {consent.auto} unanswered
+          {consent.bounced > 0 && ` · ${consent.bounced} sent back more than once`}
+        </p>
+      </PageHeader>
 
       <FilterBar ariaLabel="Ticket filters"
         search={{ value: q, onChange: setQ, placeholder: 'Subject, requester, organisation or owner', ariaLabel: 'Search tickets' }}
@@ -228,14 +223,16 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
             <Table headers={['Subject', 'Priority', 'Status', 'Owner']}>
               {page.rows.map(t => (
                 <tr key={t.id} onClick={() => { setSelected(t); setAttachments([]); void loadAttachments(t.id).then(setAttachments) }} style={{ cursor: 'pointer', background: selected?.id === t.id ? 'var(--bg-alt)' : 'transparent' }}>
-                  <Td>
-                    {t.breached && <AlertTriangle size={14} style={{ color: 'var(--danger)', display: 'inline', marginRight: '4px' }} />}
-                    {t.escalated && <AlertTriangle size={14} style={{ color: 'var(--warning)', display: 'inline', marginRight: '4px' }} />}
-                    {t.subject}
+                  <Td kind="text" title={t.subject}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '4px' }}>
+                      {t.breached && <AlertTriangle size={14} style={{ color: 'var(--danger)', flex: 'none', marginTop: '3px' }} />}
+                      {t.escalated && <AlertTriangle size={14} style={{ color: 'var(--warning)', flex: 'none', marginTop: '3px' }} />}
+                      <span className="c-td__clamp" style={{ WebkitLineClamp: 2 }} title={t.subject}>{t.subject}</span>
+                    </div>
                   </Td>
-                  <Td right><PriorityPill priority={t.priority} /></Td>
-                  <Td right><StatusPill status={t.status} /></Td>
-                  <Td right>{t.owner || 'Unassigned'}</Td>
+                  <Td kind="status"><PriorityPill priority={t.priority} /></Td>
+                  <Td kind="status"><StatusPill status={t.status} /></Td>
+                  <Td kind="text" nowrap>{t.owner || 'Unassigned'}</Td>
                 </tr>
               ))}
             </Table>

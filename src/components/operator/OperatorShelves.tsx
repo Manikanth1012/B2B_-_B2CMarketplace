@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { ShieldCheck, TriangleAlert, Lock, Unlock, Layers } from 'lucide-react'
-import { SectionCard, EmptyState, Btn, StatusPill, Table, Td, toast, FormField, TextInput, TextArea, Select, Modal } from './shared'
+import { SectionCard, EmptyState, Btn, StatusPill, Table, Td, toast, FormField, TextInput, TextArea, Select, Modal, PageHeader, RowActions } from './shared'
+import { Tabs } from '../ui/Tabs'
 import { Callout } from '../OnboardingJourney'
 import { loadShelfBook, savePolicy, setLevel, setOpen, createRule, updateRule, setRuleStatus, retireRule, deleteRule } from '../../lib/shelfPolicyRepo'
 import type { ShelfBook } from '../../lib/shelfPolicyRepo'
@@ -37,7 +38,7 @@ export function OperatorShelves() {
   useEffect(() => { void reload() }, [reload])
 
   if (!book) {
-    return <div style={{ textAlign: 'center', padding: '40px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
+    return <div className="gov-loading"><div className="spinner" /></div>
   }
   if (book.loadError) {
     return <Callout tone="danger" title="The shelf policy did not load">{book.loadError}</Callout>
@@ -47,15 +48,9 @@ export function OperatorShelves() {
   const closed = book.categories.filter(c => !c.open_to_buyers)
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Shelves and rules</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px', maxWidth: '76ch' }}>
-          What may go on each shelf, from whom, and how much of it. Every change here takes effect on
-          the next listing written from anywhere — the rules are enforced in the database, not by this
-          screen.
-        </p>
-      </div>
+    <div className="gov-page">
+      <PageHeader title="Shelves and rules"
+        description="What may go on each shelf, from whom, and how much of it. Every change here takes effect on the next listing written from anywhere — the rules are enforced in the database, not by this screen." />
 
       {closed.length > 0 && (
         <Callout tone="warning" title={`${closed.length} shelf${closed.length === 1 ? '' : 'ves'} closed to buyers`}>
@@ -68,31 +63,27 @@ export function OperatorShelves() {
 
       {problems.length > 0 && (
         <Callout tone="danger" title={`${problems.length} contradiction${problems.length === 1 ? '' : 's'} in the rule book`}>
-          <ul style={{ margin: '4px 0 0', paddingLeft: '18px', lineHeight: 1.7 }}>
+          <ul className="gov-list">
             {problems.map(p => <li key={p}>{p}</li>)}
           </ul>
         </Callout>
       )}
 
-      <div style={{ display: 'flex', gap: '4px', borderBottom: '1px solid var(--border)' }}>
-        {([['shelves', `Shelves (${book.categories.length})`],
-           ['rules', `Rule book (${book.rules.length})`],
-           ['matrix', 'Which rule, which shelf']] as const).map(([id, label]) => (
-          <button key={id} onClick={() => setTab(id)} style={{
-            padding: '8px 14px', border: 'none', background: 'none', cursor: 'pointer',
-            fontSize: 'var(--text-sm)', fontWeight: tab === id ? 700 : 500,
-            color: tab === id ? 'var(--brand-navy)' : 'var(--text-tertiary)',
-            borderBottom: `2px solid ${tab === id ? 'var(--brand-navy)' : 'transparent'}`,
-            marginBottom: '-1px',
-          }}>{label}</button>
-        ))}
-      </div>
+      <Tabs ariaLabel="Shelves and rules" panelIdPrefix="shelves-panel-" value={tab}
+        onChange={id => setTab(id as typeof tab)}
+        tabs={[
+          { id: 'shelves', label: 'Shelves', count: book.categories.length },
+          { id: 'rules', label: 'Rule book', count: book.rules.length },
+          { id: 'matrix', label: 'Which rule, which shelf' },
+        ]} />
 
-      {tab === 'shelves' && (
-        <Shelves book={book} editing={editing} setEditing={setEditing} onChanged={reload} />
-      )}
-      {tab === 'rules' && <RuleBook book={book} onChanged={reload} />}
-      {tab === 'matrix' && <Matrix book={book} onChanged={reload} />}
+      <div role="tabpanel" id={`shelves-panel-${tab}`} aria-labelledby={`shelves-panel-${tab}-tab`}>
+        {tab === 'shelves' && (
+          <Shelves book={book} editing={editing} setEditing={setEditing} onChanged={reload} />
+        )}
+        {tab === 'rules' && <RuleBook book={book} onChanged={reload} />}
+        {tab === 'matrix' && <Matrix book={book} onChanged={reload} />}
+      </div>
     </div>
   )
 }
@@ -106,7 +97,7 @@ function Shelves({ book, editing, setEditing, onChanged }: {
   onChanged: () => Promise<void>
 }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+    <div className="gov-shelves">
       {book.categories.map(c => {
         const policy = book.policies.find(p => p.category_id === c.id)
         if (!policy) {
@@ -126,7 +117,7 @@ function Shelves({ book, editing, setEditing, onChanged }: {
           <SectionCard key={c.id} title={c.name}
             subtitle={`${held.reduce((n, h) => n + h.held, 0)} listings from ${held.length} supplier${held.length === 1 ? '' : 's'} · ${c.audience ?? ''}`}
             action={
-              <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+              <div className="gov-inline">
                 <StatusPill status={c.open_to_buyers ? 'healthy' : 'degraded'}
                             label={c.open_to_buyers ? 'Open' : 'Closed'} />
                 <Btn variant="secondary" size="sm" onClick={() => setEditing(isEditing ? null : c.id)}>
@@ -134,8 +125,8 @@ function Shelves({ book, editing, setEditing, onChanged }: {
                 </Btn>
               </div>
             }>
-            <div style={{ padding: '4px 20px 18px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div style={{ display: 'grid', gap: '8px', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))' }}>
+            <div className="gov-shelf">
+              <div className="gov-facts">
                 <Fact icon={<ShieldCheck size={13} />} text={reviewLine(policy)} />
                 <Fact icon={<Layers size={13} />} text={capLine(policy)} />
                 <Fact icon={<ShieldCheck size={13} />} text={barLine(policy)} />
@@ -143,46 +134,39 @@ function Shelves({ book, editing, setEditing, onChanged }: {
               </div>
 
               {policy.note && (
-                <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', lineHeight: 1.6, margin: 0, maxWidth: '92ch' }}>
+                <p className="gov-shelf__note">
                   {policy.note}
                 </p>
               )}
 
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+              <div className="gov-shelf__cover">
                 <strong>{cover.enforced}</strong> of {cover.applicable} published rules block a listing here
                 {cover.warned > 0 && <>, <strong>{cover.warned}</strong> only flag it</>}
                 {cover.off > 0 && <>, <strong>{cover.off}</strong> are not applied</>}.
               </div>
 
               {warnings.map(w => (
-                <div key={w} style={{
-                  display: 'flex', gap: '8px', alignItems: 'flex-start',
-                  background: 'var(--warning-bg)', border: '1px solid var(--warning)',
-                  borderRadius: '6px', padding: '8px 10px',
-                }}>
-                  <TriangleAlert size={13} style={{ color: 'var(--warning)', flexShrink: 0, marginTop: '2px' }} />
-                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', lineHeight: 1.55 }}>{w}</span>
+                <div key={w} className="gov-warning">
+                  <TriangleAlert size={13} className="gov-warning__icon" />
+                  <span>{w}</span>
                 </div>
               ))}
 
               {held.length > 0 && (
-                <Table headers={['Supplier', 'Holds', 'Of cap', '']}>
+                <Table headers={['Supplier', 'Holds', 'Of cap', 'Fill']}>
                   {held.map(h => (
                     <tr key={h.seller_id ?? 'first-party'}>
-                      <Td>{h.seller}</Td>
-                      <Td right>{h.held}</Td>
-                      <Td right>{h.cap === null ? 'uncapped' : `${h.held} / ${h.cap}`}</Td>
-                      <Td>
+                      <Td kind="text" clamp={2} title={h.seller}>{h.seller}</Td>
+                      <Td kind="num">{h.held}</Td>
+                      <Td kind="num">{h.cap === null ? 'uncapped' : `${h.held} / ${h.cap}`}</Td>
+                      <Td kind="text">
                         {h.pct !== null && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <div style={{ flex: 1, height: '6px', borderRadius: '3px', background: 'var(--border-light)', minWidth: '80px' }}>
-                              <div style={{
-                                width: `${Math.min(100, h.pct)}%`, height: '100%', borderRadius: '3px',
-                                background: h.state === 'over' || h.state === 'full' ? 'var(--danger)'
-                                  : h.state === 'nearly' ? 'var(--warning)' : 'var(--success)',
-                              }} />
+                          <div className="gov-fill">
+                            <div className="gov-fill__track">
+                              <div className={`gov-fill__bar gov-fill__bar--${h.state === 'over' || h.state === 'full' ? 'danger' : h.state === 'nearly' ? 'warning' : 'success'}`}
+                                   style={{ width: `${Math.min(100, h.pct)}%` }} />
                             </div>
-                            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', minWidth: '12ch' }}>
+                            <span className="c-sub gov-fill__label">
                               {h.state === 'over' ? 'over the cap'
                                 : h.state === 'full' ? 'at the cap'
                                 : h.state === 'nearly' ? 'near the cap' : `${h.pct}%`}
@@ -209,9 +193,9 @@ function Shelves({ book, editing, setEditing, onChanged }: {
 
 function Fact({ icon, text }: { icon: React.ReactNode; text: string }) {
   return (
-    <div style={{ display: 'flex', gap: '7px', alignItems: 'flex-start' }}>
-      <span style={{ color: 'var(--text-tertiary)', flexShrink: 0, marginTop: '2px' }}>{icon}</span>
-      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', lineHeight: 1.55 }}>{text}</span>
+    <div className="gov-fact">
+      <span className="gov-fact__icon">{icon}</span>
+      <span>{text}</span>
     </div>
   )
 }
@@ -264,8 +248,8 @@ function PolicyEditor({ book, policy, categoryName, onDone }: {
   }
 
   return (
-    <div style={{ borderTop: '1px solid var(--border)', paddingTop: '14px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-      <div style={{ display: 'grid', gap: '12px', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
+    <div className="gov-editor">
+      <div className="gov-editor__grid">
         <FormField label="Rating bar" hint="Blank means no bar. A seller below it may not list here.">
           <TextInput value={form.min_rating} onChange={e => set('min_rating', e.target.value)}
                      placeholder="none" inputMode="decimal" />
@@ -338,7 +322,7 @@ function PolicyEditor({ book, policy, categoryName, onDone }: {
         </Callout>
       )}
 
-      <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+      <div className="gov-editor__foot">
         <Btn variant="secondary" size="sm" onClick={() => void onDone()}>Cancel</Btn>
         <Btn size="sm" disabled={busy} onClick={() => void save()}>
           {busy ? 'Saving…' : 'Save'}
@@ -383,67 +367,50 @@ function RuleBook({ book, onChanged }: { book: ShelfBook; onChanged: () => Promi
     <SectionCard title="The rule book"
                  subtitle="What every listing is checked against, who owns each rule, and what proves it. A new rule starts as a draft: put it on a shelf under Which rule, which shelf, then activate it."
                  action={<Btn size="sm" onClick={() => setDialog({ kind: 'form', rule: null })}>Add a rule</Btn>}>
-      <Table headers={['Rule', 'How it is checked', 'Rests on', 'Owner', 'Evidence', 'Reaches', 'State', '']}>
+      <Table headers={['Rule', 'How it is checked', 'Rests on', 'Owner', 'Evidence', 'Reaches', 'State', 'Actions']}>
         {book.rules.map(r => {
           const reach = reachOf(book.matrix, r.id)
           const applied = reach.enforced.length + reach.warned.length
           const can = ruleActions(r, applied)
           return (
             <tr key={r.id}>
-              <Td style={{ maxWidth: '30ch' }}>
+              <Td kind="text" style={{ maxWidth: '30ch' }}>
                 <strong>{r.name}</strong>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', lineHeight: 1.5 }}>
-                  {r.descr}
-                </div>
+                <div className="c-sub">{r.descr}</div>
               </Td>
-              <Td>{CHECK_LABEL[r.check_by]}</Td>
-              <Td>{r.basis}</Td>
-              <Td>{r.owner}</Td>
-              <Td style={{ maxWidth: '24ch', color: 'var(--text-secondary)' }}>{r.evidence ?? '—'}</Td>
-              <Td style={{ maxWidth: '26ch' }}>
+              <Td kind="text">{CHECK_LABEL[r.check_by]}</Td>
+              <Td kind="text" nowrap>{r.basis}</Td>
+              <Td kind="text" clamp={2} title={r.owner}>{r.owner}</Td>
+              <Td kind="text" clamp={2} style={{ maxWidth: '24ch' }} title={r.evidence ?? undefined}>{r.evidence ?? '—'}</Td>
+              <Td kind="text" style={{ maxWidth: '26ch' }}>
                 {applied === 0
-                  ? <span style={{ color: 'var(--text-tertiary)' }}>Nowhere</span>
+                  ? <span className="c-sub">Nowhere</span>
                   : (
                     <>
                       {reach.enforced.length > 0 && <div>Blocks on {reach.enforced.map(nameOf).join(', ')}</div>}
                       {reach.warned.length > 0 && (
-                        <div style={{ color: 'var(--text-secondary)' }}>Flags on {reach.warned.map(nameOf).join(', ')}</div>
+                        <div className="c-sub">Flags on {reach.warned.map(nameOf).join(', ')}</div>
                       )}
                     </>
                   )}
               </Td>
-              <Td>
+              <Td kind="status">
                 <StatusPill status={r.status === 'active' ? 'healthy' : 'draft'} label={r.status} />
-                {!r.blocks && (
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>advisory</div>
-                )}
-                {r.locked && (
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }} title={r.locked}>locked</div>
-                )}
+                {!r.blocks && <div className="c-sub">advisory</div>}
+                {r.locked && <div className="c-sub" title={r.locked}>locked</div>}
               </Td>
               <Td>
-                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                  <Btn variant="secondary" size="sm" onClick={() => setDialog({ kind: 'form', rule: r })}
-                       aria-label={`Edit ${r.name}`}>Edit</Btn>
-                  {can.activate && (
-                    <Btn variant="secondary" size="sm" disabled={busy === r.id}
-                         onClick={() => void act(r.id, () => setRuleStatus(r.id, 'active'), `${r.name} is active.`)}
-                         aria-label={`Activate ${r.name}`}>Activate</Btn>
-                  )}
-                  {can.reinstate && (
-                    <Btn variant="secondary" size="sm" disabled={busy === r.id}
-                         onClick={() => void act(r.id, () => setRuleStatus(r.id, 'draft'), `${r.name} is back as a draft. Put it on a shelf, then activate it.`)}
-                         aria-label={`Reinstate ${r.name}`}>Reinstate</Btn>
-                  )}
-                  {can.retire && (
-                    <Btn variant="secondary" size="sm" onClick={() => setDialog({ kind: 'retire', rule: r })}
-                         aria-label={`Retire ${r.name}`}>Retire</Btn>
-                  )}
-                  {can.remove && (
-                    <Btn variant="danger" size="sm" onClick={() => setDialog({ kind: 'delete', rule: r })}
-                         aria-label={`Delete ${r.name}`}>Delete</Btn>
-                  )}
-                </div>
+                <RowActions label={r.name} actions={[
+                  { id: 'edit', label: 'Edit', variant: 'secondary', srOnly: r.name, onClick: () => setDialog({ kind: 'form', rule: r }) },
+                  can.activate && { id: 'activate', label: 'Activate', variant: 'secondary', srOnly: r.name, disabled: busy === r.id,
+                    onClick: () => void act(r.id, () => setRuleStatus(r.id, 'active'), `${r.name} is active.`) },
+                  can.reinstate && { id: 'reinstate', label: 'Reinstate', variant: 'secondary', srOnly: r.name, disabled: busy === r.id,
+                    onClick: () => void act(r.id, () => setRuleStatus(r.id, 'draft'), `${r.name} is back as a draft. Put it on a shelf, then activate it.`) },
+                  can.retire && { id: 'retire', label: 'Retire', variant: 'secondary', srOnly: r.name,
+                    onClick: () => setDialog({ kind: 'retire', rule: r }) },
+                  can.remove && { id: 'delete', label: 'Delete', variant: 'danger', srOnly: r.name,
+                    onClick: () => setDialog({ kind: 'delete', rule: r }) },
+                ]} />
               </Td>
             </tr>
           )
@@ -483,7 +450,7 @@ function RuleBook({ book, onChanged }: { book: ShelfBook; onChanged: () => Promi
               {busy === 'delete' ? 'Deleting…' : 'Delete for good'}
             </Btn>
           </>}>
-          <p style={{ fontSize: 'var(--text-sm)', lineHeight: 1.6 }}>
+          <p className="gov-dialog-text">
             This removes {dialog.rule.id} from the rule book permanently. No shelf applies it. If a seller&rsquo;s
             evidence still names it, the database will refuse, and you can retire it instead.
           </p>
@@ -506,7 +473,7 @@ function RetireDialog({ rule, shelves, busy, onClose, onRetire }: {
         <Btn variant="secondary" onClick={onClose}>Cancel</Btn>
         <Btn variant="danger" disabled={busy} onClick={onRetire}>{busy ? 'Retiring…' : 'Retire the rule'}</Btn>
       </>}>
-      <p style={{ fontSize: 'var(--text-sm)', lineHeight: 1.6 }}>
+      <p className="gov-dialog-text">
         {shelves.length > 0
           ? <>It comes off {shelves.join(', ')}, and new listings there stop being checked against it. </>
           : <>No shelf applies it now. </>}
@@ -540,7 +507,7 @@ function RuleFormDialog({ rule, book, busy, onClose, onSave }: {
       <FormField label="What it requires" required hint="One sentence a seller can act on.">
         <TextArea id="rule-descr" value={form.descr} onChange={e => set('descr', e.target.value)} rows={3} />
       </FormField>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0 14px' }}>
+      <div className="gov-form-grid">
         <FormField label="How it is checked" hint={fixedMethod ? 'Checked by code; the method cannot change.' : undefined}>
           <Select id="rule-check" value={form.check_by} disabled={fixedMethod}
                   onChange={e => set('check_by', e.target.value as RuleForm['check_by'])}>
@@ -562,18 +529,18 @@ function RuleFormDialog({ rule, book, busy, onClose, onSave }: {
       <FormField label="Evidence" hint={form.check_by === 'doc' ? 'Required: the document that satisfies it.' : 'What satisfies it, if anything.'}>
         <TextInput id="rule-evidence" value={form.evidence} onChange={e => set('evidence', e.target.value)} />
       </FormField>
-      <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap', fontSize: 'var(--text-sm)' }}>
-        <label style={{ display: 'flex', gap: '8px', alignItems: 'center', minHeight: '44px', cursor: 'pointer' }}>
+      <div className="gov-checks">
+        <label className="gov-check gov-check--md gov-check--tall">
           <input type="checkbox" checked={form.blocks} onChange={e => set('blocks', e.target.checked)} />
           Blocks a listing that fails it (otherwise advisory)
         </label>
-        <label style={{ display: 'flex', gap: '8px', alignItems: 'center', minHeight: '44px', cursor: 'pointer' }}>
+        <label className="gov-check gov-check--md gov-check--tall">
           <input type="checkbox" checked={form.appeal} onChange={e => set('appeal', e.target.checked)} />
           A seller may appeal it
         </label>
       </div>
       {rule?.locked && (
-        <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '8px' }}>Locked: {rule.locked}</p>
+        <p className="c-sub gov-locked">Locked: {rule.locked}</p>
       )}
     </Modal>
   )
@@ -597,70 +564,41 @@ function Matrix({ book, onChanged }: { book: ShelfBook; onChanged: () => Promise
   return (
     <SectionCard title="Which rule bites on which shelf"
                  subtitle="Off, flagged for the reviewer, or blocking. A rule set to block refuses the listing at the database, not on this screen.">
-      <div style={{ overflowX: 'auto' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--text-table)' }}>
-          <thead>
-            <tr style={{ borderBottom: '2px solid var(--border)' }}>
-              <th style={th}>Rule</th>
-              {book.categories.map(c => (
-                <th key={c.id} style={{ ...th, textAlign: 'center' }}>
-                  {c.name}
-                  {!c.open_to_buyers && (
-                    <div style={{ fontSize: '9px', color: 'var(--warning)', fontWeight: 600 }}>closed</div>
-                  )}
-                </th>
-              ))}
+      {book.rules.length > 0 && (
+        <Table headers={['Rule', ...book.categories.map(c => c.open_to_buyers ? c.name : `${c.name} (closed)`)]}>
+          {book.rules.map(r => (
+            <tr key={r.id}>
+              <Td kind="text" style={{ maxWidth: '32ch' }}>
+                <strong>{r.name}</strong>
+                <div className="c-sub">{ruleLine(r)}</div>
+              </Td>
+              {book.categories.map(c => {
+                const level = levelOf(book.matrix, c.id, r.id)
+                const policy = book.policies.find(p => p.category_id === c.id) ?? null
+                const impact = levelImpact(r, policy, book.listings, c.id)
+                const key = `${c.id}:${r.id}`
+                return (
+                  <Td key={c.id} kind="text" nowrap>
+                    <select value={level} disabled={busy === key}
+                            aria-label={`${r.name} on ${c.name}`}
+                            onChange={e => void change(c.id, r.id, e.target.value as RuleLevel)}
+                            title={impact.known
+                              ? `${impact.failing} listing${impact.failing === 1 ? '' : 's'} here would fail this today.`
+                              : impact.why}
+                            className={`gov-level-select gov-level-select--${level}`}>
+                      {LEVELS.map(l => <option key={l} value={l}>{l}</option>)}
+                    </select>
+                    {impact.known && impact.failing > 0 && level !== 'enforce' && (
+                      <div className="gov-bad">{impact.failing} would fail</div>
+                    )}
+                  </Td>
+                )
+              })}
             </tr>
-          </thead>
-          <tbody>
-            {book.rules.map(r => (
-              <tr key={r.id}>
-                <td style={{ padding: '10px', borderBottom: '1px solid var(--border-light)', maxWidth: '32ch' }}>
-                  <strong style={{ fontSize: 'var(--text-xs)' }}>{r.name}</strong>
-                  <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', lineHeight: 1.45 }}>
-                    {ruleLine(r)}
-                  </div>
-                </td>
-                {book.categories.map(c => {
-                  const level = levelOf(book.matrix, c.id, r.id)
-                  const policy = book.policies.find(p => p.category_id === c.id) ?? null
-                  const impact = levelImpact(r, policy, book.listings, c.id)
-                  const key = `${c.id}:${r.id}`
-                  return (
-                    <td key={c.id} style={{ padding: '8px', borderBottom: '1px solid var(--border-light)', textAlign: 'center' }}>
-                      <select value={level} disabled={busy === key}
-                              onChange={e => void change(c.id, r.id, e.target.value as RuleLevel)}
-                              title={impact.known
-                                ? `${impact.failing} listing${impact.failing === 1 ? '' : 's'} here would fail this today.`
-                                : impact.why}
-                              style={{
-                                fontSize: '11px', padding: '3px 6px', borderRadius: '4px', cursor: 'pointer',
-                                border: `1px solid ${level === 'enforce' ? 'var(--danger)' : level === 'warn' ? 'var(--warning)' : 'var(--border)'}`,
-                                background: level === 'enforce' ? 'var(--danger-bg)' : level === 'warn' ? 'var(--warning-bg)' : 'transparent',
-                                color: level === 'off' ? 'var(--text-tertiary)' : 'var(--text)',
-                                fontWeight: level === 'off' ? 400 : 600,
-                              }}>
-                        {LEVELS.map(l => <option key={l} value={l}>{l}</option>)}
-                      </select>
-                      {impact.known && impact.failing > 0 && level !== 'enforce' && (
-                        <div style={{ fontSize: '9px', color: 'var(--danger)', marginTop: '2px' }}>
-                          {impact.failing} would fail
-                        </div>
-                      )}
-                    </td>
-                  )
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+          ))}
+        </Table>
+      )}
       {book.rules.length === 0 && <EmptyState message="No rules are published." />}
     </SectionCard>
   )
-}
-
-const th: React.CSSProperties = {
-  textAlign: 'left', padding: '10px', fontSize: 'var(--text-xs)', fontWeight: 700,
-  color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.04em',
 }

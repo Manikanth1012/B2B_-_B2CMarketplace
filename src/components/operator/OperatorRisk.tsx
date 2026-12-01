@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ShieldAlert } from 'lucide-react'
 import { BentoCard } from '../ui/BentoCard'
 import { StatusBadge } from '../ui/StatusBadge'
-import { Btn, EmptyState, FormField, Modal, Table, Td, TextArea, TextInput, fmtDateTime } from './shared'
+import { Btn, EmptyState, FieldRow, FilterBar, FormField, Modal, PageHeader, RowActions, Table, Td, TextArea, TextInput, fmtDateTime } from './shared'
+import { Tabs } from '../ui/Tabs'
 import { Callout } from '../OnboardingJourney'
 import { useMarket } from '../../lib/MarketContext'
 import {
@@ -48,14 +49,8 @@ export function OperatorRisk() {
 
   return (
     <div className="op-risk">
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Risk</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-          Orders and accounts are scored by the rules below. An order scoring at the hold threshold is held before it is
-          fulfilled until the marketplace releases it or cancels and refunds it. Buyers and sellers are only told an order
-          is being checked.
-        </p>
-      </div>
+      <PageHeader title="Risk"
+        description="Orders and accounts are scored by the rules below. An order scoring at the hold threshold is held before it is fulfilled until the marketplace releases it or cancels and refunds it. Buyers and sellers are only told an order is being checked." />
 
       {problem?.missing && (
         <Callout tone="info" title="Risk scoring is not set up yet">
@@ -70,16 +65,10 @@ export function OperatorRisk() {
 
       {book && (
         <BentoCard as="article" headingLevel={2} title={tab === 'flagged' ? 'Flagged and decided' : TAB_LABEL[tab]}>
-          <div role="tablist" aria-label="Risk" className="op-risk__tabs">
-            {(Object.keys(TAB_LABEL) as Tab[]).map(t => (
-              <button key={t} type="button" role="tab" id={`op-risk-tab-${t}`} aria-selected={tab === t}
-                aria-controls="op-risk-panel" className="op-risk__tab"
-                onClick={() => { setTab(t); setSaid(null) }}>
-                {TAB_LABEL[t]}{counts[t] !== null ? ` (${counts[t]})` : ''}
-              </button>
-            ))}
-          </div>
-          <div id="op-risk-panel" role="tabpanel" aria-labelledby={`op-risk-tab-${tab}`}>
+          <Tabs ariaLabel="Risk" panelIdPrefix="op-risk-panel-" value={tab}
+            onChange={id => { setTab(id as Tab); setSaid(null) }}
+            tabs={(Object.keys(TAB_LABEL) as Tab[]).map(t => ({ id: t, label: TAB_LABEL[t], count: counts[t] ?? undefined }))} />
+          <div id={`op-risk-panel-${tab}`} role="tabpanel" aria-labelledby={`op-risk-panel-${tab}-tab`}>
             {said && (
               <p role={said.ok ? 'status' : 'alert'} className={said.ok ? 'op-risk__sent' : 'op-risk__refused'}>{said.text}</p>
             )}
@@ -137,24 +126,20 @@ function HeldTab({ rows, fmt, onSaid, onChanged }: {
 
   return (
     <>
-      <Table headers={['Order', 'Buyer', { label: 'Amount', align: 'right' }, { label: 'Score', align: 'right' }, 'Why', 'Scored', '']}>
+      <Table headers={['Order', 'Buyer', 'Amount', 'Score', 'Why', 'Scored', 'Actions']}>
         {shown.map(r => (
           <tr key={r.order_ref}>
-            <Td><strong style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}>{r.order_ref}</strong></Td>
-            <Td>{r.buyer}</Td>
-            <Td right>{fmt(r.total, r.currency)}</Td>
-            <Td right><StatusBadge tone={bandTone(r.band)}>{r.score}</StatusBadge></Td>
-            <Td style={{ maxWidth: '40ch' }}>{reasonsLine(r.reasons)}</Td>
-            <Td>{fmtDateTime(r.scored_at)}</Td>
+            <Td kind="id"><strong className="c-mono">{r.order_ref}</strong></Td>
+            <Td kind="text" clamp={2} title={r.buyer}>{r.buyer}</Td>
+            <Td kind="num">{fmt(r.total, r.currency)}</Td>
+            <Td kind="num"><StatusBadge tone={bandTone(r.band)}>{r.score}</StatusBadge></Td>
+            <Td kind="text" clamp={2} style={{ maxWidth: '40ch' }} title={reasonsLine(r.reasons)}>{reasonsLine(r.reasons)}</Td>
+            <Td kind="date">{fmtDateTime(r.scored_at)}</Td>
             <Td>
-              <div className="op-risk__actions">
-                <Btn variant="primary" size="sm" className="op-risk__btn" onClick={() => setAsking({ row: r, decision: 'release' })}>
-                  Release<span className="sr-only"> {r.order_ref}</span>
-                </Btn>
-                <Btn variant="danger" size="sm" className="op-risk__btn" onClick={() => setAsking({ row: r, decision: 'cancel' })}>
-                  Cancel and refund<span className="sr-only"> {r.order_ref}</span>
-                </Btn>
-              </div>
+              <RowActions label={r.order_ref} actions={[
+                { id: 'release', label: 'Release', variant: 'primary', srOnly: r.order_ref, onClick: () => setAsking({ row: r, decision: 'release' }) },
+                { id: 'cancel', label: 'Cancel and refund', variant: 'danger', srOnly: r.order_ref, onClick: () => setAsking({ row: r, decision: 'cancel' }) },
+              ]} />
             </Td>
           </tr>
         ))}
@@ -164,14 +149,14 @@ function HeldTab({ rows, fmt, onSaid, onChanged }: {
         title={asking?.decision === 'cancel' ? `Cancel and refund ${asking.row.order_ref}` : `Release ${asking?.row.order_ref ?? ''}`}
         footer={
           <>
-            <Btn variant="secondary" size="sm" className="op-risk__btn" onClick={close}>Keep it held</Btn>
-            <Btn variant={asking?.decision === 'cancel' ? 'danger' : 'primary'} size="sm" className="op-risk__btn"
+            <Btn variant="secondary" size="sm" onClick={close}>Keep it held</Btn>
+            <Btn variant={asking?.decision === 'cancel' ? 'danger' : 'primary'} size="sm"
               disabled={busy} onClick={() => { void confirm() }}>
               {busy ? 'Working…' : asking?.decision === 'cancel' ? 'Cancel and refund' : 'Release order'}
             </Btn>
           </>
         }>
-        <p className="op-risk__sub" style={{ marginTop: 0 }}>
+        <p className="op-risk__sub op-risk__sub--flush">
           {asking?.decision === 'cancel'
             ? 'The order is cancelled and the buyer is refunded in full. The note is shown to the buyer on the refund, so it must not name a rule or a score. The seller never sees this order or its refunds.'
             : 'The order goes on to be fulfilled as if it had never been held. The note is kept with the decision.'}
@@ -195,26 +180,26 @@ function FlaggedTab({ rows, fmt }: { rows: FlaggedRow[]; fmt: (n: number, c: str
         Orders scored for review in the last 30 days, and held orders decided in the last 30 days (counted from the
         decision), with the decision.
       </p>
-      <Table headers={['Order', 'Buyer', { label: 'Amount', align: 'right' }, { label: 'Score', align: 'right' }, 'Why', 'Scored', 'Order status', 'Decision']}>
+      <Table headers={['Order', 'Buyer', 'Amount', 'Score', 'Why', 'Scored', 'Order status', 'Decision']}>
         {rows.map(r => (
           <tr key={r.order_ref}>
-            <Td><strong style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}>{r.order_ref}</strong></Td>
-            <Td>{r.buyer}</Td>
-            <Td right>{fmt(r.total, r.currency)}</Td>
-            <Td right><StatusBadge tone={bandTone(r.band)}>{r.score}</StatusBadge></Td>
-            <Td style={{ maxWidth: '40ch' }}>{reasonsLine(r.reasons)}</Td>
-            <Td>{fmtDateTime(r.scored_at)}</Td>
-            <Td>{r.status}</Td>
-            <Td style={{ maxWidth: '36ch' }}>
+            <Td kind="id"><strong className="c-mono">{r.order_ref}</strong></Td>
+            <Td kind="text" clamp={2} title={r.buyer}>{r.buyer}</Td>
+            <Td kind="num">{fmt(r.total, r.currency)}</Td>
+            <Td kind="num"><StatusBadge tone={bandTone(r.band)}>{r.score}</StatusBadge></Td>
+            <Td kind="text" clamp={2} style={{ maxWidth: '40ch' }} title={reasonsLine(r.reasons)}>{reasonsLine(r.reasons)}</Td>
+            <Td kind="date">{fmtDateTime(r.scored_at)}</Td>
+            <Td kind="text" nowrap>{r.status}</Td>
+            <Td kind="text" style={{ maxWidth: '36ch' }}>
               {r.decision ? (
                 <>
                   <strong>{r.decision === 'released' ? 'Released' : 'Cancelled and refunded'}</strong>
-                  <div className="op-risk__sub">
+                  <div className="c-sub">
                     {r.decided_by ?? 'Marketplace'}{r.decided_at ? ` · ${fmtDateTime(r.decided_at)}` : ''}
                   </div>
-                  {r.note && <div className="op-risk__sub">{r.note}</div>}
+                  {r.note && <div className="c-sub">{r.note}</div>}
                 </>
-              ) : <span className="op-risk__sub">Not held</span>}
+              ) : <span className="c-sub">Not held</span>}
             </Td>
           </tr>
         ))}
@@ -235,15 +220,15 @@ function UnscoredTab({ rows, fmt }: { rows: UnscoredRow[]; fmt: (n: number, c: s
         Orders paid for in the last 30 days that could not be scored. They were placed without a check; look at each
         one and at the fault.
       </p>
-      <Table headers={['Order', 'Buyer', { label: 'Amount', align: 'right' }, 'Order status', 'Fault', 'When']}>
+      <Table headers={['Order', 'Buyer', 'Amount', 'Order status', 'Fault', 'When']}>
         {rows.map(r => (
           <tr key={r.order_ref}>
-            <Td><strong style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}>{r.order_ref}</strong></Td>
-            <Td>{r.buyer}</Td>
-            <Td right>{fmt(r.total, r.currency)}</Td>
-            <Td>{r.status}</Td>
-            <Td style={{ maxWidth: '48ch' }}><StatusBadge tone="danger">Not scored</StatusBadge> {r.fault}</Td>
-            <Td>{fmtDateTime(r.at)}</Td>
+            <Td kind="id"><strong className="c-mono">{r.order_ref}</strong></Td>
+            <Td kind="text" clamp={2} title={r.buyer}>{r.buyer}</Td>
+            <Td kind="num">{fmt(r.total, r.currency)}</Td>
+            <Td kind="text" nowrap>{r.status}</Td>
+            <Td kind="text" style={{ maxWidth: '48ch' }}><StatusBadge tone="danger">Not scored</StatusBadge> {r.fault}</Td>
+            <Td kind="date">{fmtDateTime(r.at)}</Td>
           </tr>
         ))}
       </Table>
@@ -276,28 +261,30 @@ function AccountsTab({ rows, onSaid, onChanged }: {
 
   return (
     <>
-      <div className="op-risk__filters">
-        <div role="group" aria-label="Show" className="op-risk__filters">
+      <FilterBar ariaLabel="Account filters"
+        actions={
+          <Btn variant="secondary" disabled={busy} onClick={() => { void rescore() }}>
+            {busy ? 'Scoring…' : 'Rescore now'}
+          </Btn>
+        }>
+        <div role="group" aria-label="Show" className="c-chips">
           {([['all', `All (${rows.length})`], ['review', `Review (${n('review')})`], ['high', `High (${n('high')})`]] as const).map(([f, label]) => (
-            <button key={f} type="button" aria-pressed={filter === f} className="op-risk__filter" onClick={() => setFilter(f)}>{label}</button>
+            <button key={f} type="button" aria-pressed={filter === f} className="c-chip" onClick={() => setFilter(f)}>{label}</button>
           ))}
         </div>
-        <Btn variant="secondary" size="sm" className="op-risk__btn" disabled={busy} onClick={() => { void rescore() }}>
-          {busy ? 'Scoring…' : 'Rescore now'}
-        </Btn>
-      </div>
+      </FilterBar>
       {shown.length === 0 ? (
         <EmptyState icon={<ShieldAlert size={28} />} message={rows.length === 0 ? 'No account has been scored yet.' : 'No account in that band.'} />
       ) : (
-        <Table headers={['Account', 'Kind', { label: 'Score', align: 'right' }, 'Band', 'Why', 'Scored']}>
+        <Table headers={['Account', 'Kind', 'Score', 'Band', 'Why', 'Scored']}>
           {shown.map(r => (
             <tr key={`${r.kind}:${r.id}`}>
-              <Td><div style={{ fontWeight: 600 }}>{r.name}</div></Td>
-              <Td>{r.kind === 'business' ? 'Business' : 'Shopper'}</Td>
-              <Td right>{r.score}</Td>
-              <Td><StatusBadge tone={bandTone(r.band)}>{BAND_LABEL[r.band]}</StatusBadge></Td>
-              <Td style={{ maxWidth: '40ch' }}>{reasonsLine(r.reasons)}</Td>
-              <Td>{fmtDateTime(r.scored_at)}</Td>
+              <Td kind="text" clamp={2} title={r.name}><strong>{r.name}</strong></Td>
+              <Td kind="text" nowrap>{r.kind === 'business' ? 'Business' : 'Shopper'}</Td>
+              <Td kind="num">{r.score}</Td>
+              <Td kind="status"><StatusBadge tone={bandTone(r.band)}>{BAND_LABEL[r.band]}</StatusBadge></Td>
+              <Td kind="text" clamp={2} style={{ maxWidth: '40ch' }} title={reasonsLine(r.reasons)}>{reasonsLine(r.reasons)}</Td>
+              <Td kind="date">{fmtDateTime(r.scored_at)}</Td>
             </tr>
           ))}
         </Table>
@@ -316,7 +303,7 @@ function RulesTab({ book, onSaid, onChanged }: {
       {(['order', 'account'] as const).map(kind => (
         <section key={kind} aria-label={kind === 'order' ? 'Order rules' : 'Account rules'} className="op-risk__section">
           <h3 className="op-risk__h">{kind === 'order' ? 'Order rules' : 'Account rules'}</h3>
-          <Table headers={['Rule', { label: 'Points', align: 'right' }, 'On', 'Threshold', '']}>
+          <Table headers={['Rule', 'Points', 'On', 'Threshold', 'Actions']}>
             {book.rules.filter(r => r.applies === kind).map(r => (
               <RuleRowEditor key={r.id} rule={r} onSaid={onSaid} onChanged={onChanged} />
             ))}
@@ -373,33 +360,33 @@ function RuleRowEditor({ rule, onSaid, onChanged }: {
 
   return (
     <tr>
-      <Td>
-        <div style={{ fontWeight: 600 }}>{rule.label}</div>
-        <div className="op-risk__sub">{rule.id}</div>
+      <Td kind="text">
+        <strong>{rule.label}</strong>
+        <div className="c-sub">{rule.id}</div>
       </Td>
-      <Td right>
+      <Td kind="num">
         <TextInput type="number" inputMode="numeric" aria-label={`Points for ${rule.label}`} value={points}
-          onChange={e => setPoints(e.target.value)} style={{ width: '88px' }} />
+          onChange={e => setPoints(e.target.value)} className="op-risk__num" />
       </Td>
-      <Td>
+      <Td kind="text" nowrap>
         <label className="op-risk__toggle">
           <input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />
           <span>{enabled ? 'On' : 'Off'}<span className="sr-only"> for {rule.label}</span></span>
         </label>
       </Td>
-      <Td>
+      <Td kind="text" nowrap>
         {needsThreshold ? (
           <span className="op-risk__thresh">
             <TextInput type="number" inputMode="decimal" aria-label={`Threshold for ${rule.label}`} value={threshold}
-              onChange={e => setThreshold(e.target.value)} style={{ width: '104px' }} />
-            {rule.unit && <span className="op-risk__sub">{rule.unit}</span>}
+              onChange={e => setThreshold(e.target.value)} className="op-risk__num op-risk__num--wide" />
+            {rule.unit && <span className="c-sub">{rule.unit}</span>}
           </span>
-        ) : <span className="op-risk__sub">None</span>}
+        ) : <span className="c-sub">None</span>}
       </Td>
       <Td>
-        <Btn variant="secondary" size="sm" className="op-risk__btn" disabled={busy} onClick={() => { void save() }}>
-          {busy ? 'Saving…' : 'Save'}<span className="sr-only"> {rule.label}</span>
-        </Btn>
+        <RowActions label={rule.label} actions={[
+          { id: 'save', label: busy ? 'Saving…' : 'Save', variant: 'secondary', srOnly: rule.label, disabled: busy, onClick: () => { void save() } },
+        ]} />
         {msg && <p role={msg.ok ? 'status' : 'alert'} className={msg.ok ? 'op-risk__sent' : 'op-risk__refused'}>{msg.text}</p>}
       </Td>
     </tr>
@@ -432,15 +419,17 @@ function BandsForm({ kind, bands, onSaid, onChanged }: {
   return (
     <form className="op-risk__bands" onSubmit={e => { e.preventDefault(); void save() }}
       aria-label={kind === 'order' ? 'Order bands' : 'Account bands'}>
-      <FormField label={`${kind === 'order' ? 'Order' : 'Account'} Review from`}>
-        <TextInput type="number" inputMode="numeric" value={review} onChange={e => setReview(e.target.value)} style={{ width: '104px' }} />
-      </FormField>
-      <FormField label={`${kind === 'order' ? 'Order' : 'Account'} ${upper} from`}>
-        <TextInput type="number" inputMode="numeric" value={hold} onChange={e => setHold(e.target.value)} style={{ width: '104px' }} />
-      </FormField>
-      <Btn type="submit" variant="secondary" size="sm" className="op-risk__btn" disabled={busy}>
-        {busy ? 'Saving…' : `Save ${kind} bands`}
-      </Btn>
+      <FieldRow>
+        <FormField compact label={`${kind === 'order' ? 'Order' : 'Account'} Review from`}>
+          <TextInput type="number" inputMode="numeric" value={review} onChange={e => setReview(e.target.value)} className="op-risk__num op-risk__num--wide" />
+        </FormField>
+        <FormField compact label={`${kind === 'order' ? 'Order' : 'Account'} ${upper} from`}>
+          <TextInput type="number" inputMode="numeric" value={hold} onChange={e => setHold(e.target.value)} className="op-risk__num op-risk__num--wide" />
+        </FormField>
+        <Btn type="submit" variant="secondary" disabled={busy}>
+          {busy ? 'Saving…' : `Save ${kind} bands`}
+        </Btn>
+      </FieldRow>
       {msg && <p role={msg.ok ? 'status' : 'alert'} className={msg.ok ? 'op-risk__sent' : 'op-risk__refused'}>{msg.text}</p>}
     </form>
   )

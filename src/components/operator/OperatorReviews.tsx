@@ -11,7 +11,9 @@ import {
 } from '../../lib/reviews'
 import { screenAll, triage, screeningSummary } from '../../lib/reviewScreening'
 import type { Screening, Severity, Flag } from '../../lib/reviewScreening'
-import { SectionCard, EmptyState, Btn, Select, toast, StatCard } from './shared'
+import { SectionCard, EmptyState, Btn, Select, toast, PageHeader } from './shared'
+import { Tabs } from '../ui/Tabs'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
 
 /* Moderation. Every review is checked before it is published, which is only
@@ -19,10 +21,10 @@ import { Callout } from '../OnboardingJourney'
    at that screen is not reading twenty reviews to find the three that matter.
    The automated pass does the finding; it does not do the deciding. */
 
-const SEVERITY: Record<Severity, { ink: string; bg: string; label: string; icon: typeof Info }> = {
-  serious: { ink: 'var(--danger)', bg: 'var(--danger-bg)', label: 'Serious', icon: ShieldAlert },
-  suspect: { ink: 'var(--warning)', bg: 'var(--warning-bg)', label: 'Worth a look', icon: TriangleAlert },
-  note: { ink: 'var(--text-tertiary)', bg: 'var(--bg-alt)', label: 'Note', icon: Info },
+const SEVERITY: Record<Severity, { label: string; icon: typeof Info }> = {
+  serious: { label: 'Serious', icon: ShieldAlert },
+  suspect: { label: 'Worth a look', icon: TriangleAlert },
+  note: { label: 'Note', icon: Info },
 }
 
 export function OperatorReviews() {
@@ -65,7 +67,7 @@ export function OperatorReviews() {
     toast(decision === 'published' ? 'Review published' : `Review refused — ${why}`)
   }
 
-  if (loading) return <div style={{ textAlign: 'center', padding: '40px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
+  if (loading) return <div className="gov-loading"><div className="spinner" /></div>
 
   const pendingRaw = reviews.filter(r => r.status === 'pending')
   const pending = triage(pendingRaw, screenings)
@@ -80,13 +82,9 @@ export function OperatorReviews() {
     : base
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Reviews</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-          {pending.length} awaiting a decision · {published.length} published · {rejected.length} refused
-        </p>
-      </div>
+    <div className="gov-page">
+      <PageHeader title="Reviews"
+        description={`${pending.length} awaiting a decision · ${published.length} published · ${rejected.length} refused`} />
 
       <Callout tone="info">
         Every review is screened automatically before it reaches this queue — for duplicates, junk text,
@@ -96,119 +94,106 @@ export function OperatorReviews() {
       </Callout>
 
       {tab === 'pending' && pendingRaw.length > 0 && (
-        <div className="stat-row">
-          <StatCard label="Awaiting a decision" value={String(summary.total)}
-                    sublabel="Oldest first within each severity" />
-          <StatCard label="Serious" value={String(summary.serious)}
-                    sublabel="Duplicate, junk or personal data" color="var(--danger)" />
-          <StatCard label="Worth a look" value={String(summary.suspect)}
-                    sublabel="A link, a rival named, or the stars disagree" color="var(--warning)" />
-          <StatCard label="Nothing flagged" value={String(summary.clean)}
-                    sublabel="Still needs a decision — clean is not published" color="var(--success)" />
-        </div>
+        <KpiRow>
+          <KpiCard label="Awaiting a decision" value={String(summary.total)}
+                   context="Oldest first within each severity" />
+          <KpiCard label="Serious" value={String(summary.serious)} tone={summary.serious > 0 ? 'danger' : undefined}
+                   context="Duplicate, junk or personal data" />
+          <KpiCard label="Worth a look" value={String(summary.suspect)} tone={summary.suspect > 0 ? 'warning' : undefined}
+                   context="A link, a rival named, or the stars disagree" />
+          <KpiCard label="Nothing flagged" value={String(summary.clean)} tone="success"
+                   context="Still needs a decision — clean is not published" />
+        </KpiRow>
       )}
 
-      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-        {([['pending', 'Awaiting', pending.length], ['published', 'Published', published.length], ['rejected', 'Refused', rejected.length]] as const).map(([id, label, n]) => (
-          <button
-            key={id}
-            onClick={() => setTab(id)}
-            style={{
-              padding: '8px 16px', borderRadius: 'var(--radius)', fontSize: 'var(--text-sm)', fontWeight: 600,
-              background: tab === id ? 'var(--brand-navy)' : 'white',
-              color: tab === id ? 'white' : 'var(--text-secondary)',
-              border: '1px solid var(--border)', cursor: 'pointer',
-            }}
-          >
-            {label} ({n})
-          </button>
-        ))}
+      <Tabs ariaLabel="Review status" panelIdPrefix="reviews-panel-" value={tab}
+        onChange={id => setTab(id as typeof tab)}
+        tabs={[
+          { id: 'pending', label: 'Awaiting', count: pending.length },
+          { id: 'published', label: 'Published', count: published.length },
+          { id: 'rejected', label: 'Refused', count: rejected.length },
+        ]} />
 
+      <div role="tabpanel" id={`reviews-panel-${tab}`} aria-labelledby={`reviews-panel-${tab}-tab`} className="gov-page">
         {tab === 'pending' && summary.total > 0 && (
-          <label style={{ display: 'flex', gap: '6px', alignItems: 'center', marginLeft: '6px', fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+          <label className="gov-check">
             <input type="checkbox" checked={flaggedOnly} onChange={e => setFlaggedOnly(e.target.checked)} />
             Only the {summary.serious + summary.suspect} the screen flagged
           </label>
         )}
-      </div>
 
-      <SectionCard title={tab === 'pending' ? 'Awaiting a decision' : tab === 'published' ? 'Published' : 'Refused'}>
-        {shown.length === 0 ? <EmptyState message="Nothing here" /> : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '14px 16px' }}>
-            {shown.map(r => {
-              const s = screenings.get(r.id)
-              const worst = s?.worst ?? null
-              const tone = worst ? SEVERITY[worst] : null
-              const product = products[r.product_id]
+        <SectionCard title={tab === 'pending' ? 'Awaiting a decision' : tab === 'published' ? 'Published' : 'Refused'}>
+          {shown.length === 0 ? <EmptyState message="Nothing here" /> : (
+            <div className="gov-stack">
+              {shown.map(r => {
+                const s = screenings.get(r.id)
+                const worst = s?.worst ?? null
+                const flagTone = worst === 'serious' ? 'danger' : worst === 'suspect' ? 'warning' : null
+                const tinted = tab === 'pending' ? (worst === 'note' ? 'note' : flagTone) : null
+                const product = products[r.product_id]
 
-              return (
-                <div key={r.id} style={{
-                  border: `1px solid ${tone && tab === 'pending' ? tone.ink : 'var(--border)'}`,
-                  borderRadius: 'var(--radius)', overflow: 'hidden',
-                }}>
-                  <div style={{
-                    display: 'flex', alignItems: 'center', gap: '10px', padding: '9px 12px',
-                    background: tone && tab === 'pending' ? tone.bg : 'var(--bg-alt)',
-                    borderBottom: '1px solid var(--border-light)', flexWrap: 'wrap',
-                  }}>
-                    <Package size={14} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
-                    <span style={{ fontSize: 'var(--text-sm)', fontWeight: 700 }}>
-                      {product?.name ?? r.product_id}
-                    </span>
-                    {/* Who carries the consequence of this review. A seller's
-                        rating moves; a first-party listing's does not answer to
-                        anyone outside the marketplace. */}
-                    <span style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>
-                      {product ? (product.partner_id ? `sold by ${product.seller}` : 'first party') : ''}
-                    </span>
-                    <span style={{ color: 'var(--star)', letterSpacing: '1px', flexShrink: 0 }}>{stars(r.rating)}</span>
-                    <span style={{ marginLeft: 'auto', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', flexShrink: 0 }}>
-                      {r.author} · {r.submitted}
-                    </span>
-                  </div>
+                return (
+                  <div key={r.id} className={`gov-card${tinted ? ` gov-card--${tinted}` : ''}`}>
+                    <div className={`gov-card__head${tinted ? ` gov-card__head--${tinted}` : ''}`}>
+                      <Package size={14} className="gov-card__head-icon" />
+                      <span className="gov-card__title">
+                        {product?.name ?? r.product_id}
+                      </span>
+                      {/* Who carries the consequence of this review. A seller's
+                          rating moves; a first-party listing's does not answer to
+                          anyone outside the marketplace. */}
+                      <span className="gov-card__meta">
+                        {product ? (product.partner_id ? `sold by ${product.seller}` : 'first party') : ''}
+                      </span>
+                      <span className="gov-card__stars">{stars(r.rating)}</span>
+                      <span className="gov-card__meta gov-card__meta--end">
+                        {r.author} · {r.submitted}
+                      </span>
+                    </div>
 
-                  <ProvenanceRow review={r} />
+                    <ProvenanceRow review={r} />
 
-                  <div style={{ padding: '11px 12px' }}>
-                    <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700 }}>{r.title}</div>
-                    <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', margin: '4px 0 0', lineHeight: 1.55 }}>{r.body}</p>
-                    {r.reject_reason && (
-                      <p style={{ fontSize: 'var(--text-xs)', color: '#B91C1C', margin: '8px 0 0', fontWeight: 600 }}>
-                        Refused — {r.reject_reason}
-                      </p>
+                    <div className="gov-card__body">
+                      <div className="gov-card__title">{r.title}</div>
+                      <p className="gov-card__text">{r.body}</p>
+                      {r.reject_reason && (
+                        <p className="gov-card__refused">
+                          Refused — {r.reject_reason}
+                        </p>
+                      )}
+                    </div>
+
+                    {tab === 'pending' && s && (
+                      <ScreenPanel
+                        screening={s}
+                        onUseReason={code => setReason({ ...reason, [r.id]: code as RejectReason })}
+                      />
+                    )}
+
+                    {tab === 'pending' && (
+                      <div className="gov-card__foot">
+                        <Btn variant="success" size="sm" onClick={() => decide(r, 'published')}>Publish</Btn>
+                        {/* A refusal must carry its reason, so the reason is chosen
+                            before the button rather than asked for afterwards. */}
+                        <div className="gov-card__foot-reason">
+                          <Select aria-label={`Reason for refusing ${r.title}`}
+                            value={reason[r.id] ?? ''}
+                            onChange={(e) => setReason({ ...reason, [r.id]: e.target.value as RejectReason })}
+                          >
+                            <option value="">Reason for refusing…</option>
+                            {REVIEW_REASONS.map(x => <option key={x} value={x}>{x}</option>)}
+                          </Select>
+                        </div>
+                        <Btn variant="danger" size="sm" onClick={() => decide(r, 'rejected')}>Refuse</Btn>
+                      </div>
                     )}
                   </div>
-
-                  {tab === 'pending' && s && (
-                    <ScreenPanel
-                      screening={s}
-                      onUseReason={code => setReason({ ...reason, [r.id]: code as RejectReason })}
-                    />
-                  )}
-
-                  {tab === 'pending' && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '9px 12px', borderTop: '1px solid var(--border-light)', background: 'var(--bg-alt)', flexWrap: 'wrap' }}>
-                      <Btn variant="success" size="sm" onClick={() => decide(r, 'published')}>Publish</Btn>
-                      {/* A refusal must carry its reason, so the reason is chosen
-                          before the button rather than asked for afterwards. */}
-                      <div style={{ minWidth: '220px' }}>
-                        <Select
-                          value={reason[r.id] ?? ''}
-                          onChange={(e) => setReason({ ...reason, [r.id]: e.target.value as RejectReason })}
-                        >
-                          <option value="">Reason for refusing…</option>
-                          {REVIEW_REASONS.map(x => <option key={x} value={x}>{x}</option>)}
-                        </Select>
-                      </div>
-                      <Btn variant="danger" size="sm" onClick={() => decide(r, 'rejected')}>Refuse</Btn>
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </SectionCard>
+                )
+              })}
+            </div>
+          )}
+        </SectionCard>
+      </div>
     </div>
   )
 }
@@ -223,36 +208,22 @@ export function OperatorReviews() {
    Unlike the shopper's view, all three states are spelled out here. The absence
    of a badge is the message on a product page; on a moderation queue an absence
    is just something easy to miss. */
-const PROVENANCE_TONE: Record<Provenance, { ink: string; bg: string; icon: typeof Info }> = {
-  verified: { ink: 'var(--success)', bg: 'var(--success-bg)', icon: BadgeCheck },
-  known: { ink: 'var(--text-secondary)', bg: 'var(--bg-alt)', icon: User },
-  anonymous: { ink: 'var(--warning)', bg: 'var(--warning-bg)', icon: CircleHelp },
+const PROVENANCE_ICON: Record<Provenance, typeof Info> = {
+  verified: BadgeCheck,
+  known: User,
+  anonymous: CircleHelp,
 }
 
 function ProvenanceRow({ review }: { review: Review }) {
   const p = provenanceOf(review)
-  const tone = PROVENANCE_TONE[p]
-  const Icon = tone.icon
+  const Icon = PROVENANCE_ICON[p]
   return (
-    <div style={{
-      display: 'flex', gap: '7px', alignItems: 'center', padding: '7px 12px',
-      borderTop: '1px solid var(--border-light)', background: tone.bg, flexWrap: 'wrap',
-    }}>
-      <Icon size={13} style={{ color: tone.ink, flexShrink: 0 }} />
-      <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
-        {PROVENANCE_NOTE[p]}
-      </span>
+    <div className={`gov-row gov-row--${p}`}>
+      <Icon size={13} className={`gov-row__icon gov-row__icon--${p}`} />
+      <span>{PROVENANCE_NOTE[p]}</span>
       {/* The order itself, not a tick claiming there is one. A moderator who
           doubts the link can go and look it up. */}
-      {review.order_ref && (
-        <span style={{
-          fontSize: '10px', fontFamily: 'ui-monospace, monospace', color: 'var(--text-tertiary)',
-          background: 'white', border: '1px solid var(--border-light)',
-          padding: '2px 6px', borderRadius: 'var(--radius-sm)',
-        }}>
-          {review.order_ref}
-        </span>
-      )}
+      {review.order_ref && <span className="gov-chip">{review.order_ref}</span>}
     </div>
   )
 }
@@ -266,9 +237,9 @@ function ScreenPanel({ screening, onUseReason }: {
 }) {
   if (screening.flags.length === 0) {
     return (
-      <div style={{ display: 'flex', gap: '7px', alignItems: 'center', padding: '8px 12px', borderTop: '1px solid var(--border-light)', background: 'var(--success-bg)' }}>
-        <CheckCircle size={13} style={{ color: 'var(--success)', flexShrink: 0 }} />
-        <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
+      <div className="gov-row gov-row--clean">
+        <CheckCircle size={13} className="gov-row__icon gov-row__icon--verified" />
+        <span>
           Nothing flagged by the automated screen. It still needs a decision — clean is not the same as published.
         </span>
       </div>
@@ -276,12 +247,10 @@ function ScreenPanel({ screening, onUseReason }: {
   }
 
   return (
-    <div style={{ borderTop: '1px solid var(--border-light)' }}>
-      <div style={{ padding: '7px 12px', background: 'var(--bg-alt)', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-        <span style={{ fontSize: '10px', fontWeight: 800, letterSpacing: '0.03em', textTransform: 'uppercase', color: 'var(--text-secondary)' }}>
-          Automated screen
-        </span>
-        <span style={{ fontSize: '11px', color: 'var(--text-tertiary)' }}>
+    <div className="gov-panel">
+      <div className="gov-row gov-row--head">
+        <span className="gov-eyebrow">Automated screen</span>
+        <span className="gov-card__meta">
           {screening.flags.length} finding{screening.flags.length === 1 ? '' : 's'} · recommends: <strong>{screening.recommendation}</strong>
         </span>
       </div>
@@ -291,34 +260,21 @@ function ScreenPanel({ screening, onUseReason }: {
 }
 
 function FlagRow({ flag, onUseReason }: { flag: Flag; onUseReason: (reason: string) => void }) {
-  const tone = SEVERITY[flag.severity]
-  const Icon = tone.icon
+  const Icon = SEVERITY[flag.severity].icon
   return (
-    <div style={{ display: 'flex', gap: '9px', padding: '8px 12px', borderTop: '1px solid var(--border-light)', alignItems: 'flex-start' }}>
-      <Icon size={13} style={{ color: tone.ink, flexShrink: 0, marginTop: '2px' }} />
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: '11px', fontWeight: 700, color: tone.ink }}>{flag.label}</div>
-        <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '1px' }}>{flag.why}</div>
-        {flag.evidence && (
-          <div style={{
-            fontSize: '10px', color: 'var(--text-tertiary)', marginTop: '3px',
-            fontFamily: 'ui-monospace, monospace', background: 'var(--bg-alt)',
-            padding: '3px 6px', borderRadius: 'var(--radius-sm)', wordBreak: 'break-word',
-          }}>
-            {flag.evidence}
-          </div>
-        )}
+    <div className="gov-flag">
+      <Icon size={13} className={`gov-row__icon gov-row__icon--${flag.severity}`} />
+      <div className="gov-flag__body">
+        <div className={`gov-flag__label gov-flag__label--${flag.severity}`}>{flag.label}</div>
+        <div className="gov-flag__why">{flag.why}</div>
+        {flag.evidence && <div className="gov-flag__evidence">{flag.evidence}</div>}
       </div>
       {/* The check already worked out which refusal reason applies. Making
           somebody re-derive it from a dropdown is asking them to repeat work the
           screen did. */}
       {flag.suggests && (
-        <button onClick={() => onUseReason(flag.suggests!)}
-                style={{
-                  flexShrink: 0, fontSize: '10px', fontWeight: 700, cursor: 'pointer',
-                  padding: '3px 8px', borderRadius: 'var(--radius-full)',
-                  border: `1px solid ${tone.ink}`, background: 'white', color: tone.ink,
-                }}>
+        <button type="button" onClick={() => onUseReason(flag.suggests!)}
+                className={`gov-flag__use gov-flag__use--${flag.severity}`}>
           Use “{flag.suggests}”
         </button>
       )}

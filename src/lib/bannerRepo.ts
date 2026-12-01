@@ -143,6 +143,8 @@ export async function setBannerStatus(
   return { ok: true, note: `${banner.name ?? banner.title} is ${status}.` }
 }
 
+export const PLACED_ON_BILLS = 'This banner is placed on bills — pause or end it instead.'
+
 export async function deleteBanner(
   { id, actor }: { id: string; actor: string },
 ): Promise<Result> {
@@ -160,8 +162,18 @@ export async function deleteBanner(
     }
   }
 
+  /* A banner placed on bills (spec 20, `bill_adverts`) is evidence of what
+     those bills carried, and the database refuses the delete. Checked first so
+     the refusal is a sentence; before the migration the read fails and is
+     ignored. */
+  const placed = await supabase.from('bill_adverts').select('id').eq('banner_id', id).limit(1)
+  if (!placed.error && (placed.data ?? []).length > 0) return { ok: false, reason: PLACED_ON_BILLS }
+
   const { error } = await supabase.from('operator_banners').delete().eq('id', id)
-  if (error) return { ok: false, reason: `That did not delete: ${error.message}` }
+  if (error) {
+    if (error.code === '23503' || /bill_adverts/i.test(error.message ?? '')) return { ok: false, reason: PLACED_ON_BILLS }
+    return { ok: false, reason: `That did not delete: ${error.message}` }
+  }
 
   await writeAudit(actor, 'banner.deleted', id, banner.status, 'deleted', banner.name ?? banner.title)
   return { ok: true, note: `${banner.name ?? banner.title} deleted. It had never run.` }

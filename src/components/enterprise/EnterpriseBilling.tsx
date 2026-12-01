@@ -10,7 +10,8 @@ import { loadAccount, payInvoice, disputeInvoice, invoiceCsv } from '../../lib/e
 import { loadDocumentSetup } from '../../lib/documentRepo'
 import { loadClearanceFor } from '../../lib/einvoiceRepo'
 import { ClearanceStamp } from '../ClearanceStamp'
-import { taxLabelFor } from '../../lib/billTemplate'
+import { taxLabelFor, advertQueryFor } from '../../lib/billTemplate'
+import { pickBillAdvert } from '../../lib/billAdvertRepo'
 import { useMarket } from '../../lib/MarketContext'
 import type { DocumentSetup } from '../../lib/documentRepo'
 import { invoiceFacts } from '../../lib/documentFacts'
@@ -90,8 +91,12 @@ export function EnterpriseBilling() {
      document, which is a different thing from the document, and not something
      accounts payable can file. The CSV is still offered beside it, because
      reconciling a hundred lines in a spreadsheet is exactly what it is for. */
-  const download = (invoice: Invoice) => {
+  const download = async (invoice: Invoice) => {
     if (!doc.template) { toast('The invoice format is still loading', 'error'); return }
+    /* The advert the database chooses for this invoice (spec 20); before the
+       migration, none, as before. */
+    const pick = await pickBillAdvert(advertQueryFor(invoice, 'enterprise', 'invoice', TODAY))
+    const advert = pick.source === 'placements' ? pick.advert : null
     const facts = invoiceFacts(
       invoice as unknown as InvoiceRow,
       book.invoiceLines as unknown as InvoiceLineRow[],
@@ -102,6 +107,7 @@ export function EnterpriseBilling() {
            which tells its reader the issuer is unsure which country they are
            in. */
         taxLabel: taxLabelFor(account.market, moneyBook.markets, doc.template),
+        advert,
       })
     saveBlob(billPdf(facts, doc.template, doc.ids, doc.sections), pdfNameFor(facts))
     toast(`${invoice.id} downloaded as a PDF`)
@@ -200,7 +206,7 @@ export function EnterpriseBilling() {
                     </Td>
                     <Td right>
                       <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }} onClick={e => e.stopPropagation()}>
-                        <Btn variant="secondary" size="sm" onClick={() => download(i)}><Download size={12} /> PDF</Btn>
+                        <Btn variant="secondary" size="sm" onClick={() => { void download(i) }}><Download size={12} /> PDF</Btn>
                         <Btn variant="secondary" size="sm" onClick={() => downloadCsv(i)}>CSV</Btn>
                         {i.status !== 'paid' && (
                           <>

@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
-import { FileSignature, TriangleAlert, Download, RefreshCw, Ban } from 'lucide-react'
+import { Download, RefreshCw, Ban } from 'lucide-react'
 import {
-  SectionCard, StatCard, EmptyState, Btn, StatusPill, Table, Td, toast,
-  Modal, FormField, TextArea, TextInput, fmtInt,
+  SectionCard, EmptyState, Btn, StatusPill, Table, Td, toast,
+  Modal, FormField, TextArea, TextInput, Select, fmtInt, PageHeader, RowActions,
 } from './shared'
+import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
 import {
   loadContractBook, renewContract, terminateContract, addAmendment, signedCopyUrl,
@@ -15,7 +16,7 @@ import {
   registerOf, againstTerm, inEffectOrder, validateAmendment, contractProblems,
 } from '../../lib/contracts'
 import type { Contract } from '../../lib/contracts'
-import { formatGroups } from '../../lib/money'
+import { rankingIn } from '../../lib/money'
 import { useMarket } from '../../lib/MarketContext'
 
 /* What every account is buying under.
@@ -42,7 +43,7 @@ export function OperatorContracts() {
   const [open, setOpen] = useState<string | null>(null)
   /* Above the loading guard: a hook after an early return runs on some renders
      and not others. */
-  const { fmtIn } = useMarket()
+  const { fmtIn, book: moneyBook } = useMarket()
 
   const reload = useCallback(async () => setBook(await loadContractBook()), [])
   useEffect(() => { void reload() }, [reload])
@@ -57,20 +58,15 @@ export function OperatorContracts() {
   const today = new Date().toISOString().slice(0, 10)
   const problems = contractProblems(book.contracts, book.accounts, today)
   const reg = registerOf(book.contracts, today)
+  /* Ranking only: which currency leads the card. Nothing is added across
+     currencies, and rates already loaded are all that is read. */
+  const home = moneyBook.currencies.find(c => c.is_reporting)?.code ?? 'USD'
+  const stated = groupsToKpi(reg.committed, fmtIn, '—', rankingIn(home, moneyBook.rates, today))
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>
-          Agreements
-        </h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px', maxWidth: '84ch' }}>
-          What each business account buys under: the term, the payment terms and who signed.
-          Not a price list — an account is charged the published price for its market unless it
-          has its own price on its Price book, and nothing on an agreement changes what anything costs. An account with no agreement in force
-          cannot raise or approve a purchase at all.
-        </p>
-      </div>
+      <PageHeader title="Agreements"
+        description="What each business account buys under: the term, the payment terms and who signed. Not a price list. An account is charged the published price for its market unless it has its own price on its Price book, and nothing on an agreement changes what anything costs. An account with no agreement in force cannot raise or approve a purchase at all." />
 
       {problems.length > 0 && (
         <Callout tone="danger" title={`${problems.length} thing${problems.length === 1 ? '' : 's'} to fix in the register`}>
@@ -78,20 +74,20 @@ export function OperatorContracts() {
         </Callout>
       )}
 
-      <div className="stat-row">
-        <StatCard label="In force" value={fmtInt(reg.inForce)}
-          sublabel={`of ${fmtInt(reg.total)} on the register`} />
-        <StatCard label="Expiring" value={fmtInt(reg.expiring)}
-          sublabel="Inside their own notice period"
-          color={reg.expiring ? 'var(--warning)' : undefined} />
-        <StatCard label="Expired" value={fmtInt(reg.expired)}
-          sublabel={reg.expired ? 'These accounts cannot buy' : 'Nobody is locked out'}
-          color={reg.expired ? 'var(--danger)' : undefined} />
+      <KpiRow label="Agreement summary">
+        <KpiCard variant="ops" label="In force" value={fmtInt(reg.inForce)}
+          status={`of ${fmtInt(reg.total)} on the register`} />
+        <KpiCard variant="ops" label="Expiring" value={fmtInt(reg.expiring)}
+          tone={reg.expiring ? 'warning' : undefined}
+          status="Inside their own notice period" />
+        <KpiCard variant="ops" label="Expired" value={fmtInt(reg.expired)}
+          tone={reg.expired ? 'danger' : undefined}
+          status={reg.expired ? 'These accounts cannot buy' : 'Nobody is locked out'} />
         {/* Never one figure across four currencies. And "stated" rather than
             "committed", because nothing here is a commitment to buy. */}
-        <StatCard label="Stated across live terms" value={formatGroups(reg.committed, fmtIn)}
-          sublabel={`${fmtInt(reg.autoRenewing)} of ${fmtInt(reg.inForce)} renew automatically`} />
-      </div>
+        <KpiCard variant="money" label="Stated across live terms" unit={stated.unit} value={stated.value} breakdown={stated.breakdown}
+          context={`${fmtInt(reg.autoRenewing)} of ${fmtInt(reg.inForce)} renew automatically`} />
+      </KpiRow>
 
       <Register book={book} today={today} fmtIn={fmtIn}
         onOpen={setOpen} openId={open}
@@ -134,7 +130,7 @@ function Register({ book, today, fmtIn, onOpen, openId, onRenew, onEnd, onAmend 
   return (
     <SectionCard title="Agreements, soonest first"
       subtitle="Expired at the top because those accounts are locked out today, then by how little time is left. Click a row for the term, the amendments and the signed copy.">
-      <Table headers={['Account', 'Agreement', 'Term', 'Terms', 'Ends', 'Standing', '']}>
+      <Table headers={['Account', 'Agreement', 'Term', 'Terms', 'Ends', 'Standing', 'Actions']}>
         {rows.map(c => {
           const s = standingOf(c, today)
           const left = daysLeft(c, today)
@@ -142,28 +138,25 @@ function Register({ book, today, fmtIn, onOpen, openId, onRenew, onEnd, onAmend 
           return [
             <tr key={c.id} onClick={() => onOpen(isOpen ? null : c.id)}
                 style={{ cursor: 'pointer' }}>
-              <Td style={{ maxWidth: '22ch' }}>
-                <strong style={{ fontSize: 'var(--text-sm)' }}>{c.company}</strong>
-                <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', fontFamily: 'var(--font-mono)' }}>
-                  {c.account_id}
-                </div>
+              <Td kind="text" style={{ maxWidth: '22ch' }}>
+                <strong><span className="c-td__clamp" style={{ WebkitLineClamp: 2 }} title={c.company}>{c.company}</span></strong>
+                <div className="c-sub c-mono">{c.account_id}</div>
               </Td>
-              <Td>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}>{c.id}</div>
-                <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', maxWidth: '28ch' }}>{c.title}</div>
+              <Td kind="text" style={{ maxWidth: '28ch' }}>
+                <div className="c-mono">{c.id}</div>
+                <div className="c-sub">{c.title}</div>
               </Td>
-              <Td style={{ fontSize: 'var(--text-xs)' }}>
+              <Td kind="text" nowrap>
                 {c.starts_on} → {c.ends_on}
-                <div style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>
+                <div className="c-sub">
                   {c.auto_renew ? 'Auto-renews' : 'Does not renew'} · {c.notice_days}d notice
                 </div>
               </Td>
-              <Td style={{ fontSize: 'var(--text-xs)' }}>{c.terms}</Td>
-              <Td right>
+              <Td kind="text" nowrap>{c.terms}</Td>
+              <Td kind="date">
                 <div style={{
                   fontWeight: s === 'expired' || s === 'expiring' ? 700 : 400,
                   color: s === 'expired' ? 'var(--danger)' : s === 'expiring' ? 'var(--warning)' : undefined,
-                  fontSize: 'var(--text-xs)',
                 }}>
                   {/* A countdown only where counting down means something. A
                       superseded agreement showing "in -861 days" is arithmetic
@@ -176,9 +169,11 @@ function Register({ book, today, fmtIn, onOpen, openId, onRenew, onEnd, onAmend 
                     : `in ${left} days`}
                 </div>
               </Td>
-              <Td><StatusPill status={STANDING_TONE[s]} label={STANDING_LABEL[s]} /></Td>
-              <Td right style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>
-                {isOpen ? 'Hide' : 'Open'}
+              <Td kind="status"><StatusPill status={STANDING_TONE[s]} label={STANDING_LABEL[s]} /></Td>
+              <Td>
+                <RowActions label={c.id} actions={[
+                  { id: 'toggle', label: isOpen ? 'Hide' : 'Open', srOnly: c.id, expanded: isOpen, onClick: () => onOpen(isOpen ? null : c.id) },
+                ]} />
               </Td>
             </tr>,
             isOpen && (
@@ -235,7 +230,7 @@ function Detail({ contract, book, today, fmtIn, onRenew, onEnd, onAmend }: {
           percentage alone is unreadable: two months in and two months from the
           end give the same figure and mean opposite things. */}
       {against && (
-        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+        <div style={{ color: 'var(--text-secondary)' }}>
           <strong>Stated {fmtIn(against.stated, against.currency)}</strong> across the term ·
           {' '}invoiced {fmtIn(against.spent, against.currency)} so far
           {' '}({against.pct}% of the figure, {against.throughTerm}% of the way through the term).
@@ -288,7 +283,7 @@ function Detail({ contract, book, today, fmtIn, onRenew, onEnd, onAmend }: {
 function Fact({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '.04em' }}>
+      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '.04em' }}>
         {label}
       </div>
       <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, marginTop: '2px' }}>{value}</div>
@@ -496,11 +491,10 @@ function AmendModal({ contract, onClose, onDone }: {
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
         <FormField label="What kind" required>
-          <select value={form.kind} onChange={e => set('kind', e.target.value)}
-                  style={{ width: '100%', padding: '8px', borderRadius: '6px', border: '1px solid var(--border)' }}>
+          <Select value={form.kind} onChange={e => set('kind', e.target.value)}>
             {Object.entries(AMENDMENT_LABEL).map(([k, label]) =>
               <option key={k} value={k}>{label}</option>)}
-          </select>
+          </Select>
         </FormField>
         <FormField label="Signed on" required>
           <TextInput type="date" value={form.signed_on} onChange={e => set('signed_on', e.target.value)} />

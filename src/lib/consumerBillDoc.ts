@@ -41,7 +41,12 @@ export interface BillBook {
   address: Record<string, string> | null
   member: Record<string, string> | null
   ledger: Record<string, string>[]
+  /* The first live consumer banner: what every bill printed before spec 20,
+     and still the fallback while `pick_bill_advert` does not exist. */
   advert: { title: string; subtitle: string | null; cta: string; accent: string } | null
+  /* Per bill id, what `pick_bill_advert` chose. 'legacy' (or no entry) means the
+     function is not there and `advert` above applies. */
+  adverts?: Record<string, { source: 'placements'; advert: BillFacts['advert']; advertWhy?: string } | { source: 'legacy' }>
   /* So a bill can print its own mark. Read with everything else rather than
      fetched per bill — seven bills would otherwise be seven identical reads. */
   currencies: Currency[]
@@ -52,6 +57,16 @@ export interface BillBook {
   clearance: ClearanceRecord[]
   regimes: Regime[]
   loadError?: string
+}
+
+/** The advert this bill carries: its own placement pick, or the old banner
+    where the placements are not there yet. */
+function advertOf(bill: ConsumerBill, book: BillBook): Pick<BillFacts, 'advert' | 'advertWhy'> {
+  const pick = book.adverts?.[bill.id]
+  if (pick && pick.source === 'placements') {
+    return pick.advertWhy ? { advert: pick.advert, advertWhy: pick.advertWhy } : { advert: pick.advert }
+  }
+  return { advert: book.advert }
 }
 
 /** The template a customer's bills are issued on. */
@@ -158,7 +173,7 @@ export function factsFor(bill: ConsumerBill, book: BillBook): BillFacts {
     tax: bill.tax,
     total: bill.total,
     rewards,
-    advert: book.advert,
+    ...advertOf(bill, book),
     paid_already: bill.status === 'paid',
     support: iss && (iss.support_phone || iss.support_email)
       ? {

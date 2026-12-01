@@ -1,4 +1,5 @@
 :root {
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   /* ---- Tokens v2 (spec 16), re-themed to the 6D Technologies brand ---------
      Colours and type follow 6dtechnologies.com: navy #0A2D72, CTA orange
      #EE743B, teal #20776D, heading #1D1729, body #6C6A72, surfaces #F4F2F9 /

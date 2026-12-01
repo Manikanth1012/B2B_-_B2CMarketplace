@@ -9,7 +9,7 @@ import { SlotResponseForm } from '../enquiries/SlotResponseForm'
 import { DeclineForm } from '../enquiries/DeclineForm'
 import { Dialog } from '../ui/Dialog'
 import { Callout } from '../OnboardingJourney'
-import { Select, toast, fmtDateTime } from './shared'
+import { Select, PageHeader, toast, fmtDateTime } from './shared'
 import { loadEnquiries, listPartners, reply, markDone, closeEnquiry, sendQuote, decline, confirmSlot, proposeSlot } from '../../lib/enquiryRepo'
 import type { EnquiryBook } from '../../lib/enquiryRepo'
 import { dbToday } from '../../lib/dbDay'
@@ -94,20 +94,14 @@ export function OperatorEnquiries() {
 
   const extraFilters = (
     <>
-      <label className="enq-filter">
-        <span className="enq-filter__label">Who answers</span>
-        <Select value={who} onChange={e => setWho(e.target.value)}>
-          <option value="any">Everyone</option>
-          <option value="desk">Operator desk</option>
-          {present.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </Select>
-      </label>
-      <label className="enq-filter">
-        <span className="enq-filter__label">Age</span>
-        <Select value={age} onChange={e => setAge(e.target.value as typeof age)}>
-          {AGE.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
-        </Select>
-      </label>
+      <Select aria-label="Who answers" value={who} onChange={e => setWho(e.target.value)}>
+        <option value="any">Everyone</option>
+        <option value="desk">Operator desk</option>
+        {present.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </Select>
+      <Select aria-label="Age" value={age} onChange={e => setAge(e.target.value as typeof age)}>
+        {AGE.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
+      </Select>
     </>
   )
 
@@ -174,10 +168,8 @@ export function OperatorEnquiries() {
 
   return (
     <div className="enq enq-desk">
-      <div>
-        <h1>Enquiries</h1>
-        <p className="enq__lede">Everything buyers have asked. The desk answers what no single seller can; any enquiry can be moved.</p>
-      </div>
+      <PageHeader title="Enquiries"
+        description="Everything buyers have asked. The desk answers what no single seller can; any enquiry can be moved." />
 
       {book.loadError && (
         <Callout tone="warning" title="Enquiries could not be loaded">

@@ -54,7 +54,7 @@ afterEach(() => cleanup())
 
 async function openRuleBook() {
   render(<OperatorShelves />)
-  fireEvent.click(await screen.findByRole('button', { name: /Rule book/ }))
+  fireEvent.click(await screen.findByRole('tab', { name: /Rule book/ }))
 }
 
 describe('the rule book', () => {
@@ -87,7 +87,11 @@ describe('the rule book', () => {
     expect(screen.queryByRole('button', { name: 'Retire Sanctions screen' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Delete Sanctions screen' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Delete Price floor' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Battery transport' }))
+    expect(screen.queryByRole('button', { name: 'More actions for Price floor' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'More actions for Sanctions screen' })).toBeNull()
+    /* Delete is a third action on a draft, so it sits in the row's More menu. */
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Battery transport' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete Battery transport' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete for good' }))
     await waitFor(() => expect(repo.remove).toHaveBeenCalledWith('PR-03'))
   })

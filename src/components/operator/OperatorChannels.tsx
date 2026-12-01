@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { Pager, usePaging } from '../Pager'
 import { supabase } from '../../lib/supabase'
 import type { OperatorChannel } from '../../types'
-import { SectionCard, Table, Td, StatusPill, EmptyState, Btn, Modal, FormField, TextInput, Select, TextArea, toast, ConfirmDialog } from './shared'
+import { SectionCard, Table, Td, StatusPill, EmptyState, Btn, Modal, FormField, TextInput, Select, TextArea, toast, ConfirmDialog, PageHeader, RowActions } from './shared'
 import { money } from '../../lib/notifications'
 import type { Rate } from '../../lib/notifications'
 
@@ -72,13 +72,9 @@ export function OperatorChannels() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Channels</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>{channels.length} channels · {channels.filter(c => c.enabled).length} enabled · {channels.filter(c => c.is_primary).length} primary</p>
-        </div>
-        <Btn onClick={() => setAddModal(true)}>New channel</Btn>
-      </div>
+      <PageHeader title="Channels"
+        description={`${channels.length} channels · ${channels.filter(c => c.enabled).length} enabled · ${channels.filter(c => c.is_primary).length} primary`}
+        actions={<Btn onClick={() => setAddModal(true)}>New channel</Btn>} />
 
       {/* Twelve columns did not fit, and the twelfth held the buttons. Two pairs
           collapse because each pair was always one fact: a transport and its
@@ -89,15 +85,15 @@ export function OperatorChannels() {
           <><Table headers={['Name', 'Type', 'Transport', 'Sender', 'Throughput', 'Rates', 'Success', 'Receipt', 'Status', 'Actions']}>
             {page.rows.map(c => (
               <tr key={c.id}>
-                <Td>{c.name}</Td>
-                <Td right>{c.type}</Td>
-                <Td right>
+                <Td kind="text" clamp={2} style={{ maxWidth: '24ch' }} title={c.name}>{c.name}</Td>
+                <Td kind="text" nowrap>{c.type}</Td>
+                <Td kind="text" nowrap>
                   {c.transport}
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{c.protocol}</div>
+                  <div className="c-sub">{c.protocol}</div>
                 </Td>
-                <Td right>{c.sender}</Td>
-                <Td right>{c.throughput}/s</Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>
+                <Td kind="text" clamp={2} style={{ maxWidth: '24ch' }} title={c.sender}>{c.sender}</Td>
+                <Td kind="num">{c.throughput}/s</Td>
+                <Td kind="num">
                   {(() => {
                     /* Per destination, in the carrier's own currency. One
                        number here used to stand for all three markets and was
@@ -111,20 +107,20 @@ export function OperatorChannels() {
                     ))
                   })()}
                 </Td>
-                <Td right>{c.success_rate > 0 ? `${c.success_rate}%` : '—'}</Td>
-                <Td right>{c.has_receipt ? 'Yes' : <span style={{ color: 'var(--warning)', fontWeight: 600 }}>No</span>}</Td>
-                <Td right>
+                <Td kind="num">{c.success_rate > 0 ? `${c.success_rate}%` : '—'}</Td>
+                <Td kind="status">{c.has_receipt ? 'Yes' : <span style={{ color: 'var(--warning)', fontWeight: 600 }}>No</span>}</Td>
+                <Td kind="status">
                   <StatusPill status={c.enabled ? 'active' : 'paused'} />
                   {c.is_primary && (
-                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--brand-navy)', fontWeight: 700, marginTop: '2px' }}>Primary</div>
+                    <div style={{ color: 'var(--brand-navy)', fontWeight: 700, marginTop: '2px' }}>Primary</div>
                   )}
                 </Td>
-                <Td right>
-                  <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
-                    <Btn variant="secondary" size="sm" onClick={() => setEditModal(c)}>Edit</Btn>
-                    <Btn variant="secondary" size="sm" onClick={() => handleToggle(c)}>{c.enabled ? 'Disable' : 'Enable'}</Btn>
-                    <Btn variant="danger" size="sm" onClick={() => handleDelete(c.id)}>Delete</Btn>
-                  </div>
+                <Td>
+                  <RowActions label={c.name} actions={[
+                    { id: 'edit', label: 'Edit', variant: 'secondary', srOnly: c.name, onClick: () => setEditModal(c) },
+                    { id: 'toggle', label: c.enabled ? 'Disable' : 'Enable', variant: 'secondary', srOnly: c.name, onClick: () => handleToggle(c) },
+                    { id: 'delete', label: 'Delete', variant: 'danger', srOnly: c.name, onClick: () => handleDelete(c.id) },
+                  ]} />
                 </Td>
               </tr>
             ))}
