@@ -1,227 +1,345 @@
 import { useState, useEffect } from 'react'
-import { TrendingUp, TrendingDown, TriangleAlert as AlertTriangle, Wallet, Package, ShoppingCart, Star, Clock, ChevronRight } from 'lucide-react'
-import { StatCard, SectionCard, Table, Td, StatusPill, fmtMoney, fmtInt, Btn } from '../operator/shared'
+import { SectionCard, Table, Td, fmtMoney, fmtInt, Btn, PageHeader } from '../operator/shared'
 import { loadSellerRecord } from '../../lib/partnerRepo'
 import type { SellerRecord } from '../../lib/partnerRepo'
+import { loadSellerOrders, type OrderBook } from '../../lib/fulfilmentRepo'
+import { isOpen, nextStep, type SellerOrder } from '../../lib/fulfilment'
 import { moneySplit } from '../../lib/partnerCommerce'
-import { PARTNER_PROFILE, PARTNER_LISTINGS, PARTNER_ORDERS, PARTNER_SETTLEMENTS, PARTNER_PLAN, ONB_TASKS, VERTICAL_NAMES } from './data'
+import { stateOf } from '../../lib/listingLifecycle'
+import { byCurrency, money, rankingIn } from '../../lib/money'
+import { useMarket } from '../../lib/MarketContext'
+import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
+import { AttentionList, QuickLinks, type MaybeAttention } from '../ui/Attention'
+import { BarChart, ColumnChart, compactNumber } from '../ui/charts'
+import { Spinner } from '../ui/Spinner'
+import { Callout } from '../OnboardingJourney'
+import type { PartnerView } from '../../types/view'
+import { PARTNER_ORDERS, PARTNER_PLAN } from './data'
+
+/* How far back the sales figures look. Orders carry the day they were placed,
+   so the period is real; payouts, listings and fulfilment are states, not
+   flows, and do not change with it. */
+type Period = 'all' | '90' | '30'
+const PERIODS: { id: Period; label: string }[] = [
+  { id: '30', label: '30 days' },
+  { id: '90', label: '90 days' },
+  { id: 'all', label: 'All time' },
+]
+
+const DAY = 86_400_000
+const placedAt = (o: SellerOrder) => Date.parse(o.placed_date ?? o.created_at)
+
+const QUICK: { to: PartnerView; label: string }[] = [
+  { to: 'pt-listings', label: 'My listings' },
+  { to: 'pt-newlisting', label: 'New listing' },
+  { to: 'pt-orders', label: 'Orders' },
+  { to: 'pt-settlement', label: 'Settlement statements' },
+  { to: 'pt-plan', label: 'Settlement plan' },
+  { to: 'pt-support', label: 'Support' },
+]
 
 export function PartnerDashboard({ partnerId, onNavigate }: {
   partnerId?: string
   /* The console owns navigation. Without this the dashboard can show that six
      orders need action and offer no way to reach any of them. */
-  onNavigate?: (view: 'pt-orders' | 'pt-listings' | 'pt-support' | 'pt-plan') => void
+  onNavigate?: (view: PartnerView) => void
 }) {
-  /* The plan card was drawn from `PARTNER_PLAN` in data.ts, which quotes a 12%
-     base against a plan that settles at 11%, and split a $1,000 sale with the
-     figures written into the markup. A seller's own commission is not a thing
-     to hard-code. */
+  /* The seller's own record and orders, under their own RLS: the same reads
+     My Listings, Settlement and Orders make. The dashboard used to draw its
+     figures from constants in data.ts; a seller's home page cannot quote
+     orders that are not theirs. */
   const [rec, setRec] = useState<SellerRecord | null>(null)
+  const [book, setBook] = useState<OrderBook | null>(null)
+  const [period, setPeriod] = useState<Period>('all')
+  const { fmtIn, book: moneyBook } = useMarket()
   useEffect(() => {
     if (!partnerId) return
     let live = true
-    loadSellerRecord(partnerId).then(r => { if (live) setRec(r) })
+    void loadSellerRecord(partnerId).then(r => { if (live) setRec(r) })
+    void loadSellerOrders(partnerId).then(b => { if (live) setBook(b) })
     return () => { live = false }
   }, [partnerId])
 
-  const liveListings = PARTNER_LISTINGS.filter(l => l.status === 'live')
-  const pendingListings = PARTNER_LISTINGS.filter(l => l.status === 'pending')
-  const openOrders = PARTNER_ORDERS.filter(o => o.stage < o.stages.length - 1 && !o.failed)
-  const failedOrders = PARTNER_ORDERS.filter(o => o.failed)
-  const gmv = PARTNER_ORDERS.reduce((a, o) => a + o.gross, 0)
-  const commission = PARTNER_ORDERS.reduce((a, o) => a + o.comm, 0)
-  const dueSettlement = PARTNER_SETTLEMENTS.filter(s => s.status !== 'paid').reduce((a, s) => a + s.net, 0)
-  const openTasks = ONB_TASKS.filter(t => t.status !== 'done' && t.status !== 'notstarted')
+  const go = (v: PartnerView) => onNavigate?.(v)
 
-  /* The seller's own plan once it has loaded, and the fallback until then. The
-     fallback is the old constant rather than a blank card, so the panel does not
-     flash empty on every visit — but the moment the record arrives the figures
-     are the ones the seller is actually paid on. */
-  const plan = rec?.plan ?? null
+  if (!rec || !book) return <div className="dash__loading"><Spinner size={24} label="Loading your dashboard" /></div>
+
+  const now = Date.now()
+  const today = new Date(now).toISOString().slice(0, 10)
+  const home = moneyBook.currencies.find(c => c.is_reporting)?.code ?? 'USD'
+  const rank = rankingIn(home, moneyBook.rates, today)
+
+  /* A shared order carries other sellers' lines; this seller's sales are their
+     own lines only, in the order's currency. A failed order sold nothing. */
+  const orderOf = new Map(book.orders.map(o => [o.id, o]))
+  const myLines = book.lines.filter(l => book.mine.has(l.product_id) && orderOf.has(l.order_id) && !orderOf.get(l.order_id)!.failed)
+  const valueOf = (orderId: string) => myLines.filter(l => l.order_id === orderId).reduce((a, l) => a + l.price * l.quantity, 0)
+  const days = period === 'all' ? null : Number(period)
+  const inWindow = (orderId: string, from: number, to: number) => {
+    const t = placedAt(orderOf.get(orderId)!)
+    return Number.isFinite(t) && t > from && t <= to
+  }
+  const linesIn = (from: number, to: number) => myLines.filter(l => days === null || inWindow(l.order_id, from, to))
+  const asMoney = (ls: typeof myLines) => ls.map(l => money(l.price * l.quantity, orderOf.get(l.order_id)!.currency))
+  const periodLines = linesIn(days === null ? -Infinity : now - days * DAY, Infinity)
+  const current = byCurrency(asMoney(periodLines))
+  const sales = groupsToKpi(current, fmtIn, '—', rank)
+  const ordersInPeriod = new Set(periodLines.map(l => l.order_id)).size
+
+  /* A delta only where there is a real previous period to compare with: the
+     same number of days before this one, in the headline currency. */
+  let delta: { text: string; direction: 'up' | 'down' | 'flat' } | undefined
+  if (days !== null && sales.unit) {
+    const prev = byCurrency(asMoney(linesIn(now - 2 * days * DAY, now - days * DAY))).find(g => g.currency === sales.unit)
+    const cur = current.find(g => g.currency === sales.unit)
+    if (prev && prev.total.amount > 0 && cur) {
+      const r = Math.round(((cur.total.amount - prev.total.amount) / prev.total.amount) * 100)
+      delta = { text: `${r > 0 ? '+' : ''}${r}% vs the previous ${days} days, in ${sales.unit}`, direction: r > 0 ? 'up' : r < 0 ? 'down' : 'flat' }
+    }
+  }
+
+  /* Payouts: statements not yet paid, each in its own money. */
+  const unpaid = rec.statements.filter(s => s.status !== 'paid')
+  const payouts = groupsToKpi(byCurrency(unpaid.map(s => money(Number(s.net), s.currency))), fmtIn, '—', rank)
+  const disputed = rec.statements.filter(s => s.disputed)
+
+  const open = book.orders.filter(isOpen)
+  const failed = book.orders.filter(o => o.failed)
+
+  const listings = rec.listings
+  const byState = (s: string) => listings.filter(l => stateOf(l) === s)
+  const live = byState('live'), inReview = byState('pending'), rejected = byState('rejected')
+  const suspended = byState('suspended'), drafts = byState('draft')
+  const needAction = rejected.length + suspended.length + drafts.length
+  const applying = rec.approvals.filter(a => !a.approved_at)
+  const catName = (id: string) => rec.categories.find(c => c.id === id)?.name ?? id
+
+  const n = (count: number, one: string, many: string) => `${fmtInt(count)} ${count === 1 ? one : many}`
+
+  const attention: MaybeAttention[] = [
+    failed.length > 0 && {
+      id: 'failed', tone: 'danger', title: `${n(failed.length, 'order has', 'orders have')} failed and need resolving`,
+      detail: failed.slice(0, 3).map(o => o.order_ref).join(', '),
+      action: { label: 'Resolve in Orders', onClick: () => go('pt-orders') },
+    },
+    suspended.length > 0 && {
+      id: 'suspended', tone: 'danger', title: `${n(suspended.length, 'listing was', 'listings were')} taken down by the marketplace`,
+      detail: 'Only the marketplace can put them back; the reason is on the listing',
+      action: { label: 'Open My listings', onClick: () => go('pt-listings') },
+    },
+    rejected.length > 0 && {
+      id: 'rejected', tone: 'warning', title: `${n(rejected.length, 'listing was', 'listings were')} not approved`,
+      detail: 'Fix what the catalogue desk asked for and submit again',
+      action: { label: 'Open My listings', onClick: () => go('pt-listings') },
+    },
+    open.length > 0 && {
+      id: 'fulfil', tone: 'warning', title: `${n(open.length, 'order is', 'orders are')} waiting for you to fulfil`,
+      action: { label: 'Open Orders', onClick: () => go('pt-orders') },
+    },
+    disputed.length > 0 && {
+      id: 'disputed', tone: 'warning', title: `${n(disputed.length, 'statement is', 'statements are')} under dispute`,
+      action: { label: 'Open Settlement', onClick: () => go('pt-settlement') },
+    },
+    drafts.length > 0 && {
+      id: 'drafts', tone: 'info', title: `${n(drafts.length, 'draft listing is', 'draft listings are')} not submitted yet`,
+      action: { label: 'Open My listings', onClick: () => go('pt-listings') },
+    },
+    inReview.length > 0 && {
+      id: 'review', tone: 'info', title: `${n(inReview.length, 'listing is', 'listings are')} with the catalogue desk`,
+      detail: 'Not visible to buyers until approved',
+      action: { label: 'Open My listings', onClick: () => go('pt-listings') },
+    },
+    applying.length > 0 && {
+      id: 'applying', tone: 'info', title: `${n(applying.length, 'marketplace application is', 'marketplace applications are')} awaiting a decision`,
+      detail: applying.map(a => catName(a.category_id)).join(', '),
+      action: { label: 'Open Onboarding', onClick: () => go('pt-onboarding') },
+    },
+  ]
+
+  /* Each chart is one currency: the headline currency of its card. */
+  const chartCurrency = sales.unit ?? home
+  const listingSales = new Map<string, number>()
+  for (const l of periodLines) {
+    if (orderOf.get(l.order_id)!.currency !== chartCurrency) continue
+    listingSales.set(l.product_name, (listingSales.get(l.product_name) ?? 0) + l.price * l.quantity)
+  }
+  /* The currency with the most statements, so the series has the most periods to show. */
+  const payoutCurrency = byCurrency(rec.statements.map(s => money(Number(s.net), s.currency)))
+    .sort((a, b) => b.count - a.count)[0]?.currency
+  const payoutSeries = rec.statements
+    .filter(s => s.currency === payoutCurrency)
+    .map((s, i) => ({ s, i, t: Date.parse(`1 ${s.period}`) }))
+    /* Oldest first. The read is newest first; periods that do not parse keep that order, reversed. */
+    .sort((a, b) => (Number.isFinite(a.t) && Number.isFinite(b.t) ? a.t - b.t : b.i - a.i))
+    .slice(-6)
+  const somePending = payoutSeries.some(p => p.s.status !== 'paid')
+
+  /* The plan split, illustrated on a $1,000 sale. The tier is read against the
+     same trailing figure the Settlement plan screen uses, so the two agree. */
+  const plan = rec.plan
+  const planVolume = PARTNER_ORDERS.reduce((a, o) => a + o.gross, 0)
   const split = plan
-    ? moneySplit(plan, 1000, gmv)
+    ? moneySplit(plan, 1000, planVolume)
     : {
         gross: 1000, commission: PARTNER_PLAN.base * 10, commissionRate: PARTNER_PLAN.base,
         fees: 21, keep: 1000 - PARTNER_PLAN.base * 10 - 21,
         commissionShare: PARTNER_PLAN.base, feesShare: 2.1,
         keepShare: 100 - PARTNER_PLAN.base - 2.1,
       }
+  const usd = (x: number) => `$${fmtMoney(x)}`
+
+  const partner = rec.partner
+  const selling = rec.approvals.filter(a => a.approved_at).map(a => catName(a.category_id).replace(' Marketplace', ''))
+  const needing = failed.concat(open).slice(0, 6)
+  const periodWords = period === 'all' ? 'all time' : `last ${days} days`
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Seller Dashboard</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-          {PARTNER_PROFILE.name} · {PARTNER_PROFILE.id} · {PARTNER_PROFILE.tier} partner since {PARTNER_PROFILE.joined} · selling in {PARTNER_PROFILE.verticals.map(v => VERTICAL_NAMES[v]?.replace(' Marketplace', '')).join(' and ')}
-        </p>
+    <div className="dash">
+      <PageHeader title="Seller dashboard"
+        description={partner
+          ? `${partner.name} · ${partner.id} · ${partner.tier} partner since ${partner.joined}${selling.length ? ` · selling in ${selling.join(' and ')}` : ''}`
+          : 'Your seller record'}
+        actions={
+          <div className="dash__period" role="group" aria-label="Sales period">
+            {PERIODS.map(p => (
+              <button key={p.id} type="button" className="c-chip" aria-pressed={period === p.id} onClick={() => setPeriod(p.id)}>
+                {p.label}
+              </button>
+            ))}
+          </div>
+        } />
+
+      {(rec.loadError || book.loadError) && (
+        <Callout tone="warning" title="Some of your record did not load">{[rec.loadError, book.loadError].filter(Boolean).join(' ')}</Callout>
+      )}
+
+      <KpiRow label="Seller summary">
+        <KpiCard variant="money" label="Sales" unit={sales.unit} value={sales.value} breakdown={sales.breakdown} delta={delta}
+          status={`${n(ordersInPeriod, 'order', 'orders')} · ${periodWords}`}
+          context="Your own lines, before commission" />
+        <KpiCard variant="money" label="Payouts due" unit={payouts.unit} value={payouts.value} breakdown={payouts.breakdown}
+          status={unpaid.length === 0 ? 'Every statement is paid' : `${n(unpaid.length, 'statement', 'statements')} not yet paid`}
+          link={{ label: 'Settlement statements', onClick: () => go('pt-settlement') }} />
+        <KpiCard variant="ops" label="Orders to fulfil" value={fmtInt(open.length)}
+          tone={open.length > 0 ? 'warning' : undefined}
+          status={failed.length ? `${n(failed.length, 'failed order needs', 'failed orders need')} action` : 'Nothing failed'}
+          link={{ label: 'Orders', srOnly: 'to fulfil', onClick: () => go('pt-orders') }} />
+        <KpiCard variant={suspended.length + rejected.length > 0 ? 'risk' : 'ops'} label="Listings needing action" value={fmtInt(needAction)}
+          status={`${fmtInt(live.length)} of ${fmtInt(listings.length)} live · ${fmtInt(inReview.length)} in review`}
+          link={{ label: 'My listings', onClick: () => go('pt-listings') }} />
+      </KpiRow>
+
+      <div className="dash__split">
+        <SectionCard level={2} title="Needs attention" subtitle="What is waiting on you, most urgent first">
+          <AttentionList items={attention} />
+        </SectionCard>
+        <SectionCard level={2} title="Quick actions" subtitle="The screens you use most">
+          <QuickLinks links={QUICK.map(q => ({
+            id: q.to, label: q.label, onClick: () => go(q.to),
+            meta: q.to === 'pt-orders' && open.length ? `${fmtInt(open.length)} to fulfil`
+              : q.to === 'pt-listings' ? `${fmtInt(live.length)} live` : undefined,
+          }))} />
+        </SectionCard>
       </div>
 
-      {/* Onboarding blocker banner */}
-      <div style={{
-        display: 'flex', gap: '12px', alignItems: 'flex-start',
-        padding: '14px 18px', borderRadius: 'var(--radius-md)',
-        background: 'var(--warning-bg)', border: '1px solid var(--warning)',
-      }}>
-        <AlertTriangle size={18} style={{ color: 'var(--warning)', flexShrink: 0, marginTop: '1px' }} />
-        <div style={{ fontSize: 'var(--text-sm)', color: 'var(--warning)' }}>
-          <strong>Your Security Marketplace application is stuck at the technical gate.</strong> 3 of 5 working days elapsed, and the fulfilment webhook is failing on retry.
-        </div>
-      </div>
-
-      {/* Stat cards */}
-      <div className="cpe-kpis">
-        <StatCard label="Gross Merchandise Value" value={`$${fmtMoney(gmv)}`} sublabel={`${fmtInt(PARTNER_ORDERS.length)} orders`} color="var(--brand-navy)" />
-        <StatCard label="Orders to Fulfil" value={fmtInt(openOrders.length)} sublabel={failedOrders.length ? `${failedOrders.length} failed and need action` : 'Nothing overdue'} color="var(--brand-accent-dark)" />
-        <StatCard label="Settlement Due" value={`$${fmtMoney(dueSettlement)}`} sublabel={`Payable to you · next payout ${PARTNER_SETTLEMENTS[0]?.due || '—'}`} color="var(--success)" />
-        <StatCard label="Live Listings" value={`${liveListings.length} of ${PARTNER_LISTINGS.length}`} sublabel={`${pendingListings.length} awaiting marketplace review`} />
-      </div>
-
-      {/* Charts row */}
-      <div className="cpe-panels">
-        <SectionCard title="Gross Value by Listing" subtitle="Last 90 days · gross order value before commission">
-          <div style={{ padding: '20px' }}>
-            {liveListings.map((l, i) => {
-              const listingGmv = PARTNER_ORDERS.filter(o => o.name === l.name).reduce((a, o) => a + o.gross, 0)
-              const maxGmv = Math.max(...liveListings.map(ll => PARTNER_ORDERS.filter(o => o.name === ll.name).reduce((a, o) => a + o.gross, 0)), 1)
-              return (
-                <div key={l.id} style={{ marginBottom: '12px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--text-sm)', marginBottom: '4px' }}>
-                    <span style={{ color: 'var(--text)', fontWeight: 500 }}>{l.name.split(' ').slice(0, 3).join(' ')}</span>
-                    <span style={{ color: 'var(--text-tertiary)', fontVariantNumeric: 'tabular-nums' }}>${fmtMoney(listingGmv)}</span>
-                  </div>
-                  <div style={{ height: '8px', borderRadius: '4px', background: 'var(--bg-alt)', overflow: 'hidden' }}>
-                    <div style={{ height: '100%', width: `${(listingGmv / maxGmv) * 100}%`, background: 'var(--brand-accent-dark)', borderRadius: '4px', transition: 'width 300ms ease' }} />
-                  </div>
-                </div>
-              )
-            })}
+      <div className="dash__halves">
+        <SectionCard level={2} title="Sales by listing"
+          subtitle={`Your lines, ${periodWords}, largest first · in ${chartCurrency}${current.length > 1 ? '; other currencies are in the Sales card' : ''}`}>
+          <div className="dash__body">
+            {listingSales.size > 0
+              ? <BarChart label={`Sales by listing, in ${chartCurrency}, ranked`} share max={8}
+                  format={x => fmtIn(x, chartCurrency)}
+                  data={[...listingSales].map(([label, value]) => ({ label, value }))} />
+              : <p className="c-sub">No sales in this period.</p>}
           </div>
         </SectionCard>
 
-        <SectionCard title="Where Your Money Goes" subtitle={`Illustrated on a $1,000 sale · Plan: ${plan?.name ?? PARTNER_PLAN.name}`}>
-          <div style={{ padding: '20px' }}>
-            <div style={{ display: 'flex', height: '28px', borderRadius: 'var(--radius)', overflow: 'hidden', marginBottom: '16px' }}>
-              <div style={{ width: `${split.keepShare}%`, background: 'var(--brand-navy)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontSize: 'var(--text-xs)', fontWeight: 600 }}>
-                You ${fmtMoney(split.keep)}
-              </div>
-              <div style={{ width: `${split.commissionShare}%`, background: '#5E4B9B', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontSize: 'var(--text-xs)', fontWeight: 600 }}
-                   title={`Commission $${fmtMoney(split.commission)}`}>
-                Commission
-              </div>
-              <div style={{ width: `${split.feesShare}%`, background: '#B8A4E8' }}
-                   title={`Payment fees $${fmtMoney(split.fees)}`} />
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <SectionCard level={2} title="Net payouts by period"
+          subtitle={payoutCurrency ? `Statement net, oldest first, last ${payoutSeries.length} · in ${payoutCurrency}${new Set(rec.statements.map(st => st.currency)).size > 1 ? '; statements in other currencies are not drawn' : ''}` : 'No statements yet'}>
+          <div className="dash__body">
+            {payoutCurrency && payoutSeries.length > 0
+              ? <ColumnChart label={`Net payout by statement period, in ${payoutCurrency}`} yLabel={`Net (${payoutCurrency})`} xLabel="Period"
+                  format={x => fmtIn(x, payoutCurrency)} tickFormat={compactNumber}
+                  data={payoutSeries.map(({ s }) => ({ label: s.period, value: Number(s.net), muted: s.status !== 'paid', note: s.status === 'paid' ? 'paid' : 'not yet paid' }))} />
+              : <p className="c-sub">Statements appear here after your first settlement run.</p>}
+            {somePending && <p className="dash__note">Faded columns are not yet paid.</p>}
+          </div>
+        </SectionCard>
+      </div>
+
+      <div className="dash__halves">
+        <SectionCard level={2} title="Orders needing you"
+          subtitle={`${fmtInt(open.length + failed.length)} require action`}
+          action={<Btn size="sm" variant="secondary" onClick={() => go('pt-orders')}>Manage all</Btn>}>
+          {/* Each row says what the next step actually is, and goes to it. */}
+          {needing.length > 0
+            ? <Table headers={['Order', 'Buyer', 'Value', 'Next step', 'Actions']}>
+                {needing.map(o => {
+                  const first = myLines.find(l => l.order_id === o.id)
+                  return (
+                    <tr key={o.id}>
+                      <Td>
+                        <div className="c-mono">{o.order_ref}</div>
+                        {first && <div className="c-sub">{first.product_name}</div>}
+                      </Td>
+                      <Td clamp>{o.buyer_name}</Td>
+                      <Td kind="num">{fmtIn(valueOf(o.id), o.currency)}</Td>
+                      <Td>{o.failed ? <span className="dash__danger-text">{nextStep(o)}</span> : nextStep(o) ?? '—'}</Td>
+                      <Td>
+                        <div className="c-row-actions">
+                          <Btn size="sm" variant={o.failed ? 'primary' : 'secondary'} onClick={() => go('pt-orders')}>
+                            {o.failed ? 'Resolve' : 'Open'}<span className="sr-only"> {o.order_ref}</span>
+                          </Btn>
+                        </div>
+                      </Td>
+                    </tr>
+                  )
+                })}
+              </Table>
+            : <p className="c-sub dash__body">Nothing waiting on you.</p>}
+        </SectionCard>
+
+        <SectionCard level={2} title="Where your money goes" subtitle={`Illustrated on a $1,000 sale · Plan: ${plan?.name ?? PARTNER_PLAN.name}`}>
+          <div className="dash__body">
+            <BarChart label="A $1,000 sale, split between you, commission and payment fees" share sort={false}
+              format={usd}
+              data={[
+                { label: 'You keep', value: split.keep, colour: 'var(--chart-1)' },
+                { label: 'Commission', value: split.commission, colour: 'var(--chart-3)' },
+                { label: 'Payment fees', value: split.fees, colour: 'var(--chart-6)' },
+              ]} />
+            <dl className="dash__rows dash__note">
               <Row label="Your plan" value={plan?.name ?? PARTNER_PLAN.name} />
-              <Row label="Commission" value={`${split.commissionRate}% — $${fmtMoney(split.commission)}`} />
-              <Row label="Payment fees" value={plan ? `$${fmtMoney(split.fees)} — ${plan.fees}` : `$${fmtMoney(split.fees)}`} />
+              <Row label="Commission" value={`${split.commissionRate}% — ${usd(split.commission)}`} />
+              <Row label="Payment fees" value={plan ? `${usd(split.fees)} — ${plan.fees}` : usd(split.fees)} />
               <Row label="Payout cycle" value={plan?.cycle ?? PARTNER_PLAN.cycle} />
               <Row label="Holdback" value={plan?.hold ?? PARTNER_PLAN.hold} />
-            </div>
-            <Btn variant="secondary" size="sm" style={{ marginTop: '12px' }} onClick={() => onNavigate?.('pt-plan')}>
-              Full settlement plan
-            </Btn>
-          </div>
-        </SectionCard>
-      </div>
-
-      {/* Orders + Rating */}
-      <div className="cpe-panels">
-        <SectionCard
-          title="Orders Needing You"
-          subtitle={`${openOrders.length + failedOrders.length} require action`}
-          action={
-            <Btn size="sm" variant="secondary" onClick={() => onNavigate?.('pt-orders')}>
-              Manage all <ChevronRight size={13} />
-            </Btn>
-          }>
-          {/* Each row says what the next step actually is, and does it. A card
-              headed "needing you" whose rows are read-only tells somebody they
-              are late and gives them nowhere to go. */}
-          <Table headers={['Order', 'Buyer', 'Value', 'Next step', '']}>
-            {failedOrders.concat(openOrders).slice(0, 6).map(o => {
-              const next = o.failed ? 'Resolve the failure' : o.stages[o.stage + 1]
-              return (
-                <tr key={o.id}>
-                  <Td>
-                    <div style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{o.id}</div>
-                    <div style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>{o.name}</div>
-                  </Td>
-                  <Td>{o.buyer}</Td>
-                  <Td right>${fmtMoney(o.gross)}</Td>
-                  {/* The status pill and the next step said the same thing
-                      twice and wrapped to three lines doing it. The step is the
-                      useful half — it is what somebody has to go and do. */}
-                  <Td>
-                    {/* Not nowrap: "Resolve the failure" held on one line costs
-                        the column 118px, and this card sits in a two-column
-                        grid where that is the difference between fitting and a
-                        scrollbar. A phrase wraps; a figure would not. */}
-                    <span style={{
-                      fontSize: '11px', fontWeight: 600,
-                      color: o.failed ? 'var(--danger)' : 'var(--text-secondary)',
-                    }}>
-                      {next}
-                    </span>
-                  </Td>
-                  <Td right>
-                    <Btn size="sm" variant={o.failed ? 'primary' : 'secondary'}
-                         onClick={() => onNavigate?.('pt-orders')}>
-                      {o.failed ? 'Resolve' : 'Open'}
-                    </Btn>
-                  </Td>
-                </tr>
-              )
-            })}
-          </Table>
-          {openOrders.length + failedOrders.length === 0 && (
-            <div style={{ padding: '20px', textAlign: 'center', fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)' }}>
-              Nothing waiting on you.
-            </div>
-          )}
-        </SectionCard>
-
-        <SectionCard title="Seller Rating" subtitle="Based on verified purchases">
-          <div style={{ padding: '20px' }}>
-            <div style={{ display: 'flex', gap: '16px', alignItems: 'center' }}>
-              <div>
-                <div style={{ fontSize: '30px', fontWeight: 800, color: 'var(--text)' }}>{PARTNER_PROFILE.rating.toFixed(1)}</div>
-                <div style={{ display: 'flex', gap: '2px', marginTop: '4px' }}>
-                  {[1, 2, 3, 4, 5].map(n => (
-                    <Star key={n} size={14} style={{ color: n <= Math.round(PARTNER_PROFILE.rating) ? 'var(--star)' : 'var(--border)' }} fill={n <= Math.round(PARTNER_PROFILE.rating) ? 'var(--star)' : 'none'} />
-                  ))}
-                </div>
-              </div>
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                {[5, 4, 3, 2, 1].map((n, i) => (
-                  <div key={n} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: 'var(--text-xs)', width: '12px', color: 'var(--text-tertiary)' }}>{n}</span>
-                    <div style={{ flex: 1, height: '6px', borderRadius: '3px', background: 'var(--bg-alt)', overflow: 'hidden' }}>
-                      <div style={{ height: '100%', width: `${[62, 24, 8, 4, 2][i]}%`, background: '#F5A623', borderRadius: '3px' }} />
-                    </div>
-                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', width: '30px', textAlign: 'right' }}>{[62, 24, 8, 4, 2][i]}%</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid var(--border-light)', display: 'flex', flexDirection: 'column', gap: '7px' }}>
-              <Row label="Dispatch on time" value="96%" />
-              <Row label="Dispute rate" value="0.8%" />
-              <Row label="Returns" value="2.1%" />
-              <Row label="Response time" value="4h median" />
+            </dl>
+            <div className="dash__note">
+              <Btn variant="secondary" size="sm" onClick={() => go('pt-plan')}>Full settlement plan</Btn>
             </div>
           </div>
         </SectionCard>
       </div>
+
+      {partner && (
+        <SectionCard level={2} title="Seller rating" subtitle="Your rating as buyers see it">
+          <div className="dash__body dash__rating">
+            <span className="dash__rating-value">{Number(partner.rating).toFixed(1)}</span>
+            <span className="c-sub">out of 5</span>
+            <Btn variant="secondary" size="sm" onClick={() => go('pt-reviews')}>Read your reviews</Btn>
+          </div>
+        </SectionCard>
+      )}
     </div>
   )
 }
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
-    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--text-sm)' }}>
-      <span style={{ color: 'var(--text-tertiary)' }}>{label}</span>
-      <span style={{ fontWeight: 600, color: 'var(--text)' }}>{value}</span>
+    <div className="dash__row">
+      <dt>{label}</dt>
+      <dd>{value}</dd>
     </div>
   )
 }

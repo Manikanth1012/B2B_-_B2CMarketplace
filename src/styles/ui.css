@@ -149,6 +149,7 @@
 .dash__pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6); padding: var(--space-4); }
 .dash__body { padding: var(--space-4); }
 .dash__loading { display: flex; justify-content: center; padding: var(--space-10); color: var(--slate-600); }
+.dash__danger-text { color: var(--danger); font-weight: 600; }
 .dash__row-link { cursor: pointer; }
 .dash__row-link:focus-visible { outline: 2px solid var(--focus-color); outline-offset: -2px; }
 .dash__figures--flush { margin-top: 0; padding-top: 0; border-top: 0; }
