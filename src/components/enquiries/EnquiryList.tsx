@@ -96,7 +96,7 @@ export function EnquiryList({
                       <span className="enq-row__id">{e.id}</span>
                     </button>
                   </Td>
-                  <Td kind="text" title={e.subject}><span className="c-td__clamp" style={{ WebkitLineClamp: 2 }}>{e.subject}</span></Td>
+                  <Td kind="text" clamp={2} title={e.subject}>{e.subject}</Td>
                   <Td kind="text" nowrap>{answerer(e)}</Td>
                   <Td kind="date">{fmtDate(e.updated_at)}</Td>
                   <Td kind="status"><StatusPill status={state} /></Td>

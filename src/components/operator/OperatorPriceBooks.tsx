@@ -165,7 +165,7 @@ export function OperatorPriceBooks() {
         {accountsError && <Callout tone="danger" title="The accounts did not load">{accountsError}</Callout>}
         <FilterBar ariaLabel="Choose an account"
           search={{ value: search, onChange: setSearch, placeholder: 'Find an account by company name or account id', ariaLabel: 'Find an account' }}>
-          <Select aria-label="Account" value={accountId} onChange={e => {
+          <Select aria-label="Account" style={{ width: '320px' }} value={accountId} onChange={e => {
             setAccountId(e.target.value); setStanding('current'); setCurrency('all')
             setSetting(false); setPromoting(false); setEnding(null); setQuote(null)
           }}>
@@ -272,7 +272,7 @@ export function OperatorPriceBooks() {
                     <Td>
                       <RowActions label={p.id} actions={[
                         live && p.account_id === account.id && {
-                          id: 'end', label: 'End', variant: 'secondary', srOnly: `${name} in ${p.currency}`,
+                          id: 'end', label: 'End', variant: 'secondary', srOnly: `${name} in ${p.currency} from ${day(p.starts_on)}`,
                           onClick: () => setEnding(p),
                         },
                       ]} />

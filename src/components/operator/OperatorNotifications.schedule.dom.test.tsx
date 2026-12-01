@@ -41,7 +41,7 @@ describe('Notifications rules: schedule', () => {
     expect(await screen.findByText('Schedule: Basket clearing soon')).toBeTruthy()
     expect(screen.queryByText('Schedule: Order placed')).toBeNull()
     expect(screen.getByText('Nothing written for email')).toBeTruthy()
-    await user.click(screen.getByRole('button', { name: 'Resume' }))
+    await user.click(screen.getByRole('button', { name: /^Resume/ }))
     expect(h.enable).not.toHaveBeenCalled()
   })
 
@@ -61,7 +61,7 @@ describe('Notifications rules: schedule', () => {
     render(<OperatorNotifications />)
     await screen.findByText('Basket clearing soon')
     const row = screen.getByText('Basket clearing soon').closest('tr')!
-    await user.click(within(row).getByRole('button', { name: 'Resume' }))
+    await user.click(within(row).getByRole('button', { name: /^Resume/ }))
     expect(h.enable).not.toHaveBeenCalled()
   })
 })

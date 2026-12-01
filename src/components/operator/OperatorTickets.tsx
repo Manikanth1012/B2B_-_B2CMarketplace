@@ -227,7 +227,7 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
                     <div style={{ display: 'flex', alignItems: 'flex-start', gap: '4px' }}>
                       {t.breached && <AlertTriangle size={14} style={{ color: 'var(--danger)', flex: 'none', marginTop: '3px' }} />}
                       {t.escalated && <AlertTriangle size={14} style={{ color: 'var(--warning)', flex: 'none', marginTop: '3px' }} />}
-                      <span className="c-td__clamp" style={{ WebkitLineClamp: 2 }}>{t.subject}</span>
+                      <span className="c-td__clamp" style={{ WebkitLineClamp: 2 }} title={t.subject}>{t.subject}</span>
                     </div>
                   </Td>
                   <Td kind="status"><PriorityPill priority={t.priority} /></Td>

@@ -254,20 +254,20 @@ function RulesTab({ book, persona, onPersona, onEdit, onReload, silent, schedule
                   <Td kind="text">{r.throttle}</Td>
                   <Td kind="text">
                     <span style={{
-                      fontSize: 'var(--text-xs)', fontWeight: 600,
+                      fontWeight: 600,
                       color: r.severity === 'high' ? 'var(--danger)' : r.severity === 'low' ? 'var(--text-tertiary)' : 'var(--text-secondary)',
                     }}>{r.severity}</span>
                   </Td>
                   <Td kind="date">{r.last_sent ?? '—'}</Td>
                   <Td kind="text">
                     {r.mandatory
-                      ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--info)' }}><Lock size={11} /> always on</span>
-                      : <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: r.enabled ? 'var(--success)' : 'var(--text-tertiary)' }}>{r.enabled ? 'on' : 'paused'}</span>}
+                      ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 600, color: 'var(--info)' }}><Lock size={11} /> always on</span>
+                      : <span style={{ fontWeight: 600, color: r.enabled ? 'var(--success)' : 'var(--text-tertiary)' }}>{r.enabled ? 'on' : 'paused'}</span>}
                   </Td>
                   <Td>
                     <RowActions label={r.name} actions={[
-                      { id: 'edit', label: 'Edit', variant: 'secondary', icon: <Pencil size={12} />, onClick: () => onEdit(r) },
-                      !r.mandatory && { id: 'toggle', label: r.enabled ? 'Pause' : 'Resume', variant: 'secondary', onClick: () => toggle(r) },
+                      { id: 'edit', label: 'Edit', variant: 'secondary', icon: <Pencil size={12} />, srOnly: `rule ${r.id}`, onClick: () => onEdit(r) },
+                      !r.mandatory && { id: 'toggle', label: r.enabled ? 'Pause' : 'Resume', variant: 'secondary', srOnly: `rule ${r.id}`, onClick: () => toggle(r) },
                       { id: 'delete', label: 'Delete', variant: 'danger', onClick: () => remove(r) },
                     ]} />
                   </Td>
@@ -510,7 +510,7 @@ function WordingTab({ book, onEdit }: { book: NotificationBook; onEdit: (t: Temp
                 </Td>
                 <Td>
                   <RowActions label={r.name} actions={[
-                    { id: 'edit', label: 'Edit', variant: 'secondary', icon: <Pencil size={12} />, onClick: () => onEdit(t) },
+                    { id: 'edit', label: 'Edit', variant: 'secondary', icon: <Pencil size={12} />, srOnly: `${r.name}, ${t.kind_id}`, onClick: () => onEdit(t) },
                   ]} />
                 </Td>
               </tr>
@@ -696,10 +696,10 @@ function ChannelsTab({ book, onReload }: { book: NotificationBook; onReload: () 
                 </Td>
                 <Td>
                   <RowActions label={g.name} actions={[
-                    { id: 'configure', label: 'Configure', variant: 'secondary', onClick: () => setWiring(g) },
-                    { id: 'rates', label: 'Rates', variant: 'secondary', onClick: () => setPricing(g) },
                     { id: 'check', label: testing === g.id ? 'Checking…' : 'Check', variant: 'secondary',
-                      disabled: testing === g.id, onClick: () => void runTest(g.id) },
+                      disabled: testing === g.id, srOnly: g.name, onClick: () => void runTest(g.id) },
+                    { id: 'configure', label: 'Configure', variant: 'secondary', srOnly: g.name, onClick: () => setWiring(g) },
+                    { id: 'rates', label: 'Rates', variant: 'secondary', srOnly: g.name, onClick: () => setPricing(g) },
                   ]} />
                 </Td>
               </tr>
@@ -1225,7 +1225,7 @@ function RecipientsTab({ book }: { book: NotificationBook }) {
                   <tr key={p.id}>
                     <Td kind="text">
                       {r?.name ?? p.rule_id}
-                      {r?.mandatory && <span style={{ marginLeft: '6px', fontSize: 'var(--text-xs)', color: 'var(--info)' }}>always on</span>}
+                      {r?.mandatory && <span style={{ marginLeft: '6px', color: 'var(--info)' }}>always on</span>}
                     </Td>
                     <Td kind="text">
                       <span style={{ fontWeight: 600, color: p.enabled ? 'var(--success)' : 'var(--text-tertiary)' }}>

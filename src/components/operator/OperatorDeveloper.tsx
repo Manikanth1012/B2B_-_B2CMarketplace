@@ -329,13 +329,13 @@ function ApisTab({ apis, versions, subscriptions, onEdit, onPublishVersion, onDe
                                     disabled until the date the callers were
                                     given, and says why. */}
                                 <RowActions label={`${v.api_name} ${v.version}`} actions={[
-                                  v.lifecycle === 'draft' && { id: 'current', label: 'Make current', variant: 'primary', onClick: () => void makeCurrent(v) },
-                                  (v.lifecycle === 'current' || v.lifecycle === 'draft') && { id: 'deprecate', label: 'Deprecate', variant: 'secondary', onClick: () => onDeprecate(v) },
+                                  v.lifecycle === 'draft' && { id: 'current', label: 'Make current', variant: 'primary', srOnly: `${v.api_name} ${v.version}`, onClick: () => void makeCurrent(v) },
+                                  (v.lifecycle === 'current' || v.lifecycle === 'draft') && { id: 'deprecate', label: 'Deprecate', variant: 'secondary', srOnly: `${v.api_name} ${v.version}`, onClick: () => onDeprecate(v) },
                                   v.lifecycle === 'deprecated' && (() => {
                                     const left = daysUntil(v.sunset_on)
                                     const early = left !== null && left > 0
                                     return {
-                                      id: 'retire', label: 'Retire', variant: 'danger' as const, disabled: early,
+                                      id: 'retire', label: 'Retire', variant: 'danger' as const, disabled: early, srOnly: `${v.api_name} ${v.version}`,
                                       title: early
                                         ? `Callers were told this runs until ${v.sunset_on} — ${left} days away.`
                                         : 'The sunset date has passed.',
@@ -425,8 +425,8 @@ function QueueTab({ subscriptions, applications, onDecide }: {
                 <Td kind="status"><StatusPill status={s.state} /></Td>
                 <Td kind="text" nowrap>{s.decided_by}</Td>
                 <Td kind="date">{fmtDate(s.decided_at)}</Td>
-                <Td kind="text" style={{ maxWidth: '40ch' }} title={s.decision_note ?? undefined}>
-                  <span className="c-td__clamp" style={{ WebkitLineClamp: 2 }}>{s.decision_note}</span>
+                <Td kind="text" clamp={2} style={{ maxWidth: '40ch' }} title={s.decision_note ?? undefined}>
+                  {s.decision_note}
                 </Td>
               </tr>
             ))}
@@ -1193,8 +1193,8 @@ function InboundTab({ inbound, health, onChanged }: {
                     {d.status}{d.http_status ? ` · ${d.http_status}` : ''}{d.ms ? ` · ${d.ms}ms` : ''}
                   </strong>
                 </Td>
-                <Td kind="text" style={{ maxWidth: '40ch' }} title={d.detail ?? undefined}>
-                  <span className="c-td__clamp" style={{ WebkitLineClamp: 2 }}>{d.detail}</span>
+                <Td kind="text" clamp={2} style={{ maxWidth: '40ch' }} title={d.detail ?? undefined}>
+                  {d.detail}
                 </Td>
               </tr>
             )

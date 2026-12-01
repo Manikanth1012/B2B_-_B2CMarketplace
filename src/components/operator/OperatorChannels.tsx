@@ -85,13 +85,13 @@ export function OperatorChannels() {
           <><Table headers={['Name', 'Type', 'Transport', 'Sender', 'Throughput', 'Rates', 'Success', 'Receipt', 'Status', 'Actions']}>
             {page.rows.map(c => (
               <tr key={c.id}>
-                <Td kind="text" style={{ maxWidth: '24ch' }} title={c.name}><span className="c-td__clamp" style={{ WebkitLineClamp: 2 }}>{c.name}</span></Td>
+                <Td kind="text" clamp={2} style={{ maxWidth: '24ch' }} title={c.name}>{c.name}</Td>
                 <Td kind="text" nowrap>{c.type}</Td>
                 <Td kind="text" nowrap>
                   {c.transport}
                   <div className="c-sub">{c.protocol}</div>
                 </Td>
-                <Td kind="text" style={{ maxWidth: '24ch' }} title={c.sender}><span className="c-td__clamp" style={{ WebkitLineClamp: 2 }}>{c.sender}</span></Td>
+                <Td kind="text" clamp={2} style={{ maxWidth: '24ch' }} title={c.sender}>{c.sender}</Td>
                 <Td kind="num">{c.throughput}/s</Td>
                 <Td kind="num">
                   {(() => {

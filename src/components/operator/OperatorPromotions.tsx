@@ -81,8 +81,8 @@ export function OperatorPromotions() {
               const pct = p.budget > 0 ? (p.spent / p.budget * 100).toFixed(0) : '0'
               return (
                 <tr key={p.id}>
-                  <Td kind="text" style={{ maxWidth: '24ch' }} title={p.name}><span className="c-td__clamp" style={{ WebkitLineClamp: 2 }}>{p.name}</span></Td>
-                  <Td kind="text" style={{ maxWidth: '40ch' }} title={p.description}><span className="c-td__clamp" style={{ WebkitLineClamp: 2 }}>{p.description}</span></Td>
+                  <Td kind="text" clamp={2} style={{ maxWidth: '24ch' }} title={p.name}>{p.name}</Td>
+                  <Td kind="text" clamp={2} style={{ maxWidth: '40ch' }} title={p.description}>{p.description}</Td>
                   <Td kind="text" nowrap>{p.effect_type}</Td>
                   <Td kind="num">{p.effect_type === 'percentage' ? `${p.effect_value}%` : p.effect_type === 'fixed' ? fmtIn(Number(p.effect_value), p.currency) : `${p.effect_value} mo`}</Td>
                   <Td kind="text" nowrap>{p.stacking ? 'Yes' : 'No'}</Td>

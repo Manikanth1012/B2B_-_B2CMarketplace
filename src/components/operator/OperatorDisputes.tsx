@@ -143,7 +143,7 @@ function Queue({ book, today, onOpen }: {
   }
 
   return (
-    <>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       <FilterBar ariaLabel="Dispute filters">
         <Select aria-label="Kind" value={kind} onChange={e => setKind(e.target.value as typeof kind)}>
           <option value="all">Every kind</option>
@@ -214,7 +214,7 @@ function Queue({ book, today, onOpen }: {
             </Table>
           )}
       </SectionCard>
-    </>
+    </div>
   )
 }
 
@@ -248,10 +248,8 @@ function Decided({ book }: { book: DisputeBook }) {
                 {d.outcome ? OUTCOME_LABEL[d.outcome] : 'No outcome recorded'}
               </div>
             </Td>
-            <Td kind="text" style={{ maxWidth: '52ch' }} title={d.resolution ?? undefined}>
-              <span className="c-td__clamp" style={{ WebkitLineClamp: 3, lineHeight: 1.6 }}>
-                {d.resolution ?? '—'}
-              </span>
+            <Td kind="text" clamp={3} style={{ maxWidth: '52ch' }} title={d.resolution ?? undefined}>
+              {d.resolution ?? '—'}
             </Td>
           </tr>
         ))}
