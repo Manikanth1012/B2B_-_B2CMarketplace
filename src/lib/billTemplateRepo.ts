@@ -17,8 +17,9 @@ import {
   type Section, type Template, type TemplateSection, type Assignment, type Issuer,
   type Audience, type BillFacts, type BillAdvert, type AdvertBanner, type AdvertDraft, type SectionEdit,
   canDelete, nextReference, validateTemplate, money, issuerFor, issuersByMarket, taxLabelFor,
-  pickAdvert, advertOnBill, noAdvertBecause, validateAdvert,
+  pickAdvert, advertOnBill, noAdvertBecause, validateAdvert, advertQueryFor,
 } from './billTemplate'
+import { pickBillAdvert } from './billAdvertRepo'
 import { isMissing } from './basketRepo'
 import { statementFacts } from './documentFacts'
 import type { StatementRow } from './documentFacts'
@@ -183,26 +184,33 @@ async function loadSamples(
     : null
   const terms = issuer?.terms ?? []
 
-  /* The advert the next document would actually carry: `pickAdvert`, the
-     mirror of `pick_bill_advert`, for the specimen's market and audience on
-     today's date. Never on an overdue bill. Before 20261128200000 there are
-     no placements, and the preview keeps its old behaviour: the first live
-     storefront banner for a consumer, nothing for anybody else. */
+  /* The advert the specimen document actually carries: the same question the
+     issued document asks `pick_bill_advert` (`advertQueryFor`: its market, its
+     issue date, overdue or not), so the preview and the customer's bill cannot
+     differ. Before 20261128200000 there are no placements, and the preview
+     keeps its old behaviour: the first live storefront banner for a consumer,
+     nothing for anybody else. */
   const today = todayIso()
-  const advertFor = (
-    audience: Audience, market: string | null, overdue: boolean,
-  ): Pick<BillFacts, 'advert' | 'advertWhy'> => {
-    if (!placed) {
-      if (audience !== 'consumer') return { advert: null }
-      const live = (banners.data ?? []).filter((b: Record<string, unknown>) => b.audience === audience)
-      const b = live[0] as Record<string, string> | undefined
-      return { advert: b ? { title: b.title, subtitle: b.subtitle ?? null, cta: b.cta, accent: b.accent || '#0D47A1' } : null }
+  const legacy = (audience: Audience): Pick<BillFacts, 'advert' | 'advertWhy'> => {
+    if (audience !== 'consumer') return { advert: null }
+    const live = (banners.data ?? []).filter((b: Record<string, unknown>) => b.audience === audience)
+    const b = live[0] as Record<string, string> | undefined
+    return { advert: b ? { title: b.title, subtitle: b.subtitle ?? null, cta: b.cta, accent: b.accent || '#0D47A1' } : null }
+  }
+  const advertFor = async (
+    audience: Audience, doc: Parameters<typeof advertQueryFor>[0], kind: 'bill' | 'invoice',
+  ): Promise<Pick<BillFacts, 'advert' | 'advertWhy'>> => {
+    if (!placed) return legacy(audience)
+    const q = advertQueryFor(doc, audience, kind, today)
+    const pick = await pickBillAdvert(q)
+    if (pick.source === 'legacy') {
+      /* The table is there and the function is not: answer from the mirror. */
+      const local = pickAdvert(q, placed.adverts, placed.banners)
+      if (local) return { advert: advertOnBill(local.banner) }
+      const why = noAdvertBecause(q)
+      return why ? { advert: null, advertWhy: why } : { advert: null }
     }
-    const q = { market, audience, on: today, kind: 'bill', overdue }
-    const pick = pickAdvert(q, placed.adverts, placed.banners)
-    if (pick) return { advert: advertOnBill(pick.banner) }
-    const why = noAdvertBecause(q)
-    return why ? { advert: null, advertWhy: why } : { advert: null }
+    return pick.advertWhy ? { advert: pick.advert, advertWhy: pick.advertWhy } : { advert: pick.advert }
   }
 
   /* What a customer earned and redeemed inside the billing period.
@@ -238,12 +246,12 @@ async function loadSamples(
   }
 
   return {
-    consumer: consumerFacts(),
-    enterprise: enterpriseFacts(),
+    consumer: await consumerFacts(),
+    enterprise: await enterpriseFacts(),
     partner: partnerFacts(),
   }
 
-  function consumerFacts(): BillFacts | null {
+  async function consumerFacts(): Promise<BillFacts | null> {
     const bill = (bills.data ?? [])[0] as Record<string, string> | undefined
     if (!bill) return null
     const p = profile.data as Record<string, string> | null
@@ -293,8 +301,7 @@ async function loadSamples(
       rewards: lm
         ? { ...rewardsIn(String(lm.id), bill.period), balance: Number(lm.balance ?? 0) }
         : null,
-      ...advertFor('consumer', bill.market ?? null,
-        bill.status !== 'paid' && isPast(bill.due, today)),
+      ...(await advertFor('consumer', bill, 'bill')),
       paid_already: bill.status === 'paid',
       support, terms,
       howToPay: remit('consumer'),
@@ -306,7 +313,7 @@ async function loadSamples(
     }
   }
 
-  function enterpriseFacts(): BillFacts | null {
+  async function enterpriseFacts(): Promise<BillFacts | null> {
     const all = (invoices.data ?? []).filter((i: Record<string, string>) => i.account_id === 'ENT-2007') as
       Record<string, string>[]
     const lineCount = (id: string) =>
@@ -356,8 +363,7 @@ async function loadSamples(
       /* Only an enterprise placement prints here, and only once the operator
          has offered the advert section to enterprise templates; before the
          migration, never. */
-      ...advertFor('enterprise', inv.market ?? null,
-        inv.status === 'overdue' || (inv.status !== 'paid' && isPast(inv.due, today))),
+      ...(await advertFor('enterprise', inv, 'invoice')),
       paid_already: inv.status === 'paid',
       support, terms,
       howToPay: remit('enterprise'),
@@ -422,16 +428,6 @@ function todayIso(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
-/* Whether a due date ("15 Jun 2026" or ISO) is before today. Unparseable is
-   not overdue. */
-function isPast(due: string | null | undefined, today: string): boolean {
-  if (!due) return false
-  const d = /^\d{4}-\d{2}-\d{2}/.test(due) ? new Date(`${due.slice(0, 10)}T00:00:00`) : new Date(due)
-  if (isNaN(d.getTime())) return false
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` < today
-}
-
 function day(iso: string | null): string {
   if (!iso) return '—'
   const d = new Date(iso)
@@ -477,13 +473,21 @@ export async function saveTemplate(
     ...(isNew ? { system: false, sort_order: 90 } : {}),
   }
 
-  const { data, error } = await supabase.from('invoice_templates')
-    .upsert(row).select('id')
-  if (error) return { ok: false, reason: friendly(error.message) }
-  if (!data?.length) return { ok: false, reason: REFUSED }
+  /* One transaction (`save_template`, 20261128200000), so the database's
+     deferred mandatory-section check sees the finished template. Before the
+     migration the function is missing and the old request-by-request path
+     below runs, exactly as it did. */
+  const viaRpc = await supabase.rpc('save_template', { p_template: row, p_sections: [...ids] })
+  if (viaRpc.error && !isMissing(viaRpc.error)) return { ok: false, reason: friendly(viaRpc.error.message) }
+  if (viaRpc.error) {
+    const { data, error } = await supabase.from('invoice_templates')
+      .upsert(row).select('id')
+    if (error) return { ok: false, reason: friendly(error.message) }
+    if (!data?.length) return { ok: false, reason: REFUSED }
 
-  const secResult = await reconcileSections(templateId, ids, all)
-  if (!secResult.ok) return secResult
+    const secResult = await reconcileSections(templateId, ids, all)
+    if (!secResult.ok) return secResult
+  }
 
   await writeAudit(actor, isNew ? 'bill.template.created' : 'bill.template.edited',
     draft.name, isNew ? null : templateId,
@@ -622,19 +626,26 @@ export async function duplicateTemplate(
   { source, ids, actor }: { source: Template; ids: readonly string[]; actor: string },
 ): Promise<Result & { id?: string }> {
   const id = `BT-${Date.now().toString(36).toUpperCase().slice(-5)}`
-  const { data, error } = await supabase.from('invoice_templates').insert({
+  const copy = {
     ...source, id, name: `${source.name} (copy)`, system: false,
     sort_order: (source.sort_order ?? 0) + 90,
     updated_by: actor, updated_on: new Date().toISOString().slice(0, 10),
-  }).select('id')
-  if (error) return { ok: false, reason: friendly(error.message) }
-  if (!data?.length) return { ok: false, reason: REFUSED }
+  }
+  /* One transaction where the database has `save_template`: a copy written
+     in two requests would meet the deferred mandatory check half-made. */
+  const viaRpc = await supabase.rpc('save_template', { p_template: copy, p_sections: [...ids] })
+  if (viaRpc.error && !isMissing(viaRpc.error)) return { ok: false, reason: friendly(viaRpc.error.message) }
+  if (viaRpc.error) {
+    const { data, error } = await supabase.from('invoice_templates').insert(copy).select('id')
+    if (error) return { ok: false, reason: friendly(error.message) }
+    if (!data?.length) return { ok: false, reason: REFUSED }
 
-  const { error: secErr } = await supabase.from('invoice_template_sections')
-    .insert(ids.map((section_id, i) => ({ template_id: id, section_id, sort_order: i + 1 })))
-  if (secErr) {
-    await supabase.from('invoice_templates').delete().eq('id', id)
-    return { ok: false, reason: friendly(secErr.message) }
+    const { error: secErr } = await supabase.from('invoice_template_sections')
+      .insert(ids.map((section_id, i) => ({ template_id: id, section_id, sort_order: i + 1 })))
+    if (secErr) {
+      await supabase.from('invoice_templates').delete().eq('id', id)
+      return { ok: false, reason: friendly(secErr.message) }
+    }
   }
 
   await writeAudit(actor, 'bill.template.duplicated', `${source.name} (copy)`, source.id, 'created',
@@ -861,7 +872,8 @@ function friendly(message: string): string {
   if (/invoice_assignment_party_idx|duplicate key/i.test(m)) {
     return 'That counterparty already has an exception. Change the one they have.'
   }
-  if (/row-level security|permission denied/i.test(m)) return REFUSED
+  if (/row-level security|permission denied|only the marketplace operator/i.test(m)) return REFUSED
+  if (/must carry .*mandatory/i.test(m)) return m
   if (/violates foreign key/i.test(m)) return 'That template or section no longer exists. Reload the screen.'
   return m
 }

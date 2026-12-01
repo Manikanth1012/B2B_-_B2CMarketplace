@@ -25,7 +25,12 @@
  *        carry the section. The refusal names the templates.
  *      - a custom section (one template's own words) stays optional.
  *    A mandatory section cannot be taken off a template it applies to
- *    (`guard_invoice_template`, replaced from 20260801830000).
+ *    (`guard_invoice_template`, replaced from 20260801830000). And a template
+ *    in scope must carry it: a deferred constraint trigger
+ *    (`check_template_mandatory`) checks at commit when a template is created,
+ *    its audience changes, or a section row is removed. `save_template(jsonb,
+ *    text[])` writes a template and its section list in one transaction so
+ *    that check sees the finished template.
  *
  *    "Offered that audience" means a template written for one of the
  *    section's audiences. A template written for 'any' is in scope only
@@ -386,6 +391,9 @@ begin
   if sv.v_sec.custom then
     raise exception 'That section belongs to one template. Edit it on the template.';
   end if;
+  if p_rule is null then
+    raise exception 'Say whether the section is mandatory or optional. A rule cannot be left empty.';
+  end if;
   if p_rule not in ('statutory', 'mandatory', 'optional') then
     raise exception 'A section is required by law, mandatory or optional.';
   end if;
@@ -487,6 +495,171 @@ end $$;
 revoke all on function public.move_bill_section(text, integer) from public, anon;
 grant execute on function public.move_bill_section(text, integer) to authenticated;
 
+/* ---- mandatory, enforced by the database -------------------------------------
+ *
+ * A template offered a mandatory section's audience must carry it. Checked at
+ * commit (deferred), on the template when it is created or its audience
+ * changes, and on its section list when a row is taken off, so a template and
+ * its sections can be written in one transaction (`save_template`) before the
+ * check runs. Statutory sections are already refused at the row by
+ * `guard_invoice_template`.
+ */
+create or replace function public.check_template_mandatory() returns trigger
+language plpgsql security definer set search_path = public as $$
+<<cm>>
+declare
+  v_tpl   text;
+  v_name  text;
+  v_names text;
+begin
+  if tg_table_name = 'invoice_templates' then
+    v_tpl := new.id;
+  else
+    v_tpl := old.template_id;
+  end if;
+  select t.name into cm.v_name from public.invoice_templates t where t.id = cm.v_tpl;
+  if cm.v_name is null then
+    /* The template went with it: nothing left to check. */
+    return null;
+  end if;
+  select string_agg(s.label, ', ' order by s.sort_order) into cm.v_names
+    from public.invoice_sections s
+   where s.rule = 'mandatory' and not s.custom
+     and exists (select 1 from public.bill_section_missing_from(s.id, s.audiences) m
+                  where m.template_id = cm.v_tpl);
+  if cm.v_names is not null then
+    raise exception '% must carry %: mandatory on every template offered its audience. Add it, or make it optional on the Sections tab.',
+      cm.v_name, cm.v_names using errcode = '23514';
+  end if;
+  return null;
+end $$;
+
+revoke all on function public.check_template_mandatory() from public, anon, authenticated;
+
+drop trigger if exists invoice_templates_mandatory on public.invoice_templates;
+create constraint trigger invoice_templates_mandatory
+  after insert or update of audience on public.invoice_templates
+  deferrable initially deferred
+  for each row execute function public.check_template_mandatory();
+
+drop trigger if exists invoice_template_sections_mandatory on public.invoice_template_sections;
+create constraint trigger invoice_template_sections_mandatory
+  after delete on public.invoice_template_sections
+  deferrable initially deferred
+  for each row execute function public.check_template_mandatory();
+
+/* A template and its sections in one transaction: upsert the template, then
+   reconcile the section list to `p_sections`, in that order. The app's
+   `saveTemplate` used to do this in a dozen requests, which a deferred check
+   would see half-done. Positions are written in two passes (parked above
+   everything in reverse, then numbered in order) so `guard_section_order`
+   never sees an illegal intermediate state; the same dance `reconcileSections`
+   did. The mandatory check runs before returning, so a refusal is this call's
+   error. Returns {"id": template id}. */
+create or replace function public.save_template(p_template jsonb, p_sections text[])
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<st>>
+declare
+  v_id    text;
+  v_aud   text;
+  v_park  integer;
+  v_base  integer;
+  v_n     integer;
+  v_bad   text;
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception 'Only the marketplace operator can edit bill templates.' using errcode = '42501';
+  end if;
+  if p_sections is null or array_length(p_sections, 1) is null then
+    raise exception 'A template needs sections.';
+  end if;
+
+  v_id := nullif(trim(coalesce(p_template ->> 'id', '')), '');
+  if v_id is null then
+    v_id := 'BT-' || upper(substr(md5(clock_timestamp()::text || random()::text), 1, 5));
+  end if;
+
+  if exists (select 1 from public.invoice_templates t where t.id = st.v_id) then
+    update public.invoice_templates t set
+      name             = coalesce(p_template ->> 'name', t.name),
+      audience         = coalesce(p_template ->> 'audience', t.audience),
+      doc_title        = coalesce(p_template ->> 'doc_title', t.doc_title),
+      accent           = coalesce(p_template ->> 'accent', t.accent),
+      note             = coalesce(p_template ->> 'note', t.note),
+      numbering        = coalesce(p_template ->> 'numbering', t.numbering),
+      next_seq         = coalesce((p_template ->> 'next_seq')::integer, t.next_seq),
+      date_format      = coalesce(p_template ->> 'date_format', t.date_format),
+      tax_label        = coalesce(p_template ->> 'tax_label', t.tax_label),
+      rounding         = coalesce(p_template ->> 'rounding', t.rounding),
+      language         = coalesce(p_template ->> 'language', t.language),
+      logo             = coalesce((p_template ->> 'logo')::boolean, t.logo),
+      show_order_lines = coalesce((p_template ->> 'show_order_lines')::boolean, t.show_order_lines),
+      remittance       = coalesce(p_template ->> 'remittance', t.remittance),
+      footer           = coalesce(p_template ->> 'footer', t.footer),
+      updated_by       = coalesce(p_template ->> 'updated_by', t.updated_by),
+      updated_on       = coalesce((p_template ->> 'updated_on')::date, current_date)
+     where t.id = st.v_id;
+  else
+    insert into public.invoice_templates
+      (id, name, audience, doc_title, accent, note, system, numbering, next_seq, date_format, tax_label,
+       rounding, language, logo, show_order_lines, remittance, footer, updated_by, updated_on, sort_order)
+    values
+      (st.v_id, p_template ->> 'name', p_template ->> 'audience', p_template ->> 'doc_title',
+       coalesce(p_template ->> 'accent', '#0D47A1'), coalesce(p_template ->> 'note', ''), false,
+       p_template ->> 'numbering', coalesce((p_template ->> 'next_seq')::integer, 1),
+       coalesce(p_template ->> 'date_format', 'DD MMM YYYY'), coalesce(p_template ->> 'tax_label', 'Tax'),
+       coalesce(p_template ->> 'rounding', 'Half up, 2 decimal places'), coalesce(p_template ->> 'language', 'English'),
+       coalesce((p_template ->> 'logo')::boolean, true), coalesce((p_template ->> 'show_order_lines')::boolean, true),
+       coalesce(p_template ->> 'remittance', ''), coalesce(p_template ->> 'footer', ''),
+       p_template ->> 'updated_by', coalesce((p_template ->> 'updated_on')::date, current_date),
+       coalesce((p_template ->> 'sort_order')::integer, 90));
+  end if;
+
+  select t.audience into st.v_aud from public.invoice_templates t where t.id = st.v_id;
+
+  /* Every section exists, is not another template's own, and is offered to
+     this audience: a payment slip on a self-billing invoice asks the seller
+     to pay us. */
+  select string_agg(x, ', ') into st.v_bad
+    from unnest(p_sections) x
+   where not exists (select 1 from public.invoice_sections s
+                      where s.id = x
+                        and (not s.custom or s.owner_template = st.v_id)
+                        and (st.v_aud = 'any' or st.v_aud = any (s.audiences)));
+  if st.v_bad is not null then
+    raise exception 'These sections cannot go on a % template: %.', st.v_aud, st.v_bad;
+  end if;
+
+  delete from public.invoice_template_sections ts
+   where ts.template_id = st.v_id and not (ts.section_id = any (p_sections));
+
+  select coalesce(max(ts.sort_order), 0) + 1000 into st.v_park
+    from public.invoice_template_sections ts where ts.template_id = st.v_id;
+  insert into public.invoice_template_sections (template_id, section_id, sort_order)
+  select st.v_id, u.x, st.v_park + u.n::integer
+    from unnest(p_sections) with ordinality u(x, n)
+   where not exists (select 1 from public.invoice_template_sections ts
+                      where ts.template_id = st.v_id and ts.section_id = u.x)
+   order by u.n;
+
+  select greatest(coalesce(max(ts.sort_order), 0), st.v_park + array_length(p_sections, 1)) + 1000 into st.v_base
+    from public.invoice_template_sections ts where ts.template_id = st.v_id;
+  for st.v_n in reverse array_length(p_sections, 1) .. 1 loop
+    update public.invoice_template_sections ts set sort_order = st.v_base + st.v_n
+     where ts.template_id = st.v_id and ts.section_id = p_sections[st.v_n];
+  end loop;
+  for st.v_n in 1 .. array_length(p_sections, 1) loop
+    update public.invoice_template_sections ts set sort_order = st.v_n
+     where ts.template_id = st.v_id and ts.section_id = p_sections[st.v_n];
+  end loop;
+
+  set constraints public.invoice_templates_mandatory, public.invoice_template_sections_mandatory immediate;
+  return jsonb_build_object('id', st.v_id);
+end $$;
+
+revoke all on function public.save_template(jsonb, text[]) from public, anon;
+grant execute on function public.save_template(jsonb, text[]) to authenticated;
+
 /* ========================================================== 2. bill adverts === */
 
 create table if not exists public.bill_adverts (
@@ -562,17 +735,17 @@ declare
   v_after  text;
   v_action text;
 begin
-  v_after := format('banner %s · %s · %s · %s to %s · priority %s · %s',
+  v_after := format('banner %s · %s · %s · %s to %s · priority %s · %s · note: %s',
                     new.banner_id, coalesce(new.market, 'every market'), new.audience,
                     new.starts_on, coalesce(new.ends_on::text, 'open'), new.priority,
-                    (case when new.enabled then 'running' else 'paused' end));
+                    (case when new.enabled then 'running' else 'paused' end), new.note);
   if tg_op = 'INSERT' then
     v_action := 'Bill advert added';
   else
-    v_before := format('banner %s · %s · %s · %s to %s · priority %s · %s',
+    v_before := format('banner %s · %s · %s · %s to %s · priority %s · %s · note: %s',
                        old.banner_id, coalesce(old.market, 'every market'), old.audience,
                        old.starts_on, coalesce(old.ends_on::text, 'open'), old.priority,
-                       (case when old.enabled then 'running' else 'paused' end));
+                       (case when old.enabled then 'running' else 'paused' end), old.note);
     if ab.v_before = ab.v_after then
       return null;
     end if;
@@ -671,6 +844,7 @@ declare
   v_pe     text;
   v_pick   text;
   v_d      date := current_date;
+  v_law    text[];
 begin
   if not public.is_scheduler() then
     raise exception 'This session (%) is not one the schedule runs as, so the dry run below would be refused.', session_user;
@@ -681,8 +855,8 @@ begin
    where s.locked is distinct from (s.rule = 'statutory');
   if v_n <> 0 then raise exception '% sections have a lock that disagrees with their rule', v_n; end if;
   select string_agg(x, ', ') into v_s
-    from unnest(array['masthead', 'parties', 'tax', 'summary']) x
-   where not exists (select 1 from public.invoice_sections s where s.id = x and s.rule = 'statutory');
+    from unnest(array['masthead', 'parties', 'tax', 'summary', 'fiscal']) x
+   where not exists (select 1 from public.invoice_sections s where s.id = x and s.rule = 'statutory' and s.locked);
   if v_s is not null then raise exception 'these sections are not required by law: %', v_s; end if;
   select count(*) into v_n from public.invoice_sections s where s.custom and s.rule <> 'optional';
   if v_n <> 0 then raise exception '% custom sections are not optional', v_n; end if;
@@ -711,28 +885,31 @@ begin
   foreach v_s in array array['public.pick_bill_advert(text, text, date, text, boolean)',
                              'public.make_section_mandatory(text, boolean)',
                              'public.save_bill_section(text, text, text, text[], text, boolean)',
-                             'public.move_bill_section(text, integer)'] loop
+                             'public.move_bill_section(text, integer)',
+                             'public.save_template(jsonb, text[])'] loop
     if to_regprocedure(v_s) is null then raise exception '% is missing', v_s; end if;
   end loop;
 
-  /* ---- statutory is never changed (dry run) ---- */
+  /* ---- statutory is never changed, for all five (dry run) ---- */
   begin
-    v_err := null;
-    begin
-      update public.invoice_sections s set rule = 'optional' where s.id = 'tax';
-      v_err := 'the tax breakdown was made optional';
-    exception when others then
-      if sqlerrm not like '%required by law%' then v_err := sqlerrm; end if;
-    end;
-    if v_err is not null then raise exception 'statutory guard: %', v_err; end if;
+    foreach v_s in array array['masthead', 'parties', 'tax', 'summary', 'fiscal'] loop
+      v_err := null;
+      begin
+        update public.invoice_sections s set rule = 'optional' where s.id = v_s;
+        v_err := v_s || ' was made optional';
+      exception when others then
+        if sqlerrm not like '%required by law%' then v_err := sqlerrm; end if;
+      end;
+      if v_err is not null then raise exception 'statutory guard: %', v_err; end if;
 
-    begin
-      update public.invoice_sections s set rule = 'mandatory' where s.id = 'summary';
-      v_err := 'the summary was made merely mandatory';
-    exception when others then
-      if sqlerrm not like '%required by law%' then v_err := sqlerrm; end if;
-    end;
-    if v_err is not null then raise exception 'statutory guard: %', v_err; end if;
+      begin
+        update public.invoice_sections s set rule = 'mandatory' where s.id = v_s;
+        v_err := v_s || ' was made merely mandatory';
+      exception when others then
+        if sqlerrm not like '%required by law%' then v_err := sqlerrm; end if;
+      end;
+      if v_err is not null then raise exception 'statutory guard: %', v_err; end if;
+    end loop;
 
     begin
       update public.invoice_sections s set locked = false where s.id = 'masthead';
@@ -760,16 +937,21 @@ begin
     null;
   end;
 
+  /* The personas the dry runs below sign in as. A database without them (a
+     fresh project before its users are seeded) skips those checks with a
+     NOTICE rather than refusing the whole migration. */
+  select p.id into v_cons from public.profiles p where p.persona = 'consumer' order by p.id limit 1;
+  select p.id into v_op   from public.profiles p where p.persona = 'operator' order by p.id limit 1;
+
   /* ---- mandatory: refused with the template names, then added (dry run) ---- */
   begin
-    select p.id into v_cons from public.profiles p where p.persona = 'consumer' order by p.id limit 1;
-    select p.id into v_op   from public.profiles p where p.persona = 'operator' order by p.id limit 1;
     if v_cons is null or v_op is null then
-      raise exception 'no shopper and operator profiles to check the bill sections against';
+      raise notice '*** 20261128200000 SELF-CHECK SKIPPED: no shopper and operator profiles, so the mandatory-section dry run did not run. Re-run the migration once users are seeded. ***';
+      raise exception using errcode = 'ZZ999', message = 'skipping the mandatory check';
     end if;
 
-    /* From a known state: support optional and offered to everybody. */
-    update public.invoice_sections s set rule = 'optional' where s.id = 'support' and s.rule = 'mandatory';
+    /* From a known state: nothing mandatory, support offered to everybody. */
+    update public.invoice_sections s set rule = 'optional' where s.rule = 'mandatory';
     update public.invoice_sections s set audiences = array['consumer', 'enterprise', 'partner'] where s.id = 'support';
 
     insert into public.invoice_templates (id, name, audience, doc_title, system, numbering, sort_order)
@@ -868,6 +1050,86 @@ begin
     null;
   end;
 
+  /* ---- mandatory is enforced by the database: save_template and the deferred check (dry run) ---- */
+  begin
+    if v_op is null then
+      raise notice '*** 20261128200000 SELF-CHECK SKIPPED: no operator profile, so save_template and the deferred mandatory check were not dry-run. ***';
+      raise exception using errcode = 'ZZ999', message = 'skipping the save_template check';
+    end if;
+
+    /* A probe section of its own, so the operator's real rules are not touched. */
+    update public.invoice_sections s set rule = 'optional' where s.rule = 'mandatory';
+    insert into public.invoice_sections (id, label, note, audiences, sort_order)
+    values ('zz20probe', 'ZZ20 probe section', 'Written and rolled back by the migration.', array['consumer'], 999);
+    select array_agg(s.id order by s.sort_order) into v_law
+      from public.invoice_sections s where s.rule = 'statutory' and not s.custom;
+
+    /* An enterprise template: out of the probe section's scope. */
+    insert into public.invoice_templates (id, name, audience, doc_title, system, numbering, sort_order)
+    values ('BT-ZZ21', 'ZZ21 probe template', 'enterprise', 'Probe', false, 'ZZ-{SEQ}', 999);
+    insert into public.invoice_template_sections (template_id, section_id, sort_order)
+    select 'BT-ZZ21', x, n::integer from unnest(v_law) with ordinality u(x, n);
+
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    perform public.make_section_mandatory('zz20probe', true);
+
+    /* A new consumer template without it, through save_template: refused. */
+    v_err := 'save_template wrote a consumer template without a mandatory section';
+    begin
+      perform public.save_template(jsonb_build_object('id', 'BT-ZZ22', 'name', 'ZZ22 probe template',
+        'audience', 'consumer', 'doc_title', 'Probe', 'numbering', 'ZZ-{SEQ}'), v_law);
+    exception when others then
+      if sqlerrm like '%ZZ22 probe template must carry ZZ20 probe section%' then v_err := null; else v_err := sqlerrm; end if;
+    end;
+    if v_err is not null then reset role; raise exception 'save_template: %', v_err; end if;
+
+    /* The same template written directly, not through save_template: the
+       deferred check refuses it (forced now rather than at commit). */
+    v_err := null;
+    begin
+      insert into public.invoice_templates (id, name, audience, doc_title, system, numbering, sort_order)
+      values ('BT-ZZ23', 'ZZ23 probe template', 'consumer', 'Probe', false, 'ZZ-{SEQ}', 999);
+      set constraints public.invoice_templates_mandatory immediate;
+      v_err := 'a template written without a mandatory section passed the deferred check';
+    exception when others then
+      if sqlerrm not like '%ZZ23 probe template must carry ZZ20 probe section%' then v_err := sqlerrm; end if;
+    end;
+    set constraints public.invoice_templates_mandatory, public.invoice_template_sections_mandatory deferred;
+    if v_err is not null then reset role; raise exception 'deferred mandatory check: %', v_err; end if;
+
+    /* Moving the enterprise template into the consumer scope without the
+       section is refused; with it, through save_template, it passes. */
+    v_err := 'an audience change into a mandatory section''s scope passed without the section';
+    begin
+      perform public.save_template(jsonb_build_object('id', 'BT-ZZ21', 'audience', 'consumer'), v_law);
+    exception when others then
+      if sqlerrm like '%ZZ21 probe template must carry ZZ20 probe section%' then v_err := null; else v_err := sqlerrm; end if;
+    end;
+    set constraints public.invoice_templates_mandatory, public.invoice_template_sections_mandatory deferred;
+    if v_err is not null then reset role; raise exception 'audience change: %', v_err; end if;
+
+    v_res := public.save_template(jsonb_build_object('id', 'BT-ZZ21', 'audience', 'consumer'),
+                                  v_law || array['zz20probe']);
+    set constraints public.invoice_templates_mandatory, public.invoice_template_sections_mandatory deferred;
+    reset role;
+    perform set_config('request.jwt.claims', '', true);
+    if v_res ->> 'id' is distinct from 'BT-ZZ21' then raise exception 'save_template returned %', v_res; end if;
+    select count(*) into v_n from public.invoice_templates t
+     where t.id = 'BT-ZZ21' and t.audience = 'consumer'
+       and exists (select 1 from public.invoice_template_sections ts
+                    where ts.template_id = t.id and ts.section_id = 'zz20probe');
+    if v_n <> 1 then raise exception 'the audience change with the section included did not save'; end if;
+    /* In the order given, one position each. */
+    select count(*) into v_n from public.invoice_template_sections ts
+     where ts.template_id = 'BT-ZZ21' and ts.sort_order <> array_position(v_law || array['zz20probe'], ts.section_id);
+    if v_n <> 0 then raise exception 'save_template did not write the sections in the order given'; end if;
+
+    raise exception using errcode = 'ZZ999', message = 'rolling the save_template check back';
+  exception when sqlstate 'ZZ999' then
+    null;
+  end;
+
   /* ---- the advert pick: window, market, priority, never on dunning (dry run) ---- */
   begin
     select m.code into v_m1 from public.markets m order by m.sort_order, m.code limit 1;
@@ -875,7 +1137,8 @@ begin
     select bs.id into v_slot from public.banner_slots bs order by bs.sort_order, bs.id limit 1;
     select c.code into v_cur from public.currencies c order by c.code limit 1;
     if v_m1 is null or v_m2 is null or v_slot is null or v_cur is null then
-      raise exception 'no two markets, banner slot and currency to check the advert pick against';
+      raise notice '*** 20261128200000 SELF-CHECK SKIPPED: no two markets, banner slot and currency, so the advert pick dry run did not run. ***';
+      raise exception using errcode = 'ZZ999', message = 'skipping the advert check';
     end if;
 
     /* Whatever the operator has placed is paused for the dry run. */
@@ -956,6 +1219,9 @@ begin
     if v_err is not null then raise exception '%', v_err; end if;
 
     /* A shopper reads placements and cannot write one. */
+    if v_cons is null then
+      raise notice '*** 20261128200000 SELF-CHECK SKIPPED: no shopper profile, so the bill adverts row level security was not checked. ***';
+    else
     perform set_config('request.jwt.claims', json_build_object('sub', v_cons, 'role', 'authenticated')::text, true);
     set local role authenticated;
     select count(*) into v_n from public.bill_adverts;
@@ -972,6 +1238,7 @@ begin
     reset role;
     perform set_config('request.jwt.claims', '', true);
     if v_err is not null then raise exception '%', v_err; end if;
+    end if;
 
     raise exception using errcode = 'ZZ999', message = 'rolling the advert check back';
   exception when sqlstate 'ZZ999' then

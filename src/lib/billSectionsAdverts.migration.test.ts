@@ -32,8 +32,10 @@ describe('bill sections and adverts, as a migration', () => {
     const last = mig.slice(mig.lastIndexOf('do $$'))
     expect(last).toContain('<<chk>>')
     expect(last.indexOf('if not public.is_scheduler() then')).toBeLessThan(last.indexOf('update public.invoice_sections'))
-    expect(last.match(/raise exception using errcode = 'zz999'/g)?.length).toBe(3)
-    expect(last.match(/exception when sqlstate 'zz999' then/g)?.length).toBe(3)
+    // four rolled-back dry runs (statutory, mandatory, save_template, advert pick), three of them skippable
+    expect(last.match(/exception when sqlstate 'zz999' then/g)?.length).toBe(4)
+    expect(last.match(/raise exception using errcode = 'zz999', message = 'rolling the/g)?.length).toBe(4)
+    expect(last.match(/raise exception using errcode = 'zz999', message = 'skipping the/g)?.length).toBe(3)
     expect(last).toContain("set_config('request.jwt.claims'")
     expect(last).toContain('set local role authenticated;')
     expect(last).toContain('reset role;')
@@ -128,7 +130,7 @@ describe('bill sections and adverts, as a migration', () => {
   it('dry-runs every rule in the self-check', () => {
     const last = mig.slice(mig.lastIndexOf('do $$'))
     for (const probe of [
-      "set rule = 'optional' where s.id = 'tax'",
+      "set rule = 'optional' where s.id = v_s",
       "perform public.make_section_mandatory('support', false)",
       "v_res := public.make_section_mandatory('support', true)",
       "set audiences = array['enterprise', 'partner'] where s.id = 'support'",
@@ -138,5 +140,40 @@ describe('bill sections and adverts, as a migration', () => {
       "pick_bill_advert(v_m1, 'consumer', v_d, 'bill', true)",
       "set status = 'paused' where b.id = 'bn-zz20-a'",
     ]) expect(last).toContain(probe)
+  })
+})
+
+describe('fix round 1', () => {
+  it('enforces mandatory at commit with deferred constraint triggers, and writes a template in one transaction', () => {
+    expect(flat).toContain('create constraint trigger invoice_templates_mandatory after insert or update of audience on public.invoice_templates deferrable initially deferred')
+    expect(flat).toContain('create constraint trigger invoice_template_sections_mandatory after delete on public.invoice_template_sections deferrable initially deferred')
+    expect(fn(mig, 'check_template_mandatory')).toContain('public.bill_section_missing_from(s.id, s.audiences)')
+    const st = fn(mig, 'save_template')
+    expect(st).toContain("if public.current_persona() is distinct from 'operator' then")
+    expect(st).toContain('delete from public.invoice_template_sections ts')
+    expect(st).toContain('for st.v_n in reverse array_length(p_sections, 1) .. 1 loop')
+    expect(st).toContain('set constraints public.invoice_templates_mandatory, public.invoice_template_sections_mandatory immediate;')
+    expect(flat).toContain('grant execute on function public.save_template(jsonb, text[]) to authenticated;')
+  })
+
+  it('dry-runs the refusal and the audience change through save_template', () => {
+    const last = mig.slice(mig.lastIndexOf('do $$'))
+    expect(last).toContain("perform public.make_section_mandatory('zz20probe', true)")
+    expect(last).toContain("must carry zz20 probe section")
+    expect(last).toContain('set constraints public.invoice_templates_mandatory immediate;')
+    expect(last).toContain("v_res := public.save_template(jsonb_build_object('id', 'bt-zz21', 'audience', 'consumer'),")
+  })
+
+  it('checks all five statutory sections, and skips with a notice when data is missing', () => {
+    const last = mig.slice(mig.lastIndexOf('do $$'))
+    expect(last).toContain("array['masthead', 'parties', 'tax', 'summary', 'fiscal']")
+    expect(last.match(/raise notice '\*\*\* 20261128200000 self-check skipped/g)?.length).toBeGreaterThanOrEqual(3)
+    expect(last).not.toContain("raise exception 'no shopper and operator profiles")
+  })
+
+  it('audits the note, and refuses an empty rule', () => {
+    expect(fn(mig, 'audit_bill_advert')).toContain('new.note')
+    expect(fn(mig, 'audit_bill_advert')).toContain('old.note')
+    expect(fn(mig, 'save_bill_section')).toContain('if p_rule is null then')
   })
 })

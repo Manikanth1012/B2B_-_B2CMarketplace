@@ -949,7 +949,8 @@ export interface AdvertDraft {
   audience: 'consumer' | 'enterprise' | 'partner'
   starts_on: string
   ends_on: string | null
-  priority: number
+  /* Null while the field is empty: an empty box is not a priority of 0. */
+  priority: number | null
   note: string
 }
 
@@ -961,7 +962,7 @@ export function validateAdvert(d: AdvertDraft): Check {
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d.starts_on)) return { ok: false, reason: 'A placement needs a start date.' }
   if (d.ends_on && d.ends_on < d.starts_on) return { ok: false, reason: 'The end date is before the start date.' }
-  if (!Number.isInteger(d.priority) || d.priority < 0 || d.priority > 100) {
+  if (d.priority === null || !Number.isInteger(d.priority) || d.priority < 0 || d.priority > 100) {
     return { ok: false, reason: 'Priority is a whole number from 0 to 100. Higher wins.' }
   }
   if (d.audience === 'enterprise') {
@@ -982,4 +983,34 @@ export function advertState(
   if (a.starts_on > today) return { label: 'Scheduled', tone: 'info' }
   if (!banner || !bannerRunning(banner, today)) return { label: 'Banner not running', tone: 'warning' }
   return { label: 'Running', tone: 'success' }
+}
+
+/** A document date ("01 Nov 2026" or ISO) as YYYY-MM-DD, or null. */
+export function isoDate(s: string | null | undefined): string | null {
+  if (!s) return null
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10)
+  const d = new Date(s)
+  if (isNaN(d.getTime())) return null
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+/**
+ * The question asked of `pick_bill_advert` for one document. One function for
+ * the issued bill and the operator's preview of it, so the two cannot ask
+ * different questions: the document's own market and issue date, and overdue
+ * when it is marked overdue or unpaid past its due date.
+ */
+export function advertQueryFor(
+  doc: { market?: string | null; issued?: string | null; due?: string | null; status?: string | null },
+  audience: Audience, kind: 'bill' | 'invoice', today: string,
+): AdvertQuery {
+  const due = isoDate(doc.due)
+  return {
+    market: doc.market ?? null,
+    audience,
+    on: isoDate(doc.issued) ?? today,
+    kind,
+    overdue: doc.status === 'overdue' || (doc.status !== 'paid' && !!due && due < today),
+  }
 }

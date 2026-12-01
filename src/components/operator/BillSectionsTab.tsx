@@ -23,6 +23,8 @@ export function RuleBadge({ rule }: { rule: SectionRule }) {
   return <StatusBadge tone="neutral">{RULE_LABEL.optional}</StatusBadge>
 }
 
+const arrowId = (id: string, dir: -1 | 1) => `bill-section-${id}-${dir < 0 ? 'up' : 'down'}`
+
 export function BillSectionsTab({ book, onChanged }: { book: BillTemplateBook; onChanged: () => Promise<void> }) {
   const [editing, setEditing] = useState<Section | null>(null)
   const [moving, setMoving] = useState(false)
@@ -39,13 +41,19 @@ export function BillSectionsTab({ book, onChanged }: { book: BillTemplateBook; o
     )
   }
 
-  const move = async (s: Section, dir: -1 | 1) => {
+  /* aria-disabled rather than disabled, with the refusal here: a natively
+     disabled button drops focus to the page, so a keyboard user pressing Up
+     twice lost their place after the first press. Focus is put back on the
+     same arrow of the moved row once the list has reloaded. */
+  const move = async (s: Section, dir: -1 | 1, allowed: boolean) => {
+    if (moving || !allowed) return
     setMoving(true)
     const r = await moveBillSection(s.id, dir)
     setMoving(false)
     if (!r.ok) { toast(r.reason, 'error'); return }
     toast(r.note ?? 'Order saved')
     await onChanged()
+    document.getElementById(arrowId(s.id, dir))?.focus()
   }
 
   return (
@@ -77,12 +85,12 @@ export function BillSectionsTab({ book, onChanged }: { book: BillTemplateBook; o
                 <Td kind="num" nowrap>
                   <div style={{ display: 'inline-flex', gap: '4px', alignItems: 'center' }}>
                     <span>{n + 1}</span>
-                    <Btn variant="tertiary" size="sm" icon aria-label={`Move ${s.label} up`}
-                      disabled={moving || !up} title={up ? undefined : 'It cannot move that way.'}
-                      onClick={() => void move(s, -1)}><ChevronUp size={14} aria-hidden="true" /></Btn>
-                    <Btn variant="tertiary" size="sm" icon aria-label={`Move ${s.label} down`}
-                      disabled={moving || !down} title={down ? undefined : 'It cannot move that way.'}
-                      onClick={() => void move(s, 1)}><ChevronDown size={14} aria-hidden="true" /></Btn>
+                    <Btn variant="tertiary" size="sm" icon id={arrowId(s.id, -1)} aria-label={`Move ${s.label} up`}
+                      aria-disabled={moving || !up} title={up ? undefined : 'It cannot move that way.'}
+                      onClick={() => void move(s, -1, !!up)}><ChevronUp size={14} aria-hidden="true" /></Btn>
+                    <Btn variant="tertiary" size="sm" icon id={arrowId(s.id, 1)} aria-label={`Move ${s.label} down`}
+                      aria-disabled={moving || !down} title={down ? undefined : 'It cannot move that way.'}
+                      onClick={() => void move(s, 1, !!down)}><ChevronDown size={14} aria-hidden="true" /></Btn>
                   </div>
                 </Td>
                 <Td>
@@ -196,6 +204,9 @@ function SectionDrawer({ section, book, onClose, onSaved }: {
             </ul>
             Making it mandatory adds it to {n === 1 ? 'it' : 'them'}, at the position the catalogue gives it.
             Nothing else on {n === 1 ? 'it' : 'them'} changes.
+            <div className="c-sub" style={{ marginTop: '4px' }}>
+              A template for any audience counts only when the section is offered to all three audiences.
+            </div>
           </Callout>
         </div>
       )}

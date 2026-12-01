@@ -5,7 +5,7 @@ import {
   type Section, type Template, type TemplateSection, type BillAdvert, type AdvertBanner,
   ruleOf, inScope, mandatoryOn, requiredOn, canRemove, validateTemplate, templatesLacking, templatesUsing,
   checkSectionEdit, catalogueMove, pickAdvert, noAdvertBecause, validateAdvert, advertState, bannerRunning,
-  suppressed, type BillFacts,
+  suppressed, type BillFacts, type AdvertDraft, advertQueryFor, isoDate,
 } from './billTemplate'
 
 const all = ['consumer', 'enterprise', 'partner'] as const
@@ -197,7 +197,7 @@ describe('pickAdvert, the mirror of pick_bill_advert', () => {
 })
 
 describe('validateAdvert', () => {
-  const d = { banner_id: 'A', market: null, audience: 'consumer' as const, starts_on: '2026-11-29', ends_on: null, priority: 50, note: '' }
+  const d: AdvertDraft = { banner_id: 'A', market: null, audience: 'consumer', starts_on: '2026-11-29', ends_on: null, priority: 50, note: '' }
   it('accepts a consumer placement and warns about an enterprise one', () => {
     expect(validateAdvert(d)).toEqual({ ok: true })
     const e = validateAdvert({ ...d, audience: 'enterprise' })
@@ -209,6 +209,8 @@ describe('validateAdvert', () => {
     expect(validateAdvert({ ...d, ends_on: '2026-11-01' }).ok).toBe(false)
     expect(validateAdvert({ ...d, priority: 101 }).ok).toBe(false)
     expect(validateAdvert({ ...d, priority: 1.5 }).ok).toBe(false)
+    /* An empty priority box is not a priority of 0. */
+    expect(validateAdvert({ ...d, priority: null })).toEqual({ ok: false, reason: 'Priority is a whole number from 0 to 100. Higher wins.' })
   })
 })
 
@@ -218,5 +220,16 @@ describe('suppressed advert', () => {
     const why = Object.fromEntries(suppressed(['advert'], { ...facts, clearance: [], terms: [], howToPay: '', paid: 0, credits: 0 } as BillFacts)
       .map(x => [x.id, x.why]))
     expect(why.advert).toMatch(/overdue/)
+  })
+})
+
+describe('advertQueryFor, one question for the bill and its preview', () => {
+  it('uses the document market and issue date, and marks overdue from its own due date', () => {
+    expect(advertQueryFor({ market: 'KE', issued: '01 Nov 2026', due: '15 Nov 2026', status: 'open' }, 'consumer', 'bill', '2026-12-01'))
+      .toEqual({ market: 'KE', audience: 'consumer', on: '2026-11-01', kind: 'bill', overdue: true })
+    expect(advertQueryFor({ market: 'KE', issued: '2026-11-01', due: '2026-11-15', status: 'paid' }, 'consumer', 'bill', '2026-12-01').overdue).toBe(false)
+    expect(advertQueryFor({ status: 'overdue', due: '2099-01-01' }, 'enterprise', 'invoice', '2026-12-01'))
+      .toMatchObject({ market: null, on: '2026-12-01', kind: 'invoice', overdue: true })
+    expect(isoDate('not a date')).toBeNull()
   })
 })

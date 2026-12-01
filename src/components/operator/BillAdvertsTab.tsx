@@ -206,8 +206,8 @@ function AdvertDrawer({ advert, book, today, onClose, onSaved }: {
         <TextInput type="date" value={draft.ends_on ?? ''} onChange={e => set('ends_on', e.target.value || null)} />
       </FormField>
       <FormField label="Priority" hint="0 to 100. The highest running placement is the one a bill prints.">
-        <TextInput type="number" min={0} max={100} value={draft.priority}
-          onChange={e => set('priority', Number(e.target.value))} />
+        <TextInput type="number" min={0} max={100} value={draft.priority ?? ''}
+          onChange={e => set('priority', e.target.value.trim() === '' ? null : Number(e.target.value))} />
       </FormField>
       <FormField label="Note">
         <TextArea rows={2} value={draft.note} onChange={e => set('note', e.target.value)} />

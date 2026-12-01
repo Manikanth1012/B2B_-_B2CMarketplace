@@ -1537,7 +1537,9 @@ function BillsTab({ bills, showToast }: { bills: ConsumerBill[]; showToast: (m: 
   const [book, setBook] = useState<BillBook | null>(null)
   const [viewing, setViewing] = useState<ConsumerBill | null>(null)
   const billsPage = usePaging(bills, { initialSize: 5 })
-  useEffect(() => { void loadBillBook().then(setBook) }, [])
+  /* Keyed on the bill ids: each bill asks for its own advert (spec 20). */
+  const billKey = bills.map(b => b.id).join(',')
+  useEffect(() => { void loadBillBook(bills).then(setBook) }, [billKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /* The statutory registration on the bill being read. Fetched per document
      rather than for the whole list: it is only ever shown on the one open in

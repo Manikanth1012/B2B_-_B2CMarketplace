@@ -102,7 +102,10 @@ export function invoiceFacts(
      without a clearance record passes, and an invoice that has not been
      stamped prints no stamp. A caller that HAS one passes it rather than the
      facts builder reaching for a table — this module has no data access. */
-  ctx: { issuer: Issuer | null; account: AccountRow | null; template: Template | null; currencies?: Currency[]; taxLabel?: string; clearance?: BillFacts['clearance']; verifyUrl?: string | null },
+  ctx: { issuer: Issuer | null; account: AccountRow | null; template: Template | null; currencies?: Currency[]; taxLabel?: string; clearance?: BillFacts['clearance']; verifyUrl?: string | null
+    /* What `pick_bill_advert` chose for this invoice (spec 20). Absent: none,
+       as before. It prints only where the template carries the advert section. */
+    advert?: BillFacts['advert']; advertWhy?: string },
 ): BillFacts {
   const mark = markFor(invoice.currency ?? 'USD', ctx.currencies ?? [])
   const mine = lines.filter(l => l.invoice_id === invoice.id)
@@ -139,9 +142,11 @@ export function invoiceFacts(
     tax: Number(invoice.tax),
     total,
     rewards: null,
-    /* Never on a business document, whatever is live in the storefront. A
-       procurement team did not ask to be sold to on a tax invoice. */
-    advert: null,
+    /* Only an enterprise placement chosen by `pick_bill_advert`, and only on a
+       template that carries the advert section; nothing otherwise. A
+       procurement team did not ask to be sold to on a tax invoice by default. */
+    advert: ctx.advert ?? null,
+    ...(ctx.advertWhy ? { advertWhy: ctx.advertWhy } : {}),
     paid_already: invoice.status === 'paid',
     support: supportBlock(ctx.issuer),
     howToPay: ctx.template?.remittance ?? '',

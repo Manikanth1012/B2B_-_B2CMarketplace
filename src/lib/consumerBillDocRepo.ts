@@ -7,7 +7,10 @@
  */
 import { supabase } from './supabase'
 import type { Currency, Market } from './money'
-import { issuerFor } from './billTemplate'
+import { issuerFor, advertQueryFor } from './billTemplate'
+import { pickBillAdvert } from './billAdvertRepo'
+import type { AdvertPick } from './billAdvertRepo'
+import type { ConsumerBill } from '../types'
 import type {
   Section, Template, TemplateSection, Assignment, Issuer,
 } from './billTemplate'
@@ -20,7 +23,7 @@ import type { BillBook } from './consumerBillDoc'
  * One round trip for the whole tab rather than one per bill: seven bills on
  * record would otherwise be seven identical reads of the same template.
  */
-export async function loadBillBook(): Promise<BillBook> {
+export async function loadBillBook(bills: readonly ConsumerBill[] = []): Promise<BillBook> {
   const [secRes, tplRes, tsRes, asgRes, issRes, profRes, addrRes, memRes, ledRes, banRes, curRes, mktRes, clrRes, regRes] =
     await Promise.all([
       supabase.from('invoice_sections').select('*').order('sort_order'),
@@ -64,6 +67,15 @@ export async function loadBillBook(): Promise<BillBook> {
 
   const failed = [secRes.error, tplRes.error, asgRes.error].find(Boolean)
 
+  /* Each bill asks `pick_bill_advert` for its own advert: its market, its issue
+     date, and whether it is overdue (spec 20). The same question the operator's
+     preview asks. Before migration 20261128200000 the answer is `legacy`, and
+     the bill keeps the first live consumer banner below, as it always did. */
+  const today = isoToday()
+  const picks = await Promise.all(bills.map(b =>
+    pickBillAdvert(advertQueryFor(b, 'consumer', 'bill', today)).then(p => [b.id, p] as const)))
+  const adverts: Record<string, AdvertPick> = Object.fromEntries(picks)
+
   return {
     sections: (secRes.data ?? []) as Section[],
     templates: (tplRes.data ?? []) as Template[],
@@ -83,6 +95,13 @@ export async function loadBillBook(): Promise<BillBook> {
     advert: banner
       ? { title: banner.title, subtitle: banner.subtitle ?? null, cta: banner.cta, accent: banner.accent || '#0D47A1' }
       : null,
+    adverts,
     ...(failed ? { loadError: failed.message } : {}),
   }
+}
+
+function isoToday(): string {
+  const d = new Date()
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }

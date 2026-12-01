@@ -157,8 +157,21 @@ describe('Sections tab', () => {
     up.focus()
     await user.keyboard('{Enter}')
     expect(repo.move).toHaveBeenCalledWith('advert', -1)
-    /* Nothing moves past the top blocks. */
-    expect((screen.getByRole('button', { name: 'Move Taxation breakdown up' }) as HTMLButtonElement).disabled).toBe(true)
+    /* Focus stays on the arrow after the reload, so a second press works. */
+    await vi.waitFor(() => expect(repo.load).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Move Advertisement or banner up' })))
+    await user.keyboard('{Enter}')
+    expect(repo.move).toHaveBeenCalledTimes(2)
+
+    /* Nothing moves past the top blocks: refused, but still focusable. */
+    const tax = screen.getByRole('button', { name: 'Move Taxation breakdown up' }) as HTMLButtonElement
+    expect(tax.getAttribute('aria-disabled')).toBe('true')
+    expect(tax.disabled).toBe(false)
+    tax.focus()
+    await user.keyboard('{Enter}')
+    expect(repo.move).toHaveBeenCalledTimes(2)
+    expect(document.activeElement).toBe(tax)
   })
 })
 
