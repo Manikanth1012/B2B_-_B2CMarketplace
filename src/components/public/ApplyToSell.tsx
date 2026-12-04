@@ -33,7 +33,7 @@ import { GATES, SLA_DAYS } from '../../lib/onboarding'
 import {
   stepsOf, canSubmit, progress, resumeAt, validateStart,
   optionsOf, splitMulti, toggleMulti, looksLikeReference,
-  sizeOf, docTypesLabel, DOC_ACCEPT, DOC_MAX_BYTES,
+  sizeOf, docTypesLabel, DOC_MAX_BYTES, acceptOf, maxBytesOf, usesDefaultRules,
 } from '../../lib/partnerApplication'
 import type {
   Answers, Application, ApplicationKind, Credentials, DocumentKind, FieldSpec,
@@ -41,7 +41,8 @@ import type {
 } from '../../lib/partnerApplication'
 import {
   loadFields, loadMarkets, startApplication, resumeApplication, saveAnswer, submitApplication,
-  loadDocumentKinds, loadApplicationDocuments, uploadApplicationDocument, removeApplicationDocument,
+  loadDocumentKinds, loadApplicationDocumentKinds, loadApplicationDocuments, uploadApplicationDocument,
+  removeApplicationDocument,
 } from '../../lib/partnerApplicationRepo'
 
 const BLANK: StartDraft = {
@@ -82,17 +83,17 @@ type Stage = 'start' | 'resume' | 'issued' | 'form' | 'done'
    step added there appears in the form whether or not this paragraph mentions
    it — this is the sales pitch, not the source of truth. */
 const BUSINESS_STEPS = [
-  { n: 1, name: 'Company verification', owner: 'Marketplace onboarding desk', days: '3d',
+  { n: 1, id: 'verify', name: 'Company verification', owner: 'Marketplace onboarding desk', days: '3d',
     what: 'Registered name, registration number and address, checked against the register.' },
-  { n: 2, name: 'Tax registration', owner: 'Finance', days: '3d',
+  { n: 2, id: 'tax', name: 'Tax registration', owner: 'Finance', days: '3d',
     what: 'Your tax number and place of supply, which decides the rate on every invoice.' },
-  { n: 3, name: 'Credit assessment', owner: 'Finance', days: '7d',
+  { n: 3, id: 'credit', name: 'Credit assessment', owner: 'Finance', days: '7d',
     what: 'Filed accounts and two trade references. Sets your credit limit and terms.' },
-  { n: 4, name: 'Direct debit mandate', owner: 'Finance', days: '5d',
+  { n: 4, id: 'mandate', name: 'Direct debit mandate', owner: 'Finance', days: '5d',
     what: 'Signed by somebody with authority to bind the company.' },
-  { n: 5, name: 'Purchase order policy', owner: 'Marketplace onboarding desk', days: '5d',
+  { n: 5, id: 'policy', name: 'Purchase order policy', owner: 'Marketplace onboarding desk', days: '5d',
     what: 'Whether a PO is required on every invoice, and your approval threshold.' },
-  { n: 6, name: 'Annual credit review', owner: 'Finance', days: 'yearly',
+  { n: 6, id: 'review', name: 'Annual credit review', owner: 'Finance', days: 'yearly',
     what: 'Opened as a diary entry. Nothing to do now.' },
 ]
 
@@ -167,6 +168,12 @@ export function ApplyToSell({ kindOf = 'seller', startAt = 'start', onLeave, onS
     setBusy(false)
     if (!res.ok) { toast(res.reason, 'error'); return }
     setCreds(res.value)
+    /* The documents of the requirement version this application was stamped
+       with as it started (spec 21), which a later version never changes. */
+    const stamped = await loadApplicationDocumentKinds(kindOf,
+      { reference: res.value.reference, code: res.value.access_code }, draft.country || null)
+    setKinds(stamped.kinds)
+    if (stamped.problem) toast(stamped.problem, 'error')
     setApp(null)
     setAnswers({})
     setDocs([])
@@ -190,10 +197,16 @@ export function ApplyToSell({ kindOf = 'seller', startAt = 'start', onLeave, onS
     setAnswers(res.value.answers)
     /* The documents come back too, or resuming would land somebody on the first
        gate whose certificate they already uploaded. */
-    const already = await loadApplicationDocuments(back.reference, back.access_code)
+    const [already, stamped] = await Promise.all([
+      loadApplicationDocuments(back.reference, back.access_code),
+      loadApplicationDocumentKinds(kindOf, { reference: back.reference, code: back.access_code },
+        res.value.application.country || null),
+    ])
     setDocs(already)
+    setKinds(stamped.kinds)
+    if (stamped.problem) toast(stamped.problem, 'error')
     setSent(res.value.application.state !== 'draft')
-    setStep(resumeAt(stepsOf(fields, res.value.answers, kinds, already)))
+    setStep(resumeAt(stepsOf(fields, res.value.answers, stamped.kinds, already)))
     setStage(res.value.application.state === 'draft' ? 'form' : 'done')
   }
 
@@ -269,8 +282,10 @@ export function ApplyToSell({ kindOf = 'seller', startAt = 'start', onLeave, onS
               creds={creds}
               onUpload={async (kind, file) => {
                 setSaving(s => new Set(s).add(kind))
+                const rules = kinds.find(k => k.id === kind)
                 const res = await uploadApplicationDocument({
                   reference: creds.reference, code: creds.access_code, kind, file,
+                  rules: rules ? { accepted_types: rules.accepted_types, max_mb: rules.max_mb } : undefined,
                 })
                 setSaving(s => { const n = new Set(s); n.delete(kind); return n })
                 if (!res.ok) { toast(res.reason, 'error'); return }
@@ -550,6 +565,15 @@ function Field({ label, value }: { label: string; value: string }) {
 
 /* ----------------------------------------------------------------- rail -- */
 
+/* A step's name: the seller gate's, else the business step's (looked up by
+   id), else the name the requirement version gives it, else its key. */
+function stepName(step: ReturnType<typeof stepsOf>[number]): string {
+  return GATES.find(g => g.id === step.gate_id)?.name
+    ?? BUSINESS_STEPS.find(b => b.id === step.gate_id)?.name
+    ?? step.documents[0]?.kind.gate_name
+    ?? step.gate_id
+}
+
 function GateRail({ steps, at, onGo }: {
   steps: ReturnType<typeof stepsOf>
   at: number
@@ -558,8 +582,7 @@ function GateRail({ steps, at, onGo }: {
   return (
     <ol style={{ listStyle: 'none', margin: '0 0 18px', padding: 0, display: 'flex', flexWrap: 'wrap', gap: '2px' }}>
       {steps.map((s, i) => {
-        const gate = GATES.find(g => g.id === s.gate_id)
-        const label = gate?.name ?? BUSINESS_STEPS.find((_, n) => n === i)?.name ?? s.gate_id
+        const label = stepName(s)
         const active = i === at
         return (
           <li key={s.gate_id} style={{ flex: '1 1 118px', minWidth: '118px' }}>
@@ -625,9 +648,11 @@ function StepCard({
     return <Callout tone="info" title="Loading the form">The questions are on their way.</Callout>
   }
   const gate = GATES.find(g => g.id === step.gate_id)
-  const business = BUSINESS_STEPS[index]
-  const name = gate?.name ?? business?.name ?? step.gate_id
-  const what = gate?.what ?? business?.what
+  /* By id, never by position: a step a later version adds or moves would
+     otherwise borrow its neighbour's name. */
+  const business = BUSINESS_STEPS.find(b => b.id === step.gate_id)
+  const name = stepName(step)
+  const what = gate?.what ?? business?.what ?? step.documents[0]?.kind.gate_purpose ?? undefined
   const owner = gate?.owner ?? business?.owner
   const last = index === total - 1
 
@@ -663,7 +688,10 @@ function StepCard({
             Documents this gate reads
           </div>
           <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', margin: '0 0 10px', lineHeight: 1.5 }}>
-            {docTypesLabel()}, up to {sizeOf(DOC_MAX_BYTES)} each. One file per item — uploading a
+            {/* Each document says its own types and size once they come from a
+                requirement version (spec 21); the old list shares one rule. */}
+            {step.documents.some(d => usesDefaultRules(d.kind)) ? `${docTypesLabel()}, up to ${sizeOf(DOC_MAX_BYTES)} each. ` : ''}
+            One file per item — uploading a
             second replaces the first, because a gate reading two certificates of incorporation has
             to work out which one counts.
           </p>
@@ -803,13 +831,20 @@ function DocumentRow({ kind, file, busy, onUpload, onRemove }: {
       <span style={{ flex: '1 1 240px', minWidth: 0 }}>
         <span style={{ display: 'block', fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text)' }}>
           {kind.label}
-          {!kind.required && (
+          {kind.condition ? (
+            <span style={{ fontWeight: 400, color: 'var(--text-tertiary)' }}> · conditional: {kind.condition}</span>
+          ) : !kind.required ? (
             <span style={{ fontWeight: 400, color: 'var(--text-tertiary)' }}> · only if it applies</span>
-          )}
+          ) : null}
         </span>
         {kind.note && (
           <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px', lineHeight: 1.45 }}>
             {kind.note}
+          </span>
+        )}
+        {!usesDefaultRules(kind) && (
+          <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>
+            {docTypesLabel(kind)}, up to {sizeOf(maxBytesOf(kind))}
           </span>
         )}
         {file && (
@@ -829,7 +864,8 @@ function DocumentRow({ kind, file, busy, onUpload, onRemove }: {
         }}>
           {file ? 'Replace' : 'Upload'}
           <input
-            type="file" accept={DOC_ACCEPT} disabled={busy}
+            type="file" accept={acceptOf(kind)} disabled={busy}
+            aria-label={`${file ? 'Replace' : 'Upload'} ${kind.label}`}
             style={{ display: 'none' }}
             onChange={e => {
               const f = e.target.files?.[0]

@@ -14,6 +14,8 @@ import type { JourneyStep } from '../../lib/onboarding'
 import { TechChecklist } from '../TechChecklist'
 import { JourneyRail, GateDetail, Callout } from '../OnboardingJourney'
 import { ApplicationsQueue } from './ApplicationsQueue'
+import { RequirementsTab } from './OnboardingRequirements'
+import { Tabs } from '../ui/Tabs'
 import type { Viewer } from '../../lib/evidence'
 
 const OPERATOR: Viewer = { persona: 'operator' }
@@ -38,6 +40,9 @@ export function OperatorOnboarding() {
   const [selectedGate, setSelectedGate] = useState<string | null>(null)
   const [addPartnerModal, setAddPartnerModal] = useState(false)
   const [newPartner, setNewPartner] = useState({ name: '', type: '', contact: '', email: '', country: '' })
+  /* Journeys (the desk's queue, as it always was) and Requirements (spec 21):
+     which steps and documents each audience is asked, per market. */
+  const [tab, setTab] = useState<'journeys' | 'requirements'>('journeys')
 
   const refreshDirectory = useCallback(async () => {
     const d = await loadPartnerDirectory()
@@ -129,8 +134,20 @@ export function OperatorOnboarding() {
         title="Onboarding"
         description={`Sellers and businesses · seven gates for a seller, ${SLA_DAYS} working days end to end · ${inFlight.length} seller${inFlight.length === 1 ? '' : 's'} in flight`}
         actions={<Btn onClick={() => setAddPartnerModal(true)}>Onboard one yourself</Btn>}
-      />
+      >
+        <Tabs ariaLabel="Onboarding" panelIdPrefix="op-onb-panel-" value={tab}
+          onChange={id => setTab(id as 'journeys' | 'requirements')}
+          tabs={[{ id: 'journeys', label: 'Applications and journeys' }, { id: 'requirements', label: 'Requirements' }]} />
+      </PageHeader>
 
+      {tab === 'requirements' && (
+        <div id="op-onb-panel-requirements" role="tabpanel" aria-labelledby="op-onb-panel-requirements-tab">
+          <RequirementsTab />
+        </div>
+      )}
+
+      {tab === 'journeys' && (
+      <div id="op-onb-panel-journeys" role="tabpanel" aria-labelledby="op-onb-panel-journeys-tab" className="op-onb__panel">
       {dirError && <Callout tone="danger" title="Some of this screen did not load">{dirError}</Callout>}
 
       <Callout tone="info">
@@ -238,6 +255,8 @@ export function OperatorOnboarding() {
           )}
         </div>
       </div>
+      </div>
+      )}
 
       <Modal open={addPartnerModal} onClose={() => setAddPartnerModal(false)} title="Open an application yourself"
         footer={<><Btn variant="secondary" size="sm" onClick={() => setAddPartnerModal(false)}>Cancel</Btn>

@@ -180,7 +180,8 @@
 .tb .c-input[aria-invalid="true"] { border-color: var(--danger); }
 .tb-foot { flex: 1 1 100%; min-width: 0; }
 .tb-foot__err { font-size: var(--text-sm); color: var(--danger); margin: 0 0 4px; overflow-wrap: anywhere; }
-.tb .c-btn.tb-save--blocked { opacity: .6; cursor: not-allowed; }
+/* Looks disabled through the shared .c-btn[aria-disabled] rule; no second fade here. */
+.tb .c-btn.tb-save--blocked { cursor: not-allowed; }
 
 /* A basket line the marketplace's stock flag caught (spec 11, 2b): the note in
    words with an icon, Accept and Remove at 44px. Shared by the shopper's cart,

@@ -8,6 +8,7 @@ import {
   SectionCard, Btn, toast, Modal, FormField, TextInput, Select, StatCard, Table, Td,
 } from '../operator/shared'
 import { Callout } from '../OnboardingJourney'
+import { OnboardingFollowups } from '../OnboardingFollowups'
 import { useAnchor } from '../useAnchor'
 import { useAccountMoney } from './money'
 import { EvidenceLink } from '../EvidenceLink'
@@ -127,6 +128,9 @@ export function EnterpriseProfile({ anchor }: { anchor?: string }) {
           <Btn size="sm" variant="danger" onClick={() => setChangingPassword(true)}>Set it now</Btn>
         </Callout>
       )}
+
+      {/* Documents the marketplace has asked for since the account was approved (spec 21). */}
+      <OnboardingFollowups accountId={org.id} />
 
       {me.out_of_office && (
         <Callout tone="warning" title="You are marked as away">
