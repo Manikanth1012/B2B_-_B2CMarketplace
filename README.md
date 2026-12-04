@@ -184,7 +184,12 @@ Each item is merged to `main`; the spec or backlog entry says why and what was d
   - Onboarding › Requirements manages versioned requirement sets per audience (sellers, businesses, shoppers) and market, with Default as the fallback.
   - Each document carries a regulatory reference, a condition, a validity period and a sensitivity flag, and a draft is diffed and previewed before it is published.
   - A version can ask everyone already approved for a new document, with a deadline. The application form asks for the documents of the version it started on.
-- **Coming next**: the dashboards (operator, seller, business buyer) are in review; then GDPR masking, notification placeholders, e-invoicing authorities, reports. The full queue is in `docs/superpowers/backlog.md`.
+- **Dashboards** (operator, seller, business buyer):
+  - Every figure is computed from real data, and every invented one is gone.
+  - Each has four key figures, money split by currency, a Needs attention list that links to the right screen, and accessible charts.
+  - Seller sales count paid orders only. The commission tier uses the seller's real 12-month volume.
+  - A figure that fails to load says so instead of showing zero.
+- **Coming next**: the partner, enterprise and storefront screens; then GDPR masking, notification placeholders, e-invoicing authorities, reports. The full queue is in `docs/superpowers/backlog.md`.
 
 ## The journeys work end to end
 
