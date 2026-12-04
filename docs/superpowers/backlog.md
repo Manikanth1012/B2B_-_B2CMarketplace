@@ -169,7 +169,7 @@ mandatory/optional sections of the template at global level; also do not see the
 - A duplicated template leaves out custom sections.
 - Not built: a drag handle; Up/Down buttons only.
 
-## Spec 21: onboarding steps and documents by region (merged 2026-12-04; migration 20261201100000 to apply)
+## Spec 21: onboarding steps and documents by region (merged 2026-12-04; migration 20261201100000 applied 2026-12-04, verified)
 
 Spec `docs/superpowers/specs/2026-12-01-onboarding-requirements-by-region-design.md`. The user asked: "option of modifying/managing different onboarding steps/documents based on the regulatory requirement for the partners as well customers based on the region of business". Claude decided:
 - Versioned requirement sets per audience (seller, business, shopper) and market, with `default` as the fallback.
