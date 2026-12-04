@@ -153,7 +153,7 @@ the lines added up (read-only) with the saving, and "Apply % off to all" fills t
 `bundle-line-prices`; migration `20261127300000_a_bundle_line_carries_its_price.sql` (`product_components.unit_price`,
 with DB guards: per line floor..price, operator only, lines add up on insert/update/delete and on bundle price edits) — applied by the user 2026-11-28 (column verified readable). Also fixed: createBundle and composePack now set floor_price/list_price (NOT NULL since 20260731130000 — both inserts were refused before).
 
-## Spec 20 — global bill sections and adverts on bills (merged 2026-12-01; migration 20261128200000 to apply)
+## Spec 20 — global bill sections and adverts on bills (merged 2026-12-01; migration 20261128200000 applied by 2026-12-04, verified)
 
 Spec `docs/superpowers/specs/2026-11-28-bill-sections-and-bill-adverts-design.md`. User: "cannot see page to configure the
 mandatory/optional sections of the template at global level; also do not see the place for banner/advertisement".
