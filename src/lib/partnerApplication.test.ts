@@ -7,7 +7,7 @@ import {
   CODE_ALPHABET, CODE_LENGTH,
   deskQueue, waitingDays, canAccept, answerSheet,
   documentsOutstanding, validateDocument, documentPath, safeDocName, DOC_MAX_BYTES,
-  acceptOf, docTypesLabel, maxBytesOf,
+  acceptOf, docTypesLabel, maxBytesOf, usesDefaultRules,
 } from './partnerApplication'
 import type {
   FieldSpec, StartDraft, Answers, DeskApplication, DocumentKind, UploadedDocument,
@@ -367,11 +367,24 @@ describe('a document with its own types and size (spec 21)', () => {
     expect(maxBytesOf({})).toBe(DOC_MAX_BYTES)
   })
 
+  it('knows a document that asks the default list, which reads as it always has', () => {
+    expect(usesDefaultRules({ accepted_types: ['pdf', 'jpg', 'png'], max_mb: 15 })).toBe(true)
+    expect(usesDefaultRules({ accepted_types: ['png', 'jpeg', 'pdf'], max_mb: 15 })).toBe(true)
+    expect(usesDefaultRules({})).toBe(true)
+    expect(usesDefaultRules({ accepted_types: ['pdf'], max_mb: 15 })).toBe(false)
+    expect(usesDefaultRules({ accepted_types: ['pdf', 'jpg', 'png'], max_mb: 10 })).toBe(false)
+  })
+
+  it('refuses HEIC, which the evidence bucket refuses too', () => {
+    expect(validateDocument({ name: 'IMG_1.HEIC', type: 'image/heic', size: 1000 }).ok).toBe(false)
+  })
+
   it('builds the picker and the words from the same list', () => {
     expect(acceptOf({ accepted_types: ['pdf', 'jpg'] })).toBe('application/pdf,.pdf,image/jpeg,.jpg,.jpeg')
     expect(acceptOf({ accepted_types: ['docx'] })).toBe('.docx')
     expect(docTypesLabel({ accepted_types: ['pdf', 'png'] })).toBe('PDF or PNG')
-    expect(docTypesLabel()).toBe('PDF, JPEG, PNG or HEIC')
+    expect(docTypesLabel()).toBe('PDF, JPEG or PNG')
+    expect(acceptOf({ accepted_types: ['csv', 'xlsx'] })).toBe('text/csv,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.xlsx')
   })
 })
 

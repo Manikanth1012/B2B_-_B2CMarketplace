@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import { Drawer } from '../ui/Drawer'
 import { Toggle } from '../ui/Toggle'
 import { Btn, FieldRow, FormField, Select, TextArea, TextInput } from './shared'
-import { parseTypes, validateDocument, validateStep } from '../../lib/onboardingRequirements'
+import {
+  DEFAULT_TYPES, STORABLE_MAX_MB, STORABLE_TYPES, parseTypes, validateDocument, validateStep,
+} from '../../lib/onboardingRequirements'
 import type {
   Audience, FieldErrors, RequirementDocument, RequirementStep, RequirementTask, StepOwner, TaskOwner,
 } from '../../lib/onboardingRequirements'
@@ -148,11 +150,13 @@ export function StepDrawer({ open, step, audience, otherKeys, onClose, onSave }:
                 <FieldRow>
                   <FormField label="Task key" compact>
                     <TextInput value={t.key} onChange={e => setTask(i, { key: e.target.value })}
-                      aria-invalid={shown[`tasks.${i}.key`] ? true : undefined} />
+                      aria-invalid={shown[`tasks.${i}.key`] ? true : undefined}
+                      aria-describedby={shown[`tasks.${i}.key`] ? `req-task-${i}-key-err` : undefined} />
                   </FormField>
                   <FormField label="Title" compact>
                     <TextInput value={t.title} onChange={e => setTask(i, { title: e.target.value })}
-                      aria-invalid={shown[`tasks.${i}.title`] ? true : undefined} />
+                      aria-invalid={shown[`tasks.${i}.title`] ? true : undefined}
+                      aria-describedby={shown[`tasks.${i}.title`] ? `req-task-${i}-title-err` : undefined} />
                   </FormField>
                 </FieldRow>
                 <FieldRow>
@@ -167,7 +171,8 @@ export function StepDrawer({ open, step, audience, otherKeys, onClose, onSave }:
                   </FormField>
                   <FormField label="Days" compact>
                     <TextInput type="number" min={0} className="op-req__num" value={t.days} onChange={e => setTask(i, { days: e.target.value })}
-                      aria-invalid={shown[`tasks.${i}.days`] ? true : undefined} />
+                      aria-invalid={shown[`tasks.${i}.days`] ? true : undefined}
+                      aria-describedby={shown[`tasks.${i}.days`] ? `req-task-${i}-days-err` : undefined} />
                   </FormField>
                   <Btn variant="tertiary" size="sm" onClick={() => setForm(f => ({ ...f, tasks: f.tasks.filter((_, j) => j !== i) }))}>
                     Remove<span className="sr-only"> task {i + 1}</span>
@@ -207,7 +212,7 @@ const toDocForm = (d: RequirementDocument | null, stepKey: string): DocForm => (
   key: d?.key ?? '', label: d?.label ?? '', applicant_note: d?.applicant_note ?? '',
   regulatory_reference: d?.regulatory_reference ?? '', required: d?.required ?? true, condition: d?.condition ?? '',
   validity_months: d?.validity_months ? String(d.validity_months) : '',
-  accepted_types: (d?.accepted_types ?? ['pdf', 'jpg', 'png', 'heic']).join(', '),
+  accepted_types: (d?.accepted_types ?? DEFAULT_TYPES).join(', '),
   max_mb: String(d?.max_mb ?? 15), sensitive: d?.sensitive ?? false, unlocks: d?.unlocks ?? '', stepKey,
 })
 
@@ -306,11 +311,11 @@ export function DocumentDrawer({ open, doc, stepKey, steps, audience, otherKeys,
           <FormField label="Valid for (months)" hint="Empty: never expires.">
             <TextInput type="number" min={1} value={form.validity_months} onChange={e => set({ validity_months: e.target.value })} {...invalid('validity_months')} />
           </FormField>
-          <FormField label="Accepted file types" required hint="Extensions, e.g. pdf, jpg, png.">
+          <FormField label="Accepted file types" required hint={`Any of ${STORABLE_TYPES.join(', ')}: what the document store keeps.`}>
             <TextInput value={form.accepted_types} onChange={e => set({ accepted_types: e.target.value })} {...invalid('accepted_types')} />
           </FormField>
-          <FormField label="Largest file (MB)" required>
-            <TextInput type="number" min={1} value={form.max_mb} onChange={e => set({ max_mb: e.target.value })} {...invalid('max_mb')} />
+          <FormField label="Largest file (MB)" required hint={`At most ${STORABLE_MAX_MB}.`}>
+            <TextInput type="number" min={1} max={STORABLE_MAX_MB} value={form.max_mb} onChange={e => set({ max_mb: e.target.value })} {...invalid('max_mb')} />
           </FormField>
         </FieldRow>
         <FieldError id="req-doc-validity_months-err" error={shown.validity_months} />

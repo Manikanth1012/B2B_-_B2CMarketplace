@@ -54,9 +54,9 @@ const LEGACY = [
 /* Version 1 of default, seeded from it: same keys, labels, notes and requirement. */
 const V1 = [
   { key: 'doc-kyc-inc', label: 'Certificate of incorporation', step_key: 'kyc', applicant_note: 'Issued by the registrar', regulatory_reference: null,
-    required: true, condition: null, accepted_types: ['pdf', 'jpg', 'png', 'heic'], max_mb: 15, sensitive: false, sort_order: 20 },
+    required: true, condition: null, accepted_types: ['pdf', 'jpg', 'png'], max_mb: 15, sensitive: false, sort_order: 20 },
   { key: 'doc-kyc-ubo', label: 'Ownership chart', step_key: 'kyc', applicant_note: null, regulatory_reference: null,
-    required: false, condition: null, accepted_types: ['pdf', 'jpg', 'png', 'heic'], max_mb: 15, sensitive: true, sort_order: 30 },
+    required: false, condition: null, accepted_types: ['pdf', 'jpg', 'png'], max_mb: 15, sensitive: true, sort_order: 30 },
 ]
 
 /* A later version adds a required PAN card (PDF only, 2 MB) and a conditional treaty form. */
@@ -84,9 +84,9 @@ function seed(stamped: Res) {
   db.rpcs.application_requirement_documents = stamped
 }
 
-async function resume() {
+async function resume(kindOf: 'seller' | 'business' = 'seller') {
   const user = userEvent.setup()
-  render(<><ApplyToSell kindOf="seller" startAt="resume" onLeave={() => {}} onSignIn={() => {}} /><ToastHost /></>)
+  render(<><ApplyToSell kindOf={kindOf} startAt="resume" onLeave={() => {}} onSignIn={() => {}} /><ToastHost /></>)
   await user.type(screen.getByLabelText(/Reference/), 'APP-2026-0007')
   await user.type(screen.getByLabelText(/Access code/), 'ABCD-EFGH-JKMN')
   await user.click(screen.getByRole('button', { name: 'Continue' }))
@@ -115,6 +115,10 @@ describe('the apply form asks for its application’s requirement version', () =
     expect(db.calls).toContain('rpc:application_requirement_documents')
     expect(db.calls).not.toContain('application_document_kinds')
     expect(screen.getByText('Issued by the registrar')).toBeTruthy()
+    /* The same words as before: one sentence on types and size for the gate,
+       none per document, since version 1 asks the default list. */
+    expect(screen.getByText(/PDF, JPEG or PNG, up to 15\.0 MB each\./)).toBeTruthy()
+    expect(screen.queryByText(/^PDF, JPEG or PNG, up to 15\.0 MB$/)).toBeNull()
     /* Only the certificate holds the form, as before. */
     expect(screen.getByText(/One thing is still outstanding: Certificate of incorporation/)).toBeTruthy()
   })
@@ -150,5 +154,26 @@ describe('the apply form asks for its application’s requirement version', () =
     fireEvent.change(pan, { target: { files: [new File(['%PDF'], 'pan.pdf', { type: 'application/pdf' })] } })
     await waitFor(() => expect(db.upload).toHaveBeenCalledTimes(1))
     expect((db.upload.mock.calls[0] as unknown[])[0]).toMatch(/^APP-2026-0007\/ABCDEFGHJKMN\/doc-kyc-pan-/)
+  })
+
+  it('a step a later version adds is named from the version, never by its position', async () => {
+    seed({ data: [
+      { key: 'bizdoc-inc', label: 'Certificate of incorporation', step_key: 'verify', step_name: 'Company verification', step_purpose: null, step_sort: 1,
+        applicant_note: null, regulatory_reference: null, required: true, condition: null, accepted_types: ['pdf'], max_mb: 15, sensitive: false, sort_order: 10 },
+      { key: 'bizdoc-esg', label: 'Sustainability policy', step_key: 'esg', step_name: 'Sustainability review', step_purpose: 'Your published environmental policy.', step_sort: 2,
+        applicant_note: null, regulatory_reference: null, required: true, condition: null, accepted_types: ['pdf'], max_mb: 15, sensitive: false, sort_order: 20 },
+    ], error: null })
+    db.tables.application_fields = { data: [
+      { id: 'verify-reg', kind_of: 'business', gate_id: 'verify', label: 'Registration number', hint: null, kind: 'text', options: null, required: true, sort_order: 10 },
+    ], error: null }
+    db.rpcs.answers_for_application = { data: [{ field_id: 'verify-reg', value: 'U1' }], error: null }
+    const user = await resume('business')
+    expect(screen.getByRole('heading', { name: '1. Company verification' })).toBeTruthy()
+    /* The second step is the new one, not "Tax registration", the old second business step. */
+    await user.click(screen.getByRole('button', { name: /Sustainability review/ }))
+    expect(await screen.findByRole('heading', { name: '2. Sustainability review' })).toBeTruthy()
+    expect(screen.getByText(/Your published environmental policy\./)).toBeTruthy()
+    expect(screen.queryByText(/Tax registration/)).toBeNull()
+    expect(screen.getByLabelText('Upload Sustainability policy')).toBeTruthy()
   })
 })

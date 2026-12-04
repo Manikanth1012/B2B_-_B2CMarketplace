@@ -235,9 +235,9 @@ export function PublishModal({ open, version, replaces, audienceLabel, marketLab
                 <>
                   <FormField label="Deadline (days)" required hint="1 to 365. Missing it flags the account; it never suspends it.">
                     <TextInput type="number" min={1} max={365} className="op-req__num" value={days} onChange={e => setDays(e.target.value)}
-                      aria-invalid={badDays ? true : undefined} />
+                      aria-invalid={badDays ? true : undefined} aria-describedby={badDays ? 'req-publish-days-err' : undefined} />
                   </FormField>
-                  {badDays && <span className="c-field__error op-req__err" role="alert">The deadline is 1 to 365 whole days.</span>}
+                  {badDays && <span id="req-publish-days-err" className="c-field__error op-req__err" role="alert">The deadline is 1 to 365 whole days.</span>}
                 </>
               )}
             </div>

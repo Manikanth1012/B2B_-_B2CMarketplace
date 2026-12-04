@@ -154,6 +154,8 @@ function toKind(kind: ApplicationKind, r: Record<string, unknown>): DocumentKind
     accepted_types: Array.isArray(r.accepted_types) ? (r.accepted_types as unknown[]).map(String) : undefined,
     max_mb: r.max_mb === null || r.max_mb === undefined ? undefined : Number(r.max_mb),
     regulatory_reference: (r.regulatory_reference as string | null) ?? null,
+    gate_name: (r.step_name as string | null) ?? null,
+    gate_purpose: (r.step_purpose as string | null) ?? null,
   }
 }
 
@@ -164,21 +166,24 @@ async function legacyDocumentKinds(kind: ApplicationKind): Promise<DocumentKind[
   return (data ?? []) as DocumentKind[]
 }
 
-const DOC_COLUMNS = 'key, label, applicant_note, regulatory_reference, required, condition, accepted_types, max_mb, sort_order, step:onboarding_requirement_steps(key, sort_order)'
+const DOC_COLUMNS = 'key, label, applicant_note, regulatory_reference, required, condition, accepted_types, max_mb, sort_order, step:onboarding_requirement_steps(key, name, purpose, sort_order)'
 
 /* A version's documents straight off the tables: published and retired ones
    are public, a draft only the operator's. Ordered as the form asks them. */
 async function versionDocumentKinds(
   kind: ApplicationKind, versionIds: readonly string[],
-): Promise<{ ok: true; value: Map<string, DocumentKind[]> } | { ok: false; missing: boolean }> {
+): Promise<{ ok: true; value: Map<string, DocumentKind[]> } | { ok: false; missing: boolean; error: PgError }> {
   const out = new Map<string, DocumentKind[]>(versionIds.map(v => [v, []]))
   if (versionIds.length === 0) return { ok: true, value: out }
   const { data, error } = await supabase.from('onboarding_requirement_documents')
     .select(`version_id, ${DOC_COLUMNS}`).in('version_id', [...versionIds])
-  if (error) return { ok: false, missing: isMissing(error) }
+  if (error) return { ok: false, missing: isMissing(error), error }
   const rows = ((data ?? []) as Record<string, unknown>[]).map(r => {
     const step = (r.step ?? {}) as Record<string, unknown>
-    return { r: { ...r, step_key: step.key } as Record<string, unknown>, stepSort: Number(step.sort_order ?? 0) }
+    return {
+      r: { ...r, step_key: step.key, step_name: step.name, step_purpose: step.purpose } as Record<string, unknown>,
+      stepSort: Number(step.sort_order ?? 0),
+    }
   })
   rows.sort((a, b) => a.stepSort - b.stepSort || Number(a.r.sort_order ?? 0) - Number(b.r.sort_order ?? 0))
   for (const { r } of rows) out.get(String(r.version_id))?.push(toKind(kind, r))
@@ -186,28 +191,13 @@ async function versionDocumentKinds(
 }
 
 /**
- * What the form asks for, for one kind of applicant. Public, like the form.
- *
- * With the application's credentials, the documents of the requirement
- * version the application was stamped with when it started (spec 21): a
- * version published since never moves the goalposts mid-application. Without
- * them, what a new application in `market` (else default) would be asked.
- * Before migration 20261201100000 is applied, the old global list.
+ * What a new application in `market` (else default) is asked for, for one
+ * kind of applicant: the published version that resolves for it. Public, like
+ * the form. Before migration 20261201100000 is applied, the old global list.
  */
 export async function loadDocumentKinds(
-  kind: ApplicationKind = 'seller',
-  creds?: { reference: string; code: string } | null,
-  market?: string | null,
+  kind: ApplicationKind = 'seller', market?: string | null,
 ): Promise<DocumentKind[]> {
-  if (creds) {
-    const { data, error } = await supabase.rpc('application_requirement_documents', {
-      p_ref: creds.reference.trim().toUpperCase(), p_code: normaliseCode(creds.code),
-    })
-    if (!error) return ((data ?? []) as Record<string, unknown>[]).map(r => toKind(kind, r))
-    if (isMissing(error)) return legacyDocumentKinds(kind)
-    /* Anything else (a credential the function refused): what a new
-       application would be asked, rather than an empty checklist. */
-  }
   const resolved = await supabase.rpc('resolve_requirement_version', { p_audience: kind, p_market: market ?? null })
   if (resolved.error) return isMissing(resolved.error) ? legacyDocumentKinds(kind) : []
   const version = typeof resolved.data === 'string' ? resolved.data : null
@@ -218,20 +208,49 @@ export async function loadDocumentKinds(
 }
 
 /**
+ * What this application is asked for: the documents of the requirement
+ * version it was stamped with when it started (spec 21), so a version
+ * published since never moves the goalposts mid-application. Before the
+ * migration, the old global list.
+ *
+ * If the function refuses for any other reason, `problem` says so and the
+ * list is what a new application in the application's own `market` would be
+ * asked; never Default's in place of the market's.
+ */
+export async function loadApplicationDocumentKinds(
+  kind: ApplicationKind, creds: { reference: string; code: string }, market: string | null,
+): Promise<{ kinds: DocumentKind[]; problem: string | null }> {
+  const { data, error } = await supabase.rpc('application_requirement_documents', {
+    p_ref: creds.reference.trim().toUpperCase(), p_code: normaliseCode(creds.code),
+  })
+  if (!error) return { kinds: ((data ?? []) as Record<string, unknown>[]).map(r => toKind(kind, r)), problem: null }
+  if (isMissing(error)) return { kinds: await legacyDocumentKinds(kind), problem: null }
+  const problem = `The documents this application was started on did not load (${friendly(error.message ?? '')}).`
+  return { kinds: market ? await loadDocumentKinds(kind, market) : [], problem }
+}
+
+/**
  * The desk's view: each application's documents, from the version it was
  * stamped with (an application stamped before the migration was asked
  * version 1 of default). Null before migration 20261201100000 is applied,
  * when the desk falls back to one list per kind.
  */
-export async function loadDeskDocumentKinds(): Promise<Record<string, DocumentKind[]> | null> {
+export async function loadDeskDocumentKinds(): Promise<
+  { ok: true; value: Record<string, DocumentKind[]> | null } | { ok: false; error: string }
+> {
+  /* Null (the old list per kind) only when the migration is not there; any
+     other failure is the desk's to see, not to be papered over. */
+  const failed = (e: PgError) => (isMissing(e)
+    ? { ok: true as const, value: null }
+    : { ok: false as const, error: `The documents each application was started on did not load (${e?.message ?? 'unknown error'}).` })
   const apps = await supabase.from('applications').select('id, kind_of, requirement_version_id')
-  if (apps.error) return null
+  if (apps.error) return failed(apps.error)
   const rows = (apps.data ?? []) as { id: string; kind_of: ApplicationKind; requirement_version_id: string | null }[]
 
   const legacy: Partial<Record<ApplicationKind, string | null>> = {}
   for (const k of new Set(rows.filter(r => !r.requirement_version_id).map(r => r.kind_of))) {
     const { data, error } = await supabase.rpc('legacy_requirement_version', { p_audience: k })
-    if (error) return null
+    if (error) return failed(error)
     legacy[k] = typeof data === 'string' ? data : null
   }
   const versionOf = (r: typeof rows[number]) => r.requirement_version_id ?? legacy[r.kind_of] ?? null
@@ -241,13 +260,13 @@ export async function loadDeskDocumentKinds(): Promise<Record<string, DocumentKi
     const mine = rows.filter(r => r.kind_of === kind)
     const ids = [...new Set(mine.map(versionOf).filter((v): v is string => !!v))]
     const docs = await versionDocumentKinds(kind, ids)
-    if (!docs.ok) return null
+    if (!docs.ok) return failed(docs.error)
     for (const r of mine) {
       const v = versionOf(r)
       if (v) out[r.id] = docs.value.get(v) ?? []
     }
   }
-  return out
+  return { ok: true, value: out }
 }
 
 export async function loadApplicationDocuments(

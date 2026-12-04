@@ -83,7 +83,10 @@ describe('onboarding requirements by region, as a migration', () => {
     expect(code).toContain('constraint requirement_version_number_per_set unique (set_id, version)')
     expect(code).toContain('constraint requirement_document_key_per_version unique (version_id, key)')
     expect(code).toContain('check (validity_months is null or validity_months >= 1)')
-    expect(code).toContain('check (max_mb > 0)')
+    /* Only what the evidence bucket stores: its types, and 20 MB at most. */
+    expect(code).toContain('constraint requirement_document_size_storable check (max_mb > 0 and max_mb <= 20)')
+    expect(squash(code)).toContain("check (accepted_types <@ array['pdf', 'png', 'jpg', 'jpeg', 'txt', 'csv', 'xlsx']::text[])")
+    expect(code.toLowerCase()).not.toContain("'heic'")
     /* No named constraint takes the name Postgres gives a column check. */
     expect(code).not.toMatch(/constraint \w+_(audience|state|owner|market|key)_check\b/)
   })
@@ -199,5 +202,15 @@ describe('onboarding requirements by region, as a migration', () => {
     expect(now).toContain("f.state = 'done'")
     expect(now).toContain('f.done_at > x.uploaded_at + make_interval(months => x.validity_months)')
     expect(now).toContain("if public.current_persona() is distinct from 'operator' and not public.is_scheduler() then")
+  })
+
+  it('names each step for the applicant, and keeps the operator note off the follow-ups', () => {
+    const ard = squash(fn(code, 'application_requirement_documents'))
+    expect(ard).toContain('sensitive boolean, sort_order integer, step_name text, step_purpose text, step_sort integer)')
+    expect(ard).toContain('d.sensitive, d.sort_order, s.name, s.purpose, s.sort_order')
+    const pub = squash(fn(code, 'publish_requirement_version'))
+    const inserts = pub.match(/insert into public\.onboarding_followups \([^)]*\)/g) ?? []
+    expect(inserts).toHaveLength(2)
+    for (const i of inserts) expect(i).not.toMatch(/\bnote\b/)
   })
 })

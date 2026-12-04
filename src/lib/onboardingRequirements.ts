@@ -409,6 +409,15 @@ export function validateStep(
 
 const TYPE = /^[a-z0-9]+$/
 
+/* What the evidence bucket stores (20260801880000): its MIME types as
+   extensions, and its 20 MB limit. A document asking for anything else is one
+   nobody could upload; the database's requirement_document_types_storable and
+   requirement_document_size_storable say the same. */
+export const STORABLE_TYPES: readonly string[] = ['pdf', 'png', 'jpg', 'jpeg', 'txt', 'csv', 'xlsx']
+export const STORABLE_MAX_MB = 20
+/** A new document's types: what a certificate arrives as. */
+export const DEFAULT_TYPES: readonly string[] = ['pdf', 'jpg', 'png']
+
 /**
  * What is wrong with one document, field by field, as its drawer shows it.
  * `otherKeys` are every other document key in the version: a key is unique
@@ -430,10 +439,18 @@ export function validateDocument(
   }
   if (!(typeof doc.max_mb === 'number' && Number.isFinite(doc.max_mb) && doc.max_mb > 0)) {
     out.max_mb = 'More than 0 MB.'
+  } else if (doc.max_mb > STORABLE_MAX_MB) {
+    out.max_mb = `At most ${STORABLE_MAX_MB} MB: the document store takes nothing larger.`
   }
   const types = (doc.accepted_types ?? []).map(t => t.trim()).filter(Boolean)
   if (types.length === 0) out.accepted_types = 'Name at least one file type, e.g. pdf.'
   else if (types.some(t => !TYPE.test(t))) out.accepted_types = 'File types are extensions without the dot, e.g. pdf, jpg.'
+  else {
+    const refused = types.filter(t => !STORABLE_TYPES.includes(t.toLowerCase()))
+    if (refused.length) {
+      out.accepted_types = `The document store cannot keep ${refused.join(', ')}. Use ${STORABLE_TYPES.join(', ')}.`
+    }
+  }
   return out
 }
 

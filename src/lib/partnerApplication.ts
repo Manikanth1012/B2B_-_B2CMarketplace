@@ -145,6 +145,9 @@ export interface DocumentKind {
   accepted_types?: string[]
   max_mb?: number
   regulatory_reference?: string | null
+  /** The step's own name and purpose in the version, for a step the form has no words of its own for. */
+  gate_name?: string | null
+  gate_purpose?: string | null
 }
 
 /** One the applicant has actually uploaded. */
@@ -166,7 +169,14 @@ export const DOC_TYPES: { mime: string; ext: string[]; label: string }[] = [
   { mime: 'application/pdf', ext: ['.pdf'], label: 'PDF' },
   { mime: 'image/jpeg', ext: ['.jpg', '.jpeg'], label: 'JPEG' },
   { mime: 'image/png', ext: ['.png'], label: 'PNG' },
-  { mime: 'image/heic', ext: ['.heic'], label: 'HEIC' },
+]
+
+/* Everything else the evidence bucket stores, for a requirement version that
+   asks for it. HEIC is not among them: the bucket refuses it. */
+const OTHER_TYPES: { mime: string; ext: string[]; label: string }[] = [
+  { mime: 'text/plain', ext: ['.txt'], label: 'TXT' },
+  { mime: 'text/csv', ext: ['.csv'], label: 'CSV' },
+  { mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ext: ['.xlsx'], label: 'XLSX' },
 ]
 
 export const DOC_MAX_BYTES = 15 * 1024 * 1024
@@ -224,7 +234,7 @@ export function validateDocument(
 function typesOf(rules?: Pick<DocumentKind, 'accepted_types'>): { mime: string; ext: string[]; label: string }[] {
   const named = (rules?.accepted_types ?? []).map(t => t.trim().replace(/^\./, '').toLowerCase()).filter(Boolean)
   if (named.length === 0) return DOC_TYPES
-  return named.map(t => DOC_TYPES.find(d => d.ext.includes(`.${t}`))
+  return named.map(t => [...DOC_TYPES, ...OTHER_TYPES].find(d => d.ext.includes(`.${t}`))
     ?? { mime: '', ext: [`.${t}`], label: t.toUpperCase() })
     .filter((t, i, all) => all.indexOf(t) === i)
 }
@@ -233,6 +243,17 @@ function typesOf(rules?: Pick<DocumentKind, 'accepted_types'>): { mime: string; 
 export function maxBytesOf(rules?: Pick<DocumentKind, 'max_mb'>): number {
   const mb = Number(rules?.max_mb)
   return Number.isFinite(mb) && mb > 0 ? Math.round(mb * 1024 * 1024) : DOC_MAX_BYTES
+}
+
+/**
+ * Whether a document asks what the old global list asked: the default types
+ * and size. Its form then reads as it always has, under the gate's one
+ * sentence about types and size, with no line of its own.
+ */
+export function usesDefaultRules(rules?: Pick<DocumentKind, 'accepted_types' | 'max_mb'>): boolean {
+  if (!rules?.accepted_types?.length) return true
+  const mine = new Set(typesOf(rules))
+  return mine.size === DOC_TYPES.length && DOC_TYPES.every(t => mine.has(t)) && maxBytesOf(rules) === DOC_MAX_BYTES
 }
 
 /** The file picker's `accept` for one document. */

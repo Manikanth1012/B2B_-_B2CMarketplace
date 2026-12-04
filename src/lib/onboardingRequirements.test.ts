@@ -225,6 +225,11 @@ describe('one step and one document, field by field', () => {
     expect(Object.keys(e).sort()).toEqual(['accepted_types', 'key', 'label', 'max_mb', 'validity_months'])
     expect(validateDocument(doc('x', { accepted_types: ['.pdf'] })).accepted_types).toMatch(/without the dot/)
     expect(validateDocument(doc('x', { validity_months: null }))).toEqual({})
+    /* Only what the evidence bucket stores: its types, 20 MB at most. */
+    expect(validateDocument(doc('x', { accepted_types: ['pdf', 'heic'] })).accepted_types).toMatch(/cannot keep heic/)
+    expect(validateDocument(doc('x', { accepted_types: ['xlsx', 'csv', 'txt', 'jpeg'] }))).toEqual({})
+    expect(validateDocument(doc('x', { max_mb: 25 })).max_mb).toMatch(/At most 20 MB/)
+    expect(validateDocument(doc('x', { max_mb: 20 }))).toEqual({})
   })
 
   it('reads file types as typed, and names markets', () => {

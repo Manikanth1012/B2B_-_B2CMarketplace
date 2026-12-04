@@ -99,7 +99,12 @@ export function RequirementsTab() {
   const isDefault = market === DEFAULT_MARKET
   const mName = marketName(market, markets)
 
+  /* Only the latest pick's answers land: switching market while one is still
+     loading must not paint the old market's versions over the new one's. */
+  const latest = useRef(0)
   const loadSelection = useCallback(async (all: PublishedSet[]) => {
+    const ticket = ++latest.current
+    const stale = () => ticket !== latest.current
     const mine = all.find(s => s.audience === audience && s.market === market) ?? null
     const def = all.find(s => s.audience === audience && s.market === DEFAULT_MARKET) ?? null
     const [vs, o, d] = await Promise.all([
@@ -107,12 +112,14 @@ export function RequirementsTab() {
       mine?.published ? loadVersion(mine.published) : Promise.resolve(null),
       def?.published ? loadVersion(def.published) : Promise.resolve(null),
     ])
+    if (stale()) return
     const list = vs && vs.ok ? vs.value : []
     setVersions(list)
     setOwn(o && o.ok ? o.value : null)
     setDflt(d && d.ok ? d.value : null)
     const open = list.find(v => v.state === 'draft')
     const dr = open ? await loadVersion(open.id) : null
+    if (stale()) return
     setDraft(dr && dr.ok ? dr.value : null)
     const failed = [vs, o, d, dr].find(r => r && !r.ok)
     if (failed && !failed.ok) setLoadError(failed.error)
@@ -623,18 +630,22 @@ function FollowupsView({ audience }: { audience: Audience }) {
   const [search, setSearch] = useState('')
 
   const load = useCallback(async () => {
-    const r = await listFollowups({ state: ['open', 'overdue'] })
+    const r = await listFollowups({ state: ['open', 'overdue'], withNames: true })
     if (r.ok) { setRows(r.value); setError(null) } else { setRows([]); setError(r.error) }
   }, [])
   useEffect(() => { void load() }, [load])
 
+  if (audience === 'shopper') {
+    return <EmptyState message="Shoppers are never asked for documents after they sign up, so they have no follow-ups." />
+  }
   if (rows === null) return <div className="op-req__pad"><div className="spinner op-req__spin" /></div>
 
-  const who = (f: Followup) => f.partner_id ?? f.account_id ?? '—'
+  const id = (f: Followup) => f.partner_id ?? f.account_id ?? '—'
+  const who = (f: Followup) => f.name ?? id(f)
   const q = search.trim().toLowerCase()
   const shown = rows
-    .filter(f => audience === 'shopper' || f.audience === audience)
-    .filter(f => !q || [who(f), f.document_label, f.market ?? ''].some(v => v.toLowerCase().includes(q)))
+    .filter(f => f.audience === audience)
+    .filter(f => !q || [who(f), id(f), f.document_label, f.market ?? ''].some(v => v.toLowerCase().includes(q)))
     .sort((a, b) => who(a).localeCompare(who(b)) || a.due_on.localeCompare(b.due_on))
   const overdue = shown.filter(f => f.state === 'overdue').length
 
@@ -650,14 +661,17 @@ function FollowupsView({ audience }: { audience: Audience }) {
       {error && <Callout tone="danger" title="The follow-ups did not load">{error}</Callout>}
       <FilterBar ariaLabel="Search follow-ups"
         search={{ value: search, onChange: setSearch, placeholder: 'Search account, document or market', ariaLabel: 'Search follow-ups' }}
-        summary={`${shown.length} open${overdue ? ` · ${overdue} overdue` : ''}${audience === 'shopper' ? '' : ` · ${AUDIENCE_LABEL[audience].toLowerCase()}`}`} />
+        summary={`${shown.length} open${overdue ? ` · ${overdue} overdue` : ''} · ${AUDIENCE_LABEL[audience].toLowerCase()}`} />
       {shown.length === 0 ? (
         <EmptyState message="Nobody already approved owes a document." />
       ) : (
         <Table headers={['Account', 'Market', 'Document', 'Reason', 'Due', 'State', 'Actions']}>
           {shown.map(f => (
             <tr key={f.id}>
-              <Td kind="id">{who(f)}</Td>
+              <Td>
+                {who(f)}
+                {f.name && <span className="op-req__note">{id(f)}</span>}
+              </Td>
               <Td>{f.market ?? '—'}</Td>
               <Td clamp title={f.document_label}>{f.document_label}</Td>
               <Td>{f.reason}</Td>

@@ -80,8 +80,9 @@ export function ApplicationsQueue({ onAccepted }: {
     setDocuments(desk.documents)
     setFields(f)
     setKinds(k)
-    setStamped(perApp)
-    setLoadError(desk.loadError ?? null)
+    setStamped(perApp.ok ? perApp.value : null)
+    setLoadError([desk.loadError, perApp.ok ? null : `${perApp.error} Each application is read against today's list for its kind until that is fixed.`]
+      .filter(Boolean).join(' ') || null)
     setLoading(false)
   }, [])
 

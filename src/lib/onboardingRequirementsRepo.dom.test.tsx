@@ -203,4 +203,18 @@ describe('templates and follow-ups', () => {
     expect(op(1, 'update')).toEqual([{ state: 'done' }])
     expect(c.ok && c.value.done_by).toBe('Anika')
   })
+
+  it('a seller’s or account’s own read leaves out the note; the operator’s adds it and the name', async () => {
+    db.results.push({ data: [], error: null })
+    await listFollowups({ accountId: 'ACC-1' })
+    const own = String(op(0, 'select')?.[0])
+    expect(own).not.toMatch(/\bnote\b/)
+    expect(own).not.toContain('partners(')
+
+    db.results.push({ data: [{ id: 'f2', audience: 'business', account_id: 'ACC-1', version_id: 'v9', document_key: 'k',
+      document_label: 'K', due_on: '2026-12-31', state: 'open', note: 'n', partner: null, account: { company: 'Meridian Foods' } }], error: null })
+    const r = await listFollowups({ withNames: true })
+    expect(String(op(1, 'select')?.[0])).toContain('note, partner:partners(name), account:enterprise_accounts(company)')
+    expect(r.ok && r.value[0].name).toBe('Meridian Foods')
+  })
 })

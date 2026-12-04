@@ -167,14 +167,19 @@ create table if not exists public.onboarding_requirement_documents (
   required             boolean not null default true,
   condition            text,
   validity_months      integer check (validity_months is null or validity_months >= 1),
-  accepted_types       text[] not null default array['pdf', 'jpg', 'png', 'heic'],
-  max_mb               numeric not null default 15 check (max_mb > 0),
+  /* What the evidence bucket (20260801880000) stores: a type or size it
+     refuses would be a document nobody can upload. */
+  accepted_types       text[] not null default array['pdf', 'jpg', 'png'],
+  max_mb               numeric not null default 15,
   sensitive            boolean not null default false,
   /* Shoppers: what holding it unlocks, e.g. "eSIM activation". */
   unlocks              text,
   sort_order           integer not null default 0,
   constraint requirement_document_key_per_version unique (version_id, key),
-  constraint requirement_document_types_given check (cardinality(accepted_types) >= 1)
+  constraint requirement_document_types_given check (cardinality(accepted_types) >= 1),
+  constraint requirement_document_types_storable
+    check (accepted_types <@ array['pdf', 'png', 'jpg', 'jpeg', 'txt', 'csv', 'xlsx']::text[]),
+  constraint requirement_document_size_storable check (max_mb > 0 and max_mb <= 20)
 );
 
 create index if not exists onboarding_requirement_documents_step_idx
@@ -782,7 +787,8 @@ update public.partners p
 create or replace function public.application_requirement_documents(p_ref text, p_code text)
 returns table (key text, label text, step_key text, applicant_note text, regulatory_reference text,
                required boolean, condition text, accepted_types text[], max_mb numeric,
-               sensitive boolean, sort_order integer)
+               sensitive boolean, sort_order integer,
+               step_name text, step_purpose text, step_sort integer)
 language plpgsql stable security definer set search_path = public as $$
 <<ard>>
 declare app applications; v_ver uuid;
@@ -794,7 +800,8 @@ begin
   v_ver := public.effective_requirement_version(app.requirement_version_id, app.kind_of);
   return query
     select d.key, d.label, s.key, d.applicant_note, d.regulatory_reference, d.required, d.condition,
-           d.accepted_types, d.max_mb, d.sensitive, d.sort_order
+           d.accepted_types, d.max_mb, d.sensitive, d.sort_order,
+           s.name, s.purpose, s.sort_order
       from public.onboarding_requirement_documents d
       join public.onboarding_requirement_steps s on s.id = d.step_id
      where d.version_id = v_ver
@@ -858,7 +865,7 @@ begin
       (step_id, version_id, key, label, applicant_note, regulatory_reference, required, condition,
        validity_months, accepted_types, max_mb, sensitive, unlocks, sort_order)
     select s.id, v_ver, k.id, k.label, k.note, null, k.required, null,
-           null, array['pdf', 'jpg', 'png', 'heic'], 15,
+           null, array['pdf', 'jpg', 'png'], 15,
            k.id in ('doc-kyc-id', 'doc-kyc-ubo', 'doc-finance-bank'), null, k.sort_order
       from public.application_document_kinds k
       join public.onboarding_requirement_steps s on s.version_id = v_ver and s.key = k.gate_id
@@ -892,7 +899,7 @@ begin
       (step_id, version_id, key, label, applicant_note, regulatory_reference, required, condition,
        validity_months, accepted_types, max_mb, sensitive, unlocks, sort_order)
     select s.id, v_ver, k.id, k.label, k.note, null, k.required, null,
-           null, array['pdf', 'jpg', 'png', 'heic'], 15,
+           null, array['pdf', 'jpg', 'png'], 15,
            k.id in ('bizdoc-mandate'), null, k.sort_order
       from public.application_document_kinds k
       join public.business_onboarding_ladder l on l.gate_id = k.gate_id
@@ -1231,9 +1238,9 @@ begin
     perform set_config('aventa.requirement_quiet', 'on', true);
     if s.audience = 'seller' then
       insert into public.onboarding_followups
-        (audience, partner_id, market, version_id, document_key, document_label, reason, due_on, state, created_by, note)
+        (audience, partner_id, market, version_id, document_key, document_label, reason, due_on, state, created_by)
       select 'seller', p.id, p.mkt, v.id, k ->> 'key', k ->> 'label', 'Document needed',
-             current_date + p_deadline_days, 'open', v_actor, btrim(p_note)
+             current_date + p_deadline_days, 'open', v_actor
         from (select p0.id, coalesce(p0.market, public.market_code_of(p0.country)) as mkt
                 from public.partners p0 where p0.status = 'live') p
         cross join jsonb_array_elements(v_keys) k
@@ -1242,9 +1249,9 @@ begin
                           where f.partner_id = p.id and f.document_key = k ->> 'key' and f.state <> 'done');
     else
       insert into public.onboarding_followups
-        (audience, account_id, market, version_id, document_key, document_label, reason, due_on, state, created_by, note)
+        (audience, account_id, market, version_id, document_key, document_label, reason, due_on, state, created_by)
       select 'business', a.id, a.market, v.id, k ->> 'key', k ->> 'label', 'Document needed',
-             current_date + p_deadline_days, 'open', v_actor, btrim(p_note)
+             current_date + p_deadline_days, 'open', v_actor
         from public.enterprise_accounts a
         cross join jsonb_array_elements(v_keys) k
        where a.status = 'active'

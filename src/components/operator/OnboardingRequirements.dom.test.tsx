@@ -385,19 +385,27 @@ describe('versions and follow-ups', () => {
   it('lists open and overdue follow-ups per account, and marks one done', async () => {
     fake.followups = [
       { id: 'f1', audience: 'seller', partner_id: 'PTR-7', account_id: null, market: 'IN', version_id: 'in-v2', document_key: 'doc-kyc-pan',
-        document_label: 'PAN card', reason: 'Document needed', due_on: '2026-12-31', state: 'open' },
+        document_label: 'PAN card', reason: 'Document needed', due_on: '2026-12-31', state: 'open', name: 'Kestrel Devices' },
       { id: 'f2', audience: 'seller', partner_id: 'PTR-3', account_id: null, market: 'IN', version_id: 'in-v2', document_key: 'doc-kyc-pan',
-        document_label: 'PAN card', reason: 'Document needed', due_on: '2026-11-20', state: 'overdue' },
+        document_label: 'PAN card', reason: 'Document needed', due_on: '2026-11-20', state: 'overdue', name: 'Acme Sensors' },
+      { id: 'f3', audience: 'business', partner_id: null, account_id: 'ACC-1', market: 'IN', version_id: 'b-v2', document_key: 'bizdoc-pan',
+        document_label: 'PAN card', reason: 'Document needed', due_on: '2026-12-01', state: 'open', name: 'Meridian Foods' },
     ]
     const user = await renderTab()
     await user.click(screen.getByRole('tab', { name: 'Follow-ups' }))
     const rows = (await screen.findAllByRole('row')).slice(1)
-    expect(rows.map(r => within(r).getAllByRole('cell')[0].textContent)).toEqual(['PTR-3', 'PTR-7'])
+    /* Sellers only (the audience picked), by name, with the id under it. */
+    expect(rows.map(r => within(r).getAllByRole('cell')[0].textContent)).toEqual(['Acme SensorsPTR-3', 'Kestrel DevicesPTR-7'])
     expect(within(rows[0]).getByText('Overdue')).toBeTruthy()
     expect(screen.getByText('2 open · 1 overdue · sellers')).toBeTruthy()
-    await user.click(within(rows[1]).getByRole('button', { name: 'Mark done PAN card for PTR-7' }))
+    await user.type(screen.getByRole('searchbox', { name: 'Search follow-ups' }), 'kestrel')
+    expect(screen.queryByText('Acme Sensors')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Mark done PAN card for Kestrel Devices' }))
     expect(repo.closeFollowup).toHaveBeenCalledWith('f1')
-    await waitFor(() => expect(screen.queryByText('PTR-7')).toBeNull())
+    await waitFor(() => expect(screen.queryByText('Kestrel Devices')).toBeNull())
+
+    chooseOption(screen.getByRole('combobox', { name: 'Audience' }), 'shopper')
+    expect(await screen.findByText(/Shoppers are never asked for documents after they sign up/)).toBeTruthy()
   })
 })
 

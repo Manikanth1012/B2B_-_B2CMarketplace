@@ -426,9 +426,14 @@ export interface Followup {
   created_by: string | null
   done_at: string | null
   done_by: string | null
+  /** The seller's or account's name: the operator's read only (`withNames`). */
+  name: string | null
 }
 
-const FOLLOWUP = 'id, audience, partner_id, account_id, market, version_id, document_key, document_label, reason, due_on, state, note, created_at, created_by, done_at, done_by'
+/* What a seller or an account reads of its own: no note, which is the
+   marketplace's. The operator's read adds the note and who it is for. */
+const FOLLOWUP = 'id, audience, partner_id, account_id, market, version_id, document_key, document_label, reason, due_on, state, created_at, created_by, done_at, done_by'
+const FOLLOWUP_OPERATOR = `${FOLLOWUP}, note, partner:partners(name), account:enterprise_accounts(company)`
 
 function toFollowup(r: Record<string, unknown>): Followup {
   return {
@@ -438,22 +443,27 @@ function toFollowup(r: Record<string, unknown>): Followup {
     reason: String(r.reason ?? 'Document needed'), due_on: String(r.due_on), state: String(r.state) as FollowupState,
     note: str(r.note), created_at: str(r.created_at), created_by: str(r.created_by),
     done_at: str(r.done_at), done_by: str(r.done_by),
+    name: str((r.partner as Record<string, unknown> | null)?.name ?? (r.account as Record<string, unknown> | null)?.company),
   }
 }
 
-/** Follow-ups, soonest due first; filtered by state, seller or account. */
+/**
+ * Follow-ups, soonest due first; filtered by state, seller or account.
+ * `withNames` is the operator's read: the note, and the seller's or account's
+ * name. A seller's or account's own read has neither.
+ */
 export async function listFollowups(
-  filter: { state?: FollowupState | FollowupState[]; partnerId?: string; accountId?: string } = {},
+  filter: { state?: FollowupState | FollowupState[]; partnerId?: string; accountId?: string; withNames?: boolean } = {},
 ): Promise<Kept<Followup[]>> {
   try {
-    let q = supabase.from('onboarding_followups').select(FOLLOWUP)
+    let q = supabase.from('onboarding_followups').select(filter.withNames ? FOLLOWUP_OPERATOR : FOLLOWUP)
     if (Array.isArray(filter.state)) q = q.in('state', filter.state)
     else if (filter.state) q = q.eq('state', filter.state)
     if (filter.partnerId) q = q.eq('partner_id', filter.partnerId)
     if (filter.accountId) q = q.eq('account_id', filter.accountId)
     const { data, error } = await q.order('due_on')
     if (error) return fail(error)
-    return { ok: true, value: ((data ?? []) as Record<string, unknown>[]).map(toFollowup) }
+    return { ok: true, value: ((data ?? []) as unknown as Record<string, unknown>[]).map(toFollowup) }
   } catch (e) {
     return fail(e)
   }
@@ -464,7 +474,7 @@ export async function closeFollowup(id: string, note?: string): Promise<Kept<Fol
   try {
     const patch: Record<string, unknown> = { state: 'done' }
     if (note !== undefined) patch.note = note
-    const { data, error } = await supabase.from('onboarding_followups').update(patch).eq('id', id).select(FOLLOWUP).single()
+    const { data, error } = await supabase.from('onboarding_followups').update(patch).eq('id', id).select(FOLLOWUP_OPERATOR).single()
     if (error) return fail(error)
     return { ok: true, value: toFollowup(data as Record<string, unknown>) }
   } catch (e) {
