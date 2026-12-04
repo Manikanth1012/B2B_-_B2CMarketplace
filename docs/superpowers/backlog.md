@@ -138,7 +138,7 @@ Where everything stands; nothing half-merged on main:
   - Committed: operator dashboard (cb7a910), seller dashboard (a129327).
   - The business-buyer dashboard is half done, staged but not committed.
   - Next: finish the enterprise dashboard, review, merge.
-- **Spec 21 onboarding by region**: branch `onboarding-requirements`, worktree `scratchpad/wt-onb`.
+- **Spec 21 onboarding by region** (merged 2026-12-04): branch `onboarding-requirements`, worktree `scratchpad/wt-onb`.
   - Backend, its review fixes and the UI are all done, and main is merged in. Tests pass (only the two timezone failures).
   - Not yet: the final whole-branch review. It was stopped before it reported, so run it again, then merge.
   - Migration `20261201100000` goes to the user after that.
@@ -169,7 +169,7 @@ mandatory/optional sections of the template at global level; also do not see the
 - A duplicated template leaves out custom sections.
 - Not built: a drag handle; Up/Down buttons only.
 
-## Spec 21: onboarding steps and documents by region (2026-12-01, queued after spec 20)
+## Spec 21: onboarding steps and documents by region (merged 2026-12-04; migration 20261201100000 to apply)
 
 Spec `docs/superpowers/specs/2026-12-01-onboarding-requirements-by-region-design.md`. The user asked: "option of modifying/managing different onboarding steps/documents based on the regulatory requirement for the partners as well customers based on the region of business". Claude decided:
 - Versioned requirement sets per audience (seller, business, shopper) and market, with `default` as the fallback.
@@ -177,6 +177,14 @@ Spec `docs/superpowers/specs/2026-12-01-onboarding-requirements-by-region-design
 - In-progress applications keep their version. On publish, the operator can ask everyone already approved to provide new documents, each with a deadline task.
 - The operator edits these on a new Onboarding › Requirements tab, with a diff and a preview of what applicants will see.
 - The seed reproduces today's ladders exactly. The market starting templates for IN, AE and KE are drafts only.
+
+As built:
+- `onboarding_requirement_sets`, `_versions`, `_steps` and `_documents`, plus `onboarding_followups`, with `publish_requirement_version` and `market_code_of`.
+- The apply form, the desk and the documents job read each application's stamped version.
+- Publishing makes a version effective that day. Scheduled publishing is not supported yet.
+- Document types and sizes are limited to what the evidence bucket accepts: pdf, png, jpeg, txt, csv, xlsx, up to 20 MB. HEIC is removed.
+- Decided: a follow-up's closing note is visible to the account. The operator's publish note is not.
+- Open: re-paper follow-ups show to sellers on their onboarding screen and to businesses on My Details.
 
 ## Follow-ups for specs 13, 14 and 17 (merged 2026-11-29; migration 20261128100000 applied 2026-12-01 and verified)
 

@@ -180,7 +180,11 @@ Each item is merged to `main`; the spec or backlog entry says why and what was d
 - **Basket rules and scheduled reminders (spec 19)**: pending / abandoned / cleared days per market (Baskets › Basket rules); notification rules on dated events get n−x / n+x steps per channel (Notifications › Rules › Schedule), sent by the nightly `reminders` job (`20261127400000`).
 - **Spec 13/14/17 follow-ups** (`20261128100000`): a payment that does not match its orders is refused and listed under Orders › Refund at the provider (Mark refunded, audited); a seller's part move restates the order header and a part cannot be moved to another order; part-month and `-S2` subscription billing; a scoring fault leaves a trace (Risk › Not scored); band labels; sellers never see fraud-cancelled orders.
 - **Bill sections and bill adverts (spec 20)** (`20261128200000`): Finance › Bill templates gets a Sections tab, where each section is Required by law, Mandatory or Optional (the database refuses a template missing a mandatory section), and a Bill adverts tab, which places storefront banners on bills by market, audience, dates and priority. Adverts never appear on dunning, final or overdue documents, and real bills use the same pick as the preview.
-- **Coming next**: onboarding steps and documents by region (spec 21); then GDPR masking, notification placeholders, e-invoicing authorities, reports. The full queue is in `docs/superpowers/backlog.md`.
+- **Onboarding steps and documents by region (spec 21)** (`20261201100000`):
+  - Onboarding › Requirements manages versioned requirement sets per audience (sellers, businesses, shoppers) and market, with Default as the fallback.
+  - Each document carries a regulatory reference, a condition, a validity period and a sensitivity flag, and a draft is diffed and previewed before it is published.
+  - A version can ask everyone already approved for a new document, with a deadline. The application form asks for the documents of the version it started on.
+- **Coming next**: the dashboards (operator, seller, business buyer) are in review; then GDPR masking, notification placeholders, e-invoicing authorities, reports. The full queue is in `docs/superpowers/backlog.md`.
 
 ## The journeys work end to end
 
