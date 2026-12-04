@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
-import { Wallet, PieChart as PieIcon, SquareCheck as CheckSquare, ShoppingCart, TriangleAlert as AlertTriangle, TrendingUp, Cpu, Shield, Monitor, Search } from 'lucide-react'
-import { StatCard, SectionCard, Table, Td, StatusPill, fmtInt, Btn, toast } from '../operator/shared'
+import type React from 'react'
+import { SquareCheck as CheckSquare, Cpu, Shield, Monitor, Search } from 'lucide-react'
+import { SectionCard, StatusPill, fmtInt, Btn, PageHeader } from '../operator/shared'
 import { VERTICAL_NAMES } from './data'
 import { supabase } from '../../lib/supabase'
 import { loadAccount } from '../../lib/enterpriseRepo'
@@ -11,15 +12,29 @@ import type { EnterpriseView } from '../../types/view'
 import { loadEnquiries } from '../../lib/enquiryRepo'
 import { waitingOn } from '../../lib/enquiries'
 import { dbToday } from '../../lib/dbDay'
+import { byCurrency, money as asMoney, rankingIn, type Money } from '../../lib/money'
+import { useMarket } from '../../lib/MarketContext'
+import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
+import { AttentionList, QuickLinks, type MaybeAttention } from '../ui/Attention'
+import { BarChart, ColumnChart, categoryColour, compactNumber } from '../ui/charts'
+import { Spinner } from '../ui/Spinner'
 
 const TODAY = new Date().toISOString().slice(0, 10)
+
+const BUY_FROM: { v: string; to: EnterpriseView; icon: React.ReactNode }[] = [
+  { v: 'iot', to: 'en-iot', icon: <Cpu size={20} aria-hidden="true" /> },
+  { v: 'security', to: 'en-security', icon: <Shield size={20} aria-hidden="true" /> },
+  { v: 'device', to: 'en-devices', icon: <Monitor size={20} aria-hidden="true" /> },
+]
+
+interface OrderRow { order_ref: string; seller: string; total: number; currency: string | null; placed_date: string; failed: boolean; stage: number; stages: string[] }
 
 export function EnterpriseDashboard({ onNavigate }: { onNavigate: (v: EnterpriseView) => void }) {
   /* Budget, approvals and what the account holds all come from the account
      itself. They used to be constants, which meant this page and the Approvals
      and Billing screens quoted three different budgets. */
   const [book, setBook] = useState<AccountBook | null>(null)
-  const [orders, setOrders] = useState<{ order_ref: string; seller: string; total: number; placed_date: string; failed: boolean; stage: number; stages: string[] }[]>([])
+  const [orders, setOrders] = useState<OrderRow[]>([])
   /* Null until read; a string when it could not be. */
   const [enquiries, setEnquiries] = useState<{ waiting: number } | string | null>(null)
   useEffect(() => {
@@ -32,182 +47,214 @@ export function EnterpriseDashboard({ onNavigate }: { onNavigate: (v: Enterprise
     void (async () => {
       setBook(await loadAccount())
       const { data } = await supabase.from('orders')
-        .select('order_ref,seller,total,placed_date,failed,stage,stages')
+        .select('order_ref,seller,total,currency,placed_date,failed,stage,stages')
         .order('created_at', { ascending: false })
-      setOrders(data ?? [])
+      setOrders((data ?? []) as OrderRow[])
     })()
   }, [])
 
   const account = book?.account ?? null
   const { money, money0 } = useAccountMoney(account?.currency)
-  const queue = book ? waiting(book.requisitions) : []
-  const com = book ? committed(book.subscriptions) : { billed: 0, renewing: 0, suspended: 0 }
-  const budget = book && account ? budgetPosition(book.invoices, account, TODAY) : null
-  const suspended = book?.subscriptions.filter(s => s.status === 'suspended') ?? []
+  const { fmtIn, book: moneyBook } = useMarket()
+
+  if (!book) return <div className="dash__loading"><Spinner size={24} label="Loading your account" /></div>
+
+  const home = account?.currency ?? 'USD'
+  /* The account's own rates first (they are what its approvals are judged at), the market's otherwise. */
+  const rank = rankingIn(home, book.rates.length ? book.rates : moneyBook.rates, TODAY)
+  const groupsLine = (gs: readonly { currency: string; total: Money }[]) => gs.map(g => fmtIn(g.total.amount, g.currency)).join(' · ')
+  const n = (count: number, one: string, many: string) => `${fmtInt(count)} ${count === 1 ? one : many}`
+
+  const queue = waiting(book.requisitions)
+  const com = committed(book.subscriptions)
+  const budget = account ? budgetPosition(book.invoices, account, TODAY) : null
+  const suspended = book.subscriptions.filter(s => s.status === 'suspended')
+  const activeSubs = book.subscriptions.filter(s => s.status === 'active')
   const ordersInFlight = orders.filter(o => !o.failed && o.stage < o.stages.length - 1)
   const failedOrders = orders.filter(o => o.failed)
+  const enquiriesWaiting = enquiries && typeof enquiries !== 'string' ? enquiries.waiting : 0
+
+  /* Requisitions and invoices can be in any currency the account's market
+     takes: grouped, never added together (rule 9). */
+  const approvals = groupsToKpi(byCurrency(queue.map(r => asMoney(Number(r.amount), r.currency ?? home))), fmtIn, '—', rank)
+  const unpaid = book.invoices.filter(i => i.status === 'open' || i.status === 'overdue')
+  const overdue = book.invoices.filter(i => i.status === 'overdue')
+  const due = groupsToKpi(byCurrency(unpaid.map(i => asMoney(Number(i.total), i.currency ?? home))), fmtIn, '—', rank)
+  const overdueGroups = byCurrency(overdue.map(i => asMoney(Number(i.total), i.currency ?? home)))
+  const oneOff = byCurrency(orders.filter(o => !o.failed).map(o => asMoney(Number(o.total), o.currency ?? home)))
+
+  const attention: MaybeAttention[] = [
+    ...suspended.map(sub => ({
+      id: `suspended-${sub.id}`, tone: 'danger' as const,
+      title: `${sub.name} has been suspended by the marketplace`,
+      detail: sub.why_suspended ?? undefined,
+      action: { label: 'See the subscription', onClick: () => onNavigate('en-subs') },
+    })),
+    overdue.length > 0 && {
+      id: 'overdue', tone: 'danger',
+      title: `${n(overdue.length, 'invoice is', 'invoices are')} overdue`,
+      detail: groupsLine(overdueGroups),
+      action: { label: 'Open Billing', onClick: () => onNavigate('en-billing') },
+    },
+    failedOrders.length > 0 && {
+      id: 'failed', tone: 'danger',
+      title: `${n(failedOrders.length, 'order has', 'orders have')} failed`,
+      detail: failedOrders.slice(0, 3).map(o => o.order_ref).join(', '),
+      action: { label: 'Open Orders', onClick: () => onNavigate('en-orders') },
+    },
+    queue.length > 0 && {
+      id: 'approvals', tone: 'warning',
+      title: `${n(queue.length, 'request is', 'requests are')} waiting on an approver`,
+      detail: groupsLine(byCurrency(queue.map(r => asMoney(Number(r.amount), r.currency ?? home)))),
+      action: { label: 'Open approvals', onClick: () => onNavigate('en-approvals') },
+    },
+    enquiriesWaiting > 0 && {
+      id: 'enquiries', tone: 'warning',
+      title: `${n(enquiriesWaiting, 'enquiry is', 'enquiries are')} waiting on you`,
+      detail: 'Quotes to decide or questions answered',
+      action: { label: 'Open Enquiries', onClick: () => onNavigate('en-enquiries') },
+    },
+    budget?.ahead && {
+      id: 'budget', tone: 'info',
+      title: `Spend is ahead of the year: ${budget.pct}% of the budget used, ${budget.yearPct}% of the year gone`,
+      action: { label: 'Open Billing', onClick: () => onNavigate('en-billing') },
+    },
+  ]
+
+  /* Monthly commitment by marketplace: subscriptions are in the account's currency. */
+  const spendBy = (v: string) => activeSubs.filter(s => s.vertical === v).reduce((a, s) => a + Number(s.monthly), 0)
+  const verticals = [...new Set(activeSubs.map(s => s.vertical))]
+  /* What was invoiced, by period, in the account's own currency. */
+  const homeInvoices = book.invoices
+    .filter(i => (i.currency ?? home) === home)
+    .sort((a, b) => a.issued.localeCompare(b.issued))
+    .slice(-12)
+  const otherInvoices = book.invoices.filter(i => (i.currency ?? home) !== home).length
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div className="cpe-dash-head">
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Procurement Dashboard</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            {account
-              ? `${account.company} · ${account.id} · ${account.sites} sites, ${fmtInt(account.staff)} staff · ${account.terms}`
-              : 'Loading your account…'}
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
-          <Btn variant="secondary" onClick={() => onNavigate('en-approvals')}><CheckSquare size={14} /> Approvals ({queue.length})</Btn>
-          <Btn variant="primary" onClick={() => onNavigate('en-browse')}><Search size={14} /> Browse catalogue</Btn>
-        </div>
+    <div className="dash">
+      <PageHeader title="Procurement dashboard"
+        description={account
+          ? `${account.company} · ${account.id} · ${account.sites} sites, ${fmtInt(account.staff)} staff · ${account.terms}`
+          : 'Your account did not load'}
+        actions={
+          <>
+            <Btn variant="secondary" onClick={() => onNavigate('en-approvals')}><CheckSquare size={14} aria-hidden="true" /> Approvals ({queue.length})</Btn>
+            <Btn variant="primary" onClick={() => onNavigate('en-browse')}><Search size={14} aria-hidden="true" /> Browse catalogue</Btn>
+          </>
+        } />
+
+      <KpiRow label="Account summary">
+        <KpiCard variant="money" label="Committed monthly" unit={home} value={money(com.billed)}
+          status={com.suspended
+            ? `${money(com.renewing)} renewing · ${money(com.suspended)} running to contract end`
+            : `${n(activeSubs.length, 'active subscription', 'active subscriptions')}`}
+          link={{ label: 'Subscriptions', onClick: () => onNavigate('en-subs') }} />
+        <KpiCard variant="money" label="Budget used" unit="This year" value={budget ? `${budget.pct}%` : '—'}
+          tone={budget?.ahead ? 'warning' : undefined}
+          status={budget ? `${money0(budget.spent)} of ${money0(budget.budget)} · ${money0(budget.left)} left` : 'No budget set'}
+          context={budget ? `${budget.yearPct}% of the year gone · ${budget.ahead ? 'ahead of the year' : 'not ahead of the year'}` : undefined} />
+        <KpiCard variant="ops" label="Awaiting approval" unit={approvals.unit} value={approvals.value} breakdown={approvals.breakdown}
+          tone={queue.length > 0 ? 'warning' : undefined}
+          status={queue.length === 0 ? 'Nothing waiting' : `${n(queue.length, 'request', 'requests')} waiting`}
+          link={{ label: 'Approvals', srOnly: 'waiting', onClick: () => onNavigate('en-approvals') }} />
+        <KpiCard variant={overdue.length > 0 ? 'risk' : 'money'} label="Invoices due" unit={due.unit} value={due.value} breakdown={due.breakdown}
+          status={unpaid.length === 0 ? 'Nothing unpaid' : `${n(unpaid.length, 'unpaid invoice', 'unpaid invoices')} · ${fmtInt(overdue.length)} overdue`}
+          link={{ label: 'Billing', srOnly: 'for the invoices due', onClick: () => onNavigate('en-billing') }} />
+      </KpiRow>
+
+      <div className="dash__split">
+        <SectionCard level={2} title="Needs attention" subtitle="What is waiting on you, most urgent first">
+          <AttentionList items={attention} />
+        </SectionCard>
+        <SectionCard level={2} title="Quick actions" subtitle="The screens you use most">
+          <QuickLinks links={[
+            { id: 'orders', label: 'Orders', meta: `${fmtInt(ordersInFlight.length)} in flight`, onClick: () => onNavigate('en-orders') },
+            { id: 'enquiries', label: 'Enquiries',
+              meta: enquiries === null ? '…' : typeof enquiries === 'string' ? 'Not available yet' : `${fmtInt(enquiries.waiting)} waiting on you`,
+              onClick: () => onNavigate('en-enquiries') },
+            { id: 'subs', label: 'Subscriptions', meta: `${fmtInt(activeSubs.length)} active`, onClick: () => onNavigate('en-subs') },
+            { id: 'billing', label: 'Billing', onClick: () => onNavigate('en-billing') },
+            { id: 'team', label: 'Team', onClick: () => onNavigate('en-team') },
+          ]} />
+        </SectionCard>
       </div>
 
-      {suspended.map(sub => (
-        <div key={sub.id} style={{
-          display: 'flex', gap: '12px', alignItems: 'flex-start',
-          padding: '14px 18px', borderRadius: 'var(--radius-md)',
-          background: 'var(--danger-bg)', border: '1px solid var(--danger)',
-        }}>
-          <AlertTriangle size={18} style={{ color: 'var(--danger)', flexShrink: 0, marginTop: '1px' }} />
-          <div style={{ fontSize: 'var(--text-sm)', color: 'var(--danger)' }}>
-            <strong>{sub.name} has been suspended by the marketplace.</strong> {sub.why_suspended}
-            <button onClick={() => onNavigate('en-subs')} style={{ background: 'none', border: 'none', color: 'var(--danger)', textDecoration: 'underline', cursor: 'pointer', font: 'inherit', marginLeft: '4px' }}>See the subscription</button>
-          </div>
-        </div>
-      ))}
-
-      {/* Stat cards */}
-      <div className="cpe-kpis">
-        <StatCard label="Committed monthly" value={money(com.billed)}
-                  sublabel={com.suspended ? `${money(com.renewing)} renewing · ${money(com.suspended)} running to contract end` : `${book?.subscriptions.filter(s => s.status === 'active').length ?? 0} active subscriptions`}
-                  color="var(--brand-navy)" />
-        <StatCard label="Budget used" value={budget ? `${budget.pct}%` : '—'}
-                  sublabel={budget ? `${money0(budget.spent)} of ${money0(budget.budget)} · ${money0(budget.left)} left · ${budget.yearPct}% of the year gone · ${budget.ahead ? 'ahead of the year' : 'not ahead of the year'}` : ''}
-                  color={budget?.ahead ? 'var(--warning)' : 'var(--brand-accent-dark)'} />
-        <StatCard label="Awaiting approval" value={fmtInt(queue.length)}
-                  sublabel={`${money(queue.reduce((a, r) => a + Number(r.amount), 0))} of requests`} color="var(--warning)" />
-        <StatCard label="Enquiries waiting on you"
-                  value={enquiries === null ? '…' : typeof enquiries === 'string' ? '—' : fmtInt(enquiries.waiting)}
-                  sublabel={typeof enquiries === 'string' ? 'Enquiries are not available yet'
-                    : enquiries && enquiries.waiting ? 'Quotes to decide or questions answered' : 'Nothing to answer'}
-                  color={enquiries && typeof enquiries !== 'string' && enquiries.waiting ? 'var(--warning)' : undefined} />
-        <StatCard label="Orders in flight" value={fmtInt(ordersInFlight.length)} sublabel={failedOrders.length ? `${failedOrders.length} failed` : 'Provisioning and delivery'} color={failedOrders.length ? 'var(--danger)' : undefined} />
-      </div>
-
-      {/* Buy from tiles */}
-      <SectionCard title="Buy from" subtitle="Your account can buy from the IoT, Security and Device marketplaces">
-        <div style={{ padding: '20px', display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '12px' }}>
-          {[
-            { v: 'iot', name: 'IoT Marketplace', icon: <Cpu size={24} />, color: '#006B6B' },
-            { v: 'security', name: 'Security Marketplace', icon: <Shield size={24} />, color: '#B45309' },
-            { v: 'device', name: 'Device Marketplace', icon: <Monitor size={24} />, color: '#5E4B9B' },
-          ].map(t => (
-            <button
-              key={t.v}
-              onClick={() => onNavigate(t.v === 'iot' ? 'en-iot' : t.v === 'security' ? 'en-security' : 'en-devices')}
-              style={{
-                display: 'flex', flexDirection: 'column', gap: '6px', padding: '16px',
-                borderRadius: 'var(--radius-md)', border: '1px solid var(--border)',
-                background: 'white', cursor: 'pointer', textAlign: 'left', transition: 'all 200ms ease',
-              }}
-              onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--brand-accent)'; e.currentTarget.style.background = 'var(--bg-alt)' }}
-              onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--border)'; e.currentTarget.style.background = 'white' }}
-            >
-              <div style={{ width: 40, height: 40, borderRadius: 'var(--radius)', display: 'flex', alignItems: 'center', justifyContent: 'center', background: `${t.color}15`, color: t.color }}>
-                {t.icon}
-              </div>
-              <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>{t.name}</div>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{(book?.subscriptions ?? []).filter(s => s.vertical === t.v && s.status === 'active').length} active subscriptions</div>
+      <SectionCard level={2} title="Buy from" subtitle="Your account can buy from the IoT, Security and Device marketplaces">
+        <div className="dash__tiles">
+          {BUY_FROM.map(t => (
+            <button key={t.v} type="button" className="dash__tile" onClick={() => onNavigate(t.to)}
+              style={{ ['--tile-colour' as string]: categoryColour(t.v) }}>
+              <span className="dash__tile-name">{t.icon} {VERTICAL_NAMES[t.v]}</span>
+              <span className="dash__tile-sub">{n(activeSubs.filter(s => s.vertical === t.v).length, 'active subscription', 'active subscriptions')}</span>
             </button>
           ))}
         </div>
       </SectionCard>
 
-      {/* Spend charts */}
-      <div className="cpe-panels">
-        <SectionCard title="Spend against budget" subtitle="Financial year to date">
-          <div style={{ padding: '20px' }}>
-            {['Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul'].map((m, i) => {
-              const monthly = Math.round((budget?.spent ?? 0) / 12 * (0.8 + i * 0.035))
-              const budgetPerMonth = Math.round((budget?.budget ?? 0) / 12)
-              return (
-                <div key={m} style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                  <span style={{ fontSize: 'var(--text-xs)', width: '30px', color: 'var(--text-tertiary)' }}>{m}</span>
-                  <div style={{ flex: 1, height: '14px', borderRadius: '3px', background: 'var(--bg-alt)', overflow: 'hidden', position: 'relative' }}>
-                    <div style={{ position: 'absolute', inset: 0, width: `${budgetPerMonth ? (monthly / budgetPerMonth) * 100 : 0}%`, background: 'var(--brand-accent-dark)', borderRadius: '3px' }} />
-                  </div>
-                  <span style={{ fontSize: 'var(--text-xs)', width: '78px', textAlign: 'right', color: 'var(--text-tertiary)' }}>{money0(monthly)}</span>
-                </div>
-              )
-            })}
+      <div className="dash__halves">
+        <SectionCard level={2} title="Spend by marketplace" subtitle={`Monthly recurring, largest first · in ${home}`}>
+          <div className="dash__body">
+            {verticals.length > 0
+              ? <BarChart label={`Monthly recurring spend by marketplace, in ${home}, ranked`} share format={money}
+                  data={verticals.map(v => ({ label: VERTICAL_NAMES[v]?.replace(' Marketplace', '') ?? v, value: spendBy(v), key: v }))} />
+              : <p className="c-sub">No active subscriptions.</p>}
+            <p className="dash__note">
+              One-off purchases are not in this split: it is monthly commitment only. One-off ordered to date: {oneOff.length ? groupsLine(oneOff) : money(0)}
+            </p>
           </div>
         </SectionCard>
 
-        <SectionCard title="Spend by marketplace" subtitle="Monthly recurring">
-          <div style={{ padding: '20px' }}>
-            {['iot', 'security', 'device'].map(v => {
-              const subs = book?.subscriptions ?? []
-              const spend = subs.filter(s => s.vertical === v && s.status === 'active').reduce((a, s) => a + Number(s.monthly), 0)
-              const max = Math.max(...['iot', 'security', 'device'].map(x => subs.filter(s => s.vertical === x && s.status === 'active').reduce((a, s) => a + Number(s.monthly), 0)), 1)
-              return (
-                <div key={v} style={{ marginBottom: '14px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--text-sm)', marginBottom: '4px' }}>
-                    <span style={{ fontWeight: 500 }}>{VERTICAL_NAMES[v]?.replace(' Marketplace', '')}</span>
-                    <span style={{ color: 'var(--text-tertiary)' }}>{money(spend)}/mo</span>
-                  </div>
-                  <div style={{ height: '10px', borderRadius: '5px', background: 'var(--bg-alt)', overflow: 'hidden' }}>
-                    <div style={{ height: '100%', width: `${(spend / max) * 100}%`, background: v === 'iot' ? '#006B6B' : v === 'security' ? '#B45309' : '#5E4B9B', borderRadius: '5px' }} />
-                  </div>
-                </div>
-              )
-            })}
-            <div style={{ marginTop: '16px', paddingTop: '12px', borderTop: '1px solid var(--border-light)', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
-              One-off purchases are not in this split — it is monthly commitment only. One-off ordered to date:
-              {money(orders.filter(o => !o.failed).reduce((a, o) => a + Number(o.total), 0))}
-            </div>
+        <SectionCard level={2} title="Invoiced by period"
+          subtitle={`Invoice totals, oldest first · in ${home}${otherInvoices ? `; ${n(otherInvoices, 'invoice', 'invoices')} in other currencies not drawn` : ''}`}>
+          <div className="dash__body">
+            {homeInvoices.length > 0
+              ? <ColumnChart label={`Invoice totals by period, in ${home}`} yLabel={`Invoiced (${home})`} xLabel="Period"
+                  format={money} tickFormat={compactNumber}
+                  data={homeInvoices.map(i => ({ label: i.period, value: Number(i.total), muted: i.status !== 'paid', note: i.status }))} />
+              : <p className="c-sub">No invoices yet.</p>}
+            {budget && <p className="dash__note">Budget this year: {money0(budget.budget)} · {money0(budget.spent)} invoiced so far. Faded columns are not yet paid.</p>}
           </div>
         </SectionCard>
       </div>
 
-      {/* Pending approvals + Orders */}
-      <div className="cpe-panels">
-        <SectionCard title="Waiting on an approver" subtitle={`${queue.length} pending`}>
-          <div style={{ padding: '0 20px 20px' }}>
-            {queue.map(a => (
-              <div key={a.id} style={{ display: 'flex', gap: '11px', alignItems: 'center', padding: '10px 0', borderBottom: '1px solid var(--border-light)' }}>
-                <div style={{ width: '34px', height: '34px', borderRadius: 'var(--radius)', background: 'var(--bg-alt)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  {a.vertical === 'iot' ? <Cpu size={15} style={{ color: 'var(--text-tertiary)' }} /> : <Shield size={15} style={{ color: 'var(--text-tertiary)' }} />}
-                </div>
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>{a.title}</div>
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
-                    {book?.members.find(m => m.id === a.raised_by)?.name ?? a.raised_by} · {a.raised_at} · {NEED_LABEL[a.need]}
-                  </div>
-                </div>
-                <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>{money(Number(a.amount))}</div>
-              </div>
-            ))}
-            <Btn variant="secondary" size="sm" style={{ marginTop: '12px' }} onClick={() => onNavigate('en-approvals')}>Open approvals</Btn>
+      <div className="dash__halves">
+        <SectionCard level={2} title="Waiting on an approver" subtitle={`${queue.length} pending`}>
+          {queue.length > 0
+            ? <ul className="dash__list">
+                {queue.map(a => (
+                  <li key={a.id} className="dash__list-item">
+                    <div className="dash__list-text">
+                      <div className="dash__list-title">{a.title}</div>
+                      <div className="dash__list-sub">
+                        {book.members.find(m => m.id === a.raised_by)?.name ?? a.raised_by} · {a.raised_at} · {NEED_LABEL[a.need]}
+                      </div>
+                    </div>
+                    <div className="dash__list-value">{fmtIn(Number(a.amount), a.currency ?? home)}</div>
+                  </li>
+                ))}
+              </ul>
+            : <p className="c-sub dash__body">Nothing is waiting on an approver.</p>}
+          <div className="dash__foot">
+            <Btn variant="secondary" size="sm" onClick={() => onNavigate('en-approvals')}>Open approvals</Btn>
           </div>
         </SectionCard>
 
-        <SectionCard title="Provisioning and delivery" subtitle="Recent orders">
-          <div style={{ padding: '0 20px 20px' }}>
+        <SectionCard level={2} title="Provisioning and delivery"
+          subtitle={`Recent orders · ${fmtInt(ordersInFlight.length)} in flight${failedOrders.length ? ` · ${fmtInt(failedOrders.length)} failed` : ''}`}>
+          <ul className="dash__list">
             {orders.slice(0, 4).map(o => (
-              <div key={o.order_ref} style={{ display: 'flex', gap: '11px', alignItems: 'center', padding: '10px 0', borderBottom: '1px solid var(--border-light)' }}>
-                <div style={{ width: '34px', height: '34px', borderRadius: 'var(--radius)', background: 'var(--bg-alt)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  <ShoppingCart size={15} style={{ color: 'var(--text-tertiary)' }} />
-                </div>
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>{o.stages[o.stage] ?? '—'}</div>
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{o.order_ref} · {o.seller} · {o.placed_date}</div>
+              <li key={o.order_ref} className="dash__list-item">
+                <div className="dash__list-text">
+                  <div className="dash__list-title">{o.stages[o.stage] ?? '—'}</div>
+                  <div className="dash__list-sub">{o.order_ref} · {o.seller} · {o.placed_date}</div>
                 </div>
                 {o.failed ? <StatusPill status="rejected" /> : o.stage < o.stages.length - 1 ? <StatusPill status="open" /> : <StatusPill status="resolved" />}
-              </div>
+              </li>
             ))}
-            <Btn variant="secondary" size="sm" style={{ marginTop: '12px' }} onClick={() => onNavigate('en-orders')}>All orders</Btn>
+          </ul>
+          <div className="dash__foot">
+            <Btn variant="secondary" size="sm" onClick={() => onNavigate('en-orders')}>All orders</Btn>
           </div>
         </SectionCard>
       </div>

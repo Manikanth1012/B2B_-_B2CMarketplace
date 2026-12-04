@@ -180,7 +180,8 @@
 }
 .dash__tile:hover { background: var(--bg-alt); border-color: var(--slate-300); border-left-color: var(--tile-colour, var(--slate-300)); }
 .dash__tile:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 2px; }
-.dash__tile-name { font-weight: 600; }
+.dash__tile-name { font-weight: 600; display: inline-flex; align-items: center; gap: var(--space-2); }
+.dash__tile-name svg { color: var(--tile-colour, var(--slate-600)); }
 .dash__tile-sub { font-size: var(--fs-meta); color: var(--slate-600); }
 .dash__rating { display: flex; align-items: baseline; gap: var(--space-2); }
 .dash__rating-value { font-size: var(--fs-kpi); font-weight: 800; color: var(--ink-800); font-variant-numeric: var(--nums); }

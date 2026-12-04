@@ -1,8 +1,8 @@
 {
   "total": {
     "fontSize": 135,
-    "hex": 90,
-    "radius": 47
+    "hex": 84,
+    "radius": 43
   },
   "files": {
     "components/AccountView.tsx": {
@@ -129,11 +129,6 @@
       "fontSize": 0,
       "hex": 0,
       "radius": 2
-    },
-    "components/enterprise/EnterpriseDashboard.tsx": {
-      "fontSize": 0,
-      "hex": 6,
-      "radius": 4
     },
     "components/enterprise/EnterpriseNumbers.tsx": {
       "fontSize": 0,
