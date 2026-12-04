@@ -112,7 +112,7 @@ export function RefundsDue() {
   const [refusal, setRefusal] = useState<string | null>(null)
   useEffect(() => {
     let live = true
-    void loadRefundsDue().then(r => { if (live) setRows(r) }).catch(() => { /* none shown */ })
+    void loadRefundsDue().then(r => { if (live) setRows(r.rows) }).catch(() => { /* none shown */ })
     return () => { live = false }
   }, [])
 

@@ -18,6 +18,7 @@ import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
 import { AttentionList, QuickLinks, type MaybeAttention } from '../ui/Attention'
 import { BarChart, ColumnChart, categoryColour, compactNumber } from '../ui/charts'
 import { Spinner } from '../ui/Spinner'
+import { Callout } from '../OnboardingJourney'
 
 const TODAY = new Date().toISOString().slice(0, 10)
 
@@ -35,6 +36,8 @@ export function EnterpriseDashboard({ onNavigate }: { onNavigate: (v: Enterprise
      and Billing screens quoted three different budgets. */
   const [book, setBook] = useState<AccountBook | null>(null)
   const [orders, setOrders] = useState<OrderRow[]>([])
+  /* Set when the orders read failed: "nothing failed" would then be a guess. */
+  const [ordersError, setOrdersError] = useState<string | null>(null)
   /* Null until read; a string when it could not be. */
   const [enquiries, setEnquiries] = useState<{ waiting: number } | string | null>(null)
   useEffect(() => {
@@ -46,9 +49,10 @@ export function EnterpriseDashboard({ onNavigate }: { onNavigate: (v: Enterprise
   useEffect(() => {
     void (async () => {
       setBook(await loadAccount())
-      const { data } = await supabase.from('orders')
+      const { data, error } = await supabase.from('orders')
         .select('order_ref,seller,total,currency,placed_date,failed,stage,stages')
         .order('created_at', { ascending: false })
+      if (error) setOrdersError(error.message)
       setOrders((data ?? []) as OrderRow[])
     })()
   }, [])
@@ -64,6 +68,11 @@ export function EnterpriseDashboard({ onNavigate }: { onNavigate: (v: Enterprise
   const rank = rankingIn(home, book.rates.length ? book.rates : moneyBook.rates, TODAY)
   const groupsLine = (gs: readonly { currency: string; total: Money }[]) => gs.map(g => fmtIn(g.total.amount, g.currency)).join(' · ')
   const n = (count: number, one: string, many: string) => `${fmtInt(count)} ${count === 1 ? one : many}`
+  /* Which parts of the account failed to read. `loadAccount` names each one
+     in its loadError ("invoices: …"); with no account at all, everything did. */
+  const failedOn = (what: string) => !!book.loadError && (!account || book.loadError.includes(`${what}:`))
+  const reqFailed = failedOn('requisitions'), invFailed = failedOn('invoices'), subsFailed = failedOn('subscriptions')
+  const NA = "Couldn't load"
 
   const queue = waiting(book.requisitions)
   const com = committed(book.subscriptions)
@@ -84,11 +93,20 @@ export function EnterpriseDashboard({ onNavigate }: { onNavigate: (v: Enterprise
   const oneOff = byCurrency(orders.filter(o => !o.failed).map(o => asMoney(Number(o.total), o.currency ?? home)))
 
   const attention: MaybeAttention[] = [
+    ...([
+      reqFailed && { id: 'failed-req', what: 'requisitions waiting on an approver', to: 'en-approvals' as const, label: 'Open approvals' },
+      invFailed && { id: 'failed-inv', what: 'invoices', to: 'en-billing' as const, label: 'Open Billing' },
+      subsFailed && { id: 'failed-subs', what: 'subscriptions', to: 'en-subs' as const, label: 'Open Subscriptions' },
+      ordersError && { id: 'failed-orders', what: 'orders', to: 'en-orders' as const, label: 'Open Orders' },
+    ].filter(Boolean) as { id: string; what: string; to: EnterpriseView; label: string }[]).map(f => ({
+      id: f.id, tone: 'warning' as const, title: `Couldn't check ${f.what}`,
+      action: { label: f.label, onClick: () => onNavigate(f.to) },
+    })),
     ...suspended.map(sub => ({
       id: `suspended-${sub.id}`, tone: 'danger' as const,
       title: `${sub.name} has been suspended by the marketplace`,
       detail: sub.why_suspended ?? undefined,
-      action: { label: 'See the subscription', onClick: () => onNavigate('en-subs') },
+      action: { label: 'See the subscription', srOnly: sub.name, onClick: () => onNavigate('en-subs') },
     })),
     overdue.length > 0 && {
       id: 'overdue', tone: 'danger',
@@ -144,22 +162,39 @@ export function EnterpriseDashboard({ onNavigate }: { onNavigate: (v: Enterprise
           </>
         } />
 
+      {(book.loadError || ordersError) && (
+        <Callout tone="warning" title="Some of your account did not load">
+          {[book.loadError, ordersError && `Your orders did not load (${ordersError}).`].filter(Boolean).join(' ')}
+        </Callout>
+      )}
+
       <KpiRow label="Account summary">
-        <KpiCard variant="money" label="Committed monthly" unit={home} value={money(com.billed)}
-          status={com.suspended
+        <KpiCard variant="money" label="Committed monthly" unit={subsFailed ? undefined : home} value={subsFailed ? NA : money(com.billed)}
+          status={subsFailed ? 'Subscriptions could not be read' : com.suspended
             ? `${money(com.renewing)} renewing · ${money(com.suspended)} running to contract end`
             : `${n(activeSubs.length, 'active subscription', 'active subscriptions')}`}
           link={{ label: 'Subscriptions', onClick: () => onNavigate('en-subs') }} />
-        <KpiCard variant="money" label="Budget used" unit="This year" value={budget ? `${budget.pct}%` : '—'}
-          tone={budget?.ahead ? 'warning' : undefined}
-          status={budget ? `${money0(budget.spent)} of ${money0(budget.budget)} · ${money0(budget.left)} left` : 'No budget set'}
-          context={budget ? `${budget.yearPct}% of the year gone · ${budget.ahead ? 'ahead of the year' : 'not ahead of the year'}` : undefined} />
-        <KpiCard variant="ops" label="Awaiting approval" unit={approvals.unit} value={approvals.value} breakdown={approvals.breakdown}
-          tone={queue.length > 0 ? 'warning' : undefined}
-          status={queue.length === 0 ? 'Nothing waiting' : `${n(queue.length, 'request', 'requests')} waiting`}
+        {/* A percentage, so an ops card with "% of budget" as its unit; the
+            money behind it is in the status line, in the budget's currency.
+            Invoices in other currencies are not added to it (rule 9): they
+            are named at the foot. */}
+        <KpiCard variant="ops" label="Budget used" unit={budget && !invFailed ? '% of budget' : undefined}
+          value={invFailed ? NA : budget ? `${budget.pct}%` : '—'}
+          tone={!invFailed && budget?.ahead ? 'warning' : undefined}
+          status={invFailed ? 'Invoices could not be read'
+            : budget ? `${money0(budget.spent)} of ${money0(budget.budget)} · ${money0(budget.left)} left` : 'No budget set'}
+          context={invFailed || !budget ? undefined
+            : `${budget.yearPct}% of the year gone · ${budget.ahead ? 'ahead of the year' : 'not ahead of the year'}`
+              + (budget.excluded.length ? ` · excludes ${budget.excluded.map(x => fmtIn(x.amount, x.currency)).join(', ')}` : '')} />
+        <KpiCard variant="ops" label="Awaiting approval" unit={reqFailed ? undefined : approvals.unit}
+          value={reqFailed ? NA : approvals.value} breakdown={reqFailed ? undefined : approvals.breakdown}
+          tone={!reqFailed && queue.length > 0 ? 'warning' : undefined}
+          status={reqFailed ? 'Requisitions could not be read' : queue.length === 0 ? 'Nothing waiting' : `${n(queue.length, 'request', 'requests')} waiting`}
           link={{ label: 'Approvals', srOnly: 'waiting', onClick: () => onNavigate('en-approvals') }} />
-        <KpiCard variant={overdue.length > 0 ? 'risk' : 'money'} label="Invoices due" unit={due.unit} value={due.value} breakdown={due.breakdown}
-          status={unpaid.length === 0 ? 'Nothing unpaid' : `${n(unpaid.length, 'unpaid invoice', 'unpaid invoices')} · ${fmtInt(overdue.length)} overdue`}
+        <KpiCard variant={overdue.length > 0 ? 'risk' : 'money'} label="Invoices due" unit={invFailed ? undefined : due.unit}
+          value={invFailed ? NA : due.value} breakdown={invFailed ? undefined : due.breakdown}
+          status={invFailed ? 'Invoices could not be read'
+            : unpaid.length === 0 ? 'Nothing unpaid' : `${n(unpaid.length, 'unpaid invoice', 'unpaid invoices')} · ${fmtInt(overdue.length)} overdue`}
           link={{ label: 'Billing', srOnly: 'for the invoices due', onClick: () => onNavigate('en-billing') }} />
       </KpiRow>
 
@@ -169,7 +204,7 @@ export function EnterpriseDashboard({ onNavigate }: { onNavigate: (v: Enterprise
         </SectionCard>
         <SectionCard level={2} title="Quick actions" subtitle="The screens you use most">
           <QuickLinks links={[
-            { id: 'orders', label: 'Orders', meta: `${fmtInt(ordersInFlight.length)} in flight`, onClick: () => onNavigate('en-orders') },
+            { id: 'orders', label: 'Orders', meta: ordersError ? NA : `${fmtInt(ordersInFlight.length)} in flight`, onClick: () => onNavigate('en-orders') },
             { id: 'enquiries', label: 'Enquiries',
               meta: enquiries === null ? '…' : typeof enquiries === 'string' ? 'Not available yet' : `${fmtInt(enquiries.waiting)} waiting on you`,
               onClick: () => onNavigate('en-enquiries') },
@@ -211,7 +246,10 @@ export function EnterpriseDashboard({ onNavigate }: { onNavigate: (v: Enterprise
             {homeInvoices.length > 0
               ? <ColumnChart label={`Invoice totals by period, in ${home}`} yLabel={`Invoiced (${home})`} xLabel="Period"
                   format={money} tickFormat={compactNumber}
-                  data={homeInvoices.map(i => ({ label: i.period, value: Number(i.total), muted: i.status !== 'paid', note: i.status }))} />
+                  data={homeInvoices.map(i => ({
+                    label: `${i.period}${homeInvoices.some(j => j !== i && j.period === i.period) ? ` (${i.kind === 'oneoff' ? 'one-off' : 'recurring'})` : ''}`,
+                    value: Number(i.total), muted: i.status !== 'paid', note: `${i.kind === 'oneoff' ? 'one-off' : 'recurring'} · ${i.status}`,
+                  }))} />
               : <p className="c-sub">No invoices yet.</p>}
             {budget && <p className="dash__note">Budget this year: {money0(budget.budget)} · {money0(budget.spent)} invoiced so far. Faded columns are not yet paid.</p>}
           </div>

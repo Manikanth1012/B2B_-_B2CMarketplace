@@ -21,8 +21,8 @@ afterEach(cleanup)
 
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString()
 const STAGES = ['Placed', 'Packed', 'In transit', 'Delivered']
-const order = (id: string, currency: string, stage: number, failed = false, placed = daysAgo(5)) => ({
-  id, order_ref: `ORD-${id}`, status: 'placed', buyer_name: `Buyer ${id}`, placed_date: placed, created_at: placed,
+const order = (id: string, currency: string, stage: number, failed = false, placed = daysAgo(5), status = 'placed') => ({
+  id, order_ref: `ORD-${id}`, status, buyer_name: `Buyer ${id}`, placed_date: placed, created_at: placed,
   seller: null, vertical: 'iot', stage, stages: STAGES, failed, failed_reason: null, tracking_ref: null, carrier: null,
   total: 0, currency, account_id: null, cost_centre: null, ordered_by: null,
 })
@@ -50,13 +50,19 @@ function seed() {
     categories: [{ id: 'iot', name: 'IoT Marketplace' }, { id: 'security', name: 'Security Marketplace' }],
   }
   data.book = {
-    orders: [order('1', 'USD', 1), order('2', 'INR', 3), order('3', 'USD', 0, true), order('4', 'USD', 3, false, daysAgo(200))],
+    orders: [
+      order('1', 'USD', 1), order('2', 'INR', 3), order('3', 'USD', 0, true), order('4', 'USD', 3, false, daysAgo(200)),
+      /* Not sales: nothing was paid for these, so they neither count nor wait to be fulfilled. */
+      order('6', 'USD', 0, false, daysAgo(2), 'cancelled'), order('7', 'USD', 0, false, daysAgo(2), 'awaiting_payment'),
+    ],
     lines: [
       { order_id: '1', product_id: 'P1', product_name: 'Air Sensor', price: 100, quantity: 3, fulfil: null },
       { order_id: '1', product_id: 'OTHER', product_name: 'Co-seller item', price: 999, quantity: 1, fulfil: null },
       { order_id: '2', product_id: 'P2', product_name: 'Occupancy Sensor', price: 50000, quantity: 1, fulfil: null },
       { order_id: '3', product_id: 'P1', product_name: 'Air Sensor', price: 100, quantity: 9, fulfil: null },
       { order_id: '4', product_id: 'P2', product_name: 'Occupancy Sensor', price: 200, quantity: 1, fulfil: null },
+      { order_id: '6', product_id: 'P1', product_name: 'Air Sensor', price: 7000, quantity: 1, fulfil: null },
+      { order_id: '7', product_id: 'P1', product_name: 'Air Sensor', price: 9000, quantity: 1, fulfil: null },
     ],
     mine: new Set(['P1', 'P2']),
     parts: [],
@@ -153,5 +159,57 @@ describe('PartnerDashboard', () => {
     expect(screen.queryByText('Dispatch on time')).toBeNull()
     expect(screen.queryByText(/verified purchases/)).toBeNull()
     expect(screen.getByText('4.6')).toBeTruthy()
+  })
+
+  it('counts only paid orders: a cancelled and an awaiting-payment order are neither sales nor work', async () => {
+    seed()
+    render(<PartnerDashboard partnerId="PTR-1004" onNavigate={vi.fn()} />)
+    const row = await screen.findByRole('group', { name: 'Seller summary' })
+    const card = (label: string) => [...row.querySelectorAll('.kpi-card')].find(c => c.querySelector('.kpi-card__label')?.textContent === label)!
+    expect(card('Sales').textContent).not.toMatch(/7000|9000|7500|16500/)
+    expect(card('Sales').querySelector('.kpi-card__status')?.textContent).toMatch(/^3 orders/)
+    expect(card('Orders to fulfil').querySelector('.kpi-card__value')?.textContent).toBe('1')
+    const list = screen.getByRole('list', { name: 'Needs attention' })
+    expect(within(list).getByText(/1 order is waiting for you to fulfil/, { selector: '.attn__title' })).toBeTruthy()
+    const byListing = [...document.querySelectorAll('figure.ui-chart')].find(f => f.querySelector('table caption')?.textContent?.startsWith('Sales by listing'))!
+    expect(byListing.textContent).not.toMatch(/7000|9000/)
+    expect(screen.queryByText('ORD-6')).toBeNull()
+    expect(screen.queryByText('ORD-7')).toBeNull()
+  })
+
+  it('reads the commission tier against real trailing volume, and says what it left out', async () => {
+    seed()
+    ;(data.rec as Record<string, unknown>).plan = {
+      id: 'CP-IOT', name: 'IoT Standard', category_id: 'iot', model: 'Tiered', base_rate: 12,
+      tiers: [{ from: 0, rate: 12 }, { from: 400, rate: 10 }], fees: 'none', payment_fee_pct: 0, payment_fee_flat: 0,
+      cycle: 'Monthly', hold: '14 days', sort_order: 1,
+    }
+    render(<PartnerDashboard partnerId="PTR-1004" onNavigate={vi.fn()} />)
+    await screen.findByRole('group', { name: 'Seller summary' })
+    /* USD 300 + USD 200 on paid orders in twelve months = 500: the 10% tier. INR has no rate loaded. */
+    expect(screen.getByText('10% — $100.00')).toBeTruthy()
+    expect(screen.getByText(/trailing twelve-month gross on paid orders: USD 500/)).toBeTruthy()
+    expect(screen.getByText(/excludes sales in INR/)).toBeTruthy()
+  })
+
+  it('says there is no commission plan rather than quoting a demo plan', async () => {
+    seed()
+    render(<PartnerDashboard partnerId="PTR-1004" onNavigate={vi.fn()} />)
+    await screen.findByRole('group', { name: 'Seller summary' })
+    expect(screen.getAllByText(/No commission plan on file/).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/IoT Marketplace Standard/)).toBeNull()
+  })
+
+  it('says when the orders did not load', async () => {
+    seed()
+    data.book = { orders: [], lines: [], mine: new Set(), parts: [], loadError: 'Your orders did not load (timeout).' }
+    render(<PartnerDashboard partnerId="PTR-1004" onNavigate={vi.fn()} />)
+    expect(await screen.findByText('Some of your record did not load')).toBeTruthy()
+    expect(screen.getByText(/Your orders did not load \(timeout\)/)).toBeTruthy()
+    const row = screen.getByRole('group', { name: 'Seller summary' })
+    const card = (label: string) => [...row.querySelectorAll('.kpi-card')].find(c => c.querySelector('.kpi-card__label')?.textContent === label)!
+    expect(card('Sales').querySelector('.kpi-card__value')?.textContent).toBe("Couldn't load")
+    expect(card('Orders to fulfil').querySelector('.kpi-card__value')?.textContent).toBe("Couldn't load")
+    expect(card('Orders to fulfil').textContent).not.toMatch(/Nothing failed/)
   })
 })

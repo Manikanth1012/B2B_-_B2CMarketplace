@@ -13,7 +13,9 @@ import { saveBlob } from '../../lib/billPdf'
 import { loadSupport, raiseTicket } from '../../lib/supportRepo'
 import { attachFile } from '../../lib/attachmentRepo'
 import { AttachmentPicker } from '../AttachmentPicker'
-import { PARTNER_ORDERS } from './data'
+import { loadSellerOrders, type OrderBook } from '../../lib/fulfilmentRepo'
+import { sellerTierVolume } from '../../lib/sellerVolume'
+import { useMarket } from '../../lib/MarketContext'
 
 /* Reads the plan the seller actually settles on. The hard-coded one quoted a
    12% base against CP-IOT-STD, which settles at 11% — a number a seller reads
@@ -25,9 +27,13 @@ export function PartnerSettlementPlan({ partnerId }: { partnerId: string }) {
   const [why, setWhy] = useState('')
   const [files, setFiles] = useState<File[]>([])
   const [sending, setSending] = useState(false)
+  /* The seller's own orders: the tier is read against what they actually sold. */
+  const [orders, setOrders] = useState<OrderBook | null>(null)
+  const { fmtIn, book: moneyBook } = useMarket()
 
   useEffect(() => {
     loadSellerRecord(partnerId).then(r => { setRec(r); setLoading(false) })
+    void loadSellerOrders(partnerId).then(setOrders)
   }, [partnerId])
 
   if (loading) {
@@ -50,10 +56,18 @@ export function PartnerSettlementPlan({ partnerId }: { partnerId: string }) {
     )
   }
 
-  /* Trailing gross from the seller's own orders. The tiers below are read
-     against this figure, so the "you are here" row is derived rather than
-     asserted. */
-  const gmv = PARTNER_ORDERS.reduce((a, o) => a + o.gross, 0)
+  if (!orders) {
+    return <div style={{ textAlign: 'center', padding: '40px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
+  }
+
+  /* Trailing twelve-month gross from the seller's own paid orders, through the
+     same helper the dashboard reads (`sellerTierVolume`), so the two screens
+     agree. The tiers below are read against it, so the "you are here" row is
+     derived rather than asserted. */
+  const volume = sellerTierVolume(orders, moneyBook, Date.now())
+  const gmv = volume.amount
+  const gross = fmtIn(gmv, volume.currency)
+  const excluded = volume.missing.length ? ` (excludes sales in ${volume.missing.join(', ')}: no rate loaded)` : ''
   const rate = rateAt(plan, gmv)
   const ahead = nextTier(plan, gmv)
 
@@ -71,10 +85,10 @@ export function PartnerSettlementPlan({ partnerId }: { partnerId: string }) {
   /* What the request says if the seller writes nothing else. A review the desk
      cannot price is a review that comes back asking for these three numbers. */
   const defaultCase = ahead
-    ? `Trailing twelve-month gross is $${fmtMoney(gmv)} against ${plan.id}, settling at ${rate}%. `
+    ? `Trailing twelve-month gross is ${gross}${excluded} against ${plan.id}, settling at ${rate}%. `
       + `The next tier is ${ahead.tier.rate}% at $${fmtMoney(ahead.tier.from)}, which is $${fmtMoney(ahead.toGo)} away. `
       + `Asking for the ladder to be looked at ahead of that.`
-    : `Trailing twelve-month gross is $${fmtMoney(gmv)} against ${plan.id}, settling at ${rate}% — `
+    : `Trailing twelve-month gross is ${gross}${excluded} against ${plan.id}, settling at ${rate}% — `
       + `the top of the published ladder. Asking whether anything sits above it.`
 
   const ask = async () => {
@@ -136,7 +150,7 @@ export function PartnerSettlementPlan({ partnerId }: { partnerId: string }) {
 
       <div className="stat-row">
         <StatCard label="Current rate" value={`${rate}%`} sublabel={plan.model} />
-        <StatCard label="Trailing gross" value={`$${fmtMoney(gmv)}`} sublabel="Rolling 12 months" color="var(--brand-navy)" />
+        <StatCard label="Trailing gross" value={gross} sublabel={`Rolling 12 months, paid orders${excluded}`} color="var(--brand-navy)" />
         <StatCard label="Payout cycle" value={plan.cycle.split(',')[0]} sublabel={plan.cycle.split(',')[1] || ''} />
         <StatCard label="Holdback" value={plan.hold === 'None' ? 'None' : plan.hold.split('(')[0]} sublabel="Protects against returns" />
       </div>

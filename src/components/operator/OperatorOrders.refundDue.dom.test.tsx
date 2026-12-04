@@ -9,7 +9,7 @@ vi.mock('../../lib/MarketContext', () => ({
   useMarket: () => ({ fmtIn: (n: number, c: string) => `${c} ${n.toFixed(2)}`, book: { currencies: [], rates: [] } }),
 }))
 const due = vi.hoisted(() => ({ rows: [] as unknown[] }))
-vi.mock('../../lib/refundDueRepo', () => ({ loadRefundsDue: async () => due.rows, markProviderRefundDone: vi.fn() }))
+vi.mock('../../lib/refundDueRepo', () => ({ loadRefundsDue: async () => ({ rows: due.rows, error: null }), markProviderRefundDone: vi.fn() }))
 vi.mock('../../lib/riskRepo', () => ({ orderScores: async () => new Map() }))
 
 import { RefundsDue } from './OperatorOrders'

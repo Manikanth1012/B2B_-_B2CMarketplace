@@ -3,7 +3,7 @@ import {
   needFor, policyNoteFor, policyImpact, waiting, decided, canDecide, whoCanDecide,
   validateDecision, approvalImpact, duplicatesOf, validateRequisition, requisitionTotal,
   summariseApprovals, byRequester, centreUse, centresAtRisk, committed, idleSeats,
-  renewingWithin, outstanding, spentThisYear, budgetPosition, bySeller, byCostCentre,
+  renewingWithin, outstanding, spentThisYear, budgetPosition, excludedFromBudget, bySeller, byCostCentre,
   reconcileInvoice, arrears, taxPosition, money, money0, day, NEED_LABEL,
   inPolicyMoney, policyMoneyFor, conversionNote,
 } from './enterprise'
@@ -676,6 +676,31 @@ describe('spentThisYear', () => {
       inv({ id: 'before', issued: '2026-03-01', total: 999 }),
     ], ACCOUNT)
     expect(spent).toBe(100)
+  })
+})
+
+describe('spend in other currencies (rule 9)', () => {
+  const mixed = [
+    inv({ id: 'usd', issued: '2026-07-29', total: 100 }),
+    inv({ id: 'eur', issued: '2026-07-29', total: 400, currency: 'EUR' }),
+    inv({ id: 'eur2', issued: '2026-07-30', total: 50, currency: 'EUR' }),
+    inv({ id: 'aed', issued: '2026-07-30', total: 7, currency: 'AED' }),
+    inv({ id: 'old-eur', issued: '2026-03-01', total: 999, currency: 'EUR' }),
+  ]
+
+  it('adds up only invoices in the account currency', () => {
+    expect(spentThisYear(mixed, ACCOUNT)).toBe(100)
+  })
+
+  it('names what it left out, per currency, this year only', () => {
+    expect(excludedFromBudget(mixed, ACCOUNT)).toEqual([{ currency: 'AED', amount: 7 }, { currency: 'EUR', amount: 450 }])
+  })
+
+  it('budgetPosition uses the home-currency spend and carries the exclusions', () => {
+    const p = budgetPosition(mixed, ACCOUNT, '2026-08-01')
+    expect(p.spent).toBe(100)
+    expect(p.excluded).toEqual([{ currency: 'AED', amount: 7 }, { currency: 'EUR', amount: 450 }])
+    expect(budgetPosition([inv({ total: 1 })], ACCOUNT, '2026-08-01').excluded).toEqual([])
   })
 })
 

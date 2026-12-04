@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react'
-import type React from 'react'
 import { supabase } from '../../lib/supabase'
 import type { OperatorProfile, OperatorTicket, SettlementStatement, Category, OperatorListing } from '../../types'
-import { SectionCard, Table, Td, StatusPill, PriorityPill, fmtInt, Btn, PageHeader, RowActions } from './shared'
+import { SectionCard, Table, Td, StatusPill, PriorityPill, fmtInt, Btn, PageHeader, RowActions, toast } from './shared'
+import { Callout } from '../OnboardingJourney'
 import { useMarket } from '../../lib/MarketContext'
 import { ColumnChart, BarChart, compactNumber } from '../ui/charts'
 import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
@@ -26,6 +26,28 @@ const QUICK_ACTIONS: { to: OperatorView; label: string }[] = [
   { to: 'op-partners', label: 'Partners' },
 ]
 
+/* The reads that feed the figures, what each is called when it fails, and
+   where to go to see it for yourself. */
+type Source = 'profile' | 'tickets' | 'statements' | 'charts' | 'listings' | 'applications' | 'held' | 'refunds'
+const SOURCE_LABEL: Record<Source, string> = {
+  profile: 'the marketplace rollup',
+  tickets: 'the open tickets',
+  statements: 'settlement statements awaiting approval',
+  charts: 'the marketplace and monthly figures',
+  listings: 'listings waiting for review',
+  applications: 'partner applications',
+  held: 'orders held for a fraud review',
+  refunds: 'payments to refund at the provider',
+}
+const SOURCE_GO: Partial<Record<Source, { to: OperatorView; label: string }>> = {
+  tickets: { to: 'op-tickets', label: 'Tickets & SLA' },
+  statements: { to: 'op-settlement', label: 'Settlement Runs' },
+  listings: { to: 'op-catalogue', label: 'Catalogue Review' },
+  applications: { to: 'op-onboarding', label: 'Onboarding' },
+  held: { to: 'op-risk', label: 'Risk' },
+  refunds: { to: 'op-orders', label: 'Orders' },
+}
+
 interface HeldOrder { id: string; order_ref: string; total: number; currency: string }
 
 /* A dashboard lists work. Every figure and every row here goes to the place
@@ -48,6 +70,9 @@ export function OperatorDashboard(
   /* Null when the read failed: the card then says it does not know, not "0". */
   const [held, setHeld] = useState<HeldOrder[] | null>([])
   const [refundsDue, setRefundsDue] = useState<RefundDue[]>([])
+  /* What could not be read, by source. A failed read must not show as a
+     reassuring zero ("Nothing waiting"), so each card and list says so. */
+  const [failed, setFailed] = useState<Partial<Record<Source, string>>>({})
   const [loading, setLoading] = useState(true)
   const { book: moneyBook, fmtIn } = useMarket()
 
@@ -66,6 +91,12 @@ export function OperatorDashboard(
       supabase.from('orders').select('id, order_ref, total, currency').eq('status', 'held'),
     ]).then(([p, t, s, m, v, c, l, a, h]) => {
       if (!live) return
+      const errs: Partial<Record<Source, string>> = {}
+      const note = (k: Source, e: { message: string } | null) => { if (e) errs[k] = e.message }
+      note('profile', p.error); note('tickets', t.error); note('statements', s.error)
+      note('charts', m.error ?? v.error ?? c.error); note('listings', l.error); note('applications', a.error)
+      note('held', h.error)
+      setFailed(f => ({ ...f, ...errs }))
       if (p.data) setProfile(p.data as OperatorProfile)
       if (t.data) setTickets(t.data as OperatorTicket[])
       if (s.data) setStatements(s.data as SettlementStatement[])
@@ -79,13 +110,21 @@ export function OperatorDashboard(
       })))
       setLoading(false)
     })
-    /* Never throws; none when the column is not there yet. */
-    void loadRefundsDue().then(r => { if (live) setRefundsDue(r) })
+    /* Never throws; none when the column is not there yet, an error when the read failed. */
+    void loadRefundsDue().then(r => {
+      if (!live) return
+      setRefundsDue(r.rows)
+      if (r.error) setFailed(f => ({ ...f, refunds: r.error! }))
+    })
     return () => { live = false }
   }, [])
 
   if (loading) return <div className="dash__loading"><Spinner size={24} label="Loading the dashboard" /></div>
-  if (!profile) return null
+  if (!profile) {
+    return failed.profile
+      ? <Callout tone="danger" title="The dashboard did not load">{failed.profile}</Callout>
+      : null
+  }
 
   /* The profile, monthly and marketplace tables hold one currency, the
      reporting one, and the aggregate over three markets is already converted
@@ -119,18 +158,27 @@ export function OperatorDashboard(
   const marketCurrency = verticals.find(v => v.currency)?.currency ?? reportingCurrency
   const short = (c: Category) => c.name.split(' ')[0]
 
-  const handleApproveSettlement = async (id: string) => {
-    await supabase.from('settlement_statements').update({
+  /* The row leaves the list only once the database has taken the approval. */
+  const handleApproveSettlement = async (st: SettlementStatement) => {
+    const { error } = await supabase.from('settlement_statements').update({
       status: 'approved', approved_by: 'Finance Team', approved_at: new Date().toISOString(),
-    }).eq('id', id)
-    setStatements(prev => prev.filter(st => st.id !== id))
+    }).eq('id', st.id)
+    if (error) { toast(`${st.partner_name} was not approved: ${error.message}`, 'error'); return }
+    setStatements(prev => prev.filter(x => x.id !== st.id))
   }
+  const couldNot = (Object.keys(failed) as Source[]).map(k => SOURCE_LABEL[k])
 
   /* Exceptions, most urgent first: what is already wrong or owed to somebody,
      then decisions waiting, then things to keep an eye on. Only what is
      non-zero is listed. */
   const n = (count: number, one: string, many: string) => `${fmtInt(count)} ${count === 1 ? one : many}`
   const attention: MaybeAttention[] = [
+    ...(Object.keys(failed) as Source[]).filter(k => SOURCE_GO[k]).map(k => ({
+      id: `failed-${k}`, tone: 'warning' as const,
+      title: `Couldn't check ${SOURCE_LABEL[k]}`,
+      detail: failed[k],
+      action: { label: `Open ${SOURCE_GO[k]!.label}`, onClick: () => go(SOURCE_GO[k]!.to) },
+    })),
     profile.sla_breaches > 0 && {
       id: 'sla', tone: 'danger',
       title: `${n(profile.sla_breaches, 'ticket is', 'tickets are')} past the SLA`,
@@ -188,6 +236,12 @@ export function OperatorDashboard(
       <PageHeader title="Operator dashboard"
         description={`${profile.operator_name} · marketplace overview · figures in ${reportingCurrency} unless marked`} />
 
+      {couldNot.length > 0 && (
+        <Callout tone="warning" title="Some of the dashboard did not load">
+          Couldn't check {couldNot.join(', ')}. Figures that depend on them say so rather than showing zero.
+        </Callout>
+      )}
+
       <KpiRow label="Marketplace summary">
         {/* A rollup over orders placed in several currencies, already converted:
             a reporting figure, labelled as one, not cash in the bank. */}
@@ -196,15 +250,18 @@ export function OperatorDashboard(
           status={`${fmtInt(profile.total_orders)} orders · ${report(profile.avg_order_value)} average`}
           context={`Commission ${report(profile.commission)} · ${profile.commission_rate}% blended take`} />
         {/* Statements are in the partner's own money: the largest leads, the rest are listed. */}
-        <KpiCard variant="money" label="Settlements awaiting approval" unit={due.unit} value={due.value} breakdown={due.breakdown}
-          tone={statements.length > 0 ? 'warning' : undefined}
-          status={statements.length === 0 ? 'Nothing waiting' : `${n(statements.length, 'statement', 'statements')}, net to partners`}
+        <KpiCard variant="money" label="Settlements awaiting approval"
+          unit={failed.statements ? undefined : due.unit} value={failed.statements ? "Couldn't load" : due.value}
+          breakdown={failed.statements ? undefined : due.breakdown}
+          tone={!failed.statements && statements.length > 0 ? 'warning' : undefined}
+          status={failed.statements ? 'The statements could not be read'
+            : statements.length === 0 ? 'Nothing waiting' : `${n(statements.length, 'statement', 'statements')}, net to partners`}
           link={{ label: 'Settlement Runs', srOnly: 'for the statements awaiting approval', onClick: () => go('op-settlement') }} />
         <KpiCard variant="ops" label="Open tickets" value={fmtInt(profile.open_tickets)}
           tone={profile.sla_breaches > 0 ? 'danger' : undefined}
           status={profile.sla_breaches === 0 ? 'No SLA breaches' : n(profile.sla_breaches, 'SLA breach', 'SLA breaches')}
           link={{ label: 'Tickets & SLA', srOnly: 'for the open tickets', onClick: () => go('op-tickets') }} />
-        <KpiCard variant="risk" label="Held for fraud review" value={held === null ? '—' : fmtInt(held.length)}
+        <KpiCard variant="risk" label="Held for fraud review" value={held === null ? "Couldn't load" : fmtInt(held.length)}
           status={held === null ? 'Held orders could not be read' : held.length === 0 ? 'Nothing held' : groupsLine(heldGroups)}
           context="Released or cancelled on the Risk screen"
           link={{ label: 'Risk', srOnly: 'for the held orders', onClick: () => go('op-risk') }} />
@@ -250,7 +307,7 @@ export function OperatorDashboard(
 
       {months.length > 0 && (
         <SectionCard level={2} title="Gross value by month"
-          subtitle="The two views reconcile: the last three months sum exactly to the 90-day figure above">
+          subtitle={`Monthly gross value in ${reportingCurrency}; faded months are carried-forward aggregates`}>
           <div className="dash__body">
             <ColumnChart label={`Gross merchandise value by month, in ${reportingCurrency}`} yLabel={`Gross value (${reportingCurrency})`}
               format={x => report(x)} tickFormat={compactNumber}
@@ -289,25 +346,26 @@ export function OperatorDashboard(
           action={statements.length > 0
             ? <div className="c-row-actions">
                 <Btn variant="secondary" size="sm" onClick={() => go('op-settlement')}>See all</Btn>
-                <Btn variant="success" size="sm" onClick={() => statements.forEach(st => { void handleApproveSettlement(st.id) })}>Approve all</Btn>
+                <Btn variant="success" size="sm" onClick={() => statements.forEach(st => { void handleApproveSettlement(st) })}>Approve all</Btn>
               </div>
             : undefined}
         >
           <Table headers={['Partner', 'Period', 'Gross', 'Net', 'Actions']}>
             {statements.slice(0, 5).map(st => (
               <tr key={st.id} onClick={() => go('op-settlement', { focus: st.id })}
-                  {...rowKeys(!!onNavigate, () => go('op-settlement', { focus: st.id }))}
                   className={onNavigate ? 'dash__row-link' : undefined}
                   title={onNavigate ? `Open ${st.partner_name} in Settlement Runs` : undefined}>
                 <Td clamp>{st.partner_name}</Td>
                 <Td kind="date">{st.period}</Td>
                 <Td kind="num">{fmtIn(Number(st.gross), st.currency ?? reportingCurrency)}</Td>
                 <Td kind="num">{fmtIn(Number(st.net), st.currency ?? reportingCurrency)}</Td>
-                {/* Approving and opening are different intentions: the button
-                    stops the row's own click from firing behind it. */}
+                {/* Approving and opening are different intentions: the buttons
+                    stop the row's own click from firing behind them. Open is
+                    the keyboard's way to what a click on the row does. */}
                 <Td>
                   <RowActions label={st.partner_name} actions={[
-                    { id: 'approve', label: 'Approve', variant: 'success', srOnly: st.partner_name, onClick: () => { void handleApproveSettlement(st.id) } },
+                    { id: 'approve', label: 'Approve', variant: 'success', srOnly: st.partner_name, onClick: () => { void handleApproveSettlement(st) } },
+                    !!onNavigate && { id: 'open', label: 'Open', srOnly: `${st.partner_name} in Settlement Runs`, onClick: () => go('op-settlement', { focus: st.id }) },
                   ]} />
                 </Td>
               </tr>
@@ -318,16 +376,20 @@ export function OperatorDashboard(
         <SectionCard level={2} title="Open tickets"
           subtitle={`${openTickets.length} open · ${breachedTickets.length} breached · a row opens the ticket`}
           action={<Btn variant="secondary" size="sm" onClick={() => go('op-tickets')}>See all</Btn>}>
-          <Table headers={['Subject', 'Priority', 'Status', 'Owner']}>
+          <Table headers={['Subject', 'Priority', 'Status', 'Owner', 'Actions']}>
             {openTickets.slice(0, 5).map(t => (
               <tr key={t.id} onClick={() => go('op-tickets', { focus: t.id })}
-                  {...rowKeys(!!onNavigate, () => go('op-tickets', { focus: t.id }))}
                   className={onNavigate ? 'dash__row-link' : undefined}
                   title={onNavigate ? 'Open this ticket' : undefined}>
                 <Td clamp>{t.subject}</Td>
                 <Td kind="status"><PriorityPill priority={t.priority} /></Td>
                 <Td kind="status"><StatusPill status={t.status} /></Td>
                 <Td clamp>{t.owner || 'Unassigned'}</Td>
+                <Td>
+                  <RowActions label={t.subject} actions={[
+                    !!onNavigate && { id: 'open', label: 'Open', srOnly: `ticket: ${t.subject}`, onClick: () => go('op-tickets', { focus: t.id }) },
+                  ]} />
+                </Td>
               </tr>
             ))}
           </Table>
@@ -335,16 +397,6 @@ export function OperatorDashboard(
       </div>
     </div>
   )
-}
-
-/* A row that opens its record answers Enter as well as a click. The row's
-   buttons keep their own Enter (RowActions stops it reaching the row). */
-function rowKeys(clickable: boolean, open: () => void) {
-  if (!clickable) return {}
-  return {
-    tabIndex: 0,
-    onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); open() } },
-  }
 }
 
 function Figure({ label, value, sub }: { label: string; value: string; sub?: string }) {

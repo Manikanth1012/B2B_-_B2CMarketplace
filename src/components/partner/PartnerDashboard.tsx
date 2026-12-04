@@ -3,7 +3,8 @@ import { SectionCard, Table, Td, fmtMoney, fmtInt, Btn, PageHeader } from '../op
 import { loadSellerRecord } from '../../lib/partnerRepo'
 import type { SellerRecord } from '../../lib/partnerRepo'
 import { loadSellerOrders, type OrderBook } from '../../lib/fulfilmentRepo'
-import { isOpen, nextStep, type SellerOrder } from '../../lib/fulfilment'
+import { nextStep, ownSales, placedAt, toFulfil, type SellerOrder } from '../../lib/fulfilment'
+import { sellerTierVolume } from '../../lib/sellerVolume'
 import { moneySplit } from '../../lib/partnerCommerce'
 import { stateOf } from '../../lib/listingLifecycle'
 import { byCurrency, money, rankingIn } from '../../lib/money'
@@ -14,7 +15,6 @@ import { BarChart, ColumnChart, compactNumber } from '../ui/charts'
 import { Spinner } from '../ui/Spinner'
 import { Callout } from '../OnboardingJourney'
 import type { PartnerView } from '../../types/view'
-import { PARTNER_ORDERS, PARTNER_PLAN } from './data'
 
 /* How far back the sales figures look. Orders carry the day they were placed,
    so the period is real; payouts, listings and fulfilment are states, not
@@ -27,7 +27,6 @@ const PERIODS: { id: Period; label: string }[] = [
 ]
 
 const DAY = 86_400_000
-const placedAt = (o: SellerOrder) => Date.parse(o.placed_date ?? o.created_at)
 
 const QUICK: { to: PartnerView; label: string }[] = [
   { to: 'pt-listings', label: 'My listings' },
@@ -71,26 +70,28 @@ export function PartnerDashboard({ partnerId, onNavigate }: {
 
   /* A shared order carries other sellers' lines; this seller's sales are their
      own lines only, in the order's currency. A failed order sold nothing. */
-  const orderOf = new Map(book.orders.map(o => [o.id, o]))
-  const myLines = book.lines.filter(l => book.mine.has(l.product_id) && orderOf.has(l.order_id) && !orderOf.get(l.order_id)!.failed)
-  const valueOf = (orderId: string) => myLines.filter(l => l.order_id === orderId).reduce((a, l) => a + l.price * l.quantity, 0)
+  /* Only paid orders are sales: not one awaiting payment, held, cancelled or
+     failed (the database's own rule, `isSale`). */
+  const sold = ownSales(book)
+  const ownLines = (orderId: string) => book.lines.filter(l => l.order_id === orderId && book.mine.has(l.product_id))
+  const valueOf = (orderId: string) => ownLines(orderId).reduce((a, l) => a + l.price * l.quantity, 0)
   const days = period === 'all' ? null : Number(period)
-  const inWindow = (orderId: string, from: number, to: number) => {
-    const t = placedAt(orderOf.get(orderId)!)
+  const inWindow = (o: SellerOrder, from: number, to: number) => {
+    const t = placedAt(o)
     return Number.isFinite(t) && t > from && t <= to
   }
-  const linesIn = (from: number, to: number) => myLines.filter(l => days === null || inWindow(l.order_id, from, to))
-  const asMoney = (ls: typeof myLines) => ls.map(l => money(l.price * l.quantity, orderOf.get(l.order_id)!.currency))
-  const periodLines = linesIn(days === null ? -Infinity : now - days * DAY, Infinity)
-  const current = byCurrency(asMoney(periodLines))
+  const salesIn = (from: number, to: number) => sold.filter(x => days === null || inWindow(x.order, from, to))
+  const asMoney = (xs: typeof sold) => xs.map(x => money(x.line.price * x.line.quantity, x.order.currency))
+  const periodSales = salesIn(days === null ? -Infinity : now - days * DAY, Infinity)
+  const current = byCurrency(asMoney(periodSales))
   const sales = groupsToKpi(current, fmtIn, '—', rank)
-  const ordersInPeriod = new Set(periodLines.map(l => l.order_id)).size
+  const ordersInPeriod = new Set(periodSales.map(x => x.order.id)).size
 
   /* A delta only where there is a real previous period to compare with: the
      same number of days before this one, in the headline currency. */
   let delta: { text: string; direction: 'up' | 'down' | 'flat' } | undefined
   if (days !== null && sales.unit) {
-    const prev = byCurrency(asMoney(linesIn(now - 2 * days * DAY, now - days * DAY))).find(g => g.currency === sales.unit)
+    const prev = byCurrency(asMoney(salesIn(now - 2 * days * DAY, now - days * DAY))).find(g => g.currency === sales.unit)
     const cur = current.find(g => g.currency === sales.unit)
     if (prev && prev.total.amount > 0 && cur) {
       const r = Math.round(((cur.total.amount - prev.total.amount) / prev.total.amount) * 100)
@@ -103,7 +104,7 @@ export function PartnerDashboard({ partnerId, onNavigate }: {
   const payouts = groupsToKpi(byCurrency(unpaid.map(s => money(Number(s.net), s.currency))), fmtIn, '—', rank)
   const disputed = rec.statements.filter(s => s.disputed)
 
-  const open = book.orders.filter(isOpen)
+  const open = book.orders.filter(toFulfil)
   const failed = book.orders.filter(o => o.failed)
 
   const listings = rec.listings
@@ -115,6 +116,12 @@ export function PartnerDashboard({ partnerId, onNavigate }: {
   const catName = (id: string) => rec.categories.find(c => c.id === id)?.name ?? id
 
   const n = (count: number, one: string, many: string) => `${fmtInt(count)} ${count === 1 ? one : many}`
+  /* A read that failed is said, not shown as zero. The order book's error
+     covers the orders or their lines; the record names each part it missed. */
+  const NA = "Couldn't load"
+  const ordersFailed = !!book.loadError && book.orders.length === 0
+  const salesFailed = !!book.loadError
+  const payoutsFailed = !!rec.loadError && /statements:/.test(rec.loadError)
 
   const attention: MaybeAttention[] = [
     failed.length > 0 && {
@@ -158,10 +165,12 @@ export function PartnerDashboard({ partnerId, onNavigate }: {
 
   /* Each chart is one currency: the headline currency of its card. */
   const chartCurrency = sales.unit ?? home
-  const listingSales = new Map<string, number>()
-  for (const l of periodLines) {
-    if (orderOf.get(l.order_id)!.currency !== chartCurrency) continue
-    listingSales.set(l.product_name, (listingSales.get(l.product_name) ?? 0) + l.price * l.quantity)
+  /* Keyed by product id: two listings can share a name. */
+  const listingSales = new Map<string, { label: string; value: number }>()
+  for (const { line, order } of periodSales) {
+    if (order.currency !== chartCurrency) continue
+    const had = listingSales.get(line.product_id)
+    listingSales.set(line.product_id, { label: line.product_name, value: (had?.value ?? 0) + line.price * line.quantity })
   }
   /* The currency with the most statements, so the series has the most periods to show. */
   const payoutCurrency = byCurrency(rec.statements.map(s => money(Number(s.net), s.currency)))
@@ -175,17 +184,12 @@ export function PartnerDashboard({ partnerId, onNavigate }: {
   const somePending = payoutSeries.some(p => p.s.status !== 'paid')
 
   /* The plan split, illustrated on a $1,000 sale. The tier is read against the
-     same trailing figure the Settlement plan screen uses, so the two agree. */
+     seller's real trailing twelve-month gross (`sellerTierVolume`), the same
+     figure the Settlement plan screen uses, so the two agree. With no plan on
+     file there is nothing to illustrate: no demo plan stands in for it. */
   const plan = rec.plan
-  const planVolume = PARTNER_ORDERS.reduce((a, o) => a + o.gross, 0)
-  const split = plan
-    ? moneySplit(plan, 1000, planVolume)
-    : {
-        gross: 1000, commission: PARTNER_PLAN.base * 10, commissionRate: PARTNER_PLAN.base,
-        fees: 21, keep: 1000 - PARTNER_PLAN.base * 10 - 21,
-        commissionShare: PARTNER_PLAN.base, feesShare: 2.1,
-        keepShare: 100 - PARTNER_PLAN.base - 2.1,
-      }
+  const volume = sellerTierVolume(book, moneyBook, now)
+  const split = plan ? moneySplit(plan, 1000, volume.amount) : null
   const usd = (x: number) => `$${fmtMoney(x)}`
 
   const partner = rec.partner
@@ -214,15 +218,17 @@ export function PartnerDashboard({ partnerId, onNavigate }: {
       )}
 
       <KpiRow label="Seller summary">
-        <KpiCard variant="money" label="Sales" unit={sales.unit} value={sales.value} breakdown={sales.breakdown} delta={delta}
-          status={`${n(ordersInPeriod, 'order', 'orders')} · ${periodWords}`}
+        <KpiCard variant="money" label="Sales" unit={salesFailed ? undefined : sales.unit} value={salesFailed ? NA : sales.value}
+          breakdown={salesFailed ? undefined : sales.breakdown} delta={salesFailed ? undefined : delta}
+          status={salesFailed ? 'Your orders could not be read in full' : `${n(ordersInPeriod, 'order', 'orders')} · ${periodWords}`}
           context="Your own lines, before commission" />
-        <KpiCard variant="money" label="Payouts due" unit={payouts.unit} value={payouts.value} breakdown={payouts.breakdown}
-          status={unpaid.length === 0 ? 'Every statement is paid' : `${n(unpaid.length, 'statement', 'statements')} not yet paid`}
+        <KpiCard variant="money" label="Payouts due" unit={payoutsFailed ? undefined : payouts.unit}
+          value={payoutsFailed ? NA : payouts.value} breakdown={payoutsFailed ? undefined : payouts.breakdown}
+          status={payoutsFailed ? 'Your statements could not be read' : unpaid.length === 0 ? 'Every statement is paid' : `${n(unpaid.length, 'statement', 'statements')} not yet paid`}
           link={{ label: 'Settlement statements', onClick: () => go('pt-settlement') }} />
-        <KpiCard variant="ops" label="Orders to fulfil" value={fmtInt(open.length)}
-          tone={open.length > 0 ? 'warning' : undefined}
-          status={failed.length ? `${n(failed.length, 'failed order needs', 'failed orders need')} action` : 'Nothing failed'}
+        <KpiCard variant="ops" label="Orders to fulfil" value={ordersFailed ? NA : fmtInt(open.length)}
+          tone={!ordersFailed && open.length > 0 ? 'warning' : undefined}
+          status={ordersFailed ? 'Your orders could not be read' : failed.length ? `${n(failed.length, 'failed order needs', 'failed orders need')} action` : 'Nothing failed'}
           link={{ label: 'Orders', srOnly: 'to fulfil', onClick: () => go('pt-orders') }} />
         <KpiCard variant={suspended.length + rejected.length > 0 ? 'risk' : 'ops'} label="Listings needing action" value={fmtInt(needAction)}
           status={`${fmtInt(live.length)} of ${fmtInt(listings.length)} live · ${fmtInt(inReview.length)} in review`}
@@ -249,7 +255,7 @@ export function PartnerDashboard({ partnerId, onNavigate }: {
             {listingSales.size > 0
               ? <BarChart label={`Sales by listing, in ${chartCurrency}, ranked`} share max={8}
                   format={x => fmtIn(x, chartCurrency)}
-                  data={[...listingSales].map(([label, value]) => ({ label, value }))} />
+                  data={[...listingSales.values()]} />
               : <p className="c-sub">No sales in this period.</p>}
           </div>
         </SectionCard>
@@ -275,7 +281,7 @@ export function PartnerDashboard({ partnerId, onNavigate }: {
           {needing.length > 0
             ? <Table headers={['Order', 'Buyer', 'Value', 'Next step', 'Actions']}>
                 {needing.map(o => {
-                  const first = myLines.find(l => l.order_id === o.id)
+                  const first = ownLines(o.id)[0]
                   return (
                     <tr key={o.id}>
                       <Td>
@@ -299,22 +305,35 @@ export function PartnerDashboard({ partnerId, onNavigate }: {
             : <p className="c-sub dash__body">Nothing waiting on you.</p>}
         </SectionCard>
 
-        <SectionCard level={2} title="Where your money goes" subtitle={`Illustrated on a $1,000 sale · Plan: ${plan?.name ?? PARTNER_PLAN.name}`}>
+        <SectionCard level={2} title="Where your money goes"
+          subtitle={plan ? `Illustrated on a $1,000 sale · Plan: ${plan.name}` : 'No commission plan on file'}>
           <div className="dash__body">
-            <BarChart label="A $1,000 sale, split between you, commission and payment fees" share sort={false}
-              format={usd}
-              data={[
-                { label: 'You keep', value: split.keep, colour: 'var(--chart-1)' },
-                { label: 'Commission', value: split.commission, colour: 'var(--chart-3)' },
-                { label: 'Payment fees', value: split.fees, colour: 'var(--chart-6)' },
-              ]} />
-            <dl className="dash__rows dash__note">
-              <Row label="Your plan" value={plan?.name ?? PARTNER_PLAN.name} />
-              <Row label="Commission" value={`${split.commissionRate}% — ${usd(split.commission)}`} />
-              <Row label="Payment fees" value={plan ? `${usd(split.fees)} — ${plan.fees}` : usd(split.fees)} />
-              <Row label="Payout cycle" value={plan?.cycle ?? PARTNER_PLAN.cycle} />
-              <Row label="Holdback" value={plan?.hold ?? PARTNER_PLAN.hold} />
-            </dl>
+            {plan && split ? (
+              <>
+                <BarChart label="A $1,000 sale, split between you, commission and payment fees" share sort={false}
+                  format={usd}
+                  data={[
+                    { label: 'You keep', value: split.keep, colour: 'var(--chart-1)' },
+                    { label: 'Commission', value: split.commission, colour: 'var(--chart-3)' },
+                    { label: 'Payment fees', value: split.fees, colour: 'var(--chart-6)' },
+                  ]} />
+                <dl className="dash__rows dash__note">
+                  <Row label="Your plan" value={plan.name} />
+                  <Row label="Commission" value={`${split.commissionRate}% — ${usd(split.commission)}`} />
+                  <Row label="Payment fees" value={`${usd(split.fees)} — ${plan.fees}`} />
+                  <Row label="Payout cycle" value={plan.cycle} />
+                  <Row label="Holdback" value={plan.hold} />
+                </dl>
+                <p className="dash__note">
+                  The rate is read against your trailing twelve-month gross on paid orders: {fmtIn(volume.amount, volume.currency)}
+                  {volume.missing.length > 0 && ` (excludes sales in ${volume.missing.join(', ')}, which have no rate loaded)`}.
+                </p>
+              </>
+            ) : (
+              <p className="c-sub">
+                No commission plan on file. A plan is counter-signed at the agreements gate, and nothing settles without one.
+              </p>
+            )}
             <div className="dash__note">
               <Btn variant="secondary" size="sm" onClick={() => go('pt-plan')}>Full settlement plan</Btn>
             </div>

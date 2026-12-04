@@ -15,7 +15,9 @@ export interface AttentionItem {
   title: string
   /** One line more: why it matters, or the money involved. */
   detail?: ReactNode
-  action: { label: string; onClick: () => void }
+  /** `srOnly` finishes the button's name for a screen reader; it defaults to
+      the item's title, so two "Open My listings" buttons are never the same name. */
+  action: { label: string; onClick: () => void; srOnly?: string }
 }
 
 const RANK: Record<AttentionTone, number> = { danger: 0, warning: 1, info: 2 }
@@ -62,7 +64,7 @@ export function AttentionList({ items, empty = 'Nothing is waiting on you.', lab
               {it.detail && <div className="attn__detail">{it.detail}</div>}
             </div>
             <button type="button" className="c-btn c-btn--secondary c-btn--sm attn__go" onClick={it.action.onClick}>
-              {it.action.label}
+              {it.action.label}<span className="sr-only">: {it.action.srOnly ?? it.title}</span>
               <ArrowRight size={14} aria-hidden="true" />
             </button>
           </li>

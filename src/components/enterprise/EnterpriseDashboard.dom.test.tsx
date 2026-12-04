@@ -5,14 +5,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 
-const data = vi.hoisted(() => ({ book: null as unknown, orders: [] as unknown[], enquiries: [] as unknown[] }))
+const data = vi.hoisted(() => ({ book: null as unknown, orders: [] as unknown[], enquiries: [] as unknown[], ordersError: null as string | null }))
 
 vi.mock('../../lib/supabase', () => ({
   supabase: {
     from: () => {
       const b: Record<string, unknown> = {}
       b.select = () => b
-      b.order = async () => ({ data: data.orders, error: null })
+      b.order = async () => (data.ordersError ? { data: null, error: { message: data.ordersError } } : { data: data.orders, error: null })
       return b
     },
   },
@@ -63,6 +63,7 @@ function seed() {
     { order_ref: 'ORD-8', seller: 'Kestrel', total: 50, currency: 'USD', placed_date: '2026-11-19', failed: false, stage: 0, stages: ['Placed', 'Live'] },
   ]
   data.enquiries = []
+  data.ordersError = null
 }
 
 describe('EnterpriseDashboard', () => {
@@ -136,5 +137,55 @@ describe('EnterpriseDashboard', () => {
     expect(go).toHaveBeenLastCalledWith('en-security')
     fireEvent.click(screen.getByRole('button', { name: 'All orders' }))
     expect(go).toHaveBeenLastCalledWith('en-orders')
+  })
+
+  it('adds only home-currency invoices to the budget and says what it left out', async () => {
+    seed()
+    render(<EnterpriseDashboard onNavigate={vi.fn()} />)
+    const row = await screen.findByRole('group', { name: 'Account summary' })
+    const budget = [...row.querySelectorAll('.kpi-card')].find(c => c.querySelector('.kpi-card__label')?.textContent === 'Budget used')!
+    /* KES 80,000 + 85,000 of a 10,000,000 budget; the USD 400 invoice is named, not added. */
+    expect(budget.querySelector('.kpi-card__value')?.textContent).toBe('1.7%')
+    expect(budget.querySelector('.kpi-card__unit')?.textContent).toBe('% of budget')
+    expect(budget.className).not.toContain('kpi-card--money')
+    expect(budget.textContent).toMatch(/excludes USD 400/)
+  })
+
+  it('shows "Couldn’t load" rather than "Nothing unpaid" when the invoices did not load, and says the orders did not', async () => {
+    seed()
+    ;(data.book as Record<string, unknown>).invoices = []
+    ;(data.book as Record<string, unknown>).loadError = 'Some of this did not load (invoices: permission denied).'
+    data.ordersError = 'timeout'
+    render(<EnterpriseDashboard onNavigate={vi.fn()} />)
+    const row = await screen.findByRole('group', { name: 'Account summary' })
+    const card = (label: string) => [...row.querySelectorAll('.kpi-card')].find(c => c.querySelector('.kpi-card__label')?.textContent === label)!
+    expect(card('Invoices due').querySelector('.kpi-card__value')?.textContent).toBe("Couldn't load")
+    expect(card('Invoices due').textContent).not.toMatch(/Nothing unpaid/)
+    expect(card('Budget used').querySelector('.kpi-card__value')?.textContent).toBe("Couldn't load")
+    /* Requisitions loaded, so that card still counts. */
+    expect(card('Awaiting approval').querySelector('.kpi-card__value')?.textContent).toBe('KES 250000')
+    expect(screen.getByText('Some of your account did not load')).toBeTruthy()
+    expect(await screen.findByText(/Your orders did not load \(timeout\)/)).toBeTruthy()
+    const list = screen.getByRole('list', { name: 'Needs attention' })
+    expect(within(list).getByText("Couldn't check invoices")).toBeTruthy()
+    expect(within(list).getByText("Couldn't check orders")).toBeTruthy()
+  })
+
+  it('tells two invoices in one period apart by their kind', async () => {
+    seed()
+    const book = data.book as { invoices: unknown[] }
+    book.invoices.push({ ...(book.invoices[1] as object), id: 'I2b', kind: 'oneoff', total: 3000, issued: '2026-10-05', status: 'open' })
+    render(<EnterpriseDashboard onNavigate={vi.fn()} />)
+    await screen.findByRole('group', { name: 'Account summary' })
+    const invoiced = [...document.querySelectorAll('figure.ui-chart')].find(f => f.querySelector('table caption')?.textContent === 'Invoice totals by period, in KES')!
+    const labels = [...invoiced.querySelectorAll('tbody th')].map(t => t.textContent)
+    expect(labels).toEqual(['Sep 2026', 'Oct 2026 (recurring)', 'Oct 2026 (one-off)'])
+  })
+
+  it('names the suspended subscription on its button', async () => {
+    seed()
+    render(<EnterpriseDashboard onNavigate={vi.fn()} />)
+    const list = await screen.findByRole('list', { name: 'Needs attention' })
+    expect(within(list).getByRole('button', { name: /^See the subscription\W+Sub 3$/ })).toBeTruthy()
   })
 })

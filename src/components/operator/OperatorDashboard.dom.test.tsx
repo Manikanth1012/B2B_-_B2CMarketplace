@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 
-const db = vi.hoisted(() => ({ tables: {} as Record<string, unknown> }))
+const db = vi.hoisted(() => ({ tables: {} as Record<string, unknown>, updateError: null as string | null }))
 
 vi.mock('../../lib/supabase', () => {
   const builder = (table: string) => {
@@ -13,9 +13,12 @@ vi.mock('../../lib/supabase', () => {
       return v instanceof Error ? { data: null, error: { message: v.message } } : { data: v ?? [], error: null }
     }
     const b: Record<string, unknown> = {}
-    for (const m of ['select', 'eq', 'in', 'order', 'update']) b[m] = () => b
+    let updating = false
+    for (const m of ['select', 'eq', 'in', 'order']) b[m] = () => b
+    b.update = () => { updating = true; return b }
     b.maybeSingle = async () => result()
-    b.then = (ok: (r: unknown) => unknown, bad?: (e: unknown) => unknown) => Promise.resolve(result()).then(ok, bad)
+    b.then = (ok: (r: unknown) => unknown, bad?: (e: unknown) => unknown) =>
+      Promise.resolve(updating ? { data: null, error: db.updateError ? { message: db.updateError } : null } : result()).then(ok, bad)
     return b
   }
   return { supabase: { from: builder } }
@@ -26,8 +29,10 @@ vi.mock('../../lib/MarketContext', () => ({
     book: { currencies: [{ code: 'USD', is_reporting: true }], rates: [] },
   }),
 }))
-const due = vi.hoisted(() => ({ rows: [] as unknown[] }))
-vi.mock('../../lib/refundDueRepo', () => ({ loadRefundsDue: async () => due.rows }))
+const due = vi.hoisted(() => ({ rows: [] as unknown[], error: null as string | null }))
+vi.mock('../../lib/refundDueRepo', () => ({ loadRefundsDue: async () => ({ rows: due.rows, error: due.error }) }))
+const toasts = vi.hoisted(() => ({ fn: vi.fn() }))
+vi.mock('./shared', async orig => ({ ...(await orig<typeof import('./shared')>()), toast: (...a: unknown[]) => toasts.fn(...a) }))
 
 import { OperatorDashboard } from './OperatorDashboard'
 
@@ -64,6 +69,9 @@ function seed() {
     partners: [{ id: 'PTR-1', status: 'review' }],
     orders: [{ id: 'O-1', order_ref: 'ORD-1', total: 500, currency: 'AED' }],
   }
+  db.updateError = null
+  due.error = null
+  toasts.fn.mockReset()
   due.rows = [{ id: 'PA-1', reference: 'PAY-1', amount: 10, currency: 'KES', provider: null, gateway_ref: null, instrument: null, reason: 'x', decided_at: null }]
 }
 
@@ -152,5 +160,57 @@ describe('OperatorDashboard', () => {
     render(<OperatorDashboard onNavigate={vi.fn()} />)
     const row = await screen.findByRole('group', { name: 'Marketplace summary' })
     expect(within(row).getByText('Held orders could not be read')).toBeTruthy()
+  })
+
+  it('says it could not check settlements when that read fails, rather than "Nothing waiting"', async () => {
+    seed()
+    db.tables.settlement_statements = new Error('permission denied for settlement_statements')
+    render(<OperatorDashboard onNavigate={vi.fn()} />)
+    const row = await screen.findByRole('group', { name: 'Marketplace summary' })
+    const card = [...row.querySelectorAll('.kpi-card')].find(c => c.textContent?.includes('Settlements awaiting approval'))!
+    expect(card.querySelector('.kpi-card__value')?.textContent).toBe("Couldn't load")
+    expect(card.textContent).not.toMatch(/Nothing waiting/)
+    expect(screen.getByText('Some of the dashboard did not load')).toBeTruthy()
+    const list = screen.getByRole('list', { name: 'Needs attention' })
+    expect(within(list).getByText("Couldn't check settlement statements awaiting approval")).toBeTruthy()
+  })
+
+  it('says it could not check refunds at the provider when that read fails', async () => {
+    seed()
+    due.rows = []
+    due.error = 'payment_attempts: timeout'
+    render(<OperatorDashboard onNavigate={vi.fn()} />)
+    const list = await screen.findByRole('list', { name: 'Needs attention' })
+    expect(await within(list).findByText("Couldn't check payments to refund at the provider")).toBeTruthy()
+  })
+
+  it('keeps a settlement in the list and says so when the approval is refused', async () => {
+    seed()
+    db.updateError = 'new row violates row-level security policy'
+    render(<OperatorDashboard onNavigate={vi.fn()} />)
+    const approve = await screen.findByRole('button', { name: 'Approve Nimbus Sensors' })
+    fireEvent.click(approve)
+    await vi.waitFor(() => expect(toasts.fn).toHaveBeenCalled())
+    expect(toasts.fn.mock.calls[0][0]).toMatch(/Nimbus Sensors was not approved: new row violates/)
+    expect(toasts.fn.mock.calls[0][1]).toBe('error')
+    expect(screen.getByRole('button', { name: 'Approve Nimbus Sensors' })).toBeTruthy()
+
+    db.updateError = null
+    fireEvent.click(screen.getByRole('button', { name: 'Approve Nimbus Sensors' }))
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Approve Nimbus Sensors' })).toBeNull())
+  })
+
+  it('opens a settlement or a ticket from a named button, and every attention button has its own name', async () => {
+    seed()
+    const go = vi.fn()
+    render(<OperatorDashboard onNavigate={go} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Nimbus Sensors in Settlement Runs' }))
+    expect(go).toHaveBeenLastCalledWith('op-settlement', { focus: 'S-1' })
+    fireEvent.click(screen.getByRole('button', { name: 'Open ticket: Router offline' }))
+    expect(go).toHaveBeenLastCalledWith('op-tickets', { focus: 'T-1' })
+    /* No row is a tab stop of its own any more. */
+    expect(document.querySelectorAll('tr[tabindex]')).toHaveLength(0)
+    const names = within(screen.getByRole('list', { name: 'Needs attention' })).getAllByRole('button').map(b => b.textContent)
+    expect(new Set(names).size).toBe(names.length)
   })
 })
