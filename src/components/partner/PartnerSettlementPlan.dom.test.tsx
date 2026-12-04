@@ -2,7 +2,7 @@
    real trailing gross, through the same helper as the dashboard, so the two
    screens quote the same rate. CI has no Supabase keys, so the reads are mocked. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 vi.mock('../../lib/supabase', () => ({ supabase: {} }))
 vi.mock('../../lib/MarketContext', () => ({
@@ -11,9 +11,12 @@ vi.mock('../../lib/MarketContext', () => ({
     book: { currencies: [{ code: 'USD', is_reporting: true, minor_units: 2 }], rates: [] },
   }),
 }))
-const data = vi.hoisted(() => ({ rec: null as unknown, book: null as unknown }))
+const data = vi.hoisted(() => ({ rec: null as unknown, book: null as unknown, volume: null as unknown, volumeThrows: false }))
 vi.mock('../../lib/partnerRepo', () => ({ loadSellerRecord: async () => data.rec }))
-vi.mock('../../lib/fulfilmentRepo', () => ({ loadSellerOrders: async () => data.book }))
+vi.mock('../../lib/fulfilmentRepo', () => ({
+  loadSellerOrders: async () => data.book,
+  loadSellerVolume: async () => { if (data.volumeThrows) throw new Error('network down'); return data.volume ?? data.book },
+}))
 vi.mock('../../lib/supportRepo', () => ({ loadSupport: vi.fn(), raiseTicket: vi.fn() }))
 vi.mock('../../lib/attachmentRepo', () => ({ attachFile: vi.fn() }))
 
@@ -50,6 +53,8 @@ function seed() {
     mine: new Set(['P']),
     parts: [],
   }
+  data.volume = null
+  data.volumeThrows = false
 }
 
 describe('PartnerSettlementPlan', () => {
@@ -61,6 +66,7 @@ describe('PartnerSettlementPlan', () => {
     const stat = (label: string) => screen.getByText(label).closest('.c-stat')!.querySelector('.c-stat__value')?.textContent
     expect(stat('Current rate')).toBe('10%')
     expect(stat('Trailing gross')).toBe('USD 1200')
+    expect(document.querySelectorAll('tbody .status-badge').length).toBeGreaterThan(0)
   })
 
   it('quotes the same rate as the dashboard', async () => {
@@ -78,5 +84,42 @@ describe('PartnerSettlementPlan', () => {
     ;(data.rec as Record<string, unknown>).plan = null
     render(<PartnerSettlementPlan partnerId="PTR-1" />)
     expect(await screen.findByText('No plan is assigned yet')).toBeTruthy()
+  })
+
+  it('shows no tier and no $0 volume when the orders did not load, and does not pre-fill the review with one', async () => {
+    seed()
+    data.volume = { orders: [], lines: [], mine: new Set(), loadError: 'Your order lines did not load (timeout).' }
+    render(<PartnerSettlementPlan partnerId="PTR-1" />)
+    expect((await screen.findAllByText("Couldn't work out your trailing volume")).length).toBeGreaterThan(0)
+    expect(screen.getByText(/Your order lines did not load \(timeout\)/)).toBeTruthy()
+    const stat = (label: string) => screen.getByText(label).closest('.c-stat')!.querySelector('.c-stat__value')?.textContent
+    expect(stat('Current rate')).toBe('—')
+    expect(stat('Trailing gross')).toBe('—')
+    expect(document.body.textContent).not.toMatch(/USD 0\b|\$0\.00 more/)
+    /* No tier is marked as the seller's. */
+    expect(document.querySelectorAll('tbody .status-badge').length).toBe(0)
+    expect((screen.getByRole('button', { name: /Download schedule/ }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Request a tier review' }))
+    const box = (await screen.findAllByRole('textbox')).find(t => (t as HTMLTextAreaElement).value.includes('CP-IOT')) as HTMLTextAreaElement
+    expect(box.value).toMatch(/could not be worked out/)
+    expect(box.value).not.toMatch(/USD 0|settling at/)
+  })
+
+  it('stops the spinner and says why when the orders read throws', async () => {
+    seed()
+    data.volumeThrows = true
+    render(<PartnerSettlementPlan partnerId="PTR-1" />)
+    expect((await screen.findAllByText("Couldn't work out your trailing volume")).length).toBeGreaterThan(0)
+    expect(screen.getByText(/network down/)).toBeTruthy()
+    expect(document.querySelector('.spinner')).toBeNull()
+  })
+
+  it('on the dashboard, a failed orders read shows no commission tier', async () => {
+    seed()
+    data.book = { orders: [], lines: [], mine: new Set(), parts: [], loadError: 'Your orders did not load (timeout).' }
+    render(<PartnerDashboard partnerId="PTR-1" onNavigate={vi.fn()} />)
+    expect(await screen.findByText(/Couldn't work out your trailing volume/)).toBeTruthy()
+    expect(screen.queryByText(/% — \$/)).toBeNull()
+    expect(screen.queryByText(/trailing twelve-month gross on paid orders/)).toBeNull()
   })
 })

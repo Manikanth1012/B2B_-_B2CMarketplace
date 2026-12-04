@@ -54,8 +54,19 @@ export function PartnerDashboard({ partnerId, onNavigate }: {
   useEffect(() => {
     if (!partnerId) return
     let live = true
-    void loadSellerRecord(partnerId).then(r => { if (live) setRec(r) })
-    void loadSellerOrders(partnerId).then(b => { if (live) setBook(b) })
+    /* A read that throws becomes a load error, so the spinner stops and the page says why. */
+    const why = (e: unknown, what: string) => `${what} did not load (${e instanceof Error ? e.message : 'unknown error'}).`
+    loadSellerRecord(partnerId)
+      .then(r => { if (live) setRec(r) })
+      .catch(e => {
+        if (live) setRec({
+          partner: null, plan: null, approvals: [], listings: [], evidence: [], rules: [], statements: [],
+          categories: [], documents: [], matrix: [], loadError: why(e, 'Your record'),
+        })
+      })
+    loadSellerOrders(partnerId)
+      .then(b => { if (live) setBook(b) })
+      .catch(e => { if (live) setBook({ orders: [], lines: [], mine: new Set(), parts: [], loadError: why(e, 'Your orders') }) })
     return () => { live = false }
   }, [partnerId])
 
@@ -188,8 +199,10 @@ export function PartnerDashboard({ partnerId, onNavigate }: {
      figure the Settlement plan screen uses, so the two agree. With no plan on
      file there is nothing to illustrate: no demo plan stands in for it. */
   const plan = rec.plan
-  const volume = sellerTierVolume(book, moneyBook, now)
-  const split = plan ? moneySplit(plan, 1000, volume.amount) : null
+  /* With the orders or their lines unread the volume is unknown, not zero:
+     no tier is read from it. */
+  const volume = book.loadError ? null : sellerTierVolume(book, moneyBook, now)
+  const split = plan && volume ? moneySplit(plan, 1000, volume.amount) : null
   const usd = (x: number) => `$${fmtMoney(x)}`
 
   const partner = rec.partner
@@ -308,7 +321,17 @@ export function PartnerDashboard({ partnerId, onNavigate }: {
         <SectionCard level={2} title="Where your money goes"
           subtitle={plan ? `Illustrated on a $1,000 sale · Plan: ${plan.name}` : 'No commission plan on file'}>
           <div className="dash__body">
-            {plan && split ? (
+            {plan && !split ? (
+              <>
+                <p className="dash__danger-text">Couldn't work out your trailing volume, so the commission tier is not shown.</p>
+                <dl className="dash__rows dash__note">
+                  <Row label="Your plan" value={plan.name} />
+                  <Row label="Payment fees" value={plan.fees} />
+                  <Row label="Payout cycle" value={plan.cycle} />
+                  <Row label="Holdback" value={plan.hold} />
+                </dl>
+              </>
+            ) : plan && split && volume ? (
               <>
                 <BarChart label="A $1,000 sale, split between you, commission and payment fees" share sort={false}
                   format={usd}

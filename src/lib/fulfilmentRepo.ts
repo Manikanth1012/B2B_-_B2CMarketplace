@@ -166,3 +166,62 @@ function friendly(message: string): string {
   const raised = /(?:ERROR:\s*)?(?:P0001:\s*)?(.*)$/.exec(message)
   return raised?.[1] ?? message
 }
+
+/* ---------------------------------------------------- trailing volume -- */
+
+export interface VolumeBook {
+  orders: SellerOrder[]
+  lines: SellerLine[]
+  mine: Set<string>
+  /** Set when the orders or their lines could not be read: the volume is then unknown, not zero. */
+  loadError?: string
+}
+
+/**
+ * What the commission tier is read against, and nothing more: the seller's
+ * orders created in the trailing twelve months (filtered on the server, so the
+ * read does not grow with the seller's history), their lines, and which SKUs
+ * are the seller's own. No parts and no other columns. Under the seller's own
+ * RLS, as `loadSellerOrders`. Never throws.
+ */
+export async function loadSellerVolume(partnerId: string, now: Date = new Date()): Promise<VolumeBook> {
+  const since = new Date(now.getTime() - 365 * 86_400_000).toISOString()
+  try {
+    const [o, mine] = await Promise.all([
+      supabase.from('orders')
+        .select('id, order_ref, status, failed, currency, placed_date, created_at, stage, stages, total')
+        .gte('created_at', since),
+      supabase.from('products').select('id').eq('partner_id', partnerId),
+    ])
+    if (o.error) return { orders: [], lines: [], mine: new Set(), loadError: `Your orders did not load (${o.error.message}).` }
+    if (mine.error) return { orders: [], lines: [], mine: new Set(), loadError: `Your listings did not load (${mine.error.message}).` }
+    const orders = ((o.data ?? []) as Record<string, unknown>[]).map(row => ({
+      ...row,
+      total: Number(row.total ?? 0),
+      stage: Number(row.stage ?? 0),
+      stages: (row.stages ?? []) as string[],
+    })) as unknown as SellerOrder[]
+    const own = new Set(((mine.data ?? []) as { id: string }[]).map(p => p.id))
+    if (!orders.length || !own.size) return { orders, lines: [], mine: own }
+
+    /* Lines on this year's orders only; the order list above is already bounded by date. */
+    const items = await supabase.from('order_items')
+      .select('order_id, product_id, product_name, price, quantity')
+      .in('order_id', orders.map(x => x.id))
+    if (items.error) return { orders, lines: [], mine: own, loadError: `Your order lines did not load (${items.error.message}).` }
+    return {
+      orders,
+      mine: own,
+      lines: ((items.data ?? []) as Record<string, unknown>[]).map(l => ({
+        order_id: String(l.order_id),
+        product_id: String(l.product_id),
+        product_name: String(l.product_name ?? l.product_id),
+        price: Number(l.price ?? 0),
+        quantity: Number(l.quantity ?? 0),
+        fulfil: null,
+      })),
+    }
+  } catch (e) {
+    return { orders: [], lines: [], mine: new Set(), loadError: `Your orders did not load (${e instanceof Error ? e.message : 'unknown error'}).` }
+  }
+}
