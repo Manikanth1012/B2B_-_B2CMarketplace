@@ -745,10 +745,30 @@ export function outstanding(invoices: Invoice[]): { total: number; count: number
   }
 }
 
-/** Spend so far this financial year, by issue date — the figure "budget used"
-    has to mean, or it disagrees with the invoices sitting under it. */
+/* An invoice counts against the budget when it was issued this financial
+   year and is in the account's own currency, the currency the budget is set
+   in. An invoice in another currency the market takes is not added to it:
+   that sum would be a quantity of nothing (rule 9). It is reported instead,
+   by `excludedFromBudget`. */
+const thisYear = (i: Invoice, account: Account) => i.issued >= account.fy_starts
+const inBudgetCurrency = (i: Invoice, account: Account) => (i.currency || account.currency) === account.currency
+
+/** Spend so far this financial year, by issue date, in the account's own
+    currency — the figure "budget used" has to mean, or it disagrees with the
+    invoices sitting under it. */
 export function spentThisYear(invoices: Invoice[], account: Account): number {
-  return round2(invoices.filter(i => i.issued >= account.fy_starts).reduce((a, i) => a + i.total, 0))
+  return round2(invoices.filter(i => thisYear(i, account) && inBudgetCurrency(i, account)).reduce((a, i) => a + i.total, 0))
+}
+
+/** This year's invoices in other currencies, which `spentThisYear` leaves out:
+    one total per currency, so a screen can say what the budget figure excludes. */
+export function excludedFromBudget(invoices: Invoice[], account: Account): { currency: string; amount: number }[] {
+  const m = new Map<string, number>()
+  for (const i of invoices) {
+    if (!thisYear(i, account) || inBudgetCurrency(i, account)) continue
+    m.set(i.currency, round2((m.get(i.currency) ?? 0) + i.total))
+  }
+  return [...m].map(([currency, amount]) => ({ currency, amount })).sort((a, b) => a.currency.localeCompare(b.currency))
 }
 
 /** Budget used, next to how much of the year has actually gone. A percentage
@@ -756,6 +776,8 @@ export function spentThisYear(invoices: Invoice[], account: Account): number {
     the year. */
 export function budgetPosition(invoices: Invoice[], account: Account, today: string): {
   spent: number; budget: number; pct: number; yearPct: number; ahead: boolean; left: number
+  /** Invoices in other currencies, not in `spent`. */
+  excluded: { currency: string; amount: number }[]
 } {
   const spent = spentThisYear(invoices, account)
   const start = Date.parse(account.fy_starts)
@@ -764,7 +786,10 @@ export function budgetPosition(invoices: Invoice[], account: Account, today: str
     ? 0
     : round1(Math.min(100, Math.max(0, ((now - start) / (365 * 86400000)) * 100)))
   const pct = account.budget_year > 0 ? round1((spent / account.budget_year) * 100) : 0
-  return { spent, budget: account.budget_year, pct, yearPct, ahead: pct > yearPct, left: round2(account.budget_year - spent) }
+  return {
+    spent, budget: account.budget_year, pct, yearPct, ahead: pct > yearPct, left: round2(account.budget_year - spent),
+    excluded: excludedFromBudget(invoices, account),
+  }
 }
 
 /** One invoice covers every seller, so the useful breakdown is by seller. It is

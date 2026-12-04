@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Download, Pencil, Search } from 'lucide-react'
 import { Btn, DateRangeFilter, EmptyState, FieldRow, FilterBar, FormField, Id, Modal, PageHeader, RowActions, Select, StatusPill, Table, TableRow, Td, TextArea, TextInput, ToastHost, daysBefore, isoDay, toast } from './operator/shared'
 import { Callout } from './OnboardingJourney'
-import { Dialog, Drawer, Dropdown, KpiCard, KpiRow, Skeleton, Spinner, StatusBadge, Tabs, Toggle } from './ui'
+import { AttentionList, Dialog, Drawer, Dropdown, KpiCard, KpiRow, QuickLinks, Skeleton, Spinner, StatusBadge, Tabs, Toggle } from './ui'
 import { AreaChart, BarChart, ColumnChart, DonutChart, LineChart, Sparkline, categoryColour, compactNumber } from './ui/charts'
 import { contrast } from '../lib/contrast'
 
@@ -304,6 +304,30 @@ export function DesignSystemPage() {
           <KpiCard variant="risk" label="Overdue invoices" value="7" status="2 over 60 days" delta={{ text: '+2 this week', direction: 'down' }} context="Needs follow-up" />
           <KpiCard label="Orders" value="2,600" delta={{ text: '+4% vs last month', direction: 'up' }} context="All marketplaces" series={[12, 14, 13, 17, 16, 19, 21]} />
         </KpiRow>
+      </section>
+
+      <section className="ds__section" aria-labelledby="ds-attention">
+        <h2 id="ds-attention">Needs attention and quick actions</h2>
+        <p className="ds__lead">A home dashboard's exceptions, most urgent first (danger, then warning, then information; within a tone, the order given), each going to the screen where it is dealt with. A KPI card's <code>link</code> is the one named way on from a figure. Quick actions are secondary links, never the page's primary action.</p>
+        <div className="ds__charts">
+          <div className="ds__card">
+            <AttentionList items={[
+              { id: 'apps', tone: 'warning', title: '3 partner applications are in review', action: { label: 'Open onboarding', onClick: () => {} } },
+              { id: 'sla', tone: 'danger', title: '2 tickets are past the SLA', detail: '9 tickets open in all', action: { label: 'Open tickets', onClick: () => {} } },
+              { id: 'refunds', tone: 'info', title: '1 refund request is pending a decision', action: { label: 'Open refunds', onClick: () => {} } },
+            ]} />
+          </div>
+          <div className="ds__card">
+            <QuickLinks links={[
+              { id: 'cat', label: 'Catalogue review', onClick: () => {} },
+              { id: 'partners', label: 'Partners', meta: '18 active', onClick: () => {} },
+            ]} />
+          </div>
+          <div className="ds__card">
+            <KpiCard variant="ops" label="Open tickets" value="9" tone="danger" status="2 SLA breaches"
+              link={{ label: 'Tickets & SLA', srOnly: 'for the open tickets', onClick: () => {} }} />
+          </div>
+        </div>
       </section>
 
       <section className="ds__section" aria-labelledby="ds-charts">

@@ -231,3 +231,57 @@ export function dispatchSummary(rows: readonly DispatchRow[], orders: readonly S
     [...new Set(moving.map(o => (o.stages[o.stage + 1] ?? '').toLowerCase()))].filter(Boolean).join(' or ')
   }, with ${carriers.length === 1 ? carriers[0] : `${carriers.length} carriers`}.`
 }
+
+/* ------------------------------------------------------------ what sold -- */
+
+/**
+ * Order statuses that are not a sale: the database's own rule
+ * (`orders_are_records_once_paid`, `status not in ('held', 'awaiting_payment',
+ * 'cancelled', 'failed')`). An order waiting for payment, held for a fraud
+ * review, cancelled or failed has sold nothing and owes the seller no work.
+ */
+export const NOT_A_SALE: readonly string[] = ['held', 'awaiting_payment', 'cancelled', 'failed']
+
+/** A paid order that counts as a sale. */
+export function isSale(o: Pick<SellerOrder, 'status' | 'failed'>): boolean {
+  return !o.failed && !NOT_A_SALE.includes(o.status)
+}
+
+/** A paid order with work left on it: what "to fulfil" means. */
+export function toFulfil(o: SellerOrder): boolean {
+  return isSale(o) && isOpen(o)
+}
+
+/** The seller's own lines on paid orders, each with its order. */
+export function ownSales(
+  book: { orders: readonly SellerOrder[]; lines: readonly SellerLine[]; mine: ReadonlySet<string> },
+): { line: SellerLine; order: SellerOrder }[] {
+  const byId = new Map(book.orders.map(o => [o.id, o]))
+  const out: { line: SellerLine; order: SellerOrder }[] = []
+  for (const line of book.lines) {
+    const order = byId.get(line.order_id)
+    if (order && book.mine.has(line.product_id) && isSale(order)) out.push({ line, order })
+  }
+  return out
+}
+
+/** When an order was placed, as epoch milliseconds (NaN when unknown). */
+export function placedAt(o: Pick<SellerOrder, 'placed_date' | 'created_at'>): number {
+  return Date.parse(o.placed_date ?? o.created_at)
+}
+
+/**
+ * The seller's trailing twelve-month gross: their own lines on paid orders
+ * placed in the 365 days to `now`, as one figure per currency. The commission
+ * ladder is read against this, so the dashboard and the Settlement plan screen
+ * both take it from here.
+ */
+export function trailingGross(
+  book: { orders: readonly SellerOrder[]; lines: readonly SellerLine[]; mine: ReadonlySet<string> },
+  now: number,
+): { amount: number; currency: string }[] {
+  const from = now - 365 * 86_400_000
+  return ownSales(book)
+    .filter(({ order }) => { const t = placedAt(order); return Number.isFinite(t) && t > from && t <= now })
+    .map(({ line, order }) => ({ amount: line.price * line.quantity, currency: order.currency }))
+}

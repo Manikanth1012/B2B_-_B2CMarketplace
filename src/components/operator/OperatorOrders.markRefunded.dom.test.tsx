@@ -11,11 +11,11 @@ vi.mock('../../lib/MarketContext', () => ({
 }))
 const repo = vi.hoisted(() => ({ mark: vi.fn() }))
 vi.mock('../../lib/refundDueRepo', () => ({
-  loadRefundsDue: async () => [{
+  loadRefundsDue: async () => ({ error: null, rows: [{
     id: 'PA-1', reference: 'PAY-0001', amount: 10, currency: 'INR', provider: 'Razorpay',
     gateway_ref: 'GW-77', instrument: null, reason: "Paid amount 10.00 INR differs from the orders' total 25.00 INR.",
     decided_at: '2026-11-28T10:00:00Z',
-  }],
+  }] }),
   markProviderRefundDone: (id: string, note: string) => repo.mark(id, note),
 }))
 vi.mock('../../lib/riskRepo', () => ({ orderScores: async () => new Map() }))

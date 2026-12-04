@@ -33,15 +33,27 @@ export async function markProviderRefundDone(
   }
 }
 
-/** Every payment with a refund due at the provider, newest first. Never throws; [] when unknown. */
-export async function loadRefundsDue(): Promise<RefundDue[]> {
+/** What the read found: the rows, or why they could not be read. */
+export interface RefundsDueRead {
+  rows: RefundDue[]
+  /** Set when the read failed: "none" would then be a guess, so a screen says it could not check. */
+  error: string | null
+}
+
+/* The column is added by 20261128100000. Before it is applied there is nothing
+   to refund at the provider, which is an answer, not a failure. */
+const notThereYet = (e: { code?: string; message?: string }) =>
+  e.code === '42703' || e.code === 'PGRST204' || /refund_due/.test(e.message ?? '') && /does not exist|schema cache/.test(e.message ?? '')
+
+/** Every payment with a refund due at the provider, newest first. Never throws. */
+export async function loadRefundsDue(): Promise<RefundsDueRead> {
   try {
     const { data, error } = await supabase.from('payment_attempts')
       .select('id, reference, amount, currency, provider, gateway_ref, instrument, failure_reason, decided_at')
       .eq('refund_due', true)
       .order('decided_at', { ascending: false })
-    if (error) return []
-    return ((data ?? []) as Record<string, unknown>[]).map(a => ({
+    if (error) return notThereYet(error) ? { rows: [], error: null } : { rows: [], error: error.message || 'The payments could not be read.' }
+    const rows = ((data ?? []) as Record<string, unknown>[]).map(a => ({
       id: String(a.id),
       reference: String(a.reference),
       amount: Number(a.amount ?? 0),
@@ -52,7 +64,8 @@ export async function loadRefundsDue(): Promise<RefundDue[]> {
       reason: String(a.failure_reason ?? 'The orders did not match what was charged.'),
       decided_at: a.decided_at == null ? null : String(a.decided_at),
     }))
-  } catch {
-    return []
+    return { rows, error: null }
+  } catch (e) {
+    return { rows: [], error: e instanceof Error ? e.message : 'The payments could not be read.' }
   }
 }

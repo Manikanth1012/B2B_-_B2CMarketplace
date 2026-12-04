@@ -1,8 +1,8 @@
 {
   "total": {
-    "fontSize": 144,
-    "hex": 93,
-    "radius": 51
+    "fontSize": 135,
+    "hex": 84,
+    "radius": 43
   },
   "files": {
     "components/AccountView.tsx": {
@@ -130,11 +130,6 @@
       "hex": 0,
       "radius": 2
     },
-    "components/enterprise/EnterpriseDashboard.tsx": {
-      "fontSize": 0,
-      "hex": 6,
-      "radius": 4
-    },
     "components/enterprise/EnterpriseNumbers.tsx": {
       "fontSize": 0,
       "hex": 6,
@@ -195,11 +190,6 @@
       "hex": 1,
       "radius": 3
     },
-    "components/operator/OperatorDashboard.tsx": {
-      "fontSize": 6,
-      "hex": 0,
-      "radius": 0
-    },
     "components/operator/PartnerMarkets.tsx": {
       "fontSize": 7,
       "hex": 0,
@@ -209,11 +199,6 @@
       "fontSize": 4,
       "hex": 0,
       "radius": 0
-    },
-    "components/partner/PartnerDashboard.tsx": {
-      "fontSize": 3,
-      "hex": 3,
-      "radius": 4
     },
     "components/partner/PartnerDetails.tsx": {
       "fontSize": 1,

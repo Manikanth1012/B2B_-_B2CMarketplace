@@ -15,7 +15,7 @@ import type { AccountBook } from '../../lib/enterpriseRepo'
 import {
   waiting, decided, canDecide, whoCanDecide, approvalImpact, duplicatesOf,
   summariseApprovals, byRequester, centreUse, centresAtRisk, policyImpact,
-  spentThisYear, day, NEED_LABEL, policyMoneyFor, conversionNote,
+  spentThisYear, excludedFromBudget, day, NEED_LABEL, policyMoneyFor, conversionNote,
 } from '../../lib/enterprise'
 import type { Requisition, Policy, Member, PolicyMoney, ReqLine } from '../../lib/enterprise'
 import { useMarket } from '../../lib/MarketContext'
@@ -121,7 +121,9 @@ export function EnterpriseApprovals() {
                     sublabel={`${summary.approved} approved · ${summary.declined} declined`} />
           <StatCard label="Budget used"
                     value={money(spentThisYear(book.invoices, account))}
-                    sublabel={`of ${money0(account.budget_year)} for the year from ${day(account.fy_starts)}`} />
+                    sublabel={`of ${money0(account.budget_year)} for the year from ${day(account.fy_starts)}${
+                      /* Budget spend is in the account's currency only; what it leaves out is named (rule 9). */
+                      excludedText(excludedFromBudget(book.invoices, account), fmtIn)}`} />
         </div>
       )}
 
@@ -436,12 +438,20 @@ function DecideModal({ book, me, policy, req, approve, onClose, onDone }: {
     ? wouldBreach(book.credit, at?.amount ?? Number(req.amount))
     : null
 
+  const outside = book.account ? excludedFromBudget(book.invoices, book.account) : []
   const impact = book.account
-    ? approvalImpact(req, lines, book.account, book.centres,
-                     spentThisYear(book.invoices, book.account), at,
-                     /* The market's formatter. Without it these bullets read
-                        "INR 401,258.00" under a header saying "₹4,01,258.00". */
-                     fmtIn, breach?.breach === true)
+    ? [
+        ...approvalImpact(req, lines, book.account, book.centres,
+                          spentThisYear(book.invoices, book.account), at,
+                          /* The market's formatter. Without it these bullets read
+                             "INR 401,258.00" under a header saying "₹4,01,258.00". */
+                          fmtIn, breach?.breach === true),
+        /* The headroom above is the account-currency spend only. An approver
+           is told what it leaves out, so it is not read as the whole picture. */
+        ...(outside.length
+          ? [`The budget headroom excludes ${outside.map(x => fmtIn(x.amount, x.currency)).join(', ')} invoiced this year in other currencies, which are not added to it.`]
+          : []),
+      ]
     : []
 
   const submit = async () => {
@@ -601,3 +611,11 @@ function Toggle({ checked, onChange, label, hint }: {
 }
 
 export { CheckSquare, Lock, AlertTriangle, History, Users, Wallet }
+
+/** " · excludes USD 400, EUR 50": the foreign-currency spend a budget figure leaves out, or nothing. */
+function excludedText(
+  excluded: readonly { currency: string; amount: number }[],
+  fmtIn: (n: number, c: string) => string,
+): string {
+  return excluded.length ? ` · excludes ${excluded.map(x => fmtIn(x.amount, x.currency)).join(', ')}` : ''
+}
