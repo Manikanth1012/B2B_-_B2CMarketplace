@@ -253,6 +253,8 @@ Spec `docs/superpowers/specs/2026-11-27-alignment-sweep-and-dashboards-design.md
   Ledger, Bill templates, Markets; KpiCard `tone="danger"`; Menu items carry a visible hint and stay focusable when
   disabled; tab counts in en-US grouping. Logged: the Wallets drawer is not a dialog and its rows are not
   keyboard-openable (pre-existing, WCAG 2.1.1) — own task.
+- [ ] **Money bug (found 2026-12-04):** `budgetPosition` and `spentThisYear` in `src/lib/enterprise.ts` add invoice totals without checking their currency, so a business invoiced in two currencies gets a wrong budget figure. Group by currency, or convert at recorded rates.
+- [ ] Partner dashboard: the commission-tier volume in "Where your money goes" still reads the demo `PARTNER_ORDERS`, as `PartnerSettlementPlan.tsx` does. Switch both to the seller's real volume together.
 - [ ] Follow-up (behaviour change, not part of the visual sweep): deleting a promotion, channel, storefront banner or notification rule happens with no confirmation (`ConfirmDialog` is imported but not used in Channels and Promotions). Add a confirmation with the item's name.
 - [x] Part 6a, operator group 4 Service + Platform (merged 2026-12-01): Tickets, Enquiries (shared EnquiryList: partner and enterprise get the FilterBar too), Disputes, Agreements, Price books, Developer, Promotions, Banners, Notifications (older parts), Channels, Scheduled jobs. Clamped cells keep their hover text.
 - [x] Part 6b, operator group 4 Governance (merged 2026-12-01): Audit, Reviews, Content feedback, Roles & Users, Shelves & Rules, Risk, Knowledge base. `--font-mono` token defined (about 25 code/id spots had been rendering in the sans font). Every operator screen is now through the sweep.
