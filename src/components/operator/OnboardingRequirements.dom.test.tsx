@@ -258,6 +258,29 @@ describe('editing a draft', () => {
     expect(screen.getByText(/Label: Certificate of incorporation → Certificate of incorporation \(certified\)/)).toBeTruthy()
   })
 
+  it('chooses Mandatory, Optional or Conditional, asking for the condition only when conditional', async () => {
+    const user = await renderTab()
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    await screen.findByText('Draft · version 2')
+    await user.click(screen.getByRole('button', { name: 'Edit Certificate of incorporation' }))
+    const drawer = await screen.findByRole('dialog', { name: 'Edit document: Certificate of incorporation' })
+    const group = within(drawer).getByRole('group', { name: 'Mandatory or optional' })
+    expect((within(group).getByRole('radio', { name: /^Mandatory/ }) as HTMLInputElement).checked).toBe(true)
+    expect(within(drawer).queryByRole('textbox', { name: /^Condition/ })).toBeNull()
+
+    await user.click(within(group).getByRole('radio', { name: /^Conditional/ }))
+    await user.click(within(drawer).getByRole('button', { name: 'Save document' }))
+    expect(within(drawer).getByText('Say when it applies, or choose Mandatory or Optional.')).toBeTruthy()
+    expect(repo.updateDocument).not.toHaveBeenCalled()
+
+    await user.click(within(group).getByRole('radio', { name: /^Optional/ }))
+    expect(within(drawer).queryByRole('textbox', { name: /^Condition/ })).toBeNull()
+    await user.click(within(drawer).getByRole('button', { name: 'Save document' }))
+    await waitFor(() => expect(repo.updateDocument).toHaveBeenCalledTimes(1))
+    expect(repo.updateDocument).toHaveBeenCalledWith('set-seller-default-v2:doc-kyc-inc',
+      expect.objectContaining({ required: false, condition: null }))
+  })
+
   it('reorders with Up and Down, which stay focusable at the ends, and keeps focus on the pressed button', async () => {
     const user = await renderTab()
     await user.click(await screen.findByRole('button', { name: 'Edit' }))
