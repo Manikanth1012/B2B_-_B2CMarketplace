@@ -1,7 +1,7 @@
 /* The seller's enquiries: the quotes and demos asked of their listings. */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Dialog } from '../ui/Dialog'
-import { fmtDateTime } from '../operator/shared'
+import { fmtDateTime, PageHeader } from '../operator/shared'
 import { dbToday } from '../../lib/dbDay'
 import { Callout } from '../OnboardingJourney'
 import { EnquiryList } from '../enquiries/EnquiryList'
@@ -102,7 +102,7 @@ export function PartnerEnquiries({ partnerId }: { partnerId: string }) {
 
   return (
     <div className="enq">
-      <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Enquiries</h1>
+      <PageHeader title="Enquiries" description="The quotes and demos buyers have asked of your listings." />
       {book.loadError && (
         <Callout tone="warning" title="Enquiries could not be loaded">
           {book.loadError} Nothing here has been lost; try again shortly.
