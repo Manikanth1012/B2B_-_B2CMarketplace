@@ -1,8 +1,8 @@
 {
   "total": {
-    "fontSize": 135,
-    "hex": 84,
-    "radius": 43
+    "fontSize": 112,
+    "hex": 79,
+    "radius": 36
   },
   "files": {
     "components/AccountView.tsx": {
@@ -215,40 +215,15 @@
       "hex": 1,
       "radius": 0
     },
-    "components/partner/PartnerListings.tsx": {
-      "fontSize": 9,
-      "hex": 0,
-      "radius": 0
-    },
     "components/partner/PartnerMisc.tsx": {
       "fontSize": 1,
       "hex": 1,
       "radius": 0
     },
-    "components/partner/PartnerNewListing.tsx": {
-      "fontSize": 3,
-      "hex": 2,
-      "radius": 1
-    },
     "components/partner/PartnerOnboarding.tsx": {
       "fontSize": 13,
       "hex": 0,
       "radius": 0
-    },
-    "components/partner/PartnerOrders.tsx": {
-      "fontSize": 3,
-      "hex": 0,
-      "radius": 0
-    },
-    "components/partner/PartnerPerformance.tsx": {
-      "fontSize": 1,
-      "hex": 1,
-      "radius": 4
-    },
-    "components/partner/PartnerReviews.tsx": {
-      "fontSize": 7,
-      "hex": 2,
-      "radius": 2
     },
     "components/partner/PartnerSettlement.tsx": {
       "fontSize": 9,
