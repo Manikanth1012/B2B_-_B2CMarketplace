@@ -2,8 +2,9 @@ import { useState, useEffect, useCallback } from 'react'
 import { Pager, usePaging } from '../Pager'
 import {
   SectionCard, Table, Td, StatusPill, Btn, toast, fmtDate,
-  Modal, FormField, TextInput, Select, ConfirmDialog,
+  Modal, FormField, TextInput, Select, ConfirmDialog, PageHeader, RowActions,
 } from '../operator/shared'
+import { StatusBadge } from '../ui/StatusBadge'
 import { Callout } from '../OnboardingJourney'
 import { PARTNER_PROFILE } from './data'
 import { loadMyDetails, inviteColleague, removeColleague, restoreColleague } from '../../lib/partnerDetailsRepo'
@@ -72,68 +73,51 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Your Team</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            People at {PARTNER_PROFILE.name}. Only the seller admin can publish listings and act on onboarding.
-          </p>
-        </div>
-        <Btn variant="primary" onClick={() => setInviting(blankInvite())}>
+      <PageHeader title="Your Team"
+        description={`People at ${PARTNER_PROFILE.name}. Only the seller admin can publish listings and act on onboarding.`}
+        actions={<Btn variant="primary" onClick={() => setInviting(blankInvite())}>
           Invite a colleague
-        </Btn>
-      </div>
+        </Btn>} />
 
-      <div style={{
-        padding: '14px 18px', borderRadius: 'var(--radius-md)',
-        background: 'var(--info-bg)', border: '1px solid var(--info)',
-        fontSize: 'var(--text-sm)', color: 'var(--info)',
-      }}>
+      <Callout tone="info">
         These are people at <strong>{PARTNER_PROFILE.name}</strong>, not marketplace staff. The marketplace never sees your team list; it only sees which of you acted on an order.
-      </div>
+      </Callout>
 
       {gaps.length > 0 && (
-        <div style={{
-          padding: '14px 18px', borderRadius: 'var(--radius-md)',
-          background: 'var(--warning-bg)', borderLeft: '3px solid var(--warning)',
-          fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.6,
-        }}>
-          <strong style={{ color: 'var(--warning)', display: 'block', marginBottom: '4px' }}>
-            {gaps.length} thing{gaps.length === 1 ? '' : 's'} worth fixing on these sign-ins
-          </strong>
+        <Callout tone="warning" title={`${gaps.length} thing${gaps.length === 1 ? '' : 's'} worth fixing on these sign-ins`}>
           {gaps.map((g, i) => (
             <div key={i}><strong>{g.who} — {g.what}.</strong> {g.why}</div>
           ))}
-        </div>
+        </Callout>
       )}
 
       <SectionCard title="Your Team" subtitle={`${team.length} ${team.length === 1 ? 'person' : 'people'}`}>
-        <><Table headers={['Name', 'Email', 'Role', 'MFA', 'Last active', 'Status', '']}>
+        <><Table headers={['Name', 'Email', 'Role', 'MFA', 'Last active', 'Status', 'Actions']}>
           {teamPage.rows.map(m => (
             <tr key={m.email}>
               <Td>
                 <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-                  <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: '#5E4B9B', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 'var(--text-xs)', flexShrink: 0 }}>
+                  <div aria-hidden="true" style={{ width: '32px', height: '32px', borderRadius: '50%', background: 'var(--brand-navy)', color: 'var(--text-inverse)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 'var(--text-xs)', flexShrink: 0 }}>
                     {m.name.split(' ').map(w => w[0]).join('')}
                   </div>
                   <div>
-                    <div style={{ fontWeight: 600 }}>{m.name}{m.id === me?.id && <span style={{ color: 'var(--text-tertiary)', fontWeight: 500 }}> · you</span>}</div>
-                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{m.job_title}</div>
+                    <strong>{m.name}</strong>{m.id === me?.id && <span className="c-sub"> · you</span>}
+                    <div className="c-sub">{m.job_title}</div>
                   </div>
                 </div>
               </Td>
-              <Td>{m.email}</Td>
+              <Td clamp>{m.email}</Td>
               <Td>
                 <div>{ROLE_LABEL[m.role]}</div>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{ROLE_SCOPE[m.role]}</div>
+                <div className="c-sub">{ROLE_SCOPE[m.role]}</div>
               </Td>
-              <Td right>{m.mfa ? <StatusPill status="active" /> : <StatusPill status="draft" />}</Td>
-              <Td right style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{m.last_active ?? '—'}</Td>
-              <Td right><StatusPill status={m.status} /></Td>
-              <Td right>
-                <Btn variant="secondary" size="sm" onClick={() => setViewing(m)}>
-                  {m.id === me?.id ? 'That is you' : 'Detail'}
-                </Btn>
+              <Td kind="status">{m.mfa ? <StatusPill status="active" /> : <StatusPill status="draft" />}</Td>
+              <Td kind="date"><span className="c-sub">{m.last_active ?? '—'}</span></Td>
+              <Td kind="status"><StatusPill status={m.status} /></Td>
+              <Td>
+                <RowActions label={m.name} actions={[
+                  { id: 'detail', label: m.id === me?.id ? 'That is you' : 'Detail', variant: 'secondary', srOnly: m.id === me?.id ? undefined : m.name, onClick: () => setViewing(m) },
+                ]} />
               </Td>
             </tr>
           ))}
@@ -273,7 +257,7 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
 function Fact({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <div style={{ fontSize: '10px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-tertiary)' }}>{label}</div>
+      <div className="c-sub" style={{ fontSize: 'var(--text-xs)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em' }}>{label}</div>
       <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text)', marginTop: '1px' }}>{value}</div>
     </div>
   )
@@ -290,29 +274,21 @@ export function PartnerAudit() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Audit Log</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-          <strong>Your account only.</strong> This is what happened on {PARTNER_PROFILE.name} — your people, your listings, your orders. Entries cannot be edited or deleted by anyone.
-        </p>
-      </div>
+      <PageHeader title="Audit Log"
+        description={<><strong>Your account only.</strong> This is what happened on {PARTNER_PROFILE.name} — your people, your listings, your orders. Entries cannot be edited or deleted by anyone.</>} />
 
       <SectionCard title="Recent Activity" subtitle={`${entries.length} entries`}>
         <Table headers={['When', 'Who', 'Action', 'Detail', 'Severity']}>
           {entries.map((e, i) => (
             <tr key={i}>
-              <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{e.when}</Td>
+              <Td kind="date"><span className="c-sub">{e.when}</span></Td>
               <Td>{e.who}</Td>
               <Td>{e.action}</Td>
-              <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{e.detail}</Td>
-              <Td right>
-                <span style={{
-                  fontSize: 'var(--text-xs)', fontWeight: 600, padding: '2px 8px', borderRadius: 'var(--radius-full)',
-                  background: e.sev === 'high' ? 'var(--danger-bg)' : e.sev === 'normal' ? 'var(--info-bg)' : 'var(--bg-alt)',
-                  color: e.sev === 'high' ? 'var(--danger)' : e.sev === 'normal' ? 'var(--info)' : 'var(--text-tertiary)',
-                }}>
+              <Td><span className="c-sub">{e.detail}</span></Td>
+              <Td kind="status">
+                <StatusBadge tone={e.sev === 'high' ? 'danger' : e.sev === 'normal' ? 'info' : 'neutral'}>
                   {e.sev}
-                </span>
+                </StatusBadge>
               </Td>
             </tr>
           ))}
