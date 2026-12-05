@@ -3,10 +3,10 @@ import { Drawer } from '../ui/Drawer'
 import { Toggle } from '../ui/Toggle'
 import { Btn, FieldRow, FormField, Select, TextArea, TextInput } from './shared'
 import {
-  DEFAULT_TYPES, STORABLE_MAX_MB, STORABLE_TYPES, parseTypes, validateDocument, validateStep,
+  DEFAULT_TYPES, STORABLE_MAX_MB, STORABLE_TYPES, parseTypes, requirementOf, validateDocument, validateStep,
 } from '../../lib/onboardingRequirements'
 import type {
-  Audience, FieldErrors, RequirementDocument, RequirementStep, RequirementTask, StepOwner, TaskOwner,
+  Audience, FieldErrors, Requirement, RequirementDocument, RequirementStep, RequirementTask, StepOwner, TaskOwner,
 } from '../../lib/onboardingRequirements'
 
 /* The step and document drawers of the Requirements tab (spec 21). Both check
@@ -96,7 +96,7 @@ export function StepDrawer({ open, step, audience, otherKeys, onClose, onSave }:
         <Btn size="sm" loading={busy} onClick={() => { void save() }}>{isNew ? 'Add step' : 'Save step'}</Btn>
       </>}>
       <div className="op-req__form">
-        <FieldRow>
+        <FieldRow className="c-field-row--form">
           <FormField label="Key" required hint={isNew ? 'Lower-case, e.g. kyc. It names the gate and cannot change later.' : 'Set when the step was added.'}>
             <TextInput value={form.key} readOnly={!isNew} onChange={e => set({ key: e.target.value })}
               aria-invalid={shown.key ? true : undefined} aria-describedby={shown.key ? 'req-step-key-err' : undefined} />
@@ -115,7 +115,7 @@ export function StepDrawer({ open, step, audience, otherKeys, onClose, onSave }:
 
         {audience !== 'shopper' && (
           <>
-            <FieldRow>
+            <FieldRow className="c-field-row--form">
               <FormField label="Who acts">
                 <Select value={form.owner} onChange={e => set({ owner: e.target.value as StepOwner })}>
                   <option value="applicant">The applicant</option>
@@ -147,7 +147,7 @@ export function StepDrawer({ open, step, audience, otherKeys, onClose, onSave }:
             {form.tasks.length === 0 && <p className="op-req__sub">No tasks. A task is something the seller or the desk has to do before the gate clears.</p>}
             {form.tasks.map((t, i) => (
               <div key={i} className="op-req__task" role="group" aria-label={`Task ${i + 1}`}>
-                <FieldRow>
+                <FieldRow className="c-field-row--form">
                   <FormField label="Task key" compact>
                     <TextInput value={t.key} onChange={e => setTask(i, { key: e.target.value })}
                       aria-invalid={shown[`tasks.${i}.key`] ? true : undefined}
@@ -203,14 +203,21 @@ export function StepDrawer({ open, step, audience, otherKeys, onClose, onSave }:
 export type DocumentFields = Omit<RequirementDocument, 'id' | 'sort_order'>
 
 type DocForm = {
-  key: string; label: string; applicant_note: string; regulatory_reference: string; required: boolean
+  key: string; label: string; applicant_note: string; regulatory_reference: string; requirement: Requirement
   condition: string; validity_months: string; accepted_types: string; max_mb: string; sensitive: boolean; unlocks: string
   stepKey: string
 }
 
+const REQUIREMENT_CHOICES: { value: Requirement; label: string; hint: string }[] = [
+  { value: 'required', label: 'Mandatory', hint: 'Always asked; the form waits for it.' },
+  { value: 'optional', label: 'Optional', hint: 'Asked, but the applicant may skip it.' },
+  { value: 'conditional', label: 'Conditional', hint: 'Only when a condition applies; never holds the form.' },
+]
+
 const toDocForm = (d: RequirementDocument | null, stepKey: string): DocForm => ({
   key: d?.key ?? '', label: d?.label ?? '', applicant_note: d?.applicant_note ?? '',
-  regulatory_reference: d?.regulatory_reference ?? '', required: d?.required ?? true, condition: d?.condition ?? '',
+  regulatory_reference: d?.regulatory_reference ?? '',
+  requirement: d ? requirementOf(d) : 'required', condition: d?.condition ?? '',
   validity_months: d?.validity_months ? String(d.validity_months) : '',
   accepted_types: (d?.accepted_types ?? DEFAULT_TYPES).join(', '),
   max_mb: String(d?.max_mb ?? 15), sensitive: d?.sensitive ?? false, unlocks: d?.unlocks ?? '', stepKey,
@@ -218,8 +225,8 @@ const toDocForm = (d: RequirementDocument | null, stepKey: string): DocForm => (
 
 const fromDocForm = (f: DocForm): DocumentFields => ({
   key: f.key.trim(), label: f.label.trim(), applicant_note: f.applicant_note.trim() || null,
-  regulatory_reference: f.regulatory_reference.trim() || null, required: f.required,
-  condition: f.condition.trim() || null,
+  regulatory_reference: f.regulatory_reference.trim() || null, required: f.requirement === 'required',
+  condition: f.requirement === 'conditional' ? (f.condition.trim() || null) : null,
   validity_months: f.validity_months.trim() === '' ? null : num(f.validity_months),
   accepted_types: parseTypes(f.accepted_types), max_mb: num(f.max_mb), sensitive: f.sensitive,
   unlocks: f.unlocks.trim() || null,
@@ -250,6 +257,9 @@ export function DocumentDrawer({ open, doc, stepKey, steps, audience, otherKeys,
 
   const fields = fromDocForm(form)
   const errors = validateDocument(fields, otherKeys)
+  if (form.requirement === 'conditional' && !form.condition.trim()) {
+    errors.condition = 'Say when it applies, or choose Mandatory or Optional.'
+  }
   const shown = tried ? errors : {}
   const set = (patch: Partial<DocForm>) => setForm(f => ({ ...f, ...patch }))
   const invalid = (k: string) => (shown[k] ? { 'aria-invalid': true as const, 'aria-describedby': `req-doc-${k}-err` } : {})
@@ -273,7 +283,7 @@ export function DocumentDrawer({ open, doc, stepKey, steps, audience, otherKeys,
         <Btn size="sm" loading={busy} onClick={() => { void save() }}>{isNew ? 'Add document' : 'Save document'}</Btn>
       </>}>
       <div className="op-req__form">
-        <FieldRow>
+        <FieldRow className="c-field-row--form">
           <FormField label="Key" required hint={isNew ? 'Lower-case, unique in this version, e.g. doc-kyc-pan.' : 'Set when the document was added.'}>
             <TextInput value={form.key} readOnly={!isNew} onChange={e => set({ key: e.target.value })} {...invalid('key')} />
           </FormField>
@@ -299,15 +309,32 @@ export function DocumentDrawer({ open, doc, stepKey, steps, audience, otherKeys,
           </FormField>
         )}
 
+        <fieldset className="c-choice-group">
+          <legend className="c-field__label">Mandatory or optional</legend>
+          <div className="c-choice-group__options">
+            {REQUIREMENT_CHOICES.map(c => (
+              <label key={c.value} className="c-choice">
+                <input type="radio" name="req-doc-requirement" value={c.value}
+                  checked={form.requirement === c.value} onChange={() => set({ requirement: c.value })} />
+                <span className="c-choice__text">{c.label}<span className="c-choice__hint">{c.hint}</span></span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        {form.requirement === 'conditional' && (
+          <>
+            <FormField label="Condition" required hint="In plain words. The desk decides whether it applies to an applicant.">
+              <TextInput value={form.condition} placeholder="e.g. only if claiming treaty relief"
+                onChange={e => set({ condition: e.target.value })} {...invalid('condition')} />
+            </FormField>
+            <FieldError id="req-doc-condition-err" error={shown.condition} />
+          </>
+        )}
         <div className="op-req__toggles">
-          <Toggle label="Required" checked={form.required} onChange={v => set({ required: v })} />
           <Toggle label="Sensitive (masked under data protection)" checked={form.sensitive} onChange={v => set({ sensitive: v })} />
         </div>
-        <FormField label="Condition" hint="Leave empty when it is always asked. With a condition it is conditional: the desk decides whether it applies, and it never holds the form.">
-          <TextInput value={form.condition} placeholder="e.g. only if claiming treaty relief" onChange={e => set({ condition: e.target.value })} />
-        </FormField>
 
-        <FieldRow>
+        <FieldRow className="c-field-row--form">
           <FormField label="Valid for (months)" hint="Empty: never expires.">
             <TextInput type="number" min={1} value={form.validity_months} onChange={e => set({ validity_months: e.target.value })} {...invalid('validity_months')} />
           </FormField>
