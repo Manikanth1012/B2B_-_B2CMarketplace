@@ -133,7 +133,7 @@ Still open:
 ## Now (2026-12-05)
 
 - **Requirement drawer fix** (merged 7d624d1). Documents now have an explicit Mandatory / Optional / Conditional choice, and the condition is asked only for Conditional. Form rows line up at the top. There is a new shared `c-field-row--form` and `c-choice-group`.
-- **Spec 22: risk rules the operator manages.** Merged 2026-12-05 (263af62) after review and one fix round. **Migration `20261205100000` is waiting for the user.** Not done: the `op-risk` help article doesn't mention add/retire/restore yet; the `channel` signal is unavailable until orders record a channel.
+- **Spec 22: risk rules the operator manages.** Merged 2026-12-05 (263af62) after review and one fix round. Migration `20261205100000` applied 2026-12-06 and verified (18 signals, channel unavailable; 17 built-in rules, all on; no self-check leftovers). Not done: the `op-risk` help article doesn't mention add/retire/restore yet; the `channel` signal is unavailable until orders record a channel.
   - On/off saves at once.
   - Operators add rules built from a signal catalogue.
   - Rules are retired and restored, never deleted.
