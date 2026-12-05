@@ -14,7 +14,7 @@ import { supabase } from './supabase'
 import { isMissing } from './basketRepo'
 import type { Kept } from './basketRepo'
 import { DEFAULT_ACCOUNT_BANDS, DEFAULT_ORDER_BANDS } from './risk'
-import type { AccountBand, Bands, OrderBand, RiskReason } from './risk'
+import type { AccountBand, Bands, Comparator, OrderBand, RiskReason, RiskSignal, RuleDraft, RuleValue, SignalType } from './risk'
 
 export type { Kept }
 
@@ -71,8 +71,20 @@ export interface RuleRow {
   threshold: number | null
   unit: string | null
   sort_order: number
+  /* Spec 22 (20261205100000). Absent before it: every rule is built in and live. */
+  kind?: 'built_in' | 'custom'
+  signal?: string | null
+  comparator?: Comparator | null
+  value?: RuleValue
+  per_each?: boolean
+  retired_at?: string | null
+  retired_by?: string | null
 }
-export interface RuleChange { id: number; rule_id: string; field: string; was: string | null; now: string | null; by_name: string; at: string }
+export interface RuleChange {
+  id: number; rule_id: string; field: string; was: string | null; now: string | null; by_name: string; at: string
+  /** Why a rule was retired (20261205100000). */
+  note?: string | null
+}
 export interface RiskBook {
   held: HeldRow[]
   flagged: FlaggedRow[]
@@ -82,6 +94,10 @@ export interface RiskBook {
   rules: RuleRow[]
   bands: { order: Bands; account: Bands }
   changes: RuleChange[]
+  /** The signals a custom rule is built from; empty before 20261205100000. */
+  signals?: RiskSignal[]
+  /** Rules can be added, edited, retired and restored: 20261205100000 is applied. */
+  editor?: boolean
 }
 
 type Rec = Record<string, unknown>
@@ -111,6 +127,56 @@ const toRow = (s: Rec, o: Rec): FlaggedRow => ({
 })
 
 const ORDER_COLS = 'id, order_ref, buyer_name, total, currency, status'
+const RULE_COLS = 'id, applies, label, points, enabled, threshold, unit, sort_order'
+const RULE_COLS_22 = `${RULE_COLS}, kind, signal, comparator, value, per_each, retired_at, retired_by`
+const CHANGE_COLS = 'id, rule_id, field, was, now, by_name, at'
+const SIGNAL_COLS = 'id, applies, type, counts, label, meaning, hint, sort_order'
+
+type Read = { data: unknown; error: { message?: string; code?: string } | null }
+
+/** A read with spec 22's columns, or, before 20261205100000 (a missing
+    column or table), the same read with the columns that were there. */
+async function readEither(run: (cols: string) => PromiseLike<Read>, cols: string, before: string): Promise<Read & { later: boolean }> {
+  const full = await run(cols)
+  if (!full.error) return { ...full, later: true }
+  if (!isMissing(full.error)) return { ...full, later: false }
+  return { ...(await run(before)), later: false }
+}
+
+const ruleOf = (r: Rec): RuleRow => {
+  const row: RuleRow = {
+    id: String(r.id), applies: r.applies === 'account' ? 'account' : 'order', label: String(r.label ?? r.id),
+    points: Number(r.points), enabled: r.enabled === true, threshold: numOrNull(r.threshold),
+    unit: r.unit === null || r.unit === undefined ? null : String(r.unit), sort_order: Number(r.sort_order ?? 0),
+  }
+  if (r.kind === undefined) return row
+  const v = r.value
+  return {
+    ...row,
+    kind: r.kind === 'custom' ? 'custom' : 'built_in',
+    signal: r.signal === null || r.signal === undefined ? null : String(r.signal),
+    comparator: r.comparator === null || r.comparator === undefined ? null : String(r.comparator) as Comparator,
+    value: Array.isArray(v) ? v.map(String) : v === null || v === undefined ? null : Number(v),
+    per_each: r.per_each === true,
+    retired_at: r.retired_at === null || r.retired_at === undefined ? null : String(r.retired_at),
+    retired_by: r.retired_by === null || r.retired_by === undefined ? null : String(r.retired_by),
+  }
+}
+
+const signalOf = (s: Rec): RiskSignal => ({
+  id: String(s.id), applies: s.applies === 'account' ? 'account' : 'order',
+  type: (['number', 'boolean', 'text'].includes(String(s.type)) ? String(s.type) : 'number') as SignalType,
+  counts: s.counts === true, label: String(s.label ?? s.id), meaning: String(s.meaning ?? ''),
+  hint: s.hint === null || s.hint === undefined ? null : String(s.hint), sort_order: Number(s.sort_order ?? 0),
+})
+
+const changeOf = (c: Rec): RuleChange => ({
+  id: Number(c.id), rule_id: String(c.rule_id), field: String(c.field),
+  was: c.was === null || c.was === undefined ? null : String(c.was),
+  now: c.now === null || c.now === undefined ? null : String(c.now),
+  by_name: String(c.by_name), at: String(c.at),
+  note: c.note === null || c.note === undefined ? null : String(c.note),
+})
 const SCORE_COLS = 'order_id, score, band, reasons, scored_at, decision, decided_by, decided_at, note'
 
 /**
@@ -132,15 +198,28 @@ export async function loadRiskBook(now: Date = new Date()): Promise<Kept<RiskBoo
       supabase.from('orders').select(ORDER_COLS).eq('status', 'held'),
       supabase.from('order_risk').select(SCORE_COLS).or(flaggedFilter(since)),
       supabase.from('account_risk').select('kind, id, score, band, reasons, scored_at').order('score', { ascending: false }),
-      supabase.from('risk_rules').select('id, applies, label, points, enabled, threshold, unit, sort_order').order('sort_order'),
+      readEither(cols => supabase.from('risk_rules').select(cols).order('sort_order'), RULE_COLS_22, RULE_COLS),
       supabase.from('risk_settings').select('kind, review_at, hold_at'),
-      supabase.from('risk_rule_changes').select('id, rule_id, field, was, now, by_name, at')
-        .order('at', { ascending: false }).limit(50),
+      readEither(cols => supabase.from('risk_rule_changes').select(cols).order('at', { ascending: false }).limit(50),
+        `${CHANGE_COLS}, note`, CHANGE_COLS),
       supabase.from('consumer_profile').select('user_id, name'),
       supabase.from('enterprise_accounts').select('id, company'),
     ])
     const first = [heldOrders.error, flaggedScores.error, accounts.error, rules.error, settings.error, changes.error].find(Boolean)
     if (first) return fail(first)
+
+    /* The signal catalogue (20261205100000). Without it, or without the new
+       rule columns, the Rules tab tunes the built-in rules as before and
+       offers no Add or Retire. */
+    let signals: RiskSignal[] = []
+    let editor = false
+    if (rules.later) {
+      const sg = await supabase.from('risk_signals').select(SIGNAL_COLS).order('sort_order')
+      if (!sg.error) {
+        signals = ((sg.data ?? []) as Rec[]).map(signalOf)
+        editor = true
+      }
+    }
 
     const heldList = (heldOrders.data ?? []) as Rec[]
     const heldIds = heldList.map(o => String(o.id))
@@ -204,18 +283,10 @@ export async function loadRiskBook(now: Date = new Date()): Promise<Kept<RiskBoo
       ok: true,
       value: {
         held, flagged, unscored, accounts: accountRows,
-        rules: ((rules.data ?? []) as Rec[]).map(r => ({
-          id: String(r.id), applies: r.applies === 'account' ? 'account' : 'order', label: String(r.label ?? r.id),
-          points: Number(r.points), enabled: r.enabled === true, threshold: numOrNull(r.threshold),
-          unit: r.unit === null || r.unit === undefined ? null : String(r.unit), sort_order: Number(r.sort_order ?? 0),
-        })),
+        rules: ((rules.data ?? []) as Rec[]).map(ruleOf),
         bands: { order: bandFor('order', DEFAULT_ORDER_BANDS), account: bandFor('account', DEFAULT_ACCOUNT_BANDS) },
-        changes: ((changes.data ?? []) as Rec[]).map(c => ({
-          id: Number(c.id), rule_id: String(c.rule_id), field: String(c.field),
-          was: c.was === null || c.was === undefined ? null : String(c.was),
-          now: c.now === null || c.now === undefined ? null : String(c.now),
-          by_name: String(c.by_name), at: String(c.at),
-        })),
+        changes: ((changes.data ?? []) as Rec[]).map(changeOf),
+        signals, editor,
       },
     }
   } catch (e) {
@@ -243,6 +314,53 @@ export async function updateRiskRule(
     })
     if (error) return fail(error)
     return { ok: true, value: data }
+  } catch (e) {
+    return fail(e)
+  }
+}
+
+/** Add a custom rule (no id) or edit one (spec 22). Returns the rule's id. */
+export async function saveRiskRule(draft: RuleDraft & { id?: string }): Promise<Kept<{ id: string; created: boolean }>> {
+  try {
+    const { data, error } = await supabase.rpc('save_risk_rule', { p: draft })
+    if (error) return fail(error)
+    const r = (data ?? {}) as Rec
+    return { ok: true, value: { id: String(r.id ?? draft.id ?? ''), created: r.created === true } }
+  } catch (e) {
+    return fail(e)
+  }
+}
+
+/** Retire a rule: switched off, never scored, kept for the history. */
+export async function retireRiskRule(id: string, note: string | null): Promise<Kept<unknown>> {
+  try {
+    const { data, error } = await supabase.rpc('retire_risk_rule', { p_id: id, p_note: note })
+    if (error) return fail(error)
+    return { ok: true, value: data }
+  } catch (e) {
+    return fail(e)
+  }
+}
+
+/** Bring a retired rule back, switched off. */
+export async function restoreRiskRule(id: string): Promise<Kept<unknown>> {
+  try {
+    const { data, error } = await supabase.rpc('restore_risk_rule', { p_id: id })
+    if (error) return fail(error)
+    return { ok: true, value: data }
+  } catch (e) {
+    return fail(e)
+  }
+}
+
+/** Every change to one rule, newest first. */
+export async function ruleHistory(id: string): Promise<Kept<RuleChange[]>> {
+  try {
+    const r = await readEither(
+      cols => supabase.from('risk_rule_changes').select(cols).eq('rule_id', id).order('at', { ascending: false }).limit(200),
+      `${CHANGE_COLS}, note`, CHANGE_COLS)
+    if (r.error) return fail(r.error)
+    return { ok: true, value: ((r.data ?? []) as Rec[]).map(changeOf) }
   } catch (e) {
     return fail(e)
   }
