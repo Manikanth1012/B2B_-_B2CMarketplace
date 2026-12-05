@@ -2,9 +2,10 @@ import { useState, useEffect, useCallback } from 'react'
 import { CircleCheck as CheckCircle, Clock, Send } from 'lucide-react'
 import { Pager, usePaging } from '../Pager'
 import {
-  StatCard, SectionCard, Table, Td, StatusPill, Btn, EmptyState, Modal, FormField,
-  TextInput, fmtInt, toast,
+  SectionCard, Table, Td, StatusPill, Btn, EmptyState, Modal, FormField,
+  TextInput, fmtInt, toast, PageHeader, RowActions,
 } from '../operator/shared'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
 import { useMarket } from '../../lib/MarketContext'
 import { loadVendorBook, reportRenewal } from '../../lib/renewalsRepo'
@@ -83,19 +84,19 @@ export function PartnerRenewals({ partnerId }: { partnerId?: string }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      {/* Every console screen opens with one h1; this one had none (spec 5 sweep). */}
-      <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Renewals</h1>
+      <PageHeader title="Renewals"
+        description="The subscriptions on your listings, and the cycles you have told the marketplace about." />
       {book.loadError && <Callout tone="danger" title="Some of this did not load">{book.loadError}</Callout>}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px' }}>
-        <StatCard label="Yours to renew" value={fmtInt(rows.length)}
-          sublabel="Active subscriptions on your listings" />
-        <StatCard label="To report now" value={fmtInt(due.length)}
-          sublabel={due.length ? 'The marketplace is waiting on these' : 'Nothing is outstanding'}
-          color={due.length ? 'var(--warning)' : undefined} />
-        <StatCard label="Reported" value={fmtInt(charges.length)}
-          sublabel="Cycles on file against your listings" />
-      </div>
+      <KpiRow label="Renewals summary">
+        <KpiCard variant="ops" label="Yours to renew" value={fmtInt(rows.length)}
+          status="Active subscriptions on your listings" />
+        <KpiCard variant="ops" label="To report now" value={fmtInt(due.length)}
+          tone={due.length ? 'warning' : undefined}
+          status={due.length ? 'The marketplace is waiting on these' : 'Nothing is outstanding'} />
+        <KpiCard variant="ops" label="Reported" value={fmtInt(charges.length)}
+          status="Cycles on file against your listings" />
+      </KpiRow>
 
       <Callout tone="info" title="The date moves when you say it has">
         The marketplace bills its own lines and renews them on a run. It does not renew yours — you do, on your
@@ -112,48 +113,46 @@ export function PartnerRenewals({ partnerId }: { partnerId?: string }) {
           <EmptyState message="None of your listings has an active subscription against it yet. When one does, its renewals appear here." />
         ) : (
           <Table headers={[
-            'Subscription', 'Cycle due', { label: 'Late', align: 'right' },
-            { label: 'Amount', align: 'right' }, 'Last reported', '',
+            'Subscription', 'Cycle due', 'Late',
+            'Amount', 'Last reported', 'Actions',
           ]}>
             {rows.map(r => {
               const late = daysLate(r.due, TODAY)
               return (
                 <tr key={r.ref}>
-                  <Td style={{ fontSize: 'var(--text-xs)' }}>
-                    {r.ref}
-                    <div style={{ color: 'var(--text-tertiary)' }}>{r.product_name} · {r.cycle}</div>
+                  <Td>
+                    <span className="c-mono">{r.ref}</span>
+                    <div className="c-sub">{r.product_name} · {r.cycle}</div>
                   </Td>
-                  <Td style={{ fontSize: 'var(--text-xs)' }}>
+                  <Td kind="date">
                     {r.due}
                     {r.reported && (
                       <div style={{ color: 'var(--success)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        <CheckCircle size={11} /> reported
+                        <CheckCircle size={12} aria-hidden="true" /> reported
                       </div>
                     )}
                   </Td>
-                  <Td right>
+                  <Td kind="num">
                     {r.reported || late === 0
-                      ? <span style={{ color: 'var(--text-tertiary)' }}>—</span>
+                      ? <span className="c-sub">—</span>
                       : <StatusPill status={BAND_TONE[band(late)]} label={`${late} day${late === 1 ? '' : 's'}`} />}
                   </Td>
-                  <Td right>{fmtIn(r.price, r.currency)}</Td>
-                  <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
-                    {r.last_reported ?? 'Never'}
-                    {r.vendor_ref && <div>{r.vendor_ref}</div>}
+                  <Td kind="num">{fmtIn(r.price, r.currency)}</Td>
+                  <Td kind="date">
+                    <span className="c-sub">{r.last_reported ?? 'Never'}</span>
+                    {r.vendor_ref && <div className="c-sub">{r.vendor_ref}</div>}
                   </Td>
                   <Td>
                     {r.reported ? (
-                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
-                        Nothing outstanding
-                      </span>
+                      <span className="c-sub">Nothing outstanding</span>
                     ) : r.due > TODAY ? (
-                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        <Clock size={11} /> not due yet
+                      <span className="c-sub" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                        <Clock size={12} aria-hidden="true" /> not due yet
                       </span>
                     ) : (
-                      <Btn variant="secondary" size="sm" onClick={() => start(r)}>
-                        <Send size={12} /> Report renewal
-                      </Btn>
+                      <RowActions label={r.ref} actions={[
+                        { id: 'report', label: 'Report renewal', variant: 'secondary', icon: <Send size={12} aria-hidden="true" />, srOnly: r.ref, onClick: () => start(r) },
+                      ]} />
                     )}
                   </Td>
                 </tr>
@@ -173,18 +172,18 @@ export function PartnerRenewals({ partnerId }: { partnerId?: string }) {
           <>
             <Table headers={[
               'Subscription', 'Covers', 'Your reference',
-              { label: 'Amount', align: 'right' }, 'Filed by',
+              'Amount', 'Filed by',
             ]}>
               {chargePage.rows.map(c => (
                 <tr key={c.id}>
-                  <Td style={{ fontSize: 'var(--text-xs)' }}>
-                    {c.ref}
-                    <div style={{ color: 'var(--text-tertiary)' }}>{c.product_name}</div>
+                  <Td>
+                    <span className="c-mono">{c.ref}</span>
+                    <div className="c-sub">{c.product_name}</div>
                   </Td>
-                  <Td style={{ fontSize: 'var(--text-xs)' }}>{c.period_start} to {c.period_end}</Td>
-                  <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{c.vendor_ref ?? '—'}</Td>
-                  <Td right>{fmtIn(c.amount, c.currency)}</Td>
-                  <Td style={{ fontSize: 'var(--text-xs)' }}>{c.reported_by ?? '—'}</Td>
+                  <Td kind="date">{c.period_start} to {c.period_end}</Td>
+                  <Td kind="id">{c.vendor_ref ?? '—'}</Td>
+                  <Td kind="num">{fmtIn(c.amount, c.currency)}</Td>
+                  <Td clamp={2}>{c.reported_by ?? '—'}</Td>
                 </tr>
               ))}
             </Table>
