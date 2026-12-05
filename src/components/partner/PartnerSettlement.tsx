@@ -2,9 +2,11 @@ import { useState, useEffect, useCallback } from 'react'
 import { Pager, usePaging } from '../Pager'
 import { Wallet, Download, FileText, TriangleAlert as AlertTriangle } from 'lucide-react'
 import {
-  StatCard, SectionCard, Table, Td, StatusPill, fmtInt, Btn, toast,
-  Modal, FormField, TextArea,
+  SectionCard, Table, Td, StatusPill, fmtInt, Btn, toast,
+  Modal, FormField, TextArea, PageHeader, RowActions,
 } from '../operator/shared'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { StatusBadge } from '../ui/StatusBadge'
 import { Callout } from '../OnboardingJourney'
 import { PartnerStatementLines } from './PartnerStatementLines'
 import { loadSellerStatements } from '../../lib/ledgerRepo'
@@ -139,19 +141,12 @@ export function PartnerSettlement({ partnerId }: { partnerId: string }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Settlement</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            What you are owed, how it was worked out, and when it lands.
-            {/* Not `plan.cycle`. That column says "Monthly, net 30" on all
-                eight plans and describes a cadence nothing schedules from; the
-                agreed cycle is on the card below and it is per partner. */}
-            {plan ? ` Plan: ${plan.name}` : ''}
-          </p>
-        </div>
-        <Btn variant="secondary" onClick={download}><Download size={14} /> Export statements</Btn>
-      </div>
+      <PageHeader title="Settlement"
+        /* Not `plan.cycle`. That column says "Monthly, net 30" on all
+           eight plans and describes a cadence nothing schedules from; the
+           agreed cycle is on the card below and it is per partner. */
+        description={`What you are owed, how it was worked out, and when it lands.${plan ? ` Plan: ${plan.name}` : ''}`}
+        actions={<Btn variant="secondary" onClick={download}><Download size={14} aria-hidden="true" /> Export statements</Btn>} />
 
       {snap.loadError && <Callout tone="danger" title="Some of this page did not load">{snap.loadError}</Callout>}
 
@@ -169,22 +164,21 @@ export function PartnerSettlement({ partnerId }: { partnerId: string }) {
         </Callout>
       ) : (
         <>
-          <div className="stat-row">
+          <KpiRow label="Settlement summary">
             {/* What the seller's own bank will receive, not what the marketplace
                 booked. Kestrel Devices banks with HDFC in Bengaluru and was being
                 shown a dollar figure its account cannot take. */}
-            <StatCard label="Due to you" value={formatGroups(dueBy, fmtIn, book(0))}
-                      sublabel={due > 0 ? 'Across statements not yet paid, in the money each is remitted in' : 'Everything raised has been paid'}
-                      color="var(--success)" />
-            <StatCard label={`Gross — ${current!.period}`} value={book(current!.gross)}
-                      sublabel={`${fmtInt(current!.order_count)} orders`} color="var(--brand-navy)" />
-            <StatCard label="Commission charged"
-                      value={`${(Number(current!.commission) / Number(current!.gross) * 100).toFixed(1)}%`}
-                      sublabel={`Plan rate ${current!.commission_rate}%`}
-                      color="var(--brand-accent-dark)" />
-            <StatCard label="Holdback" value={plan?.hold ?? '—'}
-                      sublabel="Released after the returns window" />
-          </div>
+            <KpiCard variant="money" label="Due to you" value={formatGroups(dueBy, fmtIn, book(0))}
+                     context={due > 0 ? 'Across statements not yet paid, in the money each is remitted in' : 'Everything raised has been paid'}
+                     tone="success" />
+            <KpiCard variant="money" label={`Gross — ${current!.period}`} value={book(current!.gross)}
+                     context={`${fmtInt(current!.order_count)} orders`} />
+            <KpiCard variant="ops" label="Commission charged"
+                     value={`${(Number(current!.commission) / Number(current!.gross) * 100).toFixed(1)}%`}
+                     context={`Plan rate ${current!.commission_rate}%`} />
+            <KpiCard variant="ops" label="Holdback" value={plan?.hold ?? '—'}
+                     context="Released after the returns window" />
+          </KpiRow>
 
           <SectionCard title={`Current statement — ${current!.period}`} subtitle={current!.id}>
             <div style={{ padding: '20px', display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '24px' }} className="op-grid-2col">
@@ -192,9 +186,9 @@ export function PartnerSettlement({ partnerId }: { partnerId: string }) {
                 <div style={{ display: 'flex', height: '28px', borderRadius: 'var(--radius)', overflow: 'hidden', marginBottom: '16px' }}>
                   <Band width={Number(current!.net) / Number(current!.gross)} colour="var(--brand-navy)"
                         label={`You ${book(current!.net)}`} />
-                  <Band width={Number(current!.commission) / Number(current!.gross)} colour="#5E4B9B" label="Commission" />
+                  <Band width={Number(current!.commission) / Number(current!.gross)} colour="var(--chart-5)" label="Commission" />
                   <Band width={(Number(current!.fees) + Number(current!.refunds) + Number(current!.withholding)) / Number(current!.gross)}
-                        colour="#B8A4E8" label="" />
+                        colour="var(--chart-6)" label="" />
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: 'var(--text-sm)' }}>
                   <Row label={`Gross order value (${fmtInt(current!.order_count)} orders)`}
@@ -221,7 +215,7 @@ export function PartnerSettlement({ partnerId }: { partnerId: string }) {
                     <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '8px', fontWeight: 700 }}>
                       <span>
                         Reaching your account
-                        <div style={{ fontSize: '10px', fontWeight: 400, color: 'var(--text-tertiary)' }}>
+                        <div className="c-sub" style={{ fontWeight: 400 }}>
                           at the {current!.fx_as_of} fix of {current!.fx_rate}
                         </div>
                       </span>
@@ -235,7 +229,7 @@ export function PartnerSettlement({ partnerId }: { partnerId: string }) {
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                 <Row label="Statement" value={current!.id} />
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ color: 'var(--text-tertiary)', fontSize: 'var(--text-sm)' }}>State</span>
+                  <span className="c-sub">State</span>
                   <StatusPill status={current!.status} />
                 </div>
                 {plan && <Row label="Cycle" value={plan.cycle} />}
@@ -256,40 +250,40 @@ export function PartnerSettlement({ partnerId }: { partnerId: string }) {
           </SectionCard>
 
           <SectionCard title="Statement history" subtitle="Every statement you have been paid against">
-            <><Table headers={['Period', 'Orders', 'Gross', 'Commission', 'Fees', 'Refunds', 'Net payout', 'State', '']}>
+            <><Table headers={['Period', 'Orders', 'Gross', 'Commission', 'Fees', 'Refunds', 'Net payout', 'State', 'Actions']}>
               {stmtPage.rows.map(s => {
                 const ok = reconcileStatement(s, snap.lines.filter(l => l.statement_id === s.id)).ok
                 return (
                   <tr key={s.id}>
                     <Td>
-                      <div style={{ fontWeight: 600 }}>{s.period}</div>
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{s.id}</div>
+                      <strong>{s.period}</strong>
+                      <div className="c-sub c-mono">{s.id}</div>
                     </Td>
-                    <Td right>{fmtInt(s.order_count)}</Td>
-                    <Td right>{book(s.gross)}</Td>
-                    <Td right>less {book(s.commission)}</Td>
-                    <Td right>less {book(s.fees)}</Td>
-                    <Td right>{Number(s.refunds) ? `less ${book(s.refunds)}` : '—'}</Td>
-                    <Td right>
+                    <Td kind="num">{fmtInt(s.order_count)}</Td>
+                    <Td kind="num">{book(s.gross)}</Td>
+                    <Td kind="num">less {book(s.commission)}</Td>
+                    <Td kind="num">less {book(s.fees)}</Td>
+                    <Td kind="num">{Number(s.refunds) ? `less ${book(s.refunds)}` : '—'}</Td>
+                    <Td kind="num">
                       <strong>{book(s.net)}</strong>
                       {s.payout_currency !== s.currency && (
-                        <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', fontWeight: 500 }}>
+                        <div className="c-sub">
                           {fmtIn(Number(s.payout_net), s.payout_currency)} paid
                         </div>
                       )}
                     </Td>
-                    <Td right><StatusPill status={s.status} /></Td>
-                    <Td right>
-                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', justifyContent: 'flex-end' }}>
+                    <Td kind="status">
+                      <StatusPill status={s.status} />
+                      <div style={{ marginTop: 'var(--space-1)' }}>
                         {ok
-                          ? <span style={{ fontSize: 'var(--text-xs)', color: 'var(--success)', fontWeight: 600 }}>reconciles</span>
-                          : <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: 'var(--text-xs)', color: 'var(--danger)', fontWeight: 700 }}>
-                              <AlertTriangle size={11} /> check it
-                            </span>}
-                        <Btn variant="secondary" size="sm" onClick={() => statementPdf(s)}>
-                          <Download size={11} style={{ marginRight: 4 }} />PDF
-                        </Btn>
+                          ? <StatusBadge tone="success">reconciles</StatusBadge>
+                          : <StatusBadge tone="danger" icon={<AlertTriangle size={12} aria-hidden="true" />}>check it</StatusBadge>}
                       </div>
+                    </Td>
+                    <Td>
+                      <RowActions label={s.period} actions={[
+                        { id: 'pdf', label: 'PDF', variant: 'secondary', icon: <Download size={12} aria-hidden="true" />, srOnly: s.period, onClick: () => statementPdf(s) },
+                      ]} />
                     </Td>
                   </tr>
                 )
@@ -362,45 +356,45 @@ function NotesAgainstMe() {
       subtitle={waiting.length > 0
         ? `${waiting.length} agreed and not yet on a statement, worth ${netOf(waiting) >= 0 ? '+' : '\u2212'}${cash(netOf(waiting))} at your next run.`
         : 'Each one is separate from your commission so your own reconciliation still works.'}>
-      <Table headers={['Note', 'What it is for', { label: 'Amount', align: 'right' }, 'State', { label: '', align: 'right' }]}>
+      <Table headers={['Note', 'What it is for', 'Amount', 'State', 'Actions']}>
         {book.notes.map(n => {
           const reason = book.reasons.find(r => r.id === n.reason_id) ?? null
           return (
             <tr key={n.id}>
-              <Td>
-                <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}>{n.id}</strong>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{n.raised_on}</div>
+              <Td kind="id">
+                <strong className="c-mono">{n.id}</strong>
+                <div className="c-sub">{n.raised_on}</div>
               </Td>
               <Td style={{ maxWidth: '42ch' }}>
-                <div style={{ fontSize: 'var(--text-xs)' }}>{line(n, reason)}</div>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', lineHeight: 1.5 }}>{n.detail}</div>
+                <div>{line(n, reason)}</div>
+                <div className="c-sub">{n.detail}</div>
                 {n.evidence && (
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '3px' }}>
+                  <div className="c-sub">
                     Evidence: {n.evidence}
                   </div>
                 )}
                 {n.dispute_note && (
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--danger)', marginTop: '4px', lineHeight: 1.5 }}>
+                  <div style={{ color: 'var(--danger)' }}>
                     You said: {n.dispute_note}
                   </div>
                 )}
               </Td>
-              <Td right>
+              <Td kind="num">
                 <strong style={{ color: n.kind === 'credit' ? 'var(--success)' : 'var(--danger)' }}>
                   {n.kind === 'credit' ? '+' : '\u2212'}{cash(n.amount)}
                 </strong>
               </Td>
-              <Td>
+              <Td kind="status" nowrap={false}>
                 <StatusPill status={STATE_TONE[n.state]} label={STATE_LABEL[n.state]} />
-                <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', marginTop: '2px', maxWidth: '26ch', lineHeight: 1.4 }}>
+                <div className="c-sub" style={{ maxWidth: '26ch' }}>
                   {STATE_MEANING[n.state]}
                 </div>
               </Td>
-              <Td right>
+              <Td>
                 {(n.state === 'issued' || n.state === 'applied') && (
-                  <Btn variant="secondary" size="sm" onClick={() => { setDisputing(n); setWhy('') }}>
-                    Dispute
-                  </Btn>
+                  <RowActions label={n.id} actions={[
+                    { id: 'dispute', label: 'Dispute', variant: 'secondary', srOnly: n.id, onClick: () => { setDisputing(n); setWhy('') } },
+                  ]} />
                 )}
               </Td>
             </tr>
@@ -628,7 +622,7 @@ function MyCycle({ partnerId, planName, fees }: {
                 : fmtIn(afterWholesale.left, 'USD')} />
 
             {accrual.reserve_held > 0 && (
-              <p style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginTop: '8px', lineHeight: 1.5 }}>
+              <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: '8px', lineHeight: 1.5 }}>
                 {fmtIn(accrual.reserve_held, 'USD')} of yours is held in reserve altogether. It is not a fee and it
                 does not become ours — each retention is returned on its own maturity date, and anything that has
                 already matured is in the figures above.
@@ -636,7 +630,7 @@ function MyCycle({ partnerId, planName, fees }: {
             )}
 
             {afterWholesale.carried > 0 && (
-              <p style={{ fontSize: '11px', color: 'var(--warning)', marginTop: '8px', lineHeight: 1.5 }}>
+              <p style={{ fontSize: 'var(--text-xs)', color: 'var(--warning)', marginTop: '8px', lineHeight: 1.5 }}>
                 {fmtIn(afterWholesale.carried, 'USD')} of wholesale is more than this period earned. It is
                 not written off and it is not invoiced — it comes off the next settlement that has room
                 for it.
@@ -646,7 +640,7 @@ function MyCycle({ partnerId, planName, fees }: {
             {/* Not lost, and not the marketplace's. Without this a seller reads
                 the deduction as a fee somebody has taken off them. */}
             {outcome.withheld > 0 && (
-              <p style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginTop: '8px', lineHeight: 1.5 }}>
+              <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: '8px', lineHeight: 1.5 }}>
                 {fmtIn(outcome.withheld, 'USD')} of that goes to the revenue authority rather than to the
                 marketplace, against your own tax account. You claim it back on your return with the
                 certificate below, which is issued after the quarter closes.
@@ -657,7 +651,7 @@ function MyCycle({ partnerId, planName, fees }: {
                 figure above moves with the next order, and the tax rates are
                 the ones in force on the day the period closes rather than
                 today's — that is the day the statement will be computed on. */}
-            <p style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginTop: '8px', lineHeight: 1.5 }}>
+            <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: '8px', lineHeight: 1.5 }}>
               This period is still running. Nothing here is owed yet — it is what has been sold since the last
               period closed, and it changes with every order{fees ? `. Fees are ${fees.toLowerCase()}` : ''}.
             </p>
@@ -712,7 +706,7 @@ function MyTaxDeducted({ partnerId }: { partnerId: string }) {
           <div key={t.statute}>
             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{t.statute}</div>
             <div style={{ fontSize: 'var(--text-lg)', fontWeight: 800 }}>{fmtIn(t.amount, 'USD')}</div>
-            <div style={{ fontSize: '11px', color: 'var(--text-tertiary)' }}>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
               across {t.count} {t.count === 1 ? 'quarter' : 'quarters'}
             </div>
           </div>
@@ -722,28 +716,30 @@ function MyTaxDeducted({ partnerId }: { partnerId: string }) {
       <Table headers={['Quarter', 'Statute', 'On', 'Deducted', 'Document', 'Where it is']}>
         {book.certificates.map(c => (
           <tr key={c.id}>
-            <Td>
-              <div style={{ fontWeight: 600 }}>{c.period_start} to {c.period_end}</div>
+            <Td kind="date">
+              <strong>{c.period_start} to {c.period_end}</strong>
             </Td>
-            <Td style={{ fontSize: 'var(--text-xs)' }}>{c.statute ?? c.rule_id}</Td>
+            <Td>{c.statute ?? c.rule_id}</Td>
             {/* The basis, because a seller reconciling 1% of something needs to
                 know 1% of what. India deducts on the whole sale, not the
                 commission. */}
-            <Td right style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
-              {c.basis === 'gross' ? 'the whole sale'
-                : c.basis === 'commission' ? 'our commission'
-                : 'the net supply'}
+            <Td>
+              <span className="c-sub">
+                {c.basis === 'gross' ? 'the whole sale'
+                  : c.basis === 'commission' ? 'our commission'
+                  : 'the net supply'}
+              </span>
             </Td>
-            <Td right style={{ fontWeight: 700 }}>{fmtIn(c.amount, c.currency)}</Td>
-            <Td right style={{ fontSize: 'var(--text-xs)' }}>{c.form}</Td>
-            <Td right style={{ fontSize: 'var(--text-xs)', maxWidth: '320px', color: 'var(--text-secondary)' }}>
-              {certificateLine(c)}
+            <Td kind="num"><strong>{fmtIn(c.amount, c.currency)}</strong></Td>
+            <Td kind="id">{c.form}</Td>
+            <Td style={{ maxWidth: '320px' }}>
+              <span className="c-sub">{certificateLine(c)}</span>
             </Td>
           </tr>
         ))}
       </Table>
 
-      <div style={{ padding: '12px 20px 16px', fontSize: '11px', color: 'var(--text-tertiary)', lineHeight: 1.5 }}>
+      <div style={{ padding: '12px 20px 16px', fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
         This is not a cost. It is your own tax, paid early and on your behalf — the certificate is what turns
         it back into a credit on your return.
       </div>
