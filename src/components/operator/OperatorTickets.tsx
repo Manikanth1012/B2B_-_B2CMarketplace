@@ -299,20 +299,22 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
 
               <div style={{ marginTop: '16px' }}>
                 <TextArea value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Reply to ticket..." />
-                <div style={{ display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
-                  <Btn size="sm" onClick={handleReply} disabled={!reply.trim()}>Reply</Btn>
-                  <Select style={{ width: 'auto', minHeight: 'auto', padding: '6px 10px' }} value={selected.owner || ''} onChange={(e) => handleAssign(selected.id, e.target.value)}>
-                    <option value="">Assign to...</option>
-                    <option>Support Agent</option><option>Finance Team</option><option>Integrations Team</option><option>Catalogue Team</option>
-                  </Select>
-                  {!selected.escalated && <Btn variant="secondary" size="sm" onClick={() => handleEscalate(selected.id)}>Escalate</Btn>}
+                <div className="c-action-bar">
+                  <Btn onClick={handleReply} disabled={!reply.trim()}>Reply</Btn>
+                  <div className="c-action-bar__select">
+                    <Select aria-label="Assign to" value={selected.owner || ''} onChange={(e) => handleAssign(selected.id, e.target.value)}>
+                      <option value="">Assign to…</option>
+                      <option>Support Agent</option><option>Finance Team</option><option>Integrations Team</option><option>Catalogue Team</option>
+                    </Select>
+                  </div>
+                  {!selected.escalated && <Btn variant="secondary" onClick={() => handleEscalate(selected.id)}>Escalate</Btn>}
                   {(selected.status === 'open' || selected.status === 'new' || selected.status === 'escalated') && (
-                    <Btn variant="success" size="sm" onClick={() => { setResolution(reply); setResolving(true) }}>Resolve</Btn>
+                    <Btn variant="success" onClick={() => { setResolution(reply); setResolving(true) }}>Resolve</Btn>
                   )}
                   {selected.status === 'resolved' && (
-                    <Btn variant="secondary" size="sm" onClick={() => setOffline(true)}>They agreed on the phone</Btn>
+                    <Btn variant="secondary" onClick={() => setOffline(true)}>They agreed on the phone</Btn>
                   )}
-                  <Btn variant="danger" size="sm" onClick={() => handleDelete(selected.id)}>Delete</Btn>
+                  <Btn variant="danger" className="c-action-bar__end" onClick={() => handleDelete(selected.id)}>Delete</Btn>
                 </div>
               </div>
             </div>

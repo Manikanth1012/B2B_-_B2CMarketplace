@@ -305,6 +305,13 @@ textarea.c-input { resize: vertical; min-height: 88px; height: auto; padding: 10
 .c-field-row--form { align-items: flex-start; margin-bottom: var(--space-4); }
 .c-field-row--form > .c-field { flex: 1 1 160px; }
 
+/* The actions under an editor (reply box, note): one line of equal-height
+   controls, a select among them at a sensible width, the destructive one
+   pushed to the far end. Wraps on a narrow panel. */
+.c-action-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.c-action-bar__select { flex: 0 1 200px; min-width: 160px; }
+.c-action-bar__end { margin-left: auto; }
+
 /* One choice out of a few, as radios laid out in a row. */
 .c-choice-group { border: 0; margin: 0 0 var(--space-4); padding: 0; min-width: 0; }
 .c-choice-group__options { display: flex; flex-wrap: wrap; gap: var(--space-2); }
