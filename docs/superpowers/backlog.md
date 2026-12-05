@@ -133,7 +133,7 @@ Still open:
 ## Now (2026-12-05)
 
 - **Requirement drawer fix** (merged 7d624d1). Documents now have an explicit Mandatory / Optional / Conditional choice, and the condition is asked only for Conditional. Form rows line up at the top. There is a new shared `c-field-row--form` and `c-choice-group`.
-- **Spec 22: risk rules the operator manages.** Branch `risk-rules-editor`, worktree `scratchpad/wt-risk`, in progress.
+- **Spec 22: risk rules the operator manages.** Merged 2026-12-05 (263af62) after review and one fix round. **Migration `20261205100000` is waiting for the user.** Not done: the `op-risk` help article doesn't mention add/retire/restore yet; the `channel` signal is unavailable until orders record a channel.
   - On/off saves at once.
   - Operators add rules built from a signal catalogue.
   - Rules are retired and restored, never deleted.
@@ -142,7 +142,9 @@ Still open:
   - Plans are managed and versioned by the operator.
   - Each seller has one accepted plan per category, and the Agreements gate requires it.
   - Settlement reads the category's plan. The seed keeps every current rate.
-- **Spec 18 task 8a** (partner selling screens) is done and in review.
+- **Spec 18 task 8a** (partner selling screens) merged (ccbb9c3). Its minor review points go into task 8b.
+- **Ticket action bar** aligned (merged 49d20f8).
+- **Spec 24: ticket SLAs and escalations from the central ticketing system.** Spec written; being built on branch `ticket-sla` (worktree `scratchpad/wt-sla`), migration `20261205300000`.
 - **Follow-up from 8a:** Partner Performance shows demo figures as the seller's own (`./data` and hard-coded numbers). Replace them with real data or "Couldn't load", as the dashboards do.
 
 ## Paused 2026-12-01 (user asked to stop and save tokens for the week)
