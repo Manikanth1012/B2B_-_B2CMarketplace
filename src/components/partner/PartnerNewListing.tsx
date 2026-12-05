@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Store, ChevronLeft, ChevronRight, Check, Trash2 } from 'lucide-react'
-import { SectionCard, FormField, TextInput, TextArea, Select, Btn, toast } from '../operator/shared'
+import { SectionCard, FormField, TextInput, TextArea, Select, Btn, toast, PageHeader } from '../operator/shared'
 import { Callout } from '../OnboardingJourney'
 import { loadSellerRecord } from '../../lib/partnerRepo'
 import type { SellerRecord } from '../../lib/partnerRepo'
@@ -235,9 +235,7 @@ export function PartnerNewListing({ partnerId }: { partnerId: string }) {
   if (approved.length === 0) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>New listing</h1>
-        </div>
+        <PageHeader title="New listing" />
         <Callout tone="warning" title="You are not approved to sell in any category yet">
           Approval is granted when your application clears, and it is what every listing is checked against.
           The onboarding page shows which gate you are on.
@@ -376,20 +374,19 @@ export function PartnerNewListing({ partnerId }: { partnerId: string }) {
                     {c.name}
                     <span style={{ color: 'var(--text-tertiary)' }}> · {c.unit_price.toFixed(2)} each</span>
                   </div>
-                  <input
+                  <TextInput
                     type="number" min={1} value={c.quantity}
                     aria-label={`Quantity of ${c.name}`}
                     onChange={e => setComponents(prev => prev.map(x =>
                       x.product_id === c.product_id ? { ...x, quantity: Math.max(1, parseInt(e.target.value) || 1) } : x))}
-                    style={{ width: '72px', padding: '6px 8px', borderRadius: 'var(--radius)', border: '1px solid var(--border)', textAlign: 'right' }}
+                    style={{ width: '88px', textAlign: 'right' }}
                   />
-                  <button
+                  <Btn variant="tertiary" icon
                     onClick={() => setComponents(prev => prev.filter(x => x.product_id !== c.product_id))}
                     aria-label={`Remove ${c.name}`}
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-tertiary)' }}
                   >
-                    <Trash2 size={16} />
-                  </button>
+                    <Trash2 size={16} aria-hidden="true" />
+                  </Btn>
                 </div>
               ))}
 
@@ -456,7 +453,7 @@ export function PartnerNewListing({ partnerId }: { partnerId: string }) {
           </Callout>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '70px 1fr 1fr 1fr', gap: '10px', fontSize: '11px', color: 'var(--text-tertiary)', fontWeight: 700, textTransform: 'uppercase' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '70px 1fr 1fr 1fr', gap: '10px', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', fontWeight: 700, textTransform: 'uppercase' }}>
               <span>Currency</span><span>Asking price</span><span>Minimum</span><span>Maximum</span>
             </div>
             {prices.map((r, i) => (
@@ -540,7 +537,7 @@ export function PartnerNewListing({ partnerId }: { partnerId: string }) {
           also offered `annual`, which `products.model` has never accepted — it
           would have been refused on submit if anything had read it. */}
       <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '13px 15px' }}>
-        <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
+        <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
           The minimum is what lets the marketplace put your listing in a bundle. It may discount down to
           that figure and no further — below it is your margin, not theirs to spend. Leave it at the
           asking price and nothing is ever discounted, which also means the bundles most volume comes
@@ -562,10 +559,10 @@ export function PartnerNewListing({ partnerId }: { partnerId: string }) {
             <div style={{ width: `${(net / priceNum) * 100}%`, background: 'var(--brand-navy)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontSize: 'var(--text-xs)', fontWeight: 600 }}>
               You ${fmt(net)}
             </div>
-            <div style={{ width: `${(comm / priceNum) * 100}%`, background: '#5E4B9B', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontSize: 'var(--text-xs)', fontWeight: 600 }}>
+            <div style={{ width: `${(comm / priceNum) * 100}%`, background: 'var(--info)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontSize: 'var(--text-xs)', fontWeight: 600 }}>
               Comm
             </div>
-            <div style={{ width: `${(fee / priceNum) * 100}%`, background: '#B8A4E8' }} />
+            <div style={{ width: `${(fee / priceNum) * 100}%`, background: 'var(--border)' }} />
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: 'var(--text-sm)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-tertiary)' }}>Sale price</span><span style={{ fontWeight: 600 }}>${fmt(priceNum)}</span></div>
@@ -657,7 +654,7 @@ export function PartnerNewListing({ partnerId }: { partnerId: string }) {
               return (
                 <span key={code} style={{
                   display: 'flex', gap: '6px', alignItems: 'center',
-                  border: '1px solid var(--border)', borderRadius: '20px', padding: '5px 11px',
+                  border: '1px solid var(--border)', borderRadius: 'var(--radius-pill)', padding: '5px 11px',
                   background: 'var(--bg-alt)', fontSize: 'var(--text-sm)',
                 }}>
                   {m?.name ?? code}
@@ -727,15 +724,11 @@ export function PartnerNewListing({ partnerId }: { partnerId: string }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>New Listing</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-          Product onboarding — six steps from category to submission. Nothing is published until the marketplace clears it.
-        </p>
-      </div>
+      <PageHeader title="New Listing"
+        description="Product onboarding — six steps from category to submission. Nothing is published until the marketplace clears it." />
 
       {/* Wizard rail */}
-      <div style={{ display: 'flex', border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden', background: 'white' }}>
+      <div style={{ display: 'flex', border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden', background: 'var(--surface)' }}>
         {STEPS.map((st, i) => (
           <div key={st} style={{
             flex: '1 1 0', padding: '10px 12px', fontSize: 'var(--text-sm)',
@@ -748,12 +741,12 @@ export function PartnerNewListing({ partnerId }: { partnerId: string }) {
             <span style={{
               width: '20px', height: '20px', borderRadius: '50%',
               border: '1px solid', display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: '10px', flexShrink: 0,
+              fontSize: 'var(--text-xs)', flexShrink: 0,
               borderColor: i < step ? 'var(--success)' : i === step ? 'var(--brand-navy)' : 'var(--border)',
               background: i < step ? 'var(--success-bg)' : i === step ? 'var(--brand-navy)' : 'transparent',
               color: i < step ? 'var(--success)' : i === step ? 'white' : 'var(--text-tertiary)',
             }}>
-              {i < step ? <Check size={10} /> : i + 1}
+              {i < step ? <Check size={12} aria-hidden="true" /> : i + 1}
             </span>
             {st}
           </div>
@@ -771,7 +764,7 @@ export function PartnerNewListing({ partnerId }: { partnerId: string }) {
           <ChevronLeft size={14} /> Back
         </Btn>
         <div style={{ flex: 1 }} />
-        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginRight: '12px' }}>
+        <span className="c-sub" style={{ marginRight: '12px' }}>
           {step === STEPS.length - 1 ? 'Submitting sends this to the catalogue team' : 'Your progress is saved as you go'}
         </span>
         {step === STEPS.length - 1
