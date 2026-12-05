@@ -107,6 +107,8 @@ export interface RiskSignal {
   /** Example values, for a text signal. */
   hint: string | null
   sort_order: number
+  /** False for a signal not recorded yet (channel): offered disabled, never for a new rule. Absent means true. */
+  available?: boolean
 }
 
 /** The comparisons each type of signal takes, in the order the drawer offers them. */
@@ -213,10 +215,18 @@ export interface RuleDraft {
   enabled: boolean
 }
 
+/** The largest cap a "for each" rule takes (save_risk_rule checks the same). */
+export const CAP_MAX = 10000
+
+/** "The channel" from "the channel": a signal's label at the start of a sentence or option. */
+export const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
 /** The drawer's fields read into a rule, or one plain sentence saying what to fix.
-    `takenLabels` are the labels of the other live rules of the same kind. The
-    database makes the same checks (save_risk_rule). */
-export function readRuleForm(form: RuleForm, signals: readonly RiskSignal[], takenLabels: readonly string[]):
+    `takenLabels` are the labels of the other live rules of the same kind;
+    `keptSignal` is the signal an edited rule already has (kept even when it is
+    no longer available). The database makes the same checks (save_risk_rule). */
+export function readRuleForm(form: RuleForm, signals: readonly RiskSignal[], takenLabels: readonly string[],
+  keptSignal?: string | null):
   { ok: true; draft: RuleDraft } | { ok: false; error: string } {
   const label = form.label.trim()
   if (!label) return { ok: false, error: 'Give the rule a label.' }
@@ -226,6 +236,9 @@ export function readRuleForm(form: RuleForm, signals: readonly RiskSignal[], tak
   }
   const signal = signals.find(s => s.id === form.signal && s.applies === form.applies)
   if (!signal) return { ok: false, error: 'Choose a signal.' }
+  if (signal.available === false && signal.id !== keptSignal) {
+    return { ok: false, error: `${capitalise(signal.label)} is not recorded yet, so a rule on it would never fire.` }
+  }
   const comparator = form.comparator
   if (!comparator || !COMPARATORS[signal.type].includes(comparator)) {
     return { ok: false, error: `Choose how to compare ${signal.label}, which is ${SIGNAL_TYPE_LABEL[signal.type]}.` }
@@ -239,7 +252,9 @@ export function readRuleForm(form: RuleForm, signals: readonly RiskSignal[], tak
   let threshold: number | null = null
   if (perEach && form.cap.trim() !== '') {
     threshold = Number(form.cap)
-    if (!Number.isFinite(threshold) || threshold <= 0) return { ok: false, error: 'A cap must be a number above zero.' }
+    if (!Number.isInteger(threshold) || threshold < 1 || threshold > CAP_MAX) {
+      return { ok: false, error: `A cap must be a whole number from 1 to ${CAP_MAX}.` }
+    }
   }
   return {
     ok: true,

@@ -17,7 +17,7 @@ import {
 } from '../../lib/riskRepo'
 import type { AccountRiskRow, FlaggedRow, HeldRow, RiskBook, RuleChange, RuleRow, UnscoredRow } from '../../lib/riskRepo'
 import {
-  BAND_LABEL, COMPARATORS, COMPARATOR_LABEL, bandTone, bandsProblem, changeLine, parseRuleValue, readRuleForm,
+  BAND_LABEL, CAP_MAX, COMPARATORS, COMPARATOR_LABEL, bandTone, capitalise, bandsProblem, changeLine, parseRuleValue, readRuleForm,
   reasonsLine, ruleEditProblem, rulePreview, ruleValueText,
 } from '../../lib/risk'
 import type { Bands, Comparator, RiskSignal, RuleForm } from '../../lib/risk'
@@ -423,8 +423,6 @@ function RulesTab({ book, onSaid, onChanged }: {
   )
 }
 
-const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
-
 /** Add a custom rule, or edit one. The applies-to of a saved rule is fixed. */
 function RuleDrawer({ rule, signals, rules, onClose, onSaved }: {
   rule: RuleRow | null; signals: RiskSignal[]; rules: RuleRow[]
@@ -444,7 +442,7 @@ function RuleDrawer({ rule, signals, rules, onClose, onSaved }: {
   const choices = signals.filter(s => s.applies === form.applies)
   const signal = choices.find(s => s.id === form.signal)
   const taken = rules.filter(r => !r.retired_at && r.applies === form.applies && r.id !== rule?.id).map(r => r.label)
-  const read = readRuleForm(form, signals, taken)
+  const read = readRuleForm(form, signals, taken, rule?.signal ?? null)
   const value = signal ? parseRuleValue(signal.type, form.comparator, form.value) : null
   const preview = rulePreview({
     points: form.points.trim() === '' ? null : Number(form.points),
@@ -492,7 +490,16 @@ function RuleDrawer({ rule, signals, rules, onClose, onSaved }: {
       <FormField label="Signal" required hint={signal?.meaning}>
         <Select value={form.signal} onChange={e => pickSignal(e.target.value)}>
           <option value="">Choose a signal</option>
-          {choices.map(s => <option key={s.id} value={s.id}>{capitalise(s.label)}</option>)}
+          {choices.map(s => {
+            /* Not recorded yet (channel): offered so the operator sees it is
+               coming, but not choosable, unless the rule being edited has it. */
+            const off = s.available === false && s.id !== rule?.signal
+            return (
+              <option key={s.id} value={s.id} disabled={off}>
+                {capitalise(s.label)}{s.available === false ? ' (not recorded yet)' : ''}
+              </option>
+            )
+          })}
         </Select>
       </FormField>
       {signal && (
@@ -524,8 +531,9 @@ function RuleDrawer({ rule, signals, rules, onClose, onSaved }: {
           <Toggle label="Give the points for each one counted" checked={form.per_each}
             onChange={v => set({ per_each: v, cap: v ? form.cap : '' })} />
           {form.per_each && (
-            <FormField label="Cap" hint="Optional. The most points the rule gives, however many are counted.">
-              <TextInput type="number" inputMode="decimal" value={form.cap} onChange={e => set({ cap: e.target.value })} />
+            <FormField label="Cap" hint={`Optional. A whole number from 1 to ${CAP_MAX}: the most points the rule adds or takes off, however many are counted.`}>
+              <TextInput type="number" inputMode="numeric" step={1} min={1} max={CAP_MAX} value={form.cap}
+                onChange={e => set({ cap: e.target.value })} />
             </FormField>
           )}
         </div>
@@ -674,7 +682,7 @@ function RuleRowEditor({ rule, editor, signal, onSaid, onChanged, onEdit, onReti
       </Td>
       <Td>
         <RowActions label={rule.label} actions={custom ? [
-          { id: 'edit', label: 'Edit', variant: 'secondary', srOnly: rule.label, onClick: onEdit },
+          editor && { id: 'edit', label: 'Edit', variant: 'secondary', srOnly: rule.label, onClick: onEdit },
           editor && { id: 'retire', label: 'Retire', variant: 'danger', srOnly: rule.label, onClick: onRetire },
           editor && { id: 'history', label: 'History', srOnly: rule.label, onClick: onHistory },
         ] : [

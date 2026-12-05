@@ -30,6 +30,7 @@ import { OperatorRisk } from './OperatorRisk'
 const SIGNALS = [
   { id: 'order_total_usd', applies: 'order', type: 'number', counts: false, label: 'the order total in USD', meaning: 'Total in dollars.', hint: null, sort_order: 1 },
   { id: 'has_sim_line', applies: 'order', type: 'boolean', counts: false, label: 'the order has a SIM or eSIM line', meaning: '', hint: null, sort_order: 6 },
+  { id: 'channel', applies: 'order', type: 'text', counts: false, label: 'the channel', meaning: '', hint: null, sort_order: 11, available: false },
   { id: 'refunds_90d', applies: 'account', type: 'number', counts: true, label: 'refunds requested in 90 days', meaning: '', hint: null, sort_order: 21 },
 ]
 const rule = (over: Record<string, unknown>) => ({
@@ -232,5 +233,23 @@ describe('Risk › Rules', () => {
     expect(repo.update).toHaveBeenCalledWith('o-guest', { points: 15, enabled: true, threshold: null })
     await user.click(screen.getByRole('button', { name: 'Save New account' }))
     expect(repo.update).toHaveBeenCalledWith('o-new-account', { points: 20, enabled: true, threshold: 7 })
+  })
+
+  it('offers a signal not recorded yet as disabled, marked "(not recorded yet)"', async () => {
+    repo.load.mockResolvedValue({ ok: true, value: BOOK() })
+    const user = await openRules()
+    await user.click(screen.getByRole('button', { name: 'Add rule' }))
+    const drawer = screen.getByRole('dialog', { name: 'Add rule' })
+    await user.click(within(drawer).getByRole('combobox', { name: /Signal/ }))
+    const channel = screen.getByRole('option', { name: 'The channel (not recorded yet)' })
+    expect(channel.getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByRole('option', { name: 'The order total in USD' }).getAttribute('aria-disabled')).toBeNull()
+  })
+
+  it('offers no Edit on a custom rule when the catalogue could not be read', async () => {
+    repo.load.mockResolvedValue({ ok: true, value: BOOK({ signals: [], editor: false }) })
+    await openRules()
+    expect(within(orderRules()).getByText('Big total', { selector: 'strong' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Edit Big total' })).toBeNull()
   })
 })

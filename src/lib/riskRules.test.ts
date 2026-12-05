@@ -102,8 +102,20 @@ describe('the drawer\'s checks', () => {
     expect(each.ok && each.draft.per_each && each.draft.threshold).toBe(30)
     const notCount = readRuleForm(form({ per_each: true, cap: '30' }), SIGNALS, [])
     expect(notCount.ok && [notCount.draft.per_each, notCount.draft.threshold]).toEqual([false, null])
-    expect(readRuleForm(form({ applies: 'account', signal: 'refunds_90d', value: '1', per_each: true, cap: '0' }), SIGNALS, []))
-      .toEqual({ ok: false, error: 'A cap must be a number above zero.' })
+    const capped = (cap: string) =>
+      readRuleForm(form({ applies: 'account', signal: 'refunds_90d', value: '1', per_each: true, cap }), SIGNALS, [])
+    for (const bad of ['0', '2.5', '10001', 'lots']) {
+      expect(capped(bad)).toEqual({ ok: false, error: 'A cap must be a whole number from 1 to 10000.' })
+    }
+    const top = capped('10000')
+    expect(top.ok && top.draft.threshold).toBe(10000)
+  })
+  it('refuses a signal not recorded yet, unless an edited rule already has it', () => {
+    const channel = sig({ id: 'channel', type: 'text', label: 'the channel', available: false })
+    const f = form({ signal: 'channel', comparator: '=', value: 'app' })
+    expect(readRuleForm(f, [...SIGNALS, channel], []))
+      .toEqual({ ok: false, error: 'The channel is not recorded yet, so a rule on it would never fire.' })
+    expect(readRuleForm(f, [...SIGNALS, channel], [], 'channel').ok).toBe(true)
   })
 })
 

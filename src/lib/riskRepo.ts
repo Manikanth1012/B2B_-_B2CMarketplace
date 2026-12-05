@@ -130,7 +130,7 @@ const ORDER_COLS = 'id, order_ref, buyer_name, total, currency, status'
 const RULE_COLS = 'id, applies, label, points, enabled, threshold, unit, sort_order'
 const RULE_COLS_22 = `${RULE_COLS}, kind, signal, comparator, value, per_each, retired_at, retired_by`
 const CHANGE_COLS = 'id, rule_id, field, was, now, by_name, at'
-const SIGNAL_COLS = 'id, applies, type, counts, label, meaning, hint, sort_order'
+const SIGNAL_COLS = 'id, applies, type, counts, label, meaning, hint, sort_order, available'
 
 type Read = { data: unknown; error: { message?: string; code?: string } | null }
 
@@ -168,6 +168,7 @@ const signalOf = (s: Rec): RiskSignal => ({
   type: (['number', 'boolean', 'text'].includes(String(s.type)) ? String(s.type) : 'number') as SignalType,
   counts: s.counts === true, label: String(s.label ?? s.id), meaning: String(s.meaning ?? ''),
   hint: s.hint === null || s.hint === undefined ? null : String(s.hint), sort_order: Number(s.sort_order ?? 0),
+  available: s.available !== false,
 })
 
 const changeOf = (c: Rec): RuleChange => ({
