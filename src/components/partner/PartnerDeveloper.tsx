@@ -3,9 +3,11 @@ import {
   Plus, Copy, RefreshCw, Ban, Play, Download, ChevronRight, ChevronDown,
 } from 'lucide-react'
 import {
-  SectionCard, StatCard, Table, Td, StatusPill, EmptyState, Btn, Modal,
-  FormField, TextInput, TextArea, Select, toast, fmtInt, fmtDate, Id,
+  SectionCard, Table, Td, StatusPill, EmptyState, Btn, Modal,
+  FormField, TextInput, TextArea, Select, toast, fmtInt, fmtDate, Id, PageHeader, RowActions,
 } from '../operator/shared'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { Tabs } from '../ui/Tabs'
 import { Callout } from '../OnboardingJourney'
 import {
   KEY_STATE_LABEL, LIFECYCLE_LABEL, LIMITS, keyNote, usable, maskedSecret,
@@ -69,16 +71,9 @@ export function PartnerDeveloper({ partnerId }: { partnerId: string }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Developer</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            {applications.length} application{applications.length === 1 ? '' : 's'} · {live.length} live subscription{live.length === 1 ? '' : 's'} ·
-            {' '}sandbox keys are issued the moment you register
-          </p>
-        </div>
-        <Btn variant="primary" onClick={() => setRegistering(true)}><Plus size={14} /> Register an application</Btn>
-      </div>
+      <PageHeader title="Developer"
+        description={`${applications.length} application${applications.length === 1 ? '' : 's'} · ${live.length} live subscription${live.length === 1 ? '' : 's'} · sandbox keys are issued the moment you register`}
+        actions={<Btn variant="primary" onClick={() => setRegistering(true)}><Plus size={14} aria-hidden="true" /> Register an application</Btn>} />
 
       {ws.loadError && <Callout tone="danger" title="Some of this did not load">{ws.loadError}</Callout>}
 
@@ -86,35 +81,35 @@ export function PartnerDeveloper({ partnerId }: { partnerId: string }) {
         <Callout key={i} tone={w.tone === 'info' ? 'info' : w.tone} title={w.headline}>{w.detail}</Callout>
       ))}
 
-      <div className="stat-row">
-        <StatCard label="Applications" value={String(activeApps.length)}
-                  sublabel={applications.length > activeApps.length
-                    ? `${applications.length - activeApps.length} suspended`
-                    : 'Each holds its own keys'} />
-        <StatCard label="Sandbox calls" value={fmtInt(sandboxUsage.calls)}
-                  sublabel={sandboxUsage.successRate === null
-                    ? 'Nothing called yet'
-                    : `${sandboxUsage.successRate}% succeeded · busiest day ${fmtInt(sandboxUsage.peakDay)} of ${fmtInt(LIMITS.sandbox.quota)}${sandboxUsage.nearLimit ? ' · near the daily limit' : ''}`}
-                  color={sandboxUsage.nearLimit ? 'var(--warning)' : undefined} />
-        <StatCard label="Production calls" value={fmtInt(liveUsage.calls)}
-                  sublabel={liveUsage.calls === 0
-                    ? 'No production access yet'
-                    : `${liveUsage.successRate}% succeeded · busiest day ${fmtInt(liveUsage.peakDay)} of ${fmtInt(LIMITS.production.quota)}${liveUsage.nearLimit ? ' · near the daily limit' : ''}`}
-                  color={liveUsage.nearLimit ? 'var(--warning)' : undefined} />
-        <StatCard label="Waiting on the marketplace" value={String(pending.length)}
-                  sublabel={pending.length ? 'Production requests being decided' : 'Nothing outstanding'}
-                  color={pending.length ? 'var(--info)' : undefined} />
-      </div>
+      <KpiRow label="Developer summary">
+        <KpiCard variant="ops" label="Applications" value={String(activeApps.length)}
+                 status={applications.length > activeApps.length
+                   ? `${applications.length - activeApps.length} suspended`
+                   : 'Each holds its own keys'} />
+        <KpiCard variant="ops" label="Sandbox calls" value={fmtInt(sandboxUsage.calls)}
+                 status={sandboxUsage.successRate === null
+                   ? 'Nothing called yet'
+                   : `${sandboxUsage.successRate}% succeeded · busiest day ${fmtInt(sandboxUsage.peakDay)} of ${fmtInt(LIMITS.sandbox.quota)}${sandboxUsage.nearLimit ? ' · near the daily limit' : ''}`}
+                 tone={sandboxUsage.nearLimit ? 'warning' : undefined} />
+        <KpiCard variant="ops" label="Production calls" value={fmtInt(liveUsage.calls)}
+                 status={liveUsage.calls === 0
+                   ? 'No production access yet'
+                   : `${liveUsage.successRate}% succeeded · busiest day ${fmtInt(liveUsage.peakDay)} of ${fmtInt(LIMITS.production.quota)}${liveUsage.nearLimit ? ' · near the daily limit' : ''}`}
+                 tone={liveUsage.nearLimit ? 'warning' : undefined} />
+        <KpiCard variant="ops" label="Waiting on the marketplace" value={String(pending.length)}
+                 status={pending.length ? 'Production requests being decided' : 'Nothing outstanding'}
+                 tone={pending.length ? 'warning' : undefined} />
+      </KpiRow>
 
-      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-        {([
-          ['apps', 'Your applications'], ['apis', 'API reference'],
-          ['console', 'Sandbox console'], ['requests', 'Production access'],
-        ] as [Tab, string][]).map(([id, label]) => (
-          <button key={id} onClick={() => setTab(id)} style={tabStyle(tab === id)}>{label}</button>
-        ))}
-      </div>
+      <Tabs ariaLabel="Developer sections" panelIdPrefix="partner-developer-panel-" value={tab}
+            onChange={id => setTab(id as Tab)}
+            tabs={[
+              { id: 'apps', label: 'Your applications' }, { id: 'apis', label: 'API reference' },
+              { id: 'console', label: 'Sandbox console' }, { id: 'requests', label: 'Production access' },
+            ]} />
 
+      <div role="tabpanel" id={`partner-developer-panel-${tab}`} aria-labelledby={`partner-developer-panel-${tab}-tab`}
+           style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       {tab === 'apps' && (
         <ApplicationsTab
           applications={applications} credentials={credentials} subscriptions={subscriptions}
@@ -136,6 +131,7 @@ export function PartnerDeveloper({ partnerId }: { partnerId: string }) {
       {tab === 'requests' && (
         <RequestsTab subscriptions={subscriptions} applications={applications} />
       )}
+      </div>
 
       {registering && (
         <RegisterModal
@@ -198,7 +194,7 @@ function ApplicationsTab({
         return (
           <SectionCard key={app.id} title={app.name}
             subtitle={`${app.description} · technical contact ${app.contact_name}, ${app.contact_email}`}
-            action={<Btn variant="secondary" size="sm" onClick={onSubscribe}><Plus size={13} /> Subscribe to an API</Btn>}>
+            action={<Btn variant="secondary" size="sm" onClick={onSubscribe}><Plus size={13} aria-hidden="true" /> Subscribe to an API</Btn>}>
             <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
               {app.status === 'suspended' && (
                 <Callout tone="danger" title="This application is suspended">
@@ -209,37 +205,31 @@ function ApplicationsTab({
               <div>
                 <Heading>Credentials</Heading>
                 {keys.length === 0 ? <EmptyState message="No keys on this application." /> : (
-                  <Table headers={['Environment', 'Client ID', 'Secret', 'State', 'Issued', '']}>
+                  <Table headers={['Environment', 'Client ID', 'Secret', 'State', 'Issued', 'Actions']}>
                     {keys.map(c => (
                       <tr key={c.id}>
-                        <Td><StatusPill status={c.environment} /></Td>
-                        <Td style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)' }}>
-                          <CopyText value={c.client_id} />
+                        <Td kind="status"><StatusPill status={c.environment} /></Td>
+                        <Td kind="id">
+                          <span className="c-mono"><CopyText value={c.client_id} /></span>
                         </Td>
-                        <Td style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
-                          {maskedSecret(c)}
+                        <Td kind="id">
+                          <span className="c-mono c-sub">{maskedSecret(c)}</span>
                         </Td>
-                        <Td>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                            {/* KEY_STATE_LABEL, not a status borrowed from
-                                elsewhere — "rotating" is what is happening. */}
-                            <StatusPill status={KEY_STATE_LABEL[c.state].toLowerCase()} />
-                            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', maxWidth: '34ch' }}>
-                              {keyNote(c)}
-                            </span>
+                        <Td kind="status" nowrap={false}>
+                          <StatusPill status={KEY_STATE_LABEL[c.state].toLowerCase()} />
+                          {/* KEY_STATE_LABEL, not a status borrowed from
+                              elsewhere — "rotating" is what is happening. */}
+                          <div className="c-sub" style={{ maxWidth: '34ch' }}>
+                            {keyNote(c)}
                           </div>
                         </Td>
-                        <Td right style={{ fontSize: 'var(--text-xs)' }}>{fmtDate(c.issued_at)}</Td>
-                        <Td right>
+                        <Td kind="date">{fmtDate(c.issued_at)}</Td>
+                        <Td>
                           {usable(c) && (
-                            <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
-                              <Btn variant="secondary" size="sm" onClick={() => onRotate(c)}>
-                                <RefreshCw size={12} /> Rotate
-                              </Btn>
-                              <Btn variant="danger" size="sm" onClick={() => onRevoke(c)}>
-                                <Ban size={12} /> Revoke
-                              </Btn>
-                            </div>
+                            <RowActions label={`${c.environment} key`} actions={[
+                              { id: 'rotate', label: 'Rotate', variant: 'secondary', icon: <RefreshCw size={12} aria-hidden="true" />, srOnly: `${c.environment} key`, onClick: () => onRotate(c) },
+                              { id: 'revoke', label: 'Revoke', variant: 'danger', icon: <Ban size={12} aria-hidden="true" />, srOnly: `${c.environment} key`, onClick: () => onRevoke(c) },
+                            ]} />
                           )}
                         </Td>
                       </tr>
@@ -264,18 +254,18 @@ function ApplicationsTab({
                       return (
                         <tr key={s.id}>
                           <Td>{s.api_name}</Td>
-                          <Td>
+                          <Td kind="id">
                             {s.version}
                             {v && v.lifecycle !== 'current' && (
-                              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--warning)', marginLeft: '6px' }}>
+                              <span style={{ color: 'var(--warning)', marginLeft: '6px' }}>
                                 {LIFECYCLE_LABEL[v.lifecycle]}
                               </span>
                             )}
                           </Td>
                           <Td>{s.environment}</Td>
-                          <Td style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)' }}>{s.scopes.join(', ')}</Td>
-                          <Td><StatusPill status={s.state} /></Td>
-                          <Td right>{fmtInt(s.volume)}</Td>
+                          <Td clamp><span className="c-mono">{s.scopes.join(', ')}</span></Td>
+                          <Td kind="status"><StatusPill status={s.state} /></Td>
+                          <Td kind="num">{fmtInt(s.volume)}</Td>
                         </tr>
                       )
                     })}
@@ -321,11 +311,8 @@ function ReferenceTab({ versions, subscriptions, applications, onSubscribe }: {
         built, which is better learned here than from your own logs.
       </Callout>
 
-      <div style={{ display: 'flex', gap: '8px' }}>
-        {([['spec', 'Specification'], ['live', 'Live here']] as const).map(([id, label]) => (
-          <button key={id} onClick={() => setShowing(id)} style={tabStyle(showing === id)}>{label}</button>
-        ))}
-      </div>
+      <Tabs ariaLabel="Reference views" value={showing} onChange={id => setShowing(id as 'spec' | 'live')}
+            tabs={[{ id: 'spec', label: 'Specification' }, { id: 'live', label: 'Live here' }]} />
 
       {versions.map(v => {
         const isOpen = open === v.id
@@ -345,17 +332,17 @@ function ReferenceTab({ versions, subscriptions, applications, onSubscribe }: {
                 <StatusPill status={v.lifecycle} />
                 {spec && (
                   <Btn variant="secondary" size="sm" onClick={() => downloadSpec(spec)}>
-                    <Download size={13} /> {spec.tmf} spec ({specSize(spec.file_bytes)})
+                    <Download size={13} aria-hidden="true" /> {spec.tmf} spec ({specSize(spec.file_bytes)})
                   </Btn>
                 )}
                 <Btn variant="secondary" size="sm" onClick={() => void downloadProfile(v)}>
-                  <Download size={13} /> Our profile
+                  <Download size={13} aria-hidden="true" /> Our profile
                 </Btn>
                 {applications.length > 0 && v.lifecycle !== 'retired' && (
                   <Btn size="sm" onClick={() => onSubscribe(v)}>Subscribe</Btn>
                 )}
                 <Btn variant="secondary" size="sm" onClick={() => setOpen(isOpen ? null : v.id)}>
-                  {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />} {isOpen ? 'Hide' : 'Reference'}
+                  {isOpen ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />} {isOpen ? 'Hide' : 'Reference'}
                 </Btn>
               </div>
             }>
@@ -409,10 +396,10 @@ function ReferenceTab({ versions, subscriptions, applications, onSubscribe }: {
                                 borderTop: i ? '1px solid var(--border)' : 'none',
                               }}>
                                 <span style={{
-                                  fontFamily: 'monospace', fontSize: 'var(--text-xs)', fontWeight: 800, minWidth: '52px',
+                                  fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', fontWeight: 800, minWidth: '52px',
                                   color: o.method === 'GET' ? 'var(--info)' : o.method === 'DELETE' ? 'var(--danger)' : 'var(--success)',
                                 }}>{o.method}</span>
-                                <span style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)', minWidth: '30ch' }}>{o.path}</span>
+                                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', minWidth: '30ch' }}>{o.path}</span>
                                 <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', flex: 1 }}>{o.summary}</span>
                                 {mine
                                   ? <Id>live here</Id>
@@ -453,13 +440,13 @@ function EndpointCard({ version, endpoint }: { version: Version; endpoint: Endpo
     <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
       <button onClick={() => setShow(!show)} style={{
         width: '100%', display: 'flex', gap: '12px', alignItems: 'center', padding: '10px 14px',
-        background: 'var(--surface-2, #fafafa)', border: 'none', cursor: 'pointer', textAlign: 'left',
+        background: 'var(--bg-alt)', border: 'none', cursor: 'pointer', textAlign: 'left',
       }}>
         <span style={{
-          fontFamily: 'monospace', fontSize: 'var(--text-xs)', fontWeight: 800, minWidth: '52px',
+          fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', fontWeight: 800, minWidth: '52px',
           color: endpoint.method === 'GET' ? 'var(--info)' : endpoint.method === 'DELETE' ? 'var(--danger)' : 'var(--success)',
         }}>{endpoint.method}</span>
-        <span style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)', color: 'var(--text)' }}>{endpoint.path}</span>
+        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--text)' }}>{endpoint.path}</span>
         <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', flex: 1 }}>{endpoint.summary}</span>
         <Id>{endpoint.scope}</Id>
       </button>
@@ -470,7 +457,7 @@ function EndpointCard({ version, endpoint }: { version: Version; endpoint: Endpo
               {endpoint.description}
             </p>
           )}
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', fontFamily: 'monospace' }}>
+          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', fontFamily: 'var(--font-mono)' }}>
             {endpointUrl(version, endpoint, 'sandbox')}
           </div>
           {endpoint.request_example != null && (
@@ -556,7 +543,7 @@ function ConsoleTab({ versions, credentials, applications, subscriptions, onDone
 
       <SectionCard title="Sandbox console" subtitle="Pick a key, pick an endpoint, send it">
         <div style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+          <div className="c-field-row c-field-row--form">
             <FormField label="Credential">
               <Select value={credId} onChange={e => setCredId(e.target.value)}>
                 {usableKeys.map(c => (
@@ -591,16 +578,16 @@ function ConsoleTab({ versions, credentials, applications, subscriptions, onDone
           {endpoint && endpoint.method !== 'GET' && (
             <FormField label="Request body" hint="JSON. Validated and echoed — nothing is written.">
               <TextArea rows={6} value={body} onChange={e => setBody(e.target.value)}
-                        style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)' }} />
+                        style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }} />
             </FormField>
           )}
 
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
             <Btn variant="primary" disabled={sending || !endpoint} onClick={() => void send()}>
-              <Play size={14} /> {sending ? 'Sending…' : `Send ${endpoint?.method ?? ''} ${endpoint?.path ?? ''}`}
+              <Play size={14} aria-hidden="true" /> {sending ? 'Sending…' : `Send ${endpoint?.method ?? ''} ${endpoint?.path ?? ''}`}
             </Btn>
             {endpoint && (
-              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', fontFamily: 'monospace' }}>
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', fontFamily: 'var(--font-mono)' }}>
                 needs {endpoint.scope}
               </span>
             )}
@@ -612,7 +599,7 @@ function ConsoleTab({ versions, credentials, applications, subscriptions, onDone
 
       {app && version && (
         <SectionCard title="What this application holds on sandbox" subtitle="The scopes any call from it can carry">
-          <div style={{ padding: '16px 20px', fontSize: 'var(--text-sm)', fontFamily: 'monospace' }}>
+          <div style={{ padding: '16px 20px', fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)' }}>
             {scopesHeld(subscriptions, app.id, 'sandbox').join(', ') || 'Nothing yet — subscribe to an API first.'}
           </div>
         </SectionCard>
@@ -629,7 +616,7 @@ function ResultPanel({ result }: { result: SandboxResult }) {
       <div style={{ display: 'flex', gap: '12px', alignItems: 'baseline', flexWrap: 'wrap' }}>
         <span style={{ fontWeight: 800, fontSize: 'var(--text-lg)', color: colour }}>{result.response.status}</span>
         <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{result.response.ms}ms</span>
-        <span style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
           {result.request.method} {result.request.url}
         </span>
       </div>
@@ -751,7 +738,7 @@ function RegisterModal({ onClose, onDone }: { onClose: () => void; onDone: (r: I
           <TextArea rows={3} value={form.description} onChange={e => setForm({ ...form, description: e.target.value })}
                     placeholder="Receives orders into our WMS and acknowledges them." />
         </FormField>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+        <div className="c-field-row c-field-row--form">
           <FormField label="Technical contact" required>
             <TextInput value={form.contactName} onChange={e => setForm({ ...form, contactName: e.target.value })} />
           </FormField>
@@ -846,7 +833,7 @@ function SubscribeModal({ version, applications, subscriptions, onClose, onDone 
               <label key={s} style={{ display: 'flex', gap: '8px', alignItems: 'center', fontSize: 'var(--text-sm)', cursor: 'pointer' }}>
                 <input type="checkbox" checked={scopes.includes(s)}
                        onChange={e => setScopes(e.target.checked ? [...scopes, s] : scopes.filter(x => x !== s))} />
-                <span style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)' }}>{s}</span>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}>{s}</span>
                 <span style={{ color: 'var(--text-tertiary)' }}>
                   {version.endpoints.filter(e => e.scope === s).length} endpoint
                   {version.endpoints.filter(e => e.scope === s).length === 1 ? '' : 's'}
@@ -970,14 +957,6 @@ async function downloadProfile(v: Version) {
   toast(`Aventa's profile of ${v.api_name} ${v.version} — the ${v.endpoints.length} operations this marketplace answers.`)
 }
 
-function tabStyle(on: boolean): React.CSSProperties {
-  return {
-    padding: '8px 16px', borderRadius: 'var(--radius)', fontSize: 'var(--text-sm)', fontWeight: 600,
-    background: on ? 'var(--brand-navy)' : 'white', color: on ? 'white' : 'var(--text-secondary)',
-    border: '1px solid var(--border)', cursor: 'pointer',
-  }
-}
-
 function Heading({ children }: { children: React.ReactNode }) {
   return (
     <div style={{
@@ -992,9 +971,9 @@ function Code({ children, copy }: { children: string; copy?: boolean }) {
     <div style={{ position: 'relative' }}>
       <pre style={{
         margin: 0, padding: '12px 14px', borderRadius: 'var(--radius)',
-        background: 'var(--brand-navy)', color: '#e8eef7',
+        background: 'var(--brand-navy)', color: 'var(--text-inverse)',
         fontSize: 'var(--text-xs)', lineHeight: 1.6, overflow: 'auto',
-        whiteSpace: 'pre', fontFamily: 'monospace',
+        whiteSpace: 'pre', fontFamily: 'var(--font-mono)',
         /* A real catalogue response runs to hundreds of lines. Without this the
            page grows to the length of the JSON and the controls that sent it
            scroll off the top. */
@@ -1004,11 +983,11 @@ function Code({ children, copy }: { children: string; copy?: boolean }) {
         <button onClick={() => { void navigator.clipboard?.writeText(children); toast('Copied.') }}
                 style={{
                   position: 'absolute', top: '8px', right: '8px', padding: '4px 8px',
-                  borderRadius: '4px', border: '1px solid rgba(255,255,255,0.25)',
-                  background: 'rgba(255,255,255,0.1)', color: '#e8eef7',
+                  borderRadius: 'var(--radius-sm)', border: '1px solid var(--indigo-line-on-dark)',
+                  background: 'var(--indigo-tint-on-dark)', color: 'var(--text-inverse)',
                   fontSize: 'var(--text-xs)', cursor: 'pointer',
                 }}>
-          <Copy size={11} /> Copy
+          <Copy size={12} aria-hidden="true" /> Copy
         </button>
       )}
     </div>
