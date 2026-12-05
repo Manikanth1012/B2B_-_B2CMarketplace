@@ -91,21 +91,17 @@ export function PartnerStatementLines({ partnerId }: { partnerId: string }) {
       <SectionCard
         title="How it reconciles"
         subtitle="The same rows the marketplace reads. Every figure on the statement is the sum of the lines below it."
-        action={<Btn variant="secondary" size="sm" onClick={download}><Download size={12} /> Export lines</Btn>}
+        action={<Btn variant="secondary" size="sm" onClick={download}><Download size={12} aria-hidden="true" /> Export lines</Btn>}
       >
         <div style={{ padding: '14px 20px', display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
           {snap.statements.map(s => (
-            <button key={s.id} onClick={() => setOpenId(s.id)} style={{
-              padding: '6px 13px', borderRadius: 'var(--radius)', cursor: 'pointer',
-              fontSize: 'var(--text-xs)', fontWeight: 600, border: '1px solid var(--border)',
-              background: s.id === showing ? 'var(--brand-navy)' : 'white',
-              color: s.id === showing ? 'white' : 'var(--text-secondary)',
-            }}>{s.period}</button>
+            <button key={s.id} type="button" className="c-chip" aria-pressed={s.id === showing}
+              onClick={() => setOpenId(s.id)}>{s.period}</button>
           ))}
         </div>
 
         <div style={{
-          margin: '0 20px 14px', padding: '11px 14px', borderRadius: 'var(--radius)',
+          margin: '0 20px 14px', padding: '11px 14px', borderRadius: 'var(--radius-md)',
           display: 'flex', gap: '10px', alignItems: 'flex-start',
           background: check.ok ? 'var(--success-bg)' : 'var(--danger-bg)',
         }}>
@@ -136,38 +132,38 @@ export function PartnerStatementLines({ partnerId }: { partnerId: string }) {
         <><Table headers={['Order', 'Product', 'Qty', 'Gross', 'Tax', 'Commission', 'Fees', 'Refunds', 'Yours']}>
           {linesPage.rows.map(l => (
             <tr key={l.id}>
-              <Td style={{ fontSize: 'var(--text-xs)' }}>{l.order_ref}</Td>
-              <Td style={{ fontSize: 'var(--text-xs)' }}>
+              <Td kind="id">{l.order_ref}</Td>
+              <Td>
                 {l.product_name}
-                <div style={{ color: 'var(--text-tertiary)' }}>{l.product_id}</div>
+                <div className="c-sub">{l.product_id}</div>
               </Td>
-              <Td right>{fmtInt(l.quantity)}</Td>
-              <Td right>${fmtMoney(Number(l.gross))}</Td>
-              <Td right>${fmtMoney(Number(l.tax))}</Td>
-              <Td right>
+              <Td kind="num">{fmtInt(l.quantity)}</Td>
+              <Td kind="num">${fmtMoney(Number(l.gross))}</Td>
+              <Td kind="num">${fmtMoney(Number(l.tax))}</Td>
+              <Td kind="num">
                 ${fmtMoney(Number(l.commission))}
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>at {l.commission_rate}%</div>
+                <div className="c-sub">at {l.commission_rate}%</div>
               </Td>
-              <Td right>${fmtMoney(Number(l.fees))}</Td>
-              <Td right>{Number(l.refunds) ? `$${fmtMoney(Number(l.refunds))}` : '—'}</Td>
-              <Td right><strong>${fmtMoney(Number(l.net))}</strong></Td>
+              <Td kind="num">${fmtMoney(Number(l.fees))}</Td>
+              <Td kind="num">{Number(l.refunds) ? `$${fmtMoney(Number(l.refunds))}` : '—'}</Td>
+              <Td kind="num"><strong>${fmtMoney(Number(l.net))}</strong></Td>
             </tr>
           ))}
           <tr style={{ borderTop: '2px solid var(--border)' }}>
             <Td><strong>Your statement</strong></Td>
-            <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{statement.id}</Td>
-            <Td right><strong>{fmtInt(statement.order_count)}</strong></Td>
-            <Td right><strong>${fmtMoney(Number(statement.gross))}</strong></Td>
-            <Td right><strong>${fmtMoney(split.tax)}</strong></Td>
-            <Td right><strong>${fmtMoney(Number(statement.commission))}</strong></Td>
-            <Td right><strong>${fmtMoney(Number(statement.fees))}</strong></Td>
-            <Td right><strong>{Number(statement.refunds) ? `$${fmtMoney(Number(statement.refunds))}` : '—'}</strong></Td>
-            <Td right><strong>${fmtMoney(Number(statement.net))}</strong></Td>
+            <Td><span className="c-sub">{statement.id}</span></Td>
+            <Td kind="num"><strong>{fmtInt(statement.order_count)}</strong></Td>
+            <Td kind="num"><strong>${fmtMoney(Number(statement.gross))}</strong></Td>
+            <Td kind="num"><strong>${fmtMoney(split.tax)}</strong></Td>
+            <Td kind="num"><strong>${fmtMoney(Number(statement.commission))}</strong></Td>
+            <Td kind="num"><strong>${fmtMoney(Number(statement.fees))}</strong></Td>
+            <Td kind="num"><strong>{Number(statement.refunds) ? `$${fmtMoney(Number(statement.refunds))}` : '—'}</strong></Td>
+            <Td kind="num"><strong>${fmtMoney(Number(statement.net))}</strong></Td>
           </tr>
         </Table>
         <div style={{ padding: '0 18px 12px' }}><Pager page={linesPage} noun="lines" /></div></>
 
-        <div style={{ padding: '14px 20px', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', lineHeight: 1.7 }}>
+        <div className="c-sub" style={{ padding: '14px 20px', fontSize: 'var(--text-xs)', lineHeight: 1.7 }}>
           Tax is shown so you can see what of the gross was never yours or ours — it is collected on the
           authority’s behalf and does not change your share.
           {/* Two things sit between the lines and the payout, and both are at

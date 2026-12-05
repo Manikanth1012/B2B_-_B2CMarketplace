@@ -1,5 +1,5 @@
 import { NotificationPreferencesView } from '../NotificationPreferencesView'
-import { toast } from '../operator/shared'
+import { toast, PageHeader } from '../operator/shared'
 
 /* The seller's side of notifications.
  *
@@ -11,13 +11,8 @@ import { toast } from '../operator/shared'
 export function PartnerNotifications({ partnerId }: { partnerId: string }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Notifications</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-          What the marketplace tells you, where it reaches you, and what it has already sent.
-          These apply to everybody on the account.
-        </p>
-      </div>
+      <PageHeader title="Notifications"
+        description="What the marketplace tells you, where it reaches you, and what it has already sent. These apply to everybody on the account." />
       <NotificationPreferencesView
         persona="partner"
         partnerId={partnerId}
