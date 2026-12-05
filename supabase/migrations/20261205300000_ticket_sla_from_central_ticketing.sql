@@ -288,7 +288,7 @@ end $fn$;
 revoke all on function public.ticket_sla_estimate_core(text, timestamptz, integer) from public, anon, authenticated;
 
 /**
- * Writes the estimate for one ticket, unless its row came from the central
+ * Writes the estimate for one ticket, unless its row came from a live central
  * system — an estimate never overwrites the official clock. An escalation level
  * the clock reaches is written to the history as automatic.
  */
@@ -304,7 +304,10 @@ declare
 begin
   select * into cur from public.ticket_sla x where x.ticket_id = p_ticket for update;
   if cur.ticket_id is not null then
-    if cur.source = 'central' then return false; end if;
+    /* Central figures are the official clock only while the connection is
+       live. Without one (sandbox, or a connection taken back), a central row —
+       a demo sync, or an abandoned system's — goes back to the estimate. */
+    if cur.source = 'central' and public.ticketing_is_live() then return false; end if;
     v_old := cur.escalation_level;
   end if;
 
@@ -398,7 +401,8 @@ create or replace function public.support_tickets_refresh_sla()
 returns trigger language plpgsql security definer set search_path = public as $fn$
 <<tr>>
 begin
-  if new.category is distinct from 'Content feedback' then
+  if new.category is distinct from 'Content feedback'
+     and coalesce(current_setting('aventa.sla_ingesting', true), '') <> 'on' then
     begin
       perform public.ticket_sla_apply_estimate(new.id, now());
     exception when others then
@@ -448,6 +452,7 @@ declare
   v_state   text;
   v_level   integer;
   v_status  text;
+  v_cat     text;
   cur       public.ticket_sla;
   e         jsonb;
 begin
@@ -471,14 +476,27 @@ begin
   if v_updated is null then
     raise exception using errcode = '22023', message = 'The payload has no updated_at.';
   end if;
+  /* A time in the future would lock out every honest payload after it. */
+  if v_updated > now() + interval '5 minutes' then
+    raise exception using errcode = '22023',
+      message = format('The payload''s updated_at (%s) is in the future. Check the central system''s clock.', v_updated);
+  end if;
 
   v_ticket := nullif(btrim(p ->> 'ticket_id'), '');
   if v_ticket is null then
     select x.ticket_id into v_ticket from public.ticket_sla x where x.external_key = v_key;
   end if;
-  select st.status into v_status from public.support_tickets st where st.id = v_ticket;
+  select st.status, st.category into v_status, v_cat from public.support_tickets st where st.id = v_ticket;
   if not found then
     raise exception using errcode = '22023', message = format('No marketplace ticket for %s.', coalesce(v_ticket, v_key));
+  end if;
+  if v_cat is not distinct from 'Content feedback' then
+    raise exception using errcode = '22023',
+      message = format('%s is content feedback, which is outside the service SLA.', v_ticket);
+  end if;
+  if exists (select 1 from public.ticket_sla x where x.external_key = v_key and x.ticket_id <> v_ticket) then
+    raise exception using errcode = '22023',
+      message = format('%s is already linked to another marketplace ticket.', v_key);
   end if;
 
   v_state := coalesce(p ->> 'state', 'on_track');
@@ -547,18 +565,21 @@ begin
   /* The queue's own flags follow the official clock, one way only. A settled
      ticket is left alone: the closure rules own it. */
   if v_status not in ('resolved', 'closed') then
+    /* The ticket trigger would re-estimate the row just written. */
+    perform set_config('aventa.sla_ingesting', 'on', true);
     update public.support_tickets st set
       escalated = true, escalated_at = coalesce(st.escalated_at, now())
      where st.id = v_ticket and v_level > 0 and not st.escalated;
     update public.support_tickets st set breached = true
      where st.id = v_ticket and v_state = 'breached' and not st.breached;
+    perform set_config('aventa.sla_ingesting', '', true);
   end if;
 
+  /* Only a live connection's syncs count as syncs; a sandbox demo does not. */
   update public.ticketing_connection c set
     last_sync_at = now(),
-    system_name = coalesce(c.system_name, nullif(p ->> 'system', '')),
     status = case when c.status = 'sync_failed' then 'connected' else c.status end
-   where c.id = 1;
+   where c.id = 1 and c.mode = 'live';
 
   return jsonb_build_object('ok', true, 'result', 'applied', 'ticket_id', v_ticket);
 end $fn$;
@@ -626,6 +647,12 @@ begin
 
   if public.ticketing_is_live() then
     select coalesce(c.system_name, 'the ticketing system') into v_sys from public.ticketing_connection c where c.id = 1;
+    /* A request nobody confirmed within half an hour is not still on its way:
+       it is failed, and the desk can ask again. */
+    update public.ticketing_outbox o
+       set state = 'failed', note = format('Not confirmed by %s within 30 minutes.', v_sys)
+     where o.ticket_id = p_ticket and o.kind = 'escalate' and o.state in ('pending', 'sent')
+       and o.requested_at < now() - interval '30 minutes';
     select o.id into v_id from public.ticketing_outbox o
      where o.ticket_id = p_ticket and o.kind = 'escalate' and o.state in ('pending', 'sent') limit 1;
     if v_id is null then
@@ -640,7 +667,9 @@ begin
   end if;
 
   /* Local, as before. The clock is brought up to date first, so the level this
-     raises is one above where the ticket really stands; then the flag on the
+     raises is one above where the ticket really stands — and a central row
+     left from a connection that is no longer live becomes the estimate, rather
+     than having the central figures edited in place. Then the flag on the
      ticket, the history, the level. */
   perform public.ticket_sla_apply_estimate(p_ticket, now());
   select * into cur from public.ticket_sla x where x.ticket_id = p_ticket for update;
@@ -659,15 +688,58 @@ begin
 
   update public.ticket_sla x set escalation_level = v_level + 1, escalated_to = v_to
    where x.ticket_id = p_ticket;
-  if cur.source is distinct from 'central' then
-    perform public.ticket_sla_apply_estimate(p_ticket, now());
-  end if;
+  perform public.ticket_sla_apply_estimate(p_ticket, now());
 
   return jsonb_build_object('ok', true, 'mode', 'local', 'level', v_level + 1, 'to', v_to);
 end $fn$;
 
 revoke all on function public.request_ticket_escalation(text, text) from public, anon;
 grant execute on function public.request_ticket_escalation(text, text) to authenticated;
+
+/**
+ * The integration takes the escalation requests it has not sent yet, oldest
+ * first, and marks them sent. The scheduler, the service role or the desk
+ * only. A request it cannot deliver goes back with `fail_ticketing_outbox`.
+ */
+create or replace function public.claim_ticketing_outbox(p_limit integer default 20)
+returns setof public.ticketing_outbox language plpgsql security definer set search_path = public as $fn$
+<<cl>>
+begin
+  if not public.ticketing_writer() then
+    raise exception using errcode = '42501', message = 'Only the integration service, the scheduler or the desk takes outbox requests.';
+  end if;
+  return query
+  with taken as (
+    update public.ticketing_outbox o set state = 'sent'
+     where o.id in (select q.id from public.ticketing_outbox q
+                     where q.state = 'pending'
+                     order by q.requested_at, q.id
+                     limit greatest(1, least(coalesce(p_limit, 20), 200))
+                     for update skip locked)
+    returning o.*)
+  select * from taken order by taken.requested_at, taken.id;
+end $fn$;
+
+revoke all on function public.claim_ticketing_outbox(integer) from public, anon;
+grant execute on function public.claim_ticketing_outbox(integer) to authenticated, service_role;
+
+create or replace function public.fail_ticketing_outbox(p_id bigint, p_note text default null)
+returns void language plpgsql security definer set search_path = public as $fn$
+<<fl>>
+begin
+  if not public.ticketing_writer() then
+    raise exception using errcode = '42501', message = 'Only the integration service, the scheduler or the desk fails an outbox request.';
+  end if;
+  update public.ticketing_outbox o
+     set state = 'failed', note = left(coalesce(nullif(btrim(p_note), ''), 'The central system refused the request.'), 500)
+   where o.id = p_id and o.state in ('pending', 'sent');
+  if not found then
+    raise exception using errcode = '22023', message = format('No outbox request %s waiting to be sent.', p_id);
+  end if;
+end $fn$;
+
+revoke all on function public.fail_ticketing_outbox(bigint, text) from public, anon;
+grant execute on function public.fail_ticketing_outbox(bigint, text) to authenticated, service_role;
 
 /* ======================================================= 6. connection === */
 
@@ -812,6 +884,8 @@ declare
   cur   public.ticket_sla;
   e     public.ticket_sla;
   v_sys text;
+  v_status text;
+  v_opened timestamptz;
 begin
   if coalesce(public.current_persona(), '') <> 'operator' and not public.is_scheduler() then
     raise exception using errcode = '42501', message = 'Only the marketplace desk runs the demo sync.';
@@ -820,17 +894,25 @@ begin
   if c.mode = 'live' then
     raise exception using errcode = '22023', message = 'The demo sync runs in sandbox only.';
   end if;
+  select st.status, st.opened_at into v_status, v_opened from public.support_tickets st where st.id = p_ticket;
+  if not found then
+    raise exception using errcode = '22023', message = format('No ticket %s.', p_ticket);
+  end if;
+  if v_status in ('resolved', 'closed') then
+    raise exception using errcode = '22023', message = 'The demo sync runs on open tickets only.';
+  end if;
   select * into cur from public.ticket_sla x where x.ticket_id = p_ticket;
   e := public.ticket_sla_estimate_core(p_ticket, now(), coalesce(cur.escalation_level, 0));
   if e.ticket_id is null then
-    raise exception using errcode = '22023', message = format('No ticket %s.', p_ticket);
+    raise exception using errcode = '22023', message = format('No SLA policy for ticket %s.', p_ticket);
   end if;
-  v_sys := coalesce(nullif(c.system_name, ''), 'Sandbox desk');
+  /* Never a real vendor's name on sample data. */
+  v_sys := 'Demo (sandbox)';
 
   return public.ingest_ticket_sla(jsonb_build_object(
     'system', v_sys,
     'ticket_id', p_ticket,
-    'external_key', coalesce(case when cur.source = 'central' then cur.external_key end, 'DEMO-' || upper(p_ticket)),
+    'external_key', 'DEMO-' || upper(p_ticket),
     'updated_at', now(),
     'policy', 'Sandbox: ' || e.policy,
     'respond_target_mins', e.respond_target_mins, 'respond_due_at', e.respond_due_at,
@@ -841,8 +923,13 @@ begin
     'escalation_level', e.escalation_level, 'escalated_to', e.escalated_to,
     'next_escalation_at', e.next_escalation_at, 'next_escalation_to', e.next_escalation_to,
     'escalations', coalesce((
-      select jsonb_agg(jsonb_build_object('level', em.level, 'at', now(), 'to', em.escalate_to,
-                                          'reason', 'Sandbox sync', 'by', 'auto'))
+      /* Each level at the moment it fired, so a second demo sync adds no
+         second copy of the history. */
+      select jsonb_agg(jsonb_build_object(
+               'level', em.level,
+               'at', coalesce(v_opened, now())
+                     + make_interval(mins => e.paused_mins + ceil(e.resolve_target_mins * em.share_pct / 100.0)::integer),
+               'to', em.escalate_to, 'reason', 'Sandbox sync', 'by', 'auto'))
         from public.ticket_escalation_matrix em
         join public.support_tickets st on st.priority = em.priority
        where st.id = p_ticket and em.level <= e.escalation_level), '[]'::jsonb)));
@@ -856,7 +943,7 @@ grant execute on function public.demo_ticket_sla_sync(text) to authenticated;
 /* Due times and the state of the caller's own tickets. No escalation names, no
    elapsed figures. Filtered here rather than by the base table's RLS, which is
    the desk's alone. */
-create or replace view public.ticket_sla_requester as
+create or replace view public.ticket_sla_requester with (security_barrier = true) as
 select s.ticket_id, s.respond_due_at, (s.responded_at is not null) as responded,
        s.resolve_due_at, s.state, s.source
   from public.ticket_sla s
@@ -916,8 +1003,10 @@ declare
   v_lvl     integer;
   v_exp     text;
   v_op      uuid;
-  v_req     uuid;
-  v_reqtk   text;
+  v_oid     bigint;
+  v_other   text;
+  v_p       record;
+  v_seen    text[];
   s1        text;
 begin
   if not public.is_scheduler() then
@@ -938,6 +1027,8 @@ begin
   if has_function_privilege('anon', 'public.ingest_ticket_sla(jsonb)', 'execute')
      or has_function_privilege('anon', 'public.request_ticket_escalation(text,text)', 'execute')
      or has_function_privilege('anon', 'public.save_ticketing_connection(text,text,text,text,text)', 'execute')
+     or has_function_privilege('anon', 'public.claim_ticketing_outbox(integer)', 'execute')
+     or has_function_privilege('anon', 'public.fail_ticketing_outbox(bigint,text)', 'execute')
      or has_function_privilege('authenticated', 'public.ticket_sla_estimate_core(text,timestamptz,integer)', 'execute')
      or has_function_privilege('authenticated', 'public.ticket_sla_apply_estimate(text,timestamptz)', 'execute')
      or has_function_privilege('authenticated', 'public.ticketing_writer()', 'execute') then
@@ -958,7 +1049,8 @@ begin
      where ns.nspname = 'public'
        and p.proname in ('ingest_ticket_sla', 'estimate_ticket_sla', 'refresh_local_ticket_sla',
                          'request_ticket_escalation', 'save_ticketing_connection', 'test_ticketing_connection',
-                         'demo_ticket_sla_sync', 'ticket_sla_estimate_core', 'ticket_sla_apply_estimate')
+                         'demo_ticket_sla_sync', 'ticket_sla_estimate_core', 'ticket_sla_apply_estimate',
+                         'claim_ticketing_outbox', 'fail_ticketing_outbox')
      group by p.proname having count(*) > 1) x;
   if s1 is not null then raise exception 'these functions have more than one signature: %', s1; end if;
 
@@ -1023,6 +1115,9 @@ begin
     end if;
     update public.support_tickets st set waiting_on_customer = false, waiting_since = null where st.id = v_tk;
 
+    /* Central figures are the official clock while the connection is live. */
+    update public.ticketing_connection c set mode = 'live', system_name = 'Self-check desk' where c.id = 1;
+
     /* 2: ingesting the same payload twice changes nothing the second time. */
     v_res := public.ingest_ticket_sla(jsonb_build_object(
       'ticket_id', v_tk, 'external_key', 'ZZ-SELFCHECK-1', 'updated_at', '2026-01-02T00:00:00Z',
@@ -1050,32 +1145,87 @@ begin
        or (select x.state from public.ticket_sla x where x.ticket_id = v_tk) <> 'at_risk' then
       raise exception 'an older payload overwrote a newer one (%)', v_res;
     end if;
-    /* An estimate never overwrites a central row. */
+    /* While live, an estimate never overwrites a central row — a ticket write
+       (here: the clock paused since it opened) leaves it alone. */
+    update public.support_tickets st set waiting_on_customer = true, waiting_since = v_open where st.id = v_tk;
     perform public.ticket_sla_apply_estimate(v_tk, v_open + interval '10 minutes');
     if (select x.source from public.ticket_sla x where x.ticket_id = v_tk) <> 'central' then
-      raise exception 'the local estimate overwrote the central figures';
+      raise exception 'the local estimate overwrote live central figures';
+    end if;
+    /* Not live, the central row goes back to the labelled estimate, keeping
+       its key and the level it reached. */
+    update public.ticketing_connection c set mode = 'sandbox' where c.id = 1;
+    perform public.ticket_sla_apply_estimate(v_tk, v_open + interval '10 minutes');
+    select x.escalation_level into v_lvl from public.ticket_sla x where x.ticket_id = v_tk;
+    if (select x.source from public.ticket_sla x where x.ticket_id = v_tk) <> 'local_estimate'
+       or (select x.external_key from public.ticket_sla x where x.ticket_id = v_tk) is distinct from 'ZZ-SELFCHECK-1'
+       or v_lvl <> 1 then
+      raise exception 'a central row did not go back to the estimate once the connection was not live (level %)', v_lvl;
     end if;
 
     /* 4: escalation — locally without a connection, through the outbox with one. */
-    update public.ticketing_connection c set mode = 'sandbox' where c.id = 1;
     v_res := public.request_ticket_escalation(v_tk, 'Self-check');
-    if v_res ->> 'mode' <> 'local' or (v_res ->> 'level')::integer <> 2
+    if v_res ->> 'mode' <> 'local' or (v_res ->> 'level')::integer <> v_lvl + 1
+       or (select x.source from public.ticket_sla x where x.ticket_id = v_tk) <> 'local_estimate'
        or not exists (select 1 from public.ticket_escalations x
-                       where x.ticket_id = v_tk and x.by_kind = 'manual' and x.level = 2) then
+                       where x.ticket_id = v_tk and x.by_kind = 'manual' and x.level = v_lvl + 1) then
       raise exception 'a local escalation did not escalate (%)', v_res;
     end if;
-    update public.ticketing_connection c set mode = 'live', system_name = 'Self-check desk' where c.id = 1;
+    v_lvl := v_lvl + 1;
+    update public.ticketing_connection c set mode = 'live' where c.id = 1;
     v_res := public.request_ticket_escalation(v_tk, 'Self-check');
+    v_oid := (v_res ->> 'outbox_id')::bigint;
     if v_res ->> 'mode' <> 'outbox'
-       or (select x.escalation_level from public.ticket_sla x where x.ticket_id = v_tk) <> 2
-       or not exists (select 1 from public.ticketing_outbox o where o.ticket_id = v_tk and o.state = 'pending') then
+       or (select x.escalation_level from public.ticket_sla x where x.ticket_id = v_tk) <> v_lvl
+       or (select o.state from public.ticketing_outbox o where o.id = v_oid) <> 'pending' then
       raise exception 'a live escalation did not go to the outbox (%)', v_res;
+    end if;
+    /* The integration takes it, then reports it could not deliver it. */
+    perform public.claim_ticketing_outbox(200);
+    if (select o.state from public.ticketing_outbox o where o.id = v_oid) <> 'sent' then
+      raise exception 'claiming the outbox did not take the pending request';
+    end if;
+    perform public.fail_ticketing_outbox(v_oid, 'Self-check');
+    if (select o.state from public.ticketing_outbox o where o.id = v_oid) <> 'failed' then
+      raise exception 'failing an outbox request did not mark it failed';
+    end if;
+    /* Asked again; and a request nobody confirmed for half an hour expires. */
+    v_res := public.request_ticket_escalation(v_tk, 'Self-check');
+    if (v_res ->> 'outbox_id')::bigint = v_oid then raise exception 'a failed request blocked a new one'; end if;
+    v_oid := (v_res ->> 'outbox_id')::bigint;
+    update public.ticketing_outbox o set requested_at = v_open where o.id = v_oid;
+    v_res := public.request_ticket_escalation(v_tk, 'Self-check');
+    if (v_res ->> 'outbox_id')::bigint = v_oid
+       or (select o.state from public.ticketing_outbox o where o.id = v_oid) <> 'failed'
+       or (select o.note from public.ticketing_outbox o where o.id = v_oid) not like 'Not confirmed by %' then
+      raise exception 'an unconfirmed request did not expire (%)', v_res;
     end if;
     perform public.ingest_ticket_sla(jsonb_build_object(
       'ticket_id', v_tk, 'external_key', 'ZZ-SELFCHECK-1', 'updated_at', '2026-01-03T00:00:00Z',
       'state', 'breached', 'escalation_level', 3, 'escalated_to', 'Head of support'));
-    if exists (select 1 from public.ticketing_outbox o where o.ticket_id = v_tk and o.state = 'pending') then
+    if exists (select 1 from public.ticketing_outbox o where o.ticket_id = v_tk and o.state in ('pending', 'sent')) then
       raise exception 'a sync confirming the escalation left the request pending';
+    end if;
+
+    /* Ingest refuses a key another ticket uses, a time in the future, and
+       content feedback. */
+    begin
+      perform public.ingest_ticket_sla(jsonb_build_object(
+        'ticket_id', v_tk, 'external_key', 'ZZ-SELFCHECK-1', 'updated_at', '2999-01-01T00:00:00Z'));
+      raise exception 'a payload from the future was accepted';
+    exception when invalid_parameter_value then
+      null;
+    end;
+    select st.id into v_other from public.support_tickets st
+     where st.id <> v_tk and st.category is distinct from 'Content feedback' order by st.id limit 1;
+    if v_other is not null then
+      begin
+        perform public.ingest_ticket_sla(jsonb_build_object(
+          'ticket_id', v_other, 'external_key', 'ZZ-SELFCHECK-1', 'updated_at', '2026-01-03T00:00:00Z'));
+        raise exception 'an external key already linked to another ticket was accepted';
+      exception when invalid_parameter_value then
+        null;
+      end;
     end if;
 
     /* 5: the connection goes live only after a passing test. */
@@ -1101,12 +1251,6 @@ begin
     /* 6: only the operator or the scheduler ingests; a requester reads only
           their own ticket's narrow fields. */
     select pr.id into v_op from public.profiles pr where pr.persona = 'operator' order by pr.id limit 1;
-    select st.user_id, st.id into v_req, v_reqtk
-      from public.support_tickets st join public.profiles pr on pr.id = st.user_id
-     where st.account_id is null and pr.persona = 'consumer'
-       and exists (select 1 from public.ticket_sla x where x.ticket_id = st.id)
-     order by st.id limit 1;
-
     if v_op is null then
       raise notice 'TICKET SLA SELF-CHECK: no operator profile, so the operator ingest check did not run.';
     else
@@ -1118,33 +1262,74 @@ begin
       perform set_config('request.jwt.claims', null, true);
     end if;
 
-    if v_req is null then
-      raise notice 'TICKET SLA SELF-CHECK: no shopper with a service ticket, so the requester checks did not run.';
-    else
-      perform set_config('request.jwt.claims', json_build_object('sub', v_req, 'role', 'authenticated')::text, true);
+    /* A shopper, a business and a seller: each reads its own ticket's due
+       times and nothing else, and none of them can ingest or take the outbox.
+       Whichever has no profile with a service ticket is skipped, by name. */
+    v_seen := '{}';
+    for v_p in
+      select 'shopper'::text as who, x.uid, x.tk from (
+        select st.user_id as uid, st.id as tk
+          from public.support_tickets st join public.profiles pr on pr.id = st.user_id
+         where st.account_id is null and pr.persona = 'consumer'
+           and exists (select 1 from public.ticket_sla x2 where x2.ticket_id = st.id)
+         order by st.id limit 1) x
+      union all
+      select 'business'::text, y.uid, y.tk from (
+        select pr.id as uid, st.id as tk
+          from public.support_tickets st join public.profiles pr on pr.account_id = st.account_id
+         where pr.persona = 'enterprise'
+           and exists (select 1 from public.ticket_sla x2 where x2.ticket_id = st.id)
+         order by st.id, pr.id limit 1) y
+      union all
+      select 'seller'::text, z.uid, z.tk from (
+        select pr.id as uid, st.id as tk
+          from public.support_tickets st join public.profiles pr on pr.partner_id = st.partner_id
+         where pr.persona = 'partner'
+           and exists (select 1 from public.ticket_sla x2 where x2.ticket_id = st.id)
+         order by st.id, pr.id limit 1) z
+    loop
+      v_seen := v_seen || v_p.who;
+      perform set_config('request.jwt.claims', json_build_object('sub', v_p.uid, 'role', 'authenticated')::text, true);
       set local role authenticated;
-      if (select count(*) from public.ticket_sla_requester r where r.ticket_id = v_reqtk) <> 1 then
+      if (select count(*) from public.ticket_sla_requester r where r.ticket_id = v_p.tk) <> 1 then
         reset role;
-        raise exception 'a shopper cannot read the due times of their own ticket';
+        raise exception 'a % cannot read the due times of their own ticket %', v_p.who, v_p.tk;
       end if;
       if exists (select 1 from public.ticket_sla_requester r where r.ticket_id = v_tk) then
         reset role;
-        raise exception 'a shopper can read the SLA of a ticket that is not theirs';
+        raise exception 'a % can read the SLA of a ticket that is not theirs', v_p.who;
       end if;
       if exists (select 1 from public.ticket_sla x) then
         reset role;
-        raise exception 'a shopper can read the internal SLA table';
+        raise exception 'a % can read the internal SLA table', v_p.who;
       end if;
       begin
         perform public.ingest_ticket_sla(jsonb_build_object(
-          'ticket_id', v_reqtk, 'external_key', 'ZZ-SELFCHECK-2', 'updated_at', '2026-01-05T00:00:00Z'));
+          'ticket_id', v_p.tk, 'external_key', 'ZZ-SELFCHECK-2', 'updated_at', '2026-01-05T00:00:00Z'));
         reset role;
-        raise exception 'a shopper ingested central SLA figures';
+        raise exception 'a % ingested central SLA figures', v_p.who;
+      exception when insufficient_privilege then
+        reset role;
+      end;
+      set local role authenticated;
+      begin
+        perform public.claim_ticketing_outbox(1);
+        reset role;
+        raise exception 'a % took escalation requests from the outbox', v_p.who;
       exception when insufficient_privilege then
         reset role;
       end;
       reset role;
       perform set_config('request.jwt.claims', null, true);
+    end loop;
+    if not ('shopper' = any (v_seen)) then
+      raise notice 'TICKET SLA SELF-CHECK: no shopper with a service ticket, so the shopper scoping check did not run.';
+    end if;
+    if not ('business' = any (v_seen)) then
+      raise notice 'TICKET SLA SELF-CHECK: no business user with a service ticket, so the business scoping check did not run.';
+    end if;
+    if not ('seller' = any (v_seen)) then
+      raise notice 'TICKET SLA SELF-CHECK: no seller user with a service ticket, so the seller scoping check did not run.';
     end if;
 
     raise exception using errcode = 'ZZ999', message = 'rolling the ticket SLA check back';
