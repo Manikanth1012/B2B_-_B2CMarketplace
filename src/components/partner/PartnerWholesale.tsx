@@ -3,9 +3,10 @@ import {
   ShoppingBag, Check, Ban, Info,
 } from 'lucide-react'
 import {
-  StatCard, SectionCard, Table, Td, StatusPill, Btn, toast,
-  Modal, FormField, TextArea,
+  SectionCard, Table, Td, StatusPill, Btn, toast,
+  Modal, FormField, TextArea, TextInput, PageHeader, RowActions,
 } from '../operator/shared'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
 import { useMarket } from '../../lib/MarketContext'
 import {
@@ -121,24 +122,20 @@ export function PartnerWholesale({ partnerId }: { partnerId: string }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, margin: 0 }}>Wholesale</h1>
-        <p style={{ color: 'var(--text-secondary)', margin: '4px 0 0', fontSize: 'var(--text-sm)' }}>
-          What you buy from Aventa. Nothing is charged to a card — it comes off your settlement.
-        </p>
-      </div>
+      <PageHeader title="Wholesale"
+        description="What you buy from Aventa. Nothing is charged to a card — it comes off your settlement." />
 
       {/* Two figures, not three. `this_period` already counts what has been
           charged and not yet recovered, so putting that beside it as its own
           card showed a reseller the same money twice under two labels. */}
-      <div style={{ display: 'grid', gap: '12px', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
-        <StatCard label="Running now" value={String(live.length)}
-          sublabel={live.length === 1 ? 'standing order' : 'standing orders'} />
-        <StatCard label="Still to come off your settlement"
+      <KpiRow label="Wholesale summary">
+        <KpiCard variant="ops" label="Running now" value={String(live.length)}
+          status={live.length === 1 ? 'standing order' : 'standing orders'} />
+        <KpiCard variant="money" label="Still to come off your settlement" unit="USD"
           value={due == null ? '—' : usd(due)}
-          sublabel={cycle ? `for ${cycle.period_start} to ${cycle.period_end}` : 'no open cycle'}
-          color={due && due > 0 ? 'var(--warning)' : undefined} />
-      </div>
+          tone={due && due > 0 ? 'warning' : undefined}
+          context={cycle ? `for ${cycle.period_start} to ${cycle.period_end}` : 'no open cycle'} />
+      </KpiRow>
 
       {owing > 0 && (
         <Callout tone="warning" title="Carried to the next settlement">
@@ -154,32 +151,30 @@ export function PartnerWholesale({ partnerId }: { partnerId: string }) {
         {mine.length === 0 ? (
           <Empty>Nothing taken yet. The shelf below is what Aventa sells to partners.</Empty>
         ) : (
-          <Table headers={['Product', 'Qty', 'A month', 'From', 'Status', '']}>
+          <Table headers={['Product', 'Qty', 'A month', 'From', 'Status', 'Actions']}>
             {mine.map(p => (
               <tr key={p.id}>
-                <Td>
+                <Td style={{ minWidth: '200px' }}>
                   <div style={{ fontWeight: 600 }}>{p.product_name}</div>
-                  {p.note && (
-                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{p.note}</div>
-                  )}
+                  {p.note && <div className="c-sub">{p.note}</div>}
                 </Td>
-                <Td right>{p.quantity}</Td>
-                <Td right>{monthlyCost(p) === 0 ? 'Free' : usd(monthlyCost(p))}</Td>
-                <Td>{p.started_on}</Td>
-                <Td>
+                <Td kind="num">{p.quantity}</Td>
+                <Td kind="num">{monthlyCost(p) === 0 ? 'Free' : usd(monthlyCost(p))}</Td>
+                <Td kind="date">{p.started_on}</Td>
+                <Td kind="status">
                   <StatusPill status={p.state === 'active' ? 'active' : 'cancelled'}
                     label={p.state === 'active' ? 'Active' : 'Stopped'} />
                   {p.state === 'cancelled' && (
-                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>
+                    <div className="c-sub" style={{ marginTop: '2px' }}>
                       {p.cancelled_on} · {p.cancel_reason}
                     </div>
                   )}
                 </Td>
                 <Td>
                   {p.state === 'active' && (
-                    <Btn variant="secondary" onClick={() => { setStopping(p); setReason('') }}>
-                      <Ban size={14} /> Stop
-                    </Btn>
+                    <RowActions label={p.product_name} actions={[
+                      { id: 'stop', label: 'Stop', variant: 'secondary', icon: <Ban size={14} aria-hidden="true" />, srOnly: p.product_name, onClick: () => { setStopping(p); setReason('') } },
+                    ]} />
                   )}
                 </Td>
               </tr>
@@ -200,18 +195,18 @@ export function PartnerWholesale({ partnerId }: { partnerId: string }) {
               const on = took.filter(t => t.charge_id === c.id)
               return (
                 <tr key={c.id}>
-                  <Td>{c.period_start.slice(0, 7)}</Td>
-                  <Td>{chargeLine(c)}</Td>
-                  <Td right>{usd(c.gross)}</Td>
-                  <Td right>{usd(c.recovered)}</Td>
-                  <Td right>
+                  <Td kind="date">{c.period_start.slice(0, 7)}</Td>
+                  <Td clamp={2}>{chargeLine(c)}</Td>
+                  <Td kind="num">{usd(c.gross)}</Td>
+                  <Td kind="num">{usd(c.recovered)}</Td>
+                  <Td kind="num">
                     {left > 0
                       ? <span style={{ color: 'var(--warning)', fontWeight: 600 }}>{usd(left)}</span>
                       : '—'}
                   </Td>
                   <Td>
                     {on.length === 0 ? '—' : on.map(t => (
-                      <div key={t.statement_id} style={{ fontSize: 'var(--text-xs)' }}>
+                      <div key={t.statement_id}>
                         {t.statement_id} · {usd(t.amount)}
                       </div>
                     ))}
@@ -237,19 +232,19 @@ export function PartnerWholesale({ partnerId }: { partnerId: string }) {
                 padding: '14px', display: 'flex', flexDirection: 'column', gap: '8px', minWidth: 0,
               }}>
                 <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>{p.name}</div>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                <div className="c-sub">
                   from {p.seller ?? 'Aventa Telecom'}
                 </div>
                 <div style={{ fontSize: 'var(--text-lg)', fontWeight: 700 }}>
-                  {price === 0 ? 'Free' : <>{usd(price)}<span style={{ fontSize: 'var(--text-xs)', fontWeight: 400, color: 'var(--text-tertiary)' }}> / month</span></>}
+                  {price === 0 ? 'Free' : <>{usd(price)}<span className="c-sub" style={{ fontSize: 'var(--text-xs)', fontWeight: 400 }}> / month</span></>}
                 </div>
                 {held ? (
-                  <div style={{ display: 'flex', gap: '6px', alignItems: 'center', fontSize: 'var(--text-xs)', color: 'var(--success)' }}>
-                    <Check size={13} /> Running — {held.quantity} taken
+                  <div style={{ display: 'flex', gap: '6px', alignItems: 'center', color: 'var(--success)' }}>
+                    <Check size={14} aria-hidden="true" /> Running — {held.quantity} taken
                   </div>
                 ) : problem ? (
-                  <div style={{ display: 'flex', gap: '6px', alignItems: 'flex-start', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
-                    <Info size={13} style={{ flexShrink: 0, marginTop: '1px' }} /> {problem}
+                  <div className="c-sub" style={{ display: 'flex', gap: '6px', alignItems: 'flex-start' }}>
+                    <Info size={14} aria-hidden="true" style={{ flexShrink: 0, marginTop: '1px' }} /> {problem}
                   </div>
                 ) : (
                   <Btn onClick={() => { setTaking(p); setQty('1'); setWhy('') }}>
@@ -272,7 +267,7 @@ export function PartnerWholesale({ partnerId }: { partnerId: string }) {
                 : `${usd(prices[taking.id] ?? 0)} a month per unit, charged from today and pro-rated for the rest of this month. It comes off your settlement rather than being invoiced.`}
             </Callout>
             <FormField label="How many">
-              <input className="input" type="number" min={1} value={qty}
+              <TextInput type="number" min={1} value={qty}
                 onChange={e => setQty(e.target.value)} />
             </FormField>
             <FormField label="What it is for" hint="Optional, and it goes on your own record rather than to Aventa.">
@@ -330,7 +325,7 @@ function Preview({ product, unit, qty, usd }: {
   return (
     <div style={{
       background: 'var(--bg-alt)', borderRadius: 'var(--radius)', padding: '10px 12px',
-      fontSize: 'var(--text-xs)', color: 'var(--text-secondary)',
+      fontSize: 'var(--text-sm)', color: 'var(--text-secondary)',
     }}>
       This month: {usd(first.gross)}
       {first.days_charged < first.days_in_period
