@@ -1,9 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { Plus, MessageSquare, Clock, CircleCheck as CheckCircle, Paperclip, Trash2 } from 'lucide-react'
 import {
-  SectionCard, StatCard, StatusPill, Btn, Modal, FormField, TextInput, TextArea, Select,
-  EmptyState, toast, fmtMoney, fmtDate,
+  SectionCard, StatusPill, Btn, Modal, FormField, TextInput, TextArea, Select,
+  EmptyState, toast, fmtMoney, fmtDate, PageHeader,
 } from '../operator/shared'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { Tabs } from '../ui/Tabs'
+import { StatusBadge } from '../ui/StatusBadge'
 import { loadEvidence, attachEvidence, openLink, withdrawEvidence } from '../../lib/attachmentRepo'
 import { ACCEPT_ATTRIBUTE, acceptedLabel, sizeOf, scanNote, canOpen, validateFile } from '../../lib/attachments'
 import type { Attachment } from '../../lib/attachments'
@@ -46,48 +49,39 @@ export function PartnerSupport({ partnerId }: { partnerId: string }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Disputes and support</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            {stats.open} open · ${fmtMoney(stats.held)} held from settlement until they close
-          </p>
-        </div>
-        <Btn variant="primary" onClick={() => setContacting({})}>
-          <Plus size={14} /> Contact the marketplace
-        </Btn>
-      </div>
+      <PageHeader title="Disputes and support"
+        description={`${stats.open} open · $${fmtMoney(stats.held)} held from settlement until they close`}
+        actions={<Btn variant="primary" onClick={() => setContacting({})}>
+          <Plus size={14} aria-hidden="true" /> Contact the marketplace
+        </Btn>} />
 
       {snap.loadError && <Callout tone="danger" title="Some of this page did not load">{snap.loadError}</Callout>}
 
-      <div className="stat-row">
-        <StatCard label="Open disputes" value={String(stats.open)}
-                  sublabel={live.filter(d => d.owner === 'seller').length > 0
-                    ? `${live.filter(d => d.owner === 'seller').length} waiting on you`
-                    : 'None waiting on you'}
-                  color={live.some(d => d.owner === 'seller') ? 'var(--warning)' : undefined} />
-        <StatCard label="Held from settlement" value={`$${fmtMoney(stats.held)}`}
-                  sublabel="Released as each one closes" color={stats.held > 0 ? 'var(--danger)' : undefined} />
-        <StatCard label="Decided your way"
-                  value={stats.wonPct === null ? '—' : `${stats.wonPct}%`}
-                  sublabel={`of ${stats.totalClosed} closed`} color="var(--success)" />
-        <StatCard label="Open questions" value={String(openThreads.length)}
-                  sublabel={openThreads.length === 0 ? 'Nothing awaiting a reply' : 'Awaiting the desk'} />
-      </div>
+      <KpiRow label="Disputes summary">
+        <KpiCard variant="ops" label="Open disputes" value={String(stats.open)}
+                 status={live.filter(d => d.owner === 'seller').length > 0
+                   ? `${live.filter(d => d.owner === 'seller').length} waiting on you`
+                   : 'None waiting on you'}
+                 tone={live.some(d => d.owner === 'seller') ? 'warning' : undefined} />
+        <KpiCard variant="money" label="Held from settlement" value={`$${fmtMoney(stats.held)}`}
+                 context="Released as each one closes" tone={stats.held > 0 ? 'danger' : undefined} />
+        <KpiCard variant="ops" label="Decided your way"
+                 value={stats.wonPct === null ? '—' : `${stats.wonPct}%`}
+                 status={`of ${stats.totalClosed} closed`} tone="success" />
+        <KpiCard variant="ops" label="Open questions" value={String(openThreads.length)}
+                 status={openThreads.length === 0 ? 'Nothing awaiting a reply' : 'Awaiting the desk'} />
+      </KpiRow>
 
-      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-        {([['disputes', `Disputes (${snap.disputes.length})`], ['messages', `Messages (${snap.messages.length})`]] as const).map(([id, label]) => (
-          <button key={id} onClick={() => setTab(id)} style={{
-            padding: '8px 15px', borderRadius: 'var(--radius)', cursor: 'pointer',
-            fontSize: 'var(--text-sm)', fontWeight: 600, border: '1px solid var(--border)',
-            background: tab === id ? 'var(--brand-navy)' : 'white',
-            color: tab === id ? 'white' : 'var(--text-secondary)',
-          }}>{label}</button>
-        ))}
-      </div>
+      <Tabs ariaLabel="Disputes and messages" panelIdPrefix="partner-support-panel-" value={tab}
+            onChange={id => setTab(id as 'disputes' | 'messages')}
+            tabs={[
+              { id: 'disputes', label: 'Disputes', count: snap.disputes.length },
+              { id: 'messages', label: 'Messages', count: snap.messages.length },
+            ]} />
 
       {tab === 'disputes' && (
-        <>
+        <div role="tabpanel" id="partner-support-panel-disputes" aria-labelledby="partner-support-panel-disputes-tab"
+             style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
           {live.length === 0 ? (
             <Callout tone="success" title="Nothing open">
               No money is being held against you. Anything raised in future appears here with a date on it.
@@ -105,23 +99,22 @@ export function PartnerSupport({ partnerId }: { partnerId: string }) {
                 {closed.map(d => (
                   <div key={d.id} style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '11px 13px' }}>
                     <div style={{ display: 'flex', gap: '9px', alignItems: 'baseline', flexWrap: 'wrap' }}>
-                      <CheckCircle size={13} style={{ color: 'var(--success)', flexShrink: 0 }} />
-                      <strong style={{ fontSize: 'var(--text-xs)' }}>{d.reason}</strong>
-                      <span style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>
+                      <CheckCircle size={13} aria-hidden="true" style={{ color: 'var(--success)', flexShrink: 0 }} />
+                      <strong>{d.reason}</strong>
+                      <span className="c-sub">
                         {d.id} · order {d.order_ref} · {d.buyer} · raised {fmtDate(d.raised)}
                       </span>
-                      <span style={{
-                        marginLeft: 'auto', fontSize: '10px', fontWeight: 700,
-                        color: ['upheld_seller', 'withdrawn'].includes(d.outcome ?? '') ? 'var(--success)' : 'var(--text-secondary)',
-                      }}>
-                        {OUTCOME_LABEL[d.outcome ?? ''] ?? d.outcome}
+                      <span style={{ marginLeft: 'auto' }}>
+                        <StatusBadge tone={['upheld_seller', 'withdrawn'].includes(d.outcome ?? '') ? 'success' : 'neutral'}>
+                          {OUTCOME_LABEL[d.outcome ?? ''] ?? d.outcome}
+                        </StatusBadge>
                       </span>
-                      <span style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>
+                      <span className="c-sub">
                         ${fmtMoney(Number(d.amount))} · closed {d.resolved_on ? fmtDate(d.resolved_on) : ''}
                       </span>
                     </div>
                     {d.resolution && (
-                      <p style={{ fontSize: '11px', color: 'var(--text-secondary)', margin: '5px 0 0', lineHeight: 1.5 }}>
+                      <p className="c-sub" style={{ margin: '5px 0 0', lineHeight: 1.5 }}>
                         {d.resolution}
                       </p>
                     )}
@@ -130,10 +123,11 @@ export function PartnerSupport({ partnerId }: { partnerId: string }) {
               </div>
             </SectionCard>
           )}
-        </>
+        </div>
       )}
 
       {tab === 'messages' && (
+        <div role="tabpanel" id="partner-support-panel-messages" aria-labelledby="partner-support-panel-messages-tab">
         <SectionCard title="Your messages to the marketplace"
                      subtitle="Replies arrive here rather than by email, so the thread stays in one place">
           {snap.messages.length === 0 ? (
@@ -144,6 +138,7 @@ export function PartnerSupport({ partnerId }: { partnerId: string }) {
             </div>
           )}
         </SectionCard>
+        </div>
       )}
 
       {contacting && (
@@ -203,19 +198,19 @@ function DisputeCard({ d, onRespond }: { d: Dispute; onRespond: () => void }) {
         <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
             <StatusPill status={mine ? 'pending' : 'open'} />
-            <span style={{ fontSize: '11px', fontWeight: 700, color: mine ? 'var(--warning)' : 'var(--text-secondary)' }}>
+            <span className="c-sub" style={{ fontWeight: 700, color: mine ? 'var(--warning)' : undefined }}>
               {STATUS_LABEL[d.status]}
             </span>
           </div>
           <div style={{ flex: 1 }} />
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontWeight: 700, fontSize: 'var(--text-lg)' }}>${fmtMoney(Number(d.amount))}</div>
-            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>held from settlement</div>
+            <div className="c-sub">held from settlement</div>
           </div>
         </div>
 
         {d.detail && (
-          <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', margin: '12px 0 0', lineHeight: 1.55 }}>
+          <p className="c-sub" style={{ margin: '12px 0 0', lineHeight: 1.55 }}>
             {d.detail}
           </p>
         )}
@@ -226,8 +221,8 @@ function DisputeCard({ d, onRespond }: { d: Dispute; onRespond: () => void }) {
           marginTop: '14px', paddingTop: '13px', borderTop: '1px solid var(--border-light)',
           display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap',
         }}>
-          <span style={{ fontSize: 'var(--text-xs)', color: overdue ? 'var(--danger)' : 'var(--text-tertiary)' }}>
-            <Clock size={11} style={{ display: 'inline', verticalAlign: '-1px', marginRight: '4px' }} />
+          <span className="c-sub" style={{ color: overdue ? 'var(--danger)' : undefined }}>
+            <Clock size={12} aria-hidden="true" style={{ display: 'inline', verticalAlign: '-1px', marginRight: '4px' }} />
             {mine
               ? `Your move${d.due_on ? ` — reply by ${fmtDate(d.due_on)}${overdue ? ', which has passed' : ''}` : ''}`
               : `With the marketplace${d.due_on ? ` — expect an answer by ${fmtDate(d.due_on)}` : ''}`}
@@ -236,7 +231,7 @@ function DisputeCard({ d, onRespond }: { d: Dispute; onRespond: () => void }) {
             <input ref={picker} type="file" accept={ACCEPT_ATTRIBUTE} style={{ display: 'none' }}
                    onChange={e => { const f = e.target.files?.[0]; if (f) void upload(f); e.target.value = '' }} />
             <Btn variant="secondary" size="sm" onClick={() => setShowing(true)}>
-              <Paperclip size={13} /> Evidence{evidence.length ? ` (${evidence.length})` : ''}
+              <Paperclip size={13} aria-hidden="true" /> Evidence{evidence.length ? ` (${evidence.length})` : ''}
             </Btn>
             <Btn variant="primary" size="sm" onClick={onRespond}>Respond</Btn>
           </div>
@@ -250,7 +245,7 @@ function DisputeCard({ d, onRespond }: { d: Dispute; onRespond: () => void }) {
         footer={
           <div style={{ display: 'flex', gap: '8px', justifyContent: 'space-between', width: '100%' }}>
             <Btn variant="secondary" disabled={busy || settled} onClick={() => picker.current?.click()}>
-              <Paperclip size={14} /> {busy ? 'Uploading…' : 'Attach a file'}
+              <Paperclip size={14} aria-hidden="true" /> {busy ? 'Uploading…' : 'Attach a file'}
             </Btn>
             <Btn variant="secondary" onClick={() => setShowing(false)}>Close</Btn>
           </div>
@@ -274,12 +269,12 @@ function DisputeCard({ d, onRespond }: { d: Dispute; onRespond: () => void }) {
                     display: 'flex', gap: '10px', alignItems: 'center',
                     border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '10px 12px',
                   }}>
-                    <Paperclip size={15} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
+                    <Paperclip size={15} aria-hidden="true" style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {a.filename}
                       </div>
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                      <div className="c-sub">
                         {sizeOf(a.bytes)} · {a.uploaded_by} · {fmtDate(a.uploaded_at)}
                       </div>
                       <div style={{
@@ -292,7 +287,7 @@ function DisputeCard({ d, onRespond }: { d: Dispute; onRespond: () => void }) {
                     )}
                     {!settled && (
                       <Btn variant="secondary" size="sm" onClick={() => void withdraw(a)}>
-                        <Trash2 size={13} />
+                        <Trash2 size={13} aria-hidden="true" />
                       </Btn>
                     )}
                   </div>
@@ -317,31 +312,30 @@ function MessageCard({ m }: { m: PartnerMessage }) {
         display: 'flex', gap: '9px', alignItems: 'center', padding: '9px 12px', flexWrap: 'wrap',
         background: m.status === 'open' ? 'var(--warning-bg)' : 'var(--bg-alt)',
       }}>
-        <MessageSquare size={13} style={{ color: 'var(--text-tertiary)' }} />
-        <strong style={{ fontSize: 'var(--text-xs)' }}>{m.subject}</strong>
+        <MessageSquare size={13} aria-hidden="true" style={{ color: 'var(--text-tertiary)' }} />
+        <strong>{m.subject}</strong>
         {m.priority === 'urgent' && (
-          <span style={{ fontSize: '9px', fontWeight: 800, color: 'var(--danger)' }}>URGENT</span>
+          <StatusBadge tone="danger" icon={null}>URGENT</StatusBadge>
         )}
-        <span style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>
+        <span className="c-sub">
           {desk} · {m.raised_by} · {fmtDate(m.raised_at)}
           {m.ref ? ` · about ${m.ref}` : ''}
         </span>
-        <span style={{
-          marginLeft: 'auto', fontSize: '10px', fontWeight: 800,
-          color: m.status === 'open' ? 'var(--warning)' : m.status === 'answered' ? 'var(--success)' : 'var(--text-tertiary)',
-        }}>
-          {m.status === 'open' ? 'Awaiting a reply' : m.status}
+        <span style={{ marginLeft: 'auto' }}>
+          <StatusBadge tone={m.status === 'open' ? 'warning' : m.status === 'answered' ? 'success' : 'neutral'}>
+            {m.status === 'open' ? 'Awaiting a reply' : m.status}
+          </StatusBadge>
         </span>
       </div>
-      <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', margin: 0, padding: '10px 12px', lineHeight: 1.55 }}>
+      <p className="c-sub" style={{ margin: 0, padding: '10px 12px', lineHeight: 1.55 }}>
         {m.body}
       </p>
       {m.answer && (
         <div style={{ padding: '10px 12px', borderTop: '1px solid var(--border-light)', background: 'var(--bg-alt)' }}>
-          <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--brand-navy)' }}>
+          <div style={{ fontWeight: 700, color: 'var(--brand-navy)' }}>
             {m.answered_by}{m.answered_at ? ` · ${fmtDate(m.answered_at)}` : ''}
           </div>
-          <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', margin: '3px 0 0', lineHeight: 1.55 }}>
+          <p className="c-sub" style={{ margin: '3px 0 0', lineHeight: 1.55 }}>
             {m.answer}
           </p>
         </div>
