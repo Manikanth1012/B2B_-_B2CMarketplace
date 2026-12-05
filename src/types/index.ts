@@ -586,6 +586,12 @@ export interface OperatorTicket {
   escalated: boolean
   escalated_at: string | null
   waiting_on_customer: boolean
+  /* The waiting clock and the response measure, read by the SLA estimate
+     (spec 24). Optional: older fixtures do not carry them. */
+  waiting_minutes?: number | null
+  waiting_since?: string | null
+  first_response_mins?: number | null
+  resolved_at?: string | null
   messages: TicketMessage[]
   /* The consent record. 'resolved' means the desk has answered and is waiting
      to be told whether that was right; 'closed' means somebody said so, or the

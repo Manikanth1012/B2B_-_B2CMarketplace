@@ -106,6 +106,8 @@ const NAV_SECTIONS: { label: string; items: NavItem[] }[] = [
       { id: 'op-notifications', label: 'Notifications', icon: <BellIcon size={18} /> },
       { id: 'op-channels', label: 'Channels', icon: <Radio size={18} /> },
       { id: 'op-jobs', label: 'Scheduled jobs', icon: <Clock size={18} /> },
+      /* Where SLAs and escalations come from: the central ticketing system. */
+      { id: 'op-ticketing', label: 'Ticketing connection', icon: <Ticket size={18} /> },
     ]
   },
   {

@@ -16,6 +16,7 @@ export type OperatorView =
   | 'op-banners'
   | 'op-channels'
   | 'op-jobs'
+  | 'op-ticketing'
   | 'op-notifications'
   | 'op-roles'
   | 'op-audit'

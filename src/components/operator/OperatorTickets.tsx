@@ -9,7 +9,16 @@ import { loadAttachments } from '../../lib/attachmentRepo'
 import type { Attachment } from '../../lib/attachments'
 import { Pager, usePaging } from '../Pager'
 import { resolveTicket, closeOffline, closeUnanswered } from '../../lib/supportRepo'
-import { CLOSE_LABEL } from '../../lib/support'
+import { CLOSE_LABEL, duration } from '../../lib/support'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { StatusBadge } from '../ui/StatusBadge'
+import { TicketSlaPanel } from './TicketSlaPanel'
+import { loadSlaBook, requestEscalation, demoSync, NO_SLA } from '../../lib/ticketSlaRepo'
+import type { SlaBook } from '../../lib/ticketSlaRepo'
+import { effectiveSla, minutesLeft, fmtSigned, STATE_TEXT, stateTone, medianFirstResponse } from '../../lib/ticketSla'
+import type { TicketSla } from '../../lib/ticketSla'
+
+const SETTLED = ['resolved', 'closed']
 
 /* `focus` is a ticket id handed over from the dashboard. */
 export function OperatorTickets({ focus = null }: { focus?: string | null } = {}) {
@@ -34,12 +43,34 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
   const [addModal, setAddModal] = useState(false)
   const [newTicket, setNewTicket] = useState({ subject: '', category: 'Provisioning', priority: 'P3', opened_by: '', org: '' })
 
+  /* SLA figures (spec 24). `available` is false before the migration, and the
+     screen then looks and works as it always did. */
+  const [slaBook, setSlaBook] = useState<SlaBook>(NO_SLA)
+  /* Time left, soonest due first; clicking the header flips it. */
+  const [leftDir, setLeftDir] = useState<'asc' | 'desc'>('asc')
+  const [now, setNow] = useState(() => new Date())
+
   useEffect(() => {
     supabase.from('support_tickets').select('*').order('sort_order').then(({ data }) => {
       if (data) setTickets(data as OperatorTicket[])
       setLoading(false)
     })
+    void loadSlaBook().then(setSlaBook).catch(() => setSlaBook(NO_SLA))
   }, [])
+
+  /* The clocks move while the screen is open. */
+  useEffect(() => {
+    if (!slaBook.available) return
+    const id = setInterval(() => setNow(new Date()), 60000)
+    return () => clearInterval(id)
+  }, [slaBook.available])
+
+  const slaOf = (t: OperatorTicket): TicketSla | null => slaBook.available
+    ? effectiveSla(t, slaBook.rows[t.id], slaBook.policies, slaBook.matrix, now)
+    : null
+  const pendingFor = (id: string): string | null => slaBook.outbox.some(o => o.ticket_id === id && o.kind === 'escalate')
+    ? slaBook.connection?.system_name || 'the ticketing system'
+    : null
 
   /* Content feedback is a different kind of work, worked on its own screen and
      never counted against the service SLA. This queue is service-only; the
@@ -61,7 +92,26 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
     (prio === 'all' || t.priority === prio) &&
     (cat === 'all' || t.category === cat) &&
     (!needle || [t.subject, t.opened_by, t.org, t.owner ?? '', t.id].some(v => v.toLowerCase().includes(needle))))
-  const page = usePaging(filtered, { resetKey: `${filter}:${q}:${prio}:${cat}` })
+  /* With SLA figures, the queue is in due order: overdue first (negative time
+     left), settled tickets last. Without them, the order it always had. */
+  const leftOf = new Map<string, number | null>()
+  if (slaBook.available) {
+    for (const t of filtered) {
+      const s = slaOf(t)
+      leftOf.set(t.id, s && !SETTLED.includes(t.status) ? minutesLeft(s, now) : null)
+    }
+  }
+  const ordered = slaBook.available
+    ? [...filtered].sort((a, b) => {
+      const x = leftOf.get(a.id) ?? null
+      const y = leftOf.get(b.id) ?? null
+      if (x === null && y === null) return a.sort_order - b.sort_order
+      if (x === null) return 1
+      if (y === null) return -1
+      return leftDir === 'asc' ? x - y : y - x
+    })
+    : filtered
+  const page = usePaging(ordered, { resetKey: `${filter}:${q}:${prio}:${cat}:${leftDir}` })
 
   useEffect(() => {
     if (!focus || !tickets.length) return
@@ -77,7 +127,13 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
   const refresh = async () => {
     const { data } = await supabase.from('support_tickets').select('*').order('sort_order')
     if (data) setTickets(data as OperatorTicket[])
+    if (slaBook.available) setSlaBook(await loadSlaBook())
   }
+
+  /* Open service tickets and their SLA figures, for the page head. */
+  const live = service.filter(t => !SETTLED.includes(t.status))
+  const liveSla = live.map(slaOf).filter((s): s is TicketSla => !!s)
+  const median = slaBook.available ? medianFirstResponse(service, slaBook.rows, now) : null
 
   const handleReply = async () => {
     if (!selected) return
@@ -136,13 +192,24 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
     if (selected) setSelected({ ...selected, owner })
   }
 
+  /* With a live central system the request goes to its outbox and the ticket
+     says it is waiting; without one it escalates here, as it always did.
+     Before the migration, `requestEscalation` sets the flag directly. */
   const handleEscalate = async (id: string) => {
-    await supabase.from('support_tickets').update({
-      escalated: true, escalated_at: new Date().toISOString(),
-    }).eq('id', id)
-    toast('Ticket escalated')
+    const res = await requestEscalation(id)
+    if (!res.ok) { toast(res.reason, 'error'); return }
+    toast(res.mode === 'outbox'
+      ? `Escalation requested, waiting for ${res.system}`
+      : res.level ? `Ticket escalated to level ${res.level}` : 'Ticket escalated')
     await refresh()
-    if (selected) setSelected({ ...selected, escalated: true })
+    if (selected && res.mode === 'local') setSelected({ ...selected, escalated: true })
+  }
+
+  const handleDemoSync = async (id: string) => {
+    const res = await demoSync(id)
+    if (!res.ok) { toast(res.reason, 'error'); return }
+    toast(res.result === 'applied' ? 'Sample central figures loaded for this ticket' : `Nothing changed (${res.result})`)
+    await refresh()
   }
 
   const handleDelete = async (id: string) => {
@@ -199,6 +266,20 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
         </p>
       </PageHeader>
 
+      {slaBook.available && (
+        <KpiRow label="SLA summary">
+          <KpiCard variant="ops" label="Open" value={String(live.length)} status="Service tickets not yet settled" />
+          <KpiCard variant="ops" label="At risk" value={String(liveSla.filter(s => s.state === 'at_risk').length)}
+            tone={liveSla.some(s => s.state === 'at_risk') ? 'warning' : undefined} status="75% or more of the target used" />
+          <KpiCard variant="risk" label="Breached" value={String(liveSla.filter(s => s.state === 'breached').length)}
+            tone={liveSla.some(s => s.state === 'breached') ? 'danger' : undefined} status="Past the resolution target" />
+          <KpiCard variant="ops" label="Escalated" value={String(liveSla.filter(s => s.escalation_level > 0).length)} status="At level 1 or above" />
+          <KpiCard variant="ops" label="First response" unit="median, 7 days" value={median === null ? '—' : duration(median)}
+            status={median === null ? 'Nothing answered this week' : 'Opened in the last 7 days'} />
+        </KpiRow>
+      )}
+      {slaBook.error && <p className="c-sub" role="alert">{slaBook.error}</p>}
+
       <FilterBar ariaLabel="Ticket filters"
         search={{ value: q, onChange: setQ, placeholder: 'Subject, requester, organisation or owner', ariaLabel: 'Search tickets' }}
         summary={`${filtered.length} of ${inQueue.length} tickets`}>
@@ -220,8 +301,15 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 400px', gap: '20px' }} className="op-grid-2col">
         <SectionCard title="Ticket Queue" subtitle="SLA clock pauses while waiting on customer">
           {filtered.length === 0 ? <EmptyState message="No tickets match these filters" /> : (
-            <Table headers={['Subject', 'Priority', 'Status', 'Owner']}>
-              {page.rows.map(t => (
+            <Table headers={slaBook.available
+              ? ['Subject', 'Priority', 'Status',
+                { label: 'Time left', align: 'right', sort: { active: true, dir: leftDir, onSort: () => setLeftDir(d => d === 'asc' ? 'desc' : 'asc') } },
+                'SLA', 'Owner']
+              : ['Subject', 'Priority', 'Status', 'Owner']}>
+              {page.rows.map(t => {
+                const s = slaOf(t)
+                const left = leftOf.get(t.id) ?? null
+                return (
                 <tr key={t.id} onClick={() => { setSelected(t); setAttachments([]); void loadAttachments(t.id).then(setAttachments) }} style={{ cursor: 'pointer', background: selected?.id === t.id ? 'var(--bg-alt)' : 'transparent' }}>
                   <Td kind="text" title={t.subject}>
                     <div style={{ display: 'flex', alignItems: 'flex-start', gap: '4px' }}>
@@ -232,9 +320,21 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
                   </Td>
                   <Td kind="status"><PriorityPill priority={t.priority} /></Td>
                   <Td kind="status"><StatusPill status={t.status} /></Td>
+                  {slaBook.available && (
+                    <Td kind="num">
+                      <span style={{ color: left !== null && left < 0 ? 'var(--danger)' : undefined }}>{fmtSigned(left)}</span>
+                    </Td>
+                  )}
+                  {slaBook.available && (
+                    <Td kind="status">
+                      {s ? <StatusBadge tone={stateTone(s.state)}>{STATE_TEXT[s.state]}</StatusBadge> : '—'}
+                      {s && s.escalation_level > 0 && <> <span className="c-level-chip" title={s.escalated_to ?? undefined}>L{s.escalation_level}</span></>}
+                    </Td>
+                  )}
                   <Td kind="text" nowrap>{t.owner || 'Unassigned'}</Td>
                 </tr>
-              ))}
+                )
+              })}
             </Table>
           )}
           <Pager page={page} noun="tickets" />
@@ -283,6 +383,15 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
                 </div>
               )}
 
+              {(() => {
+                const s = slaOf(selected)
+                return s && (
+                  <TicketSlaPanel sla={s} openedAt={selected.opened_at} now={now}
+                    events={slaBook.escalations.filter(e => e.ticket_id === selected.id)}
+                    pending={pendingFor(selected.id)} connection={slaBook.connection} />
+                )
+              })()}
+
               <div style={{ marginTop: '16px', borderTop: '1px solid var(--border-light)', paddingTop: '16px' }}>
                 <h5 style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text-tertiary)', textTransform: 'uppercase' }}>Conversation</h5>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '12px' }}>
@@ -307,7 +416,13 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
                       <option>Support Agent</option><option>Finance Team</option><option>Integrations Team</option><option>Catalogue Team</option>
                     </Select>
                   </div>
-                  {!selected.escalated && <Btn variant="secondary" onClick={() => handleEscalate(selected.id)}>Escalate</Btn>}
+                  {(slaBook.available
+                    ? !SETTLED.includes(selected.status) && !pendingFor(selected.id) && (slaOf(selected)?.escalation_level ?? 0) < 3
+                    : !selected.escalated) && <Btn variant="secondary" onClick={() => handleEscalate(selected.id)}>Escalate</Btn>}
+                  {/* Sandbox only: shows the central path end to end without a real system. */}
+                  {slaBook.available && slaBook.connection?.mode !== 'live' && (
+                    <Btn variant="secondary" onClick={() => handleDemoSync(selected.id)}>Demo sync</Btn>
+                  )}
                   {(selected.status === 'open' || selected.status === 'new' || selected.status === 'escalated') && (
                     <Btn variant="success" onClick={() => { setResolution(reply); setResolving(true) }}>Resolve</Btn>
                   )}
