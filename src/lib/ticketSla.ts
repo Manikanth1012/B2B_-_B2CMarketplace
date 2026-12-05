@@ -201,11 +201,29 @@ export function estimateSla(
   }
 }
 
+/** A row a sandbox demo sync wrote, not a real system. */
+export function isDemo(s: TicketSla | undefined): boolean {
+  return !!s?.external_key?.startsWith('DEMO-')
+}
+
 /**
- * What the screen shows for a ticket. A central row as it came; otherwise the
- * estimate worked out now, so the clock moves while the screen is open. The
- * targets come from the stored row when there is one (it carries the tier
- * multiplier the server applied), else from the policy.
+ * Whether a stored central row is the clock to show: only while the connection
+ * is live and its last sync did not fail. Otherwise the spec's labelled local
+ * estimate. A sandbox demo row shows while the connection is in sandbox (the
+ * next write to the ticket turns it back into the estimate).
+ */
+export function showCentral(stored: TicketSla | undefined, c: TicketingConnection | null): boolean {
+  if (stored?.source !== 'central') return false
+  if (isDemo(stored)) return !isLive(c)
+  return isLive(c) && !syncFailing(c)
+}
+
+/**
+ * What the screen shows for a ticket: a central row as it came when it is the
+ * official clock; otherwise the estimate worked out now, so the clock moves
+ * while the screen is open. An estimate row's targets carry the tier multiplier
+ * the server applied; a central row's are the central system's, so the
+ * estimate then takes the policy's.
  */
 export function effectiveSla(
   t: SlaTicket,
@@ -213,14 +231,16 @@ export function effectiveSla(
   policies: readonly SlaPolicy[],
   matrix: readonly EscalationStep[],
   now: Date,
+  connection: TicketingConnection | null = null,
 ): TicketSla | null {
-  if (stored?.source === 'central') return stored
+  if (showCentral(stored, connection)) return stored ?? null
+  const local = stored?.source === 'local_estimate' ? stored : undefined
   const p = policies.find(x => x.priority === t.priority)
-  const respond = stored?.respond_target_mins ?? p?.respond_mins
-  const resolve = stored?.resolve_target_mins ?? p?.resolve_mins
-  if (respond == null || resolve == null) return stored ?? null
+  const respond = local?.respond_target_mins ?? p?.respond_mins
+  const resolve = local?.resolve_target_mins ?? p?.resolve_mins
+  if (respond == null || resolve == null) return local ?? null
   return estimateSla(t, {
-    respond, resolve, policy: stored?.policy ?? (p ? `${p.priority} ${p.label}` : t.priority),
+    respond, resolve, policy: local?.policy ?? (p ? `${p.priority} ${p.label}` : t.priority),
   }, matrix, now, stored?.escalation_level ?? 0)
 }
 
@@ -228,9 +248,10 @@ export function effectiveSla(
 
 /** Minutes left on the resolution target; negative once overdue. While paused
     the clock is frozen, so it is the target less the time used. Null once the
-    ticket is settled or when there is no due time. */
-export function minutesLeft(s: TicketSla, now: Date): number | null {
-  if (s.state === 'met') return null
+    ticket is settled or when there is no due time — a settled ticket's clock
+    has stopped, so it is never "overdue by" a growing amount. */
+export function minutesLeft(s: TicketSla, now: Date, settled = false): number | null {
+  if (settled || s.state === 'met') return null
   if (s.state === 'paused' && s.resolve_target_mins != null) return s.resolve_target_mins - s.elapsed_mins
   if (!s.resolve_due_at) return null
   return mins(Date.parse(s.resolve_due_at), now.getTime())
@@ -285,22 +306,37 @@ export function syncFailing(c: TicketingConnection | null): boolean {
   return !c.last_sync_at || Date.parse(c.last_error_at) > Date.parse(c.last_sync_at)
 }
 
-function clock(at: string): string {
-  const d = new Date(at)
-  return `${d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })} ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
-}
-
-/** "From ServiceNow · synced 3 min ago · INC0012345", or the estimate label. */
-export function provenance(s: TicketSla, c: TicketingConnection | null, now: Date): string {
+/**
+ * "From ServiceNow · synced 3 min ago · INC0012345", "Demo (sandbox) · …", or
+ * the estimate label. `fmt` is the screen's own date formatter, so there is one.
+ */
+export function provenance(s: TicketSla, c: TicketingConnection | null, now: Date, fmt: (iso: string) => string): string {
   if (s.source === 'central') {
-    const parts = [`From ${c?.system_name || 'the ticketing system'}`]
+    const parts = [isDemo(s) ? 'Demo (sandbox)' : `From ${c?.system_name || 'the ticketing system'}`]
     parts.push(`synced ${fmtRelative(s.synced_at, now)}`)
     if (s.external_key) parts.push(s.external_key)
-    if (c && syncFailing(c) && c.last_error_at) parts.push(`last sync failed at ${clock(c.last_error_at)}`)
     return parts.join(' · ')
   }
-  if (c && syncFailing(c) && c.last_error_at) return `Estimated here: last sync failed at ${clock(c.last_error_at)}`
+  if (c && syncFailing(c) && c.last_error_at) return `Estimated here: last sync failed at ${fmt(c.last_error_at)}`
+  if (isLive(c)) return `Estimated here: not yet synced from ${c?.system_name || 'the ticketing system'}`
   return 'Estimated here: no ticketing system connected'
+}
+
+/* ------------------------------------------------- escalation requests -- */
+
+/** How long a request may wait for the central system before it is treated
+    as not confirmed (the database expires it on the next request). */
+export const OUTBOX_EXPIRY_MINS = 30
+
+/** Where the ticket's latest escalation request stands: still waiting for the
+    central system, not confirmed (failed or expired), or none outstanding. */
+export function outboxStatus(rows: readonly OutboxRow[], ticketId: string, now: Date): 'pending' | 'failed' | null {
+  const mine = rows.filter(r => r.ticket_id === ticketId && r.kind === 'escalate')
+    .sort((a, b) => Date.parse(b.requested_at) - Date.parse(a.requested_at) || b.id - a.id)
+  const last = mine[0]
+  if (!last || last.state === 'confirmed') return null
+  if (last.state === 'failed') return 'failed'
+  return mins(now.getTime(), Date.parse(last.requested_at)) > OUTBOX_EXPIRY_MINS ? 'failed' : 'pending'
 }
 
 /* -------------------------------------------------------------- figures -- */

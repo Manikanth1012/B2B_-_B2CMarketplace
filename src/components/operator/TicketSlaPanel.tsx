@@ -4,7 +4,7 @@ import {
   STATE_TEXT, stateTone, minutesLeft, fmtLeft, fmtRelative, meterPct, responseStanding, provenance,
 } from '../../lib/ticketSla'
 import type { TicketSla, EscalationEvent, TicketingConnection } from '../../lib/ticketSla'
-import { fmtDateTime } from './shared'
+import { Btn, fmtDateTime } from './shared'
 
 /* A share of a target used, as a bar. Token colours only; the words beside it
    carry the figure, so the bar is never the only way to read it. */
@@ -21,20 +21,25 @@ function Meter({ label, pct, tone }: { label: string; pct: number; tone: 'ok' | 
  * resolution against target, the escalation ladder and its history, and where
  * the figures came from.
  */
-export function TicketSlaPanel({ sla, openedAt, events, pending, connection, now }: {
+export function TicketSlaPanel({ sla, openedAt, settled, events, request, connection, now, onDemoSync }: {
   sla: TicketSla
   openedAt: string
+  /** Resolved or closed: the clock has stopped. */
+  settled: boolean
   events: readonly EscalationEvent[]
-  /** The central system an escalation request is waiting for, if any. */
-  pending: string | null
+  /** The ticket's latest escalation request to the central system, if any. */
+  request: { status: 'pending' | 'failed'; system: string } | null
   connection: TicketingConnection | null
   now: Date
+  /** Sandbox only: load sample central figures for this ticket. */
+  onDemoSync?: () => void
 }) {
   const resp = responseStanding(sla, openedAt, now)
-  const left = minutesLeft(sla, now)
+  const left = minutesLeft(sla, now, settled)
   const target = sla.resolve_target_mins
   const usedPct = meterPct(sla.elapsed_mins, target)
   const resolveTone = sla.state === 'breached' ? 'danger' : sla.state === 'at_risk' ? 'warning' : sla.state === 'met' ? 'done' : 'ok'
+  const over = settled && target != null && sla.elapsed_mins > target ? sla.elapsed_mins - target : 0
 
   return (
     <section className="c-sla" aria-label="SLA">
@@ -61,8 +66,9 @@ export function TicketSlaPanel({ sla, openedAt, events, pending, connection, now
         <div className="c-sla__figures">
           {duration(sla.elapsed_mins)}{target != null ? ` of ${duration(target)}` : ''}
           {left !== null && ` · ${fmtLeft(left)}`}
+          {over > 0 && ` · resolved ${duration(over)} over target`}
           {sla.paused_mins > 0 && ` · paused ${duration(sla.paused_mins)}`}
-          {sla.paused_since && ' (clock paused now)'}
+          {sla.paused_since && !settled && ' (clock paused now)'}
         </div>
       </div>
 
@@ -79,7 +85,8 @@ export function TicketSlaPanel({ sla, openedAt, events, pending, connection, now
             {sla.next_escalation_to ? ` to ${sla.next_escalation_to}` : ''}
           </div>
         )}
-        {pending && <div className="c-sla__pending">Escalation requested, waiting for {pending}</div>}
+        {request?.status === 'pending' && <div className="c-sla__pending">Escalation requested, waiting for {request.system}</div>}
+        {request?.status === 'failed' && <div className="c-sla__failed">Escalation not confirmed — retry</div>}
         {events.length > 0 && (
           <ol className="c-sla__history" aria-label="Escalation history">
             {events.map(e => (
@@ -93,7 +100,10 @@ export function TicketSlaPanel({ sla, openedAt, events, pending, connection, now
         )}
       </div>
 
-      <p className="c-sla__source">{provenance(sla, connection, now)}</p>
+      <div className="c-sla__foot">
+        <p className="c-sla__source">{provenance(sla, connection, now, fmtDateTime)}</p>
+        {onDemoSync && <Btn variant="secondary" size="sm" onClick={onDemoSync}>Demo sync</Btn>}
+      </div>
     </section>
   )
 }

@@ -34,7 +34,9 @@ export async function loadSlaBook(): Promise<SlaBook> {
     supabase.from('ticket_escalations').select('*').order('at', { ascending: false }),
     supabase.from('ticket_escalation_matrix').select('*').order('priority').order('level'),
     supabase.from('ticketing_connection').select('*').eq('id', 1).maybeSingle(),
-    supabase.from('ticketing_outbox').select('*').in('state', ['pending', 'sent']),
+    /* Every request, so the latest one per ticket says whether it is still
+       waiting, was confirmed, or was not (failed or expired). */
+    supabase.from('ticketing_outbox').select('*').order('requested_at', { ascending: false }),
     supabase.from('support_sla').select('priority, label, respond_mins, resolve_mins').order('sort_order'),
   ]) as Res[]
   if (rows.error && isMissing(rows.error, rows.status)) return NO_SLA
