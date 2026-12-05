@@ -87,7 +87,7 @@ export function PartnerShell({ view, onNavigate, onSignOut, children }: PartnerS
             <AventaWordmark size={20} />
           </div>
           <button onClick={() => setMobileNavOpen(false)} className="show-mobile" aria-label="Close menu" style={{ color: 'white' }}>
-            <X size={20} />
+            <X size={20} aria-hidden="true" />
           </button>
         </div>
 
@@ -124,7 +124,7 @@ export function PartnerShell({ view, onNavigate, onSignOut, children }: PartnerS
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }} className="op-main">
         {/* Top bar */}
         <header style={{
-          background: 'white',
+          background: 'var(--surface)',
           borderBottom: '1px solid var(--border)',
           height: 'var(--header-height)',
           display: 'flex', alignItems: 'center', gap: '16px',
@@ -132,7 +132,7 @@ export function PartnerShell({ view, onNavigate, onSignOut, children }: PartnerS
           position: 'sticky', top: 0, zIndex: 100,
         }}>
           <button onClick={() => setMobileNavOpen(true)} className="show-mobile" style={{ color: 'var(--text)' }}>
-            <Menu size={22} />
+            <Menu size={22} aria-hidden="true" />
           </button>
 
           <div style={{ flex: 1, maxWidth: '400px', position: 'relative' }} className="hide-mobile">
@@ -146,7 +146,7 @@ export function PartnerShell({ view, onNavigate, onSignOut, children }: PartnerS
                 background: 'var(--bg-alt)', color: 'var(--text)',
               }}
             />
-            <Search size={16} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)' }} />
+            <Search size={16} aria-hidden="true" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)' }} />
           </div>
 
           <div style={{ flex: 1 }} />
@@ -167,12 +167,12 @@ export function PartnerShell({ view, onNavigate, onSignOut, children }: PartnerS
               title="Notifications"
               style={{ padding: '8px', borderRadius: 'var(--radius)', color: 'var(--text-secondary)', position: 'relative', background: 'none', border: 'none', cursor: 'pointer' }}
             >
-              <BellIcon size={20} />
+              <BellIcon size={20} aria-hidden="true" />
             </button>
             <ContextualHelp persona="partner" view={view} onOpenCatalogue={() => onNavigate('pt-kb')} />
             <AccountMenu
               initials="RK" name="Rajesh Kumar" role="Seller Operations" org="Nimbus Sensors"
-              colour="#5E4B9B"
+              colour="var(--brand-navy)"
               onSignOut={onSignOut} signOutIcon={<LogOut size={16} />}
               items={[
                 { icon: <User size={16} />, label: 'My details', onClick: () => onNavigate('pt-profile') },
