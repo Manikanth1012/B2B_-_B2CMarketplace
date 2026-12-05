@@ -174,7 +174,7 @@ All synthetic. Fictional operator, partner and buyer names throughout.
 Each item is merged to `main`; the spec or backlog entry says why and what was decided. Migrations are applied by hand (see above).
 
 - **6D Technologies brand**: navy, orange call to action, teal, Poppins, AA-checked (see Branding).
-- **Tidy tables, filters and dashboards (spec 18)**: one alignment rule set for every table (`Td kind`), row actions with a "More" menu (`RowActions`), one-line `FilterBar` with date ranges, KPI cards with a per-currency breakdown, charts in `src/components/ui/charts/`. Every operator screen is done (Partners & accounts, Commerce, Finance, Service + Platform, Governance); dashboards next, then the partner, enterprise and storefront screens.
+- **Tidy tables, filters and dashboards (spec 18)**: one alignment rule set for every table (`Td kind`), row actions with a "More" menu (`RowActions`), one-line `FilterBar` with date ranges, KPI cards with a per-currency breakdown, charts in `src/components/ui/charts/`. Every operator screen and the three dashboards are done, and so are the seller selling screens (Orders, Listings, New listing, Refunds, Renewals, Reviews, Enquiries, Wholesale, Performance, Rewards). Next: seller money and account screens, then enterprise and storefront.
 - **Filters on log screens**: Scheduled jobs (date range up to 90 days, job, status), audit trail, notifications log, dunning, settlement statements, tickets.
 - **Bundle prices per product**: in Compose a bundle each product has its own price between the seller's floor and its normal price; the bundle price is the lines added up (`20261127300000`).
 - **Basket rules and scheduled reminders (spec 19)**: pending / abandoned / cleared days per market (Baskets › Basket rules); notification rules on dated events get n−x / n+x steps per channel (Notifications › Rules › Schedule), sent by the nightly `reminders` job (`20261127400000`).
@@ -184,6 +184,7 @@ Each item is merged to `main`; the spec or backlog entry says why and what was d
   - Onboarding › Requirements manages versioned requirement sets per audience (sellers, businesses, shoppers) and market, with Default as the fallback.
   - Each document carries a regulatory reference, a condition, a validity period and a sensitivity flag, and a draft is diffed and previewed before it is published.
   - A version can ask everyone already approved for a new document, with a deadline. The application form asks for the documents of the version it started on.
+  - Each document is Mandatory, Optional or Conditional (the condition is asked only for Conditional).
 - **Dashboards** (operator, seller, business buyer):
   - Every figure is computed from real data, and every invented one is gone.
   - Each has four key figures, money split by currency, a Needs attention list that links to the right screen, and accessible charts.
