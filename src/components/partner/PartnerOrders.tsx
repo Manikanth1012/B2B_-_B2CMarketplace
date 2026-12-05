@@ -1,10 +1,12 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { PartOfBundle } from '../bundles/BundleGroup'
-import { TriangleAlert as AlertTriangle, Download, Upload, TriangleAlert } from 'lucide-react'
+import { Download, Upload } from 'lucide-react'
 import {
-  StatCard, SectionCard, Table, Td, StatusPill, fmtInt, Btn, toast, Modal,
-  EmptyState, FormField, TextInput, TextArea,
+  SectionCard, Table, Td, StatusPill, fmtInt, Btn, toast, Modal,
+  EmptyState, FormField, TextInput, TextArea, PageHeader, RowActions,
 } from '../operator/shared'
+import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
+import { rankingIn } from '../../lib/money'
 import { Callout } from '../OnboardingJourney'
 import { Pager, usePaging } from '../Pager'
 import { VERTICAL_NAMES } from './data'
@@ -39,7 +41,7 @@ export function PartnerOrders({ partnerId }: { partnerId: string }) {
 
   /* Amounts are frozen on the order in the buyer's own currency — a rupee order
      and a dirham one sit in this table together and neither is converted. */
-  const { fmtIn } = useMarket()
+  const { fmtIn, book: moneyBook } = useMarket()
 
   const reload = useCallback(async () => {
     setBook(await loadSellerOrders(partnerId))
@@ -118,99 +120,89 @@ export function PartnerOrders({ partnerId }: { partnerId: string }) {
     if (o.failed) continue
     byCurrency.set(o.currency, (byCurrency.get(o.currency) ?? 0) + o.total)
   }
-  const value = [...byCurrency.entries()].map(([c, n]) => fmtIn(n, c)).join(' · ') || '—'
+  const home = moneyBook.currencies.find(c => c.is_reporting)?.code ?? 'USD'
+  const ordered = groupsToKpi(
+    [...byCurrency.entries()].map(([currency, amount]) => ({ currency, total: { amount } })),
+    fmtIn, '—', rankingIn(home, moneyBook.rates, new Date().toISOString().slice(0, 10)))
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Orders</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            {book.orders.length} order{book.orders.length === 1 ? '' : 's'} · {open.length} to fulfil{failed.length ? ` · ${failed.length} failed` : ''}
-          </p>
-        </div>
-        <Btn variant="secondary" onClick={() => setBulk(true)}>
-          <Upload size={14} /> Bulk dispatch
-        </Btn>
-      </div>
+      <PageHeader title="Orders"
+        description={`${book.orders.length} order${book.orders.length === 1 ? '' : 's'} · ${open.length} to fulfil${failed.length ? ` · ${failed.length} failed` : ''}`}
+        actions={
+          <Btn variant="secondary" onClick={() => setBulk(true)}>
+            <Upload size={14} aria-hidden="true" /> Bulk dispatch
+          </Btn>
+        } />
 
       {book.loadError && <Callout tone="danger" title="Some of this did not load">{book.loadError}</Callout>}
 
       {failed.length > 0 && (
-        <div style={{
-          display: 'flex', gap: '12px', alignItems: 'flex-start',
-          padding: '14px 18px', borderRadius: 'var(--radius-md)',
-          background: 'var(--danger-bg)', border: '1px solid var(--danger)',
-        }}>
-          <AlertTriangle size={18} style={{ color: 'var(--danger)', flexShrink: 0, marginTop: '1px' }} />
-          <div style={{ fontSize: 'var(--text-sm)', color: 'var(--danger)' }}>
-            <strong>{failed.length} order{failed.length === 1 ? '' : 's'} failed at fulfilment.</strong> These do not
-            settle until they are resolved, and they count against your dispatch-on-time rate.
-          </div>
-        </div>
+        <Callout tone="danger" title={`${failed.length} order${failed.length === 1 ? '' : 's'} failed at fulfilment. `}>
+          These do not settle until they are resolved, and they count against your dispatch-on-time rate.
+        </Callout>
       )}
 
-      <div className="stat-row">
-        <StatCard label="To fulfil" value={fmtInt(open.length)}
-                  sublabel={dispatchable ? `${dispatchable} awaiting a tracking number` : 'Nothing needs dispatching'}
-                  color="var(--brand-accent-dark)" />
-        <StatCard label="Completed" value={fmtInt(complete.length)} sublabel="Delivered or in service" color="var(--success)" />
-        <StatCard label="Failed" value={fmtInt(failed.length)} sublabel={failed.length ? 'Action needed' : 'None'}
-                  color={failed.length ? 'var(--danger)' : undefined} />
-        <StatCard label="Value ordered" value={value} sublabel="Gross, in each buyer's own money" color="var(--brand-navy)" />
-      </div>
+      <KpiRow label="Orders summary">
+        <KpiCard variant="ops" label="To fulfil" value={fmtInt(open.length)}
+                 status={dispatchable ? `${dispatchable} awaiting a tracking number` : 'Nothing needs dispatching'} />
+        <KpiCard variant="ops" label="Completed" value={fmtInt(complete.length)} tone="success" status="Delivered or in service" />
+        <KpiCard variant={failed.length ? 'risk' : 'ops'} label="Failed" value={fmtInt(failed.length)}
+                 tone={failed.length ? 'danger' : undefined} status={failed.length ? 'Action needed' : 'None'} />
+        <KpiCard variant="money" label="Value ordered" unit={ordered.unit} value={ordered.value} breakdown={ordered.breakdown}
+                 context="Gross, in each buyer's own money" />
+      </KpiRow>
 
       <SectionCard title="Your orders" subtitle="Newest first. Click a row for the lines and where it has got to.">
         {book.orders.length === 0 ? (
           <EmptyState message="Nothing has been ordered from you yet. Orders appear here the moment a buyer places one." />
         ) : (
           <>
-            <Table headers={['Order', 'What', 'Buyer', 'Value', 'Where it is', '']}>
+            <Table headers={['Order', 'What', 'Buyer', 'Value', 'Where it is', 'Actions']}>
               {page.rows.map(o => {
                 const mine = linesOf(o)
                 const shared = mine.some(l => !book.mine.has(l.product_id))
                 return (
                   <tr key={o.id} onClick={() => setViewing(o)} style={{ cursor: 'pointer' }} title="Open this order">
-                    <Td>
-                      <div style={{ fontWeight: 600 }}>{o.order_ref}</div>
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{o.placed_date ?? ''}</div>
+                    <Td kind="id">
+                      <strong className="c-mono">{o.order_ref}</strong>
+                      <div className="c-sub">{o.placed_date ?? ''}</div>
                     </Td>
-                    <Td>
+                    <Td style={{ maxWidth: '32ch' }}>
                       {mine.filter(l => book.mine.has(l.product_id)).map(l => (
-                        <div key={l.product_id} style={{ fontSize: 'var(--text-sm)' }}>
+                        <div key={l.product_id}>
                           {l.quantity}× {l.product_name}
                           {l.bundle_selection_id && <> · <PartOfBundle /></>}
                         </div>
                       ))}
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                      <div className="c-sub">
                         {VERTICAL_NAMES[o.vertical] ?? o.vertical}
                         {shared && ' · shared with another seller'}
                       </div>
                     </Td>
-                    <Td>
+                    <Td style={{ maxWidth: '24ch' }}>
                       <div>{o.buyer_name}</div>
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                      <div className="c-sub">
                         {o.account_id ? `Business · ${o.cost_centre ?? 'no cost centre'}` : 'Retail'}
                       </div>
                     </Td>
-                    <Td right>{fmtIn(o.total, o.currency)}</Td>
-                    <Td right>
+                    <Td kind="num">{fmtIn(o.total, o.currency)}</Td>
+                    <Td kind="status">
                       {o.failed ? <StatusPill status="rejected" />
                         : isOpen(o) ? <StatusPill status="open" />
                         : <StatusPill status="resolved" />}
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>
-                        {o.stages[o.stage] ?? ''}
-                      </div>
+                      <div className="c-sub">{o.stages[o.stage] ?? ''}</div>
                     </Td>
-                    <Td right>
-                      {/* The stage button moves the order on; it must not also
-                          open the row it is sitting in. */}
-                      {o.failed
-                        ? <Btn variant="primary" size="sm" onClick={e => { e.stopPropagation(); setViewing(o) }}>Resolve</Btn>
-                        : isOpen(o) && !shared
-                        ? <Btn variant="primary" size="sm" disabled={busy}
-                               onClick={e => { e.stopPropagation(); onStep(o) }}>{nextStep(o)}</Btn>
-                        : <Btn variant="secondary" size="sm" onClick={e => { e.stopPropagation(); setViewing(o) }}>View</Btn>}
+                    <Td>
+                      {/* The stage button moves the order on; RowActions keeps it
+                          from also opening the row it is sitting in. */}
+                      <RowActions label={o.order_ref} actions={[
+                        o.failed
+                          ? { id: 'resolve', label: 'Resolve', variant: 'primary', srOnly: o.order_ref, onClick: () => setViewing(o) }
+                          : isOpen(o) && !shared
+                          ? { id: 'step', label: nextStep(o) ?? 'Next', variant: 'primary', srOnly: o.order_ref, disabled: busy, onClick: () => onStep(o) }
+                          : { id: 'view', label: 'View', variant: 'secondary', srOnly: o.order_ref, onClick: () => setViewing(o) },
+                      ]} />
                     </Td>
                   </tr>
                 )
@@ -255,7 +247,7 @@ export function PartnerOrders({ partnerId }: { partnerId: string }) {
             {/* Where it has got to, in the same rail language the rest of the
                 console uses rather than a single word in a cell. */}
             <div>
-              <div style={{ fontSize: '10px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-tertiary)', marginBottom: '8px' }}>
+              <div style={{ fontSize: 'var(--text-xs)', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-tertiary)', marginBottom: '8px' }}>
                 Fulfilment
               </div>
               <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexWrap: 'wrap', gap: '2px' }}>
@@ -268,7 +260,7 @@ export function PartnerOrders({ partnerId }: { partnerId: string }) {
                   return (
                     <li key={st} style={{ flex: '1 1 110px', minWidth: '110px' }}>
                       <div style={{ padding: '9px 10px', borderRadius: 'var(--radius-md)', border: `1px solid ${ring}`, background: fill }}>
-                        <div style={{ fontSize: '10px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: ink }}>
+                        <div style={{ fontSize: 'var(--text-xs)', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: ink }}>
                           {stopped ? 'Failed' : done ? 'Done' : `Step ${i + 1}`}
                         </div>
                         <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text)', marginTop: '2px' }}>{st}</div>
@@ -285,7 +277,7 @@ export function PartnerOrders({ partnerId }: { partnerId: string }) {
             )}
 
             <div>
-              <div style={{ fontSize: '10px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-tertiary)', marginBottom: '6px' }}>
+              <div style={{ fontSize: 'var(--text-xs)', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-tertiary)', marginBottom: '6px' }}>
                 Lines
               </div>
               <Table headers={['Item', 'Qty', 'Unit', 'Line']}>
@@ -424,19 +416,11 @@ export function PartnerOrders({ partnerId }: { partnerId: string }) {
                 </Callout>
               )}
               {parsed.problems.length > 0 && (
-                <div style={{
-                  padding: '12px 14px', borderRadius: 'var(--radius-md)',
-                  background: 'var(--warning-bg)', border: '1px solid var(--warning)',
-                  fontSize: 'var(--text-sm)', color: 'var(--warning)',
-                }}>
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center', fontWeight: 700, marginBottom: '6px' }}>
-                    <TriangleAlert size={15} />
-                    {parsed.problems.length} row{parsed.problems.length === 1 ? '' : 's'} cannot be used
-                  </div>
+                <Callout tone="warning" title={`${parsed.problems.length} row${parsed.problems.length === 1 ? '' : 's'} cannot be used`}>
                   {/* Named individually, because "3 of 40 failed" without saying
                       which three is an import nobody can fix. */}
-                  {parsed.problems.map((p, i) => <div key={i} style={{ marginTop: '2px' }}>{p}</div>)}
-                </div>
+                  {parsed.problems.map((p, i) => <div key={i}>{p}</div>)}
+                </Callout>
               )}
             </div>
           )}
