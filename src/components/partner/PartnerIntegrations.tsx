@@ -1,9 +1,9 @@
 import { useState, useEffect, useCallback } from 'react'
+import { Key, Plus, Send, Trash2 } from 'lucide-react'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { StatusBadge } from '../ui/StatusBadge'
 import {
-  TriangleAlert as AlertTriangle, Key, Plus, Send, Trash2,
-} from 'lucide-react'
-import {
-  StatCard, SectionCard, Table, Td, Id, StatusPill, fmtInt, fmtDateTime, Btn, toast,
+  SectionCard, Table, Td, Id, StatusPill, fmtInt, fmtDateTime, Btn, toast, PageHeader, RowActions,
   Modal, FormField, TextInput, Select, EmptyState, ConfirmDialog,
 } from '../operator/shared'
 import { Pager, usePaging } from '../Pager'
@@ -124,20 +124,14 @@ export function PartnerIntegrations({ partnerId }: { partnerId: string }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Integrations</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            {book.endpoints.length} endpoint{book.endpoints.length === 1 ? '' : 's'} registered, {live.length} enabled · the marketplace calls you, you never poll
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
-          <Btn variant="secondary" onClick={() => setKeys(true)}><Key size={14} /> API access</Btn>
+      <PageHeader title="Integrations"
+        description={`${book.endpoints.length} endpoint${book.endpoints.length === 1 ? '' : 's'} registered, ${live.length} enabled · the marketplace calls you, you never poll`}
+        actions={<>
+          <Btn variant="secondary" onClick={() => setKeys(true)}><Key size={14} aria-hidden="true" /> API access</Btn>
           <Btn variant="primary" onClick={() => setEditing({ endpoint: null, draft: blankDraft() })}>
-            <Plus size={14} /> Add an endpoint
+            <Plus size={14} aria-hidden="true" /> Add an endpoint
           </Btn>
-        </div>
-      </div>
+        </>} />
 
       {book.loadError && <Callout tone="danger" title="Some of this did not load">{book.loadError}</Callout>}
 
@@ -149,13 +143,11 @@ export function PartnerIntegrations({ partnerId }: { partnerId: string }) {
           : 'Not loaded'}>
         <div style={{ padding: '20px' }}>
           {sandboxOnly && (
-            <div style={{
-              padding: '12px 16px', borderRadius: 'var(--radius-md)',
-              background: 'var(--warning-bg)', border: '1px solid var(--warning)',
-              fontSize: 'var(--text-sm)', color: 'var(--warning)', marginBottom: '16px',
-            }}>
-              <strong>Every enabled endpoint is on sandbox.</strong> Test data only — production access is
-              granted when the technical gate clears.
+            <div style={{ marginBottom: '16px' }}>
+              <Callout tone="warning">
+                <strong>Every enabled endpoint is on sandbox.</strong> Test data only — production access is
+                granted when the technical gate clears.
+              </Callout>
             </div>
           )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: 'var(--text-sm)' }}>
@@ -181,46 +173,34 @@ export function PartnerIntegrations({ partnerId }: { partnerId: string }) {
       )}
 
       {failing.length > 0 && (
-        <div style={{
-          display: 'flex', gap: '12px', alignItems: 'flex-start',
-          padding: '14px 18px', borderRadius: 'var(--radius-md)',
-          background: 'var(--danger-bg)', border: '1px solid var(--danger)',
-        }}>
-          <AlertTriangle size={18} style={{ color: 'var(--danger)', flexShrink: 0, marginTop: '1px' }} />
-          <div style={{ fontSize: 'var(--text-sm)', color: 'var(--danger)' }}>
-            <strong>{failing[0].name} is failing.</strong>{' '}
-            {healthNote(book.calls, failing[0].id)}
-            {failing[0].note ? ` ${failing[0].note}` : ''}{' '}
-            Until it answers, orders routed to it will not be acknowledged.
-            <span style={{ marginLeft: '8px' }}>
-              <button
-                onClick={() => void test(failing[0])}
-                disabled={testing === failing[0].id}
-                style={{
-                  background: 'none', border: 'none', color: 'var(--danger)',
-                  textDecoration: 'underline', cursor: testing ? 'wait' : 'pointer', font: 'inherit',
-                }}>
-                {testing === failing[0].id ? 'Calling…' : 'Send a test call'}
-              </button>
-            </span>
-          </div>
-        </div>
+        <Callout tone="danger" title={`${failing[0].name} is failing.`}>
+          {healthNote(book.calls, failing[0].id)}
+          {failing[0].note ? ` ${failing[0].note}` : ''}{' '}
+          Until it answers, orders routed to it will not be acknowledged.
+          <span style={{ marginLeft: '8px' }}>
+            <Btn variant="tertiary" size="sm"
+              onClick={() => void test(failing[0])}
+              disabled={testing === failing[0].id}>
+              {testing === failing[0].id ? 'Calling…' : 'Send a test call'}
+            </Btn>
+          </span>
+        </Callout>
       )}
 
-      <div className="stat-row">
-        <StatCard label="Endpoints enabled" value={`${live.length} of ${book.endpoints.length}`}
-                  sublabel={`${book.endpoints.filter(e => e.env === 'Sandbox').length} on sandbox`} />
-        <StatCard label="Required events covered"
-                  value={`${2 - uncovered.length} of 2`}
-                  sublabel={uncovered.length ? `${uncovered.join(', ')} uncovered` : 'Order created and cancelled are both handled'}
-                  color={uncovered.length ? 'var(--danger)' : 'var(--success)'} />
-        <StatCard label="Call success"
-                  value={allCalls ? `${Math.round((good / allCalls) * 100)}%` : '—'}
-                  sublabel={allCalls ? `${allCalls - good} failed of ${allCalls} recorded${good / allCalls < 0.9 ? ' · below 90% success' : ''}` : 'Nothing called yet'}
-                  color={allCalls && good / allCalls < 0.9 ? 'var(--danger)' : undefined} />
-        <StatCard label="Average round trip" value={avgMs === null ? '—' : `${avgMs}ms`}
-                  sublabel={latencies.length ? `Over ${latencies.length} calls` : 'Nothing timed yet'} />
-      </div>
+      <KpiRow label="Integration health">
+        <KpiCard variant="ops" label="Endpoints enabled" value={`${live.length} of ${book.endpoints.length}`}
+                 status={`${book.endpoints.filter(e => e.env === 'Sandbox').length} on sandbox`} />
+        <KpiCard variant="ops" label="Required events covered"
+                 value={`${2 - uncovered.length} of 2`}
+                 status={uncovered.length ? `${uncovered.join(', ')} uncovered` : 'Order created and cancelled are both handled'}
+                 tone={uncovered.length ? 'danger' : 'success'} />
+        <KpiCard variant="ops" label="Call success"
+                 value={allCalls ? `${Math.round((good / allCalls) * 100)}%` : '—'}
+                 status={allCalls ? `${allCalls - good} failed of ${allCalls} recorded${good / allCalls < 0.9 ? ' · below 90% success' : ''}` : 'Nothing called yet'}
+                 tone={allCalls && good / allCalls < 0.9 ? 'danger' : undefined} />
+        <KpiCard variant="ops" label="Average round trip" value={avgMs === null ? '—' : `${avgMs}ms`}
+                 status={latencies.length ? `Over ${latencies.length} calls` : 'Nothing timed yet'} />
+      </KpiRow>
 
       {/* The events themselves. The seller could see which of their endpoints
           were healthy and never what the marketplace actually publishes, what a
@@ -234,26 +214,25 @@ export function PartnerIntegrations({ partnerId }: { partnerId: string }) {
             return (
               <div key={h.topic.id} style={{ borderBottom: '1px solid var(--border-light)', padding: '10px 20px' }}>
                 <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
-                  <span style={{
-                    fontFamily: 'monospace', fontSize: 'var(--text-sm)', fontWeight: 700, minWidth: '22ch',
-                    color: mine ? 'var(--text)' : 'var(--text-tertiary)',
+                  <span className="c-mono" style={{
+                    fontSize: 'var(--text-sm)', fontWeight: 700, minWidth: '22ch',
+                    color: mine ? 'var(--text)' : 'var(--text-secondary)',
                   }}>{h.topic.name}</span>
                   {h.topic.required && <StatusPill status="required" />}
-                  <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', flex: 1 }}>
+                  <span className="c-sub" style={{ flex: 1 }}>
                     {h.topic.title}
                   </span>
                   {mine
-                    ? <span style={{ fontSize: 'var(--text-xs)', color: 'var(--success)' }}>
+                    ? <StatusBadge tone="success">
                         {h.listeners.map(l => l.endpoint_name).join(', ')}
                         {h.successRate !== null ? ` · ${h.successRate}% delivered` : ' · nothing sent yet'}
-                      </span>
-                    : <span style={{ fontSize: 'var(--text-xs)', color: h.topic.required ? 'var(--danger)' : 'var(--text-tertiary)' }}>
+                      </StatusBadge>
+                    : <StatusBadge tone={h.topic.required ? 'danger' : 'neutral'}>
                         not subscribed
-                      </span>}
-                  <button onClick={() => setOpenTopic(isOpen ? null : h.topic.id)}
-                          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--info)', fontSize: 'var(--text-xs)' }}>
+                      </StatusBadge>}
+                  <Btn variant="tertiary" size="sm" onClick={() => setOpenTopic(isOpen ? null : h.topic.id)}>
                     {isOpen ? 'Hide payload' : 'Payload'}
-                  </button>
+                  </Btn>
                 </div>
                 {isOpen && (
                   <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -262,8 +241,8 @@ export function PartnerIntegrations({ partnerId }: { partnerId: string }) {
                     </p>
                     <pre style={{
                       margin: 0, padding: '12px 14px', borderRadius: 'var(--radius)',
-                      background: 'var(--brand-navy)', color: '#e8eef7', fontSize: 'var(--text-xs)',
-                      lineHeight: 1.6, overflow: 'auto', maxHeight: '280px', fontFamily: 'monospace',
+                      background: 'var(--brand-navy)', color: 'var(--text-inverse)', fontSize: 'var(--text-xs)',
+                      lineHeight: 1.6, overflow: 'auto', maxHeight: '280px', fontFamily: 'var(--font-mono)',
                     }}>{JSON.stringify(h.topic.payload, null, 2)}</pre>
                   </div>
                 )}
@@ -281,22 +260,19 @@ export function PartnerIntegrations({ partnerId }: { partnerId: string }) {
               const tone = DELIVERY_TONE[d.status]
               return (
                 <tr key={d.id}>
-                  <Td style={{ fontSize: 'var(--text-xs)' }}>{fmtDateTime(d.delivered_at)}</Td>
-                  <Td style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)' }}>
+                  <Td kind="date">{fmtDateTime(d.delivered_at)}</Td>
+                  <Td kind="id"><span className="c-mono">
                     {topics.find(t => t.id === d.topic_id)?.name ?? d.topic_id}
-                  </Td>
-                  <Td style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)' }}>{d.reference ?? '—'}</Td>
-                  <Td right>{d.attempts}</Td>
-                  <Td>
-                    <strong style={{
-                      fontSize: 'var(--text-xs)',
-                      color: tone === 'ok' ? 'var(--success)' : tone === 'bad' ? 'var(--danger)' : 'var(--text-tertiary)',
-                    }}>
+                  </span></Td>
+                  <Td kind="id"><span className="c-mono">{d.reference ?? '—'}</span></Td>
+                  <Td kind="num">{d.attempts}</Td>
+                  <Td kind="status">
+                    <StatusBadge tone={tone === 'ok' ? 'success' : tone === 'bad' ? 'danger' : 'neutral'}>
                       {d.status}{d.http_status ? ` · ${d.http_status}` : ''}{d.ms ? ` · ${d.ms}ms` : ''}
-                    </strong>
+                    </StatusBadge>
                   </Td>
-                  <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', maxWidth: '44ch' }}>
-                    {d.detail}
+                  <Td clamp style={{ maxWidth: '44ch' }}>
+                    <span className="c-sub">{d.detail}</span>
                   </Td>
                 </tr>
               )
@@ -310,7 +286,7 @@ export function PartnerIntegrations({ partnerId }: { partnerId: string }) {
           <EmptyState message="No endpoints yet. Register one and the marketplace will call it when an order is placed." />
         ) : (
           <>
-            <Table headers={['Name', 'Environment', 'URL', 'Auth', 'Health', 'Enabled', '']}>
+            <Table headers={['Name', 'Environment', 'URL', 'Auth', 'Health', 'Enabled', 'Actions']}>
               {page.rows.map(ep => {
                 const health = healthOf(book.calls, ep.id)
                 const rate = successRate(book.calls, ep.id)
@@ -318,39 +294,33 @@ export function PartnerIntegrations({ partnerId }: { partnerId: string }) {
                 return (
                   <tr key={ep.id}>
                     <Td>
-                      <div style={{ fontWeight: 600 }}>{ep.name}</div>
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                      <strong>{ep.name}</strong>
+                      <div className="c-sub">
                         {ep.method} · {ep.retry} · {ep.timeout_ms}ms
                       </div>
                     </Td>
                     <Td>{ep.env}</Td>
-                    <Td style={{ fontSize: 'var(--text-xs)', fontFamily: 'monospace', color: 'var(--text-secondary)' }}>
-                      {ep.url.replace('https://', '')}
+                    <Td clamp>
+                      <span className="c-mono c-sub">{ep.url.replace('https://', '')}</span>
                     </Td>
                     {/* "HMAC-SHA256" is one algorithm, not two — the hyphen is a
                         break opportunity CSS takes by default and the column was
                         printing it over two lines. */}
                     <Td><Id>{ep.auth}</Id></Td>
-                    <Td right>
-                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
-                        <StatusPill status={health === 'healthy' ? 'healthy' : health === 'failing' ? 'rejected' : 'draft'} />
-                        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', whiteSpace: 'nowrap' }}>
-                          {rate === null ? 'Never called' : `${rate}% of last ${recent(book.calls, ep.id).length}`}
-                        </span>
+                    <Td kind="status">
+                      <StatusPill status={health === 'healthy' ? 'healthy' : health === 'failing' ? 'rejected' : 'draft'} />
+                      <div className="c-sub">
+                        {rate === null ? 'Never called' : `${rate}% of last ${recent(book.calls, ep.id).length}`}
                       </div>
                     </Td>
-                    <Td right><StatusPill status={ep.enabled ? 'active' : 'paused'} /></Td>
-                    <Td right>
-                      <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                        <Btn variant="secondary" size="sm" disabled={testing === ep.id} onClick={() => void test(ep)}>
-                          <Send size={13} /> {testing === ep.id ? 'Calling…' : 'Test'}
-                        </Btn>
-                        <Btn variant="secondary" size="sm" onClick={() => setEditing({ endpoint: ep, draft: draftOf(ep) })}>
-                          Configure
-                        </Btn>
-                      </div>
+                    <Td kind="status"><StatusPill status={ep.enabled ? 'active' : 'paused'} /></Td>
+                    <Td>
+                      <RowActions label={ep.name} actions={[
+                        { id: 'test', label: testing === ep.id ? 'Calling…' : 'Test', variant: 'secondary', icon: <Send size={13} aria-hidden="true" />, srOnly: ep.name, disabled: testing === ep.id, onClick: () => void test(ep) },
+                        { id: 'configure', label: 'Configure', variant: 'secondary', srOnly: ep.name, onClick: () => setEditing({ endpoint: ep, draft: draftOf(ep) }) },
+                      ]} />
                       {last && (
-                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
+                        <div className="c-sub" style={{ textAlign: 'right' }}>
                           Last {fmtDateTime(last.called_at)}
                         </div>
                       )}
@@ -374,7 +344,7 @@ export function PartnerIntegrations({ partnerId }: { partnerId: string }) {
             <div>
               {editing?.endpoint && (
                 <Btn variant="secondary" size="sm" onClick={() => { setRemoving(editing.endpoint); setEditing(null) }}>
-                  <Trash2 size={13} /> Remove
+                  <Trash2 size={13} aria-hidden="true" /> Remove
                 </Btn>
               )}
             </div>
@@ -400,7 +370,7 @@ export function PartnerIntegrations({ partnerId }: { partnerId: string }) {
                          placeholder="https://api.example.com/marketplace/callback" />
             </FormField>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px' }}>
+            <div className="c-field-row c-field-row--form">
               <FormField label="Method">
                 <Select value={editing.draft.method}
                         onChange={e => setEditing({ ...editing, draft: { ...editing.draft, method: e.target.value } })}>
@@ -448,9 +418,9 @@ export function PartnerIntegrations({ partnerId }: { partnerId: string }) {
                         },
                       })}
                     />
-                    <span style={{ fontFamily: 'monospace', fontSize: 'var(--text-xs)' }}>{ev.name}</span>
-                    <span style={{ color: 'var(--text-tertiary)' }}>{ev.title}</span>
-                    {ev.required && <span style={{ fontSize: 'var(--text-xs)', color: 'var(--warning)' }}>required</span>}
+                    <span className="c-mono" style={{ fontSize: 'var(--text-xs)' }}>{ev.name}</span>
+                    <span className="c-sub">{ev.title}</span>
+                    {ev.required && <StatusBadge tone="warning" icon={null}>required</StatusBadge>}
                   </label>
                 ))}
               </div>
@@ -476,7 +446,7 @@ export function PartnerIntegrations({ partnerId }: { partnerId: string }) {
                           <span style={{ color: c.status === 'ok' ? 'var(--success)' : 'var(--danger)', fontWeight: 700, minWidth: '52px' }}>
                             {c.status}
                           </span>
-                          <span style={{ color: 'var(--text-tertiary)', minWidth: '120px' }}>{fmtDateTime(c.called_at)}</span>
+                          <span className="c-sub" style={{ minWidth: '120px' }}>{fmtDateTime(c.called_at)}</span>
                           <span style={{ color: 'var(--text-secondary)' }}>{c.ms !== null ? `${c.ms}ms · ` : ''}{c.detail}</span>
                         </div>
                       ))}
@@ -515,11 +485,11 @@ export function PartnerIntegrations({ partnerId }: { partnerId: string }) {
                 <Table headers={['API', 'Version', 'Environment', 'Scopes', 'Calls']}>
                   {access.subscriptions.map(s => (
                     <tr key={s.id}>
-                      <Td><span style={{ fontWeight: 600 }}>{s.api_name}</span></Td>
-                      <Td>{s.version}</Td>
+                      <Td><strong>{s.api_name}</strong></Td>
+                      <Td kind="id">{s.version}</Td>
                       <Td>{s.environment}</Td>
-                      <Td style={{ fontSize: 'var(--text-xs)', fontFamily: 'monospace' }}>{s.scopes.join(', ')}</Td>
-                      <Td right>{fmtInt(s.volume)}</Td>
+                      <Td clamp><span className="c-mono">{s.scopes.join(', ')}</span></Td>
+                      <Td kind="num">{fmtInt(s.volume)}</Td>
                     </tr>
                   ))}
                 </Table>
@@ -564,7 +534,7 @@ function draftOf(ep: Endpoint): EndpointDraft {
 function ApiRow({ label, value }: { label: string; value: string }) {
   return (
     <div style={{ display: 'flex', gap: '12px' }}>
-      <span style={{ color: 'var(--text-tertiary)', minWidth: '140px' }}>{label}</span>
+      <span className="c-sub" style={{ minWidth: '140px' }}>{label}</span>
       <span style={{ fontWeight: 600, color: 'var(--text)' }}>{value}</span>
     </div>
   )
