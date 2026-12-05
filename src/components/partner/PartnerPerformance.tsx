@@ -1,6 +1,7 @@
-import { PieChart, BarChart3, Eye, ShoppingCart, Wallet, Undo, Star } from 'lucide-react'
+import { Star } from 'lucide-react'
 import { Pager, usePaging } from '../Pager'
-import { StatCard, SectionCard, Table, Td, fmtMoney, fmtInt, Btn } from '../operator/shared'
+import { SectionCard, Table, Td, fmtMoney, fmtInt, PageHeader } from '../operator/shared'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { PARTNER_LISTINGS, PARTNER_ORDERS, PARTNER_PLAN, PARTNER_PROFILE } from './data'
 
 export function PartnerPerformance() {
@@ -13,19 +14,15 @@ export function PartnerPerformance() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Performance</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-          How your listings convert and where the gross value comes from. Your data only — no other seller is visible to you.
-        </p>
-      </div>
+      <PageHeader title="Performance"
+        description="How your listings convert and where the gross value comes from. Your data only — no other seller is visible to you." />
 
-      <div className="stat-row">
-        <StatCard label="Listing views" value={fmtInt(views)} sublabel="Last 90 days" />
-        <StatCard label="Orders" value={fmtInt(totalOrders)} sublabel={`Conversion ${conversion}%`} color="var(--brand-accent-dark)" />
-        <StatCard label="Average order value" value={`$${fmtMoney(totalOrders ? totalGmv / totalOrders : 0)}`} sublabel="Bundles lift this materially" color="var(--brand-navy)" />
-        <StatCard label="Return rate" value="2.1%" sublabel="Marketplace median for hardware is 3.4% · this is below it" color="var(--success)" />
-      </div>
+      <KpiRow label="Performance summary">
+        <KpiCard variant="ops" label="Listing views" value={fmtInt(views)} status="Last 90 days" />
+        <KpiCard variant="ops" label="Orders" value={fmtInt(totalOrders)} status={`Conversion ${conversion}%`} />
+        <KpiCard variant="money" label="Average order value" value={`$${fmtMoney(totalOrders ? totalGmv / totalOrders : 0)}`} context="Bundles lift this materially" />
+        <KpiCard variant="ops" label="Return rate" value="2.1%" tone="success" status="Marketplace median for hardware is 3.4% · this is below it" />
+      </KpiRow>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }} className="op-grid-2col">
         <SectionCard title="Gross Value by Listing" subtitle="Your own orders only">
@@ -39,8 +36,8 @@ export function PartnerPerformance() {
                     <span style={{ fontWeight: 500 }}>{l.name.split(' ').slice(0, 3).join(' ')}</span>
                     <span style={{ color: 'var(--text-tertiary)' }}>${fmtMoney(gmv)}</span>
                   </div>
-                  <div style={{ height: '8px', borderRadius: '4px', background: 'var(--bg-alt)', overflow: 'hidden' }}>
-                    <div style={{ height: '100%', width: `${(gmv / max) * 100}%`, background: 'var(--brand-accent-dark)', borderRadius: '4px' }} />
+                  <div style={{ height: '8px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-alt)', overflow: 'hidden' }}>
+                    <div style={{ height: '100%', width: `${(gmv / max) * 100}%`, background: 'var(--brand-accent-dark)', borderRadius: 'var(--radius-sm)' }} />
                   </div>
                 </div>
               )
@@ -58,8 +55,8 @@ export function PartnerPerformance() {
                     <span style={{ fontWeight: 500 }}>{v}</span>
                     <span style={{ color: 'var(--text-tertiary)' }}>{count} orders</span>
                   </div>
-                  <div style={{ height: '8px', borderRadius: '4px', background: 'var(--bg-alt)', overflow: 'hidden' }}>
-                    <div style={{ height: '100%', width: `${(count / totalOrders) * 100}%`, background: '#5E4B9B', borderRadius: '4px' }} />
+                  <div style={{ height: '8px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-alt)', overflow: 'hidden' }}>
+                    <div style={{ height: '100%', width: `${(count / totalOrders) * 100}%`, background: 'var(--brand-navy)', borderRadius: 'var(--radius-sm)' }} />
                   </div>
                 </div>
               )
@@ -77,16 +74,16 @@ export function PartnerPerformance() {
             const v = [6200, 4100, 3300][i % 3]
             return (
               <tr key={l.id}>
-                <Td>
+                <Td style={{ minWidth: '200px' }}>
                   <div style={{ fontWeight: 600 }}>{l.name}</div>
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{l.cat}</div>
+                  <div className="c-sub">{l.cat}</div>
                 </Td>
-                <Td right>{fmtInt(v)}</Td>
-                <Td right>{os.length}</Td>
-                <Td right>{os.length ? (os.length / v * 100).toFixed(2) + '%' : '—'}</Td>
-                <Td right>${fmtMoney(g)}</Td>
-                <Td right>less ${fmtMoney(c)}</Td>
-                <Td right>${fmtMoney(g - c - g * 0.019)}</Td>
+                <Td kind="num">{fmtInt(v)}</Td>
+                <Td kind="num">{os.length}</Td>
+                <Td kind="num">{os.length ? (os.length / v * 100).toFixed(2) + '%' : '—'}</Td>
+                <Td kind="num">${fmtMoney(g)}</Td>
+                <Td kind="num">less ${fmtMoney(c)}</Td>
+                <Td kind="num">${fmtMoney(g - c - g * 0.019)}</Td>
               </tr>
             )
           })}
@@ -97,20 +94,20 @@ export function PartnerPerformance() {
       <SectionCard title="Reviews" subtitle="Verified purchases only">
         <div style={{ padding: '20px', display: 'flex', gap: '20px', alignItems: 'center' }}>
           <div style={{ textAlign: 'center', flexShrink: 0 }}>
-            <div style={{ fontSize: '30px', fontWeight: 800 }}>{PARTNER_PROFILE.rating.toFixed(1)}</div>
+            <div style={{ fontSize: 'var(--fs-kpi)', fontWeight: 700 }}>{PARTNER_PROFILE.rating.toFixed(1)}</div>
             <div style={{ display: 'flex', gap: '2px', justifyContent: 'center', marginTop: '4px' }}>
               {[1, 2, 3, 4, 5].map(n => (
                 <Star key={n} size={14} style={{ color: n <= Math.round(PARTNER_PROFILE.rating) ? 'var(--star)' : 'var(--border)' }} fill={n <= Math.round(PARTNER_PROFILE.rating) ? 'var(--star)' : 'none'} />
               ))}
             </div>
-            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '4px' }}>268 published</div>
+            <div className="c-sub" style={{ marginTop: '4px' }}>268 published</div>
           </div>
           <div style={{ flex: 1 }}>
             <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, marginBottom: '6px' }}>Most recent criticism</div>
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', fontStyle: 'italic' }}>
               "The sensor works well but the mounting bracket was missing from the box. Support replaced it quickly though."
             </div>
-            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '4px' }}>GreenCity Corp on Nimbus Air Quality Sensor</div>
+            <div className="c-sub" style={{ marginTop: '4px' }}>GreenCity Corp on Nimbus Air Quality Sensor</div>
           </div>
         </div>
       </SectionCard>

@@ -4,11 +4,14 @@ import {
   CircleX as XCircle, Scale,
 } from 'lucide-react'
 import {
-  SectionCard, StatCard, Btn, Modal, FormField, TextInput, TextArea, Select,
-  toast, fmtDate,
+  SectionCard, Btn, Modal, FormField, TextInput, TextArea, Select,
+  toast, fmtDate, PageHeader,
 } from '../operator/shared'
+import { Tabs } from '../ui/Tabs'
+import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
+import { StatusBadge } from '../ui/StatusBadge'
 import { useMarket } from '../../lib/MarketContext'
-import { formatGroups } from '../../lib/money'
+import { formatGroups, rankingIn } from '../../lib/money'
 import { Callout } from '../OnboardingJourney'
 import { loadSellerRefunds, decideRefund } from '../../lib/refundRepo'
 import type { RefundBook } from '../../lib/refundRepo'
@@ -37,12 +40,15 @@ const TONE: Record<string, { bg: string; ink: string }> = {
   gone:    { bg: 'var(--danger-bg)', ink: 'var(--danger)' },
   settled: { bg: 'var(--bg-alt)', ink: 'var(--text-tertiary)' },
 }
+const BADGE: Record<string, 'success' | 'warning' | 'danger' | 'info' | 'neutral'> = {
+  overdue: 'danger', gone: 'danger', today: 'warning', ok: 'info', settled: 'neutral',
+}
 
 export function PartnerRefunds({ partnerId }: { partnerId: string }) {
   /* A seller trades in whatever markets they are approved for, so their book is
      not in one currency. Every figure is drawn in the currency of the row it
      came from, and the two rollups are grouped rather than added. */
-  const { fmtIn } = useMarket()
+  const { fmtIn, book: moneyBook } = useMarket()
   const [book, setBook] = useState<RefundBook | null>(null)
   const [deciding, setDeciding] = useState<Refund | null>(null)
   const [tab, setTab] = useState<'open' | 'decided'>('open')
@@ -59,16 +65,16 @@ export function PartnerRefunds({ partnerId }: { partnerId: string }) {
   const open = ordered.filter(r => !STATES[r.state].final)
   const decided = ordered.filter(r => STATES[r.state].final)
   const rows = tab === 'open' ? open : decided
+  const home = moneyBook.currencies.find(c => c.is_reporting)?.code ?? 'USD'
+  const rank = rankingIn(home, moneyBook.rates, now.toISOString().slice(0, 10))
+  const atStake = groupsToKpi(stats.atStakeBy, fmtIn, '—', rank)
+  const refunded = groupsToKpi(stats.refundedBy, fmtIn, '—', rank)
+  const waiting = open.filter(r => ownership(r).owner === 'seller' && r.state === 'requested').length
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Refunds</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-          What customers have asked to have back, and what you have decided. {stats.open} open ·
-          {' '}{formatGroups(stats.atStakeBy, fmtIn)} at stake if every one of them is granted.
-        </p>
-      </div>
+      <PageHeader title="Refunds"
+        description={`What customers have asked to have back, and what you have decided. ${stats.open} open · ${formatGroups(stats.atStakeBy, fmtIn)} at stake if every one of them is granted.`} />
 
       {book.loadError && <Callout tone="danger" title="Some of this page did not load">{book.loadError}</Callout>}
 
@@ -86,31 +92,27 @@ export function PartnerRefunds({ partnerId }: { partnerId: string }) {
         </Callout>
       )}
 
-      <div className="stat-row">
-        <StatCard label="Waiting on you"
-                  value={String(open.filter(r => ownership(r).owner === 'seller' && r.state === 'requested').length)}
-                  sublabel={stats.overdue > 0 ? `${stats.overdue} already late` : 'None late'}
-                  color={stats.overdue > 0 ? 'var(--danger)' : undefined} />
-        <StatCard label="At stake" value={formatGroups(stats.atStakeBy, fmtIn)}
-                  sublabel="If every open request is granted" />
-        <StatCard label="Refunded to date" value={formatGroups(stats.refundedBy, fmtIn)}
-                  sublabel={`across ${stats.decided} decided`} />
-        <StatCard label="Held" value={stats.heldPct === null ? '—' : `${stats.heldPct}%`}
-                  sublabel={stats.heldPct === null ? 'Nothing decided yet' : 'of decided requests refused'}
-                  color="var(--success)" />
-      </div>
+      <KpiRow label="Refunds summary">
+        <KpiCard variant={stats.overdue > 0 ? 'risk' : 'ops'} label="Waiting on you" value={String(waiting)}
+                 tone={stats.overdue > 0 ? 'danger' : undefined}
+                 status={stats.overdue > 0 ? `${stats.overdue} already late` : 'None late'} />
+        <KpiCard variant="money" label="At stake" unit={atStake.unit} value={atStake.value} breakdown={atStake.breakdown}
+                 context="If every open request is granted" />
+        <KpiCard variant="money" label="Refunded to date" unit={refunded.unit} value={refunded.value} breakdown={refunded.breakdown}
+                 context={`across ${stats.decided} decided`} />
+        <KpiCard variant="ops" label="Held" value={stats.heldPct === null ? '—' : `${stats.heldPct}%`}
+                 tone={stats.heldPct === null ? undefined : 'success'}
+                 status={stats.heldPct === null ? 'Nothing decided yet' : 'of decided requests refused'} />
+      </KpiRow>
 
-      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-        {([['open', `Open (${open.length})`], ['decided', `Decided (${decided.length})`]] as const).map(([id, label]) => (
-          <button key={id} onClick={() => setTab(id)} style={{
-            padding: '8px 15px', borderRadius: 'var(--radius)', cursor: 'pointer',
-            fontSize: 'var(--text-sm)', fontWeight: 600, border: '1px solid var(--border)',
-            background: tab === id ? 'var(--brand-navy)' : 'white',
-            color: tab === id ? 'white' : 'var(--text-secondary)',
-          }}>{label}</button>
-        ))}
-      </div>
+      <Tabs ariaLabel="Refund views" panelIdPrefix="partner-refunds-panel-" value={tab} onChange={id => setTab(id as 'open' | 'decided')}
+        tabs={[
+          { id: 'open', label: 'Open', count: open.length },
+          { id: 'decided', label: 'Decided', count: decided.length },
+        ]} />
 
+      <div role="tabpanel" id={`partner-refunds-panel-${tab}`} aria-labelledby={`partner-refunds-panel-${tab}-tab`}
+           style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       {rows.length === 0 ? (
         <Callout tone="success" title={tab === 'open' ? 'Nothing waiting on you' : 'Nothing decided yet'}>
           {tab === 'open'
@@ -121,6 +123,7 @@ export function PartnerRefunds({ partnerId }: { partnerId: string }) {
         <RefundCard key={r.id} refund={r} book={book} now={now}
                     onDecide={() => setDeciding(r)} />
       ))}
+      </div>
 
       {deciding && policy && (
         <DecideModal refund={deciding} amount={Number(deciding.amount)}
@@ -148,13 +151,7 @@ function RefundCard({ refund, book, now, onDecide }: {
       title={`${refund.item} — ${mny(refund.amount)}`}
       subtitle={`${refund.id} · ${refund.customer} · ${refund.order_ref} · raised ${fmtDate(refund.requested)}`}
       action={
-        <span style={{
-          display: 'inline-flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap',
-          padding: '3px 11px', borderRadius: 'var(--radius-full)',
-          fontSize: 'var(--text-xs)', fontWeight: 700,
-          ...(clock ? { background: TONE[clock.level].bg, color: TONE[clock.level].ink }
-                    : { background: 'var(--bg-alt)', color: 'var(--text-tertiary)' }),
-        }}>{spec.label}</span>
+        <StatusBadge tone={clock ? BADGE[clock.level] : 'neutral'}>{spec.label}</StatusBadge>
       }
     >
       <div style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -183,7 +180,7 @@ function RefundCard({ refund, book, now, onDecide }: {
         )}
         {refund.evidence
           ? <Fact label="On the record" value={refund.evidence} />
-          : <div style={{ fontSize: 'var(--text-xs)', color: 'var(--warning)', fontWeight: 600 }}>
+          : <div style={{ color: 'var(--warning)', fontWeight: 600 }}>
               Nothing on the record. {REASONS[refund.reason].evidence} would settle it.
             </div>}
 
@@ -206,8 +203,8 @@ function RefundCard({ refund, book, now, onDecide }: {
 
         {mine && (
           <div>
-            <Btn variant="primary" size="sm" onClick={onDecide}>
-              <Scale size={13} /> Decide this
+            <Btn variant="primary" onClick={onDecide}>
+              <Scale size={14} aria-hidden="true" /> Decide this
             </Btn>
           </div>
         )}
@@ -219,9 +216,9 @@ function RefundCard({ refund, book, now, onDecide }: {
 function Fact({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div>
-      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{label}</div>
-      <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{value}</div>
-      {sub && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px', lineHeight: 1.5 }}>{sub}</div>}
+      <div className="c-sub">{label}</div>
+      <div style={{ fontWeight: 600 }}>{value}</div>
+      {sub && <div className="c-sub" style={{ marginTop: '2px', lineHeight: 1.5 }}>{sub}</div>}
     </div>
   )
 }
@@ -229,8 +226,8 @@ function Fact({ label, value, sub }: { label: string; value: string; sub?: strin
 function Quote({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div style={{ borderLeft: '3px solid var(--border)', paddingLeft: '12px' }}>
-      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginBottom: '3px' }}>{label}</div>
-      <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.6 }}>{children}</div>
+      <div className="c-sub" style={{ marginBottom: '3px' }}>{label}</div>
+      <div style={{ lineHeight: 1.6 }}>{children}</div>
     </div>
   )
 }
@@ -311,14 +308,14 @@ export function DecideModal({ refund, amount, as = 'seller', by, onClose, onDone
       </FormField>
 
       {decision !== 'decline' && (
-        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', lineHeight: 1.6 }}>
+        <div className="c-sub" style={{ lineHeight: 1.6 }}>
           Agreeing does not move money on its own — it queues the amount back to the instrument that paid, and
           it comes off the next settlement as a deduction with this reference on it.
         </div>
       )}
       {decision === 'decline' && !refund.evidence && !REASONS[refund.reason].provable && (
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', fontSize: 'var(--text-xs)', color: 'var(--warning)', lineHeight: 1.6 }}>
-          <XCircle size={13} style={{ flexShrink: 0, marginTop: '2px' }} />
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', color: 'var(--warning)', lineHeight: 1.6 }}>
+          <XCircle size={14} aria-hidden="true" style={{ flexShrink: 0, marginTop: '2px' }} />
           <span>
             There is nothing on the record against this claim. A decline the marketplace cannot evidence
             escalates on its own, so this will come straight back.

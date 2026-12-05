@@ -1,7 +1,8 @@
-import { Package, Plus, Download, Search, Upload, TriangleAlert } from 'lucide-react'
+import { Package, Plus, Download, Upload } from 'lucide-react'
 import { Pager, usePaging } from '../Pager'
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { SectionCard, Table, Td, fmtMoney, Btn, EmptyState, toast, FormField, TextArea, TextInput } from '../operator/shared'
+import { SectionCard, Table, Td, fmtMoney, Btn, EmptyState, toast, FormField, TextArea, TextInput, PageHeader, FilterBar, RowActions } from '../operator/shared'
+import { StatusBadge } from '../ui/StatusBadge'
 import { parseFeed, feedTemplate, feedSummary, toSubmission } from '../../lib/bulkListings'
 import {
   STATE_MEANING, stateOf, sellerMayMoveTo, validatePause, validateRetire,
@@ -180,21 +181,12 @@ export function PartnerListings({ partnerId, onNewListing }: {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>My listings</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            {rec.listings.length} product{rec.listings.length === 1 ? '' : 's'} across{' '}
-            {new Set(rec.listings.map(l => l.category_id)).size} marketplace
-            {new Set(rec.listings.map(l => l.category_id)).size === 1 ? '' : 's'}
-            {breakdown.length > 0 && ` · ${breakdown.map(b => `${b.count} ${b.label.toLowerCase()}`).join(', ')}`}
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
-          <Btn variant="secondary" onClick={() => setBulk(true)}><Upload size={14} /> Bulk upload</Btn>
-          <Btn variant="primary" onClick={onNewListing}><Plus size={14} /> New listing</Btn>
-        </div>
-      </div>
+      <PageHeader title="My listings"
+        description={`${rec.listings.length} product${rec.listings.length === 1 ? '' : 's'} across ${new Set(rec.listings.map(l => l.category_id)).size} marketplace${new Set(rec.listings.map(l => l.category_id)).size === 1 ? '' : 's'}${breakdown.length > 0 ? ` · ${breakdown.map(b => `${b.count} ${b.label.toLowerCase()}`).join(', ')}` : ''}`}
+        actions={<>
+          <Btn variant="secondary" onClick={() => setBulk(true)}><Upload size={14} aria-hidden="true" /> Bulk upload</Btn>
+          <Btn variant="primary" onClick={onNewListing}><Plus size={14} aria-hidden="true" /> New listing</Btn>
+        </>} />
 
       {rec.loadError && <Callout tone="danger" title="Part of this page did not load">{rec.loadError}</Callout>}
 
@@ -211,20 +203,20 @@ export function PartnerListings({ partnerId, onNewListing }: {
                 <div key={q.id} style={{
                   padding: '10px 12px', borderRadius: 'var(--radius-md)',
                   border: `1px solid ${q.status === 'overdue' ? 'var(--danger)' : 'var(--border)'}`,
-                  background: q.status === 'overdue' ? 'var(--danger-bg)' : 'white',
+                  background: q.status === 'overdue' ? 'var(--danger-bg)' : 'var(--surface)',
                 }}>
                   <div style={{ display: 'flex', gap: '8px', alignItems: 'baseline', flexWrap: 'wrap' }}>
-                    <strong style={{ fontSize: 'var(--text-xs)' }}>{q.subject}</strong>
-                    <span style={{ fontSize: '10px', fontWeight: 700, color: q.status === 'overdue' ? 'var(--danger)' : q.status === 'answered' ? 'var(--success)' : 'var(--warning)' }}>
+                    <strong>{q.subject}</strong>
+                    <StatusBadge tone={q.status === 'overdue' ? 'danger' : q.status === 'answered' ? 'success' : 'warning'}>
                       {q.status}
-                    </span>
-                    <span style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>
+                    </StatusBadge>
+                    <span className="c-sub">
                       {p ? `${p.name} · ` : ''}from {q.asked_by} · answer by {fmtDate(q.due_on)}
                     </span>
                   </div>
-                  <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '3px' }}>{q.body}</div>
+                  <div style={{ color: 'var(--text-secondary)', marginTop: '3px' }}>{q.body}</div>
                   {q.answer && (
-                    <div style={{ fontSize: '11px', marginTop: '5px', paddingLeft: '9px', borderLeft: '2px solid var(--success)' }}>
+                    <div style={{ marginTop: '5px', paddingLeft: '9px', borderLeft: '2px solid var(--success)' }}>
                       You answered: {q.answer}
                     </div>
                   )}
@@ -246,45 +238,25 @@ export function PartnerListings({ partnerId, onNewListing }: {
       <SectionCard
         title="Your listings"
         subtitle={`${filtered.length} shown`}
-        action={
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-            <div style={{ position: 'relative' }}>
-              <input
-                type="text"
-                placeholder="Search listing or SKU..."
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                style={{
-                  width: '200px', padding: '6px 10px 6px 30px',
-                  borderRadius: 'var(--radius)', border: '1px solid var(--border)',
-                  fontSize: 'var(--text-sm)', outline: 'none', color: 'var(--text)',
-                }}
-              />
-              <Search size={14} style={{ position: 'absolute', left: '8px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)' }} />
-            </div>
+      >
+        <div className="c-section-pad" style={{ paddingBottom: 0 }}>
+          <FilterBar ariaLabel="Listing filters"
+            search={{ value: search, onChange: setSearch, placeholder: 'Search listing or SKU...', ariaLabel: 'Search listings' }}>
             {/* Only the states this seller actually has. A filter that can only
                 ever return nothing is a filter that teaches people not to use
                 the filters. */}
-            {states.map(f => (
-              <button
-                key={f}
-                onClick={() => setFilter(f)}
-                style={{
-                  padding: '4px 10px', borderRadius: 'var(--radius-full)',
-                  fontSize: 'var(--text-xs)', fontWeight: 600, cursor: 'pointer',
-                  border: '1px solid var(--border)',
-                  background: filter === f ? 'var(--brand-navy)' : 'white',
-                  color: filter === f ? 'white' : 'var(--text-secondary)',
-                }}
-              >
-                {/* From the same table the rows read, so a filter chip cannot
-                    say "paused" beside a row that says "Paused". */}
-                {f === 'all' ? 'All' : STATE_MEANING[stateOf({ id: f, name: f, status: f })].label}
-              </button>
-            ))}
-          </div>
-        }
-      >
+            <div className="c-chips" role="group" aria-label="Listing state" style={{ flexWrap: 'wrap' }}>
+              {states.map(f => (
+                <button key={f} type="button" className="c-chip" aria-pressed={filter === f}
+                  onClick={() => setFilter(f)}>
+                  {/* From the same table the rows read, so a filter chip cannot
+                      say "paused" beside a row that says "Paused". */}
+                  {f === 'all' ? 'All' : STATE_MEANING[stateOf({ id: f, name: f, status: f })].label}
+                </button>
+              ))}
+            </div>
+          </FilterBar>
+        </div>
         {filtered.length === 0 ? (
           <EmptyState message={rec.listings.length === 0
             ? 'Nothing listed yet. Your storefront opens at the last onboarding gate.'
@@ -292,79 +264,76 @@ export function PartnerListings({ partnerId, onNewListing }: {
         ) : (
           /* The last column holds the row's actions and was headed "Markets" —
              a column of buttons under a heading naming something else. */
-          <><Table headers={['Listing', 'Marketplace', 'Price', 'Commission', 'Availability', 'State', 'Review', '']}>
+          <><Table headers={['Listing', 'Marketplace', 'Price', 'Commission', 'Availability', 'State', 'Review', 'Actions']}>
             {page.rows.map(l => {
               return (
                 <tr key={l.id}
                     onClick={() => setViewing(l)}
                     style={{ cursor: 'pointer' }}
                     title="Open this listing">
-                  <Td>
+                  <Td style={{ minWidth: '220px' }}>
                     <div style={{ display: 'flex', gap: '9px', alignItems: 'center' }}>
                       <div style={{ width: '34px', height: '34px', borderRadius: 'var(--radius)', background: 'var(--bg-alt)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        <Package size={16} style={{ color: 'var(--text-tertiary)' }} />
+                        <Package size={16} aria-hidden="true" style={{ color: 'var(--text-tertiary)' }} />
                       </div>
                       <div>
                         <div style={{ fontWeight: 600 }}>{l.name}</div>
-                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                        <div className="c-sub">
                           {l.id}{l.listed ? ` · listed ${l.listed}` : ''}
                         </div>
                       </div>
                     </div>
                   </Td>
-                  <Td>{catName(l.category_id)}</Td>
-                  <Td right><span style={{ fontWeight: 600 }}>${fmtMoney(l.price)}</span></Td>
-                  <Td right>
-                    {rate === null ? <span style={{ color: 'var(--text-tertiary)', fontSize: 'var(--text-xs)' }}>No plan</span> : (
+                  <Td clamp={2}>{catName(l.category_id)}</Td>
+                  <Td kind="num"><span style={{ fontWeight: 600 }}>${fmtMoney(l.price)}</span></Td>
+                  <Td kind="num">
+                    {rate === null ? <span className="c-sub">No plan</span> : (
                       <>
                         <span>{rate}%</span>
-                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>${fmtMoney(l.price * rate / 100)}</div>
+                        <div className="c-sub">${fmtMoney(l.price * rate / 100)}</div>
                       </>
                     )}
                   </Td>
-                  <Td right>
-                    <span style={{ fontSize: 'var(--text-xs)', color: l.stock === 'in' ? 'var(--success)' : l.stock === 'low' ? 'var(--warning)' : 'var(--danger)' }}>
+                  <Td kind="status">
+                    <StatusBadge tone={l.stock === 'in' ? 'success' : l.stock === 'low' ? 'warning' : 'danger'}>
                       {l.stock === 'in' ? 'In stock' : l.stock === 'low' ? 'Low stock' : 'Out of stock'}
-                    </span>
+                    </StatusBadge>
                   </Td>
-                  <Td right>
+                  <Td style={{ maxWidth: '240px' }}>
                     {/* One description of each state, shared with the rules that
                         decide what may be done in it. */}
-                    <div style={{
-                      fontSize: 'var(--text-xs)', fontWeight: 700,
-                      color: l.status === 'live' ? 'var(--success)'
-                        : l.status === 'pending' || l.status === 'scheduled' || l.status === 'paused' ? 'var(--warning)'
-                        : 'var(--danger)',
-                    }}>{STATE_MEANING[stateOf(l)].label}</div>
-                    <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', maxWidth: '220px' }}>
+                    <StatusBadge tone={l.status === 'live' ? 'success'
+                        : l.status === 'pending' || l.status === 'scheduled' || l.status === 'paused' ? 'warning'
+                        : 'danger'}>{STATE_MEANING[stateOf(l)].label}</StatusBadge>
+                    <div className="c-sub">
                       {untilLive(l.go_live_on ?? null) ?? STATE_MEANING[stateOf(l)].says}
                     </div>
                   </Td>
-                  <Td>
+                  <Td style={{ maxWidth: '260px' }}>
                     {(() => {
                       const s = subs.filter(x => x.product_id === l.id).sort((a, b) => b.version - a.version)[0]
-                      if (!s) return <span style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>No record</span>
+                      if (!s) return <span className="c-sub">No record</span>
                       return (
-                        <div style={{ maxWidth: '260px' }}>
-                          <div style={{ fontSize: '10px', fontWeight: 700, color: s.status === 'approved' ? 'var(--success)' : s.status === 'rejected' ? 'var(--danger)' : 'var(--warning)' }}>
+                        <div>
+                          <div style={{ fontWeight: 700, color: s.status === 'approved' ? 'var(--success)' : s.status === 'rejected' ? 'var(--danger)' : 'var(--warning)' }}>
                             {s.status === 'pending' ? `Waiting since ${fmtDate(s.submitted_at)}` : `${s.status} by ${s.reviewed_by}`}
                           </div>
                           {/* The reason, not just the outcome — a refusal a seller
                               cannot act on comes straight back as a ticket. */}
-                          <div style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>
+                          <div className="c-sub">
                             {s.decision_reason ?? s.issue ?? s.check_note}
                           </div>
                         </div>
                       )
                     })()}
                   </Td>
-                  <Td right>
-                    {/* Both stop the row's own click — pricing and managing are
-                        different things from reading the listing. */}
-                    <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
-                      <Btn variant="secondary" size="sm" onClick={e => { e.stopPropagation(); setPricing({ id: l.id, name: l.name, partner_id: partnerId, price: l.price }) }}>Prices</Btn>
-                      <Btn variant="secondary" size="sm" onClick={e => { e.stopPropagation(); setManaging(l) }}>Manage</Btn>
-                    </div>
+                  <Td>
+                    {/* RowActions stops the row's own click — pricing and
+                        managing are different things from reading the listing. */}
+                    <RowActions label={l.name} actions={[
+                      { id: 'prices', label: 'Prices', variant: 'secondary', srOnly: l.name, onClick: () => setPricing({ id: l.id, name: l.name, partner_id: partnerId, price: l.price }) },
+                      { id: 'manage', label: 'Manage', variant: 'secondary', srOnly: l.name, onClick: () => setManaging(l) },
+                    ]} />
                   </Td>
                 </tr>
               )
@@ -754,23 +723,15 @@ export function PartnerListings({ partnerId, onNewListing }: {
                     <Callout tone="info" title="What this will do">{feedSummary(feed)}</Callout>
                   )}
                   {feed.problems.length > 0 && (
-                    <div style={{
-                      padding: '12px 14px', borderRadius: 'var(--radius-md)',
-                      background: 'var(--warning-bg)', border: '1px solid var(--warning)',
-                      fontSize: 'var(--text-sm)', color: 'var(--warning)',
-                    }}>
-                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', fontWeight: 700, marginBottom: '6px' }}>
-                        <TriangleAlert size={15} />
-                        {feed.problems.length} row{feed.problems.length === 1 ? '' : 's'} will not be submitted
-                      </div>
+                    <Callout tone="warning" title={`${feed.problems.length} row${feed.problems.length === 1 ? '' : 's'} will not be submitted`}>
                       {/* Row by row, because a seller cannot fix "4 rows
                           failed". The rest of the file still imports. */}
                       {feed.problems.map((p, i) => (
-                        <div key={i} style={{ marginTop: '2px' }}>
+                        <div key={i}>
                           Row {p.line}{p.name ? ` (${p.name})` : ''}: {p.reason}
                         </div>
                       ))}
-                    </div>
+                    </Callout>
                   )}
                 </div>
               )}
@@ -785,7 +746,7 @@ export function PartnerListings({ partnerId, onNewListing }: {
 function Heading({ children }: { children: React.ReactNode }) {
   return (
     <div style={{
-      fontSize: '10px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em',
+      fontSize: 'var(--text-xs)', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em',
       color: 'var(--text-tertiary)', marginBottom: '8px',
     }}>{children}</div>
   )
