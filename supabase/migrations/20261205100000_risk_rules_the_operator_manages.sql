@@ -101,11 +101,20 @@ create table if not exists public.risk_signals (
   sort_order  integer not null default 0
 );
 
+/* False for a signal the marketplace does not record yet (channel): the
+   drawer shows it disabled and save_risk_rule refuses a new rule on it. */
+alter table public.risk_signals add column if not exists available boolean not null default true;
+
 alter table public.risk_signals enable row level security;
 
 drop policy if exists "operator_read_risk_signals" on public.risk_signals;
 create policy "operator_read_risk_signals" on public.risk_signals for select to authenticated
   using (public.current_persona() = 'operator');
+
+/* Read through the API by the operator (RLS above); written by migrations only. */
+revoke all on public.risk_signals from public, anon;
+revoke insert, update, delete, truncate, references, trigger on public.risk_signals from authenticated;
+grant select on public.risk_signals to authenticated;
 
 insert into public.risk_signals (id, applies, type, counts, label, meaning, hint, sort_order) values
   ('order_total_usd',     'order',   'number',  false, 'the order total in USD',
@@ -145,6 +154,9 @@ insert into public.risk_signals (id, applies, type, counts, label, meaning, hint
   ('orders_30d',          'account', 'number',  true,  'orders in 30 days',
      'Real orders (not awaiting payment, held, cancelled or failed) in the 30 days up to the day scored.', null, 26)
 on conflict (id) do nothing;
+
+/* Orders record no channel yet. */
+update public.risk_signals s set available = false where s.id = 'channel' and s.available;
 
 /* ===================================================== 2. the rules table === */
 
@@ -346,7 +358,7 @@ begin
      record no channel yet, so it is read from the row when there is one. */
   v_facts := jsonb_build_object(
     'order_total_usd',     v_usd,
-    'account_age_days',    round((extract(epoch from (v_at - v_joined)) / 86400)::numeric, 2),
+    'account_age_days',    floor(extract(epoch from (v_at - v_joined)) / 86400)::integer,
     'earlier_orders',      case when v_o.user_id is null then null else v_earlier end,
     'failed_payments_24h', v_failed,
     'orders_last_hour',    case when v_o.user_id is null then null else v_burst end,
@@ -771,6 +783,9 @@ begin
   if sg.applies <> v_applies then
     raise exception '% is read from an %, so it cannot be used in an % rule.', sg.label, sg.applies, v_applies;
   end if;
+  if not sg.available and (v_new or r.signal is distinct from sg.id) then
+    raise exception '% is not recorded yet, so a rule on it would never fire.', sg.label;
+  end if;
   v_cmp := p ->> 'comparator';
   if v_cmp is null
      or not ((sg.type = 'number' and v_cmp in ('>=', '>', '<=', '<', '='))
@@ -838,8 +853,9 @@ begin
   if v_cap is not null and not v_per_each then
     raise exception 'A cap is only for a rule that gives its points for each one.';
   end if;
-  if v_cap is not null and v_cap <= 0 then
-    raise exception 'A cap must be above zero.';
+  /* Whole and bounded: scoring reads the cap as an integer. */
+  if v_cap is not null and (v_cap <> trunc(v_cap) or v_cap < 1 or v_cap > 10000) then
+    raise exception 'A cap must be a whole number from 1 to 10000.';
   end if;
 
   if jsonb_typeof(p -> 'enabled') = 'boolean' then
@@ -864,13 +880,18 @@ begin
     end loop;
     v_id := v_try;
 
-    insert into public.risk_rules (id, applies, label, points, enabled, threshold, unit, sort_order,
-                                   kind, signal, comparator, value, per_each,
-                                   updated_at, updated_by, created_at, created_by)
-    values (v_id, v_applies, v_label, v_points, v_enabled, v_cap, null,
-            coalesce((select max(x.sort_order) from public.risk_rules x where x.applies = v_applies), 0) + 1,
-            'custom', sg.id, v_cmp, v_value, v_per_each,
-            now(), v_by, now(), v_by);
+    /* Two saves racing past the label check above meet the unique index. */
+    begin
+      insert into public.risk_rules (id, applies, label, points, enabled, threshold, unit, sort_order,
+                                     kind, signal, comparator, value, per_each,
+                                     updated_at, updated_by, created_at, created_by)
+      values (v_id, v_applies, v_label, v_points, v_enabled, v_cap, null,
+              coalesce((select max(x.sort_order) from public.risk_rules x where x.applies = v_applies), 0) + 1,
+              'custom', sg.id, v_cmp, v_value, v_per_each,
+              now(), v_by, now(), v_by);
+    exception when unique_violation then
+      raise exception 'Another % rule is already called %.', v_applies, v_label;
+    end;
 
     insert into public.risk_rule_changes (rule_id, field, was, now, by_name)
     values (v_id, 'created', null, v_label, v_by);
@@ -919,11 +940,15 @@ begin
   end if;
 
   if v_n > 0 then
-    update public.risk_rules x
-       set label = v_label, signal = sg.id, comparator = v_cmp, value = v_value, points = v_points,
-           per_each = v_per_each, threshold = v_cap, enabled = v_enabled,
-           updated_at = now(), updated_by = v_by
-     where x.id = r.id;
+    begin
+      update public.risk_rules x
+         set label = v_label, signal = sg.id, comparator = v_cmp, value = v_value, points = v_points,
+             per_each = v_per_each, threshold = v_cap, enabled = v_enabled,
+             updated_at = now(), updated_by = v_by
+       where x.id = r.id;
+    exception when unique_violation then
+      raise exception 'Another % rule is already called %.', v_applies, v_label;
+    end;
   end if;
 
   return jsonb_build_object('id', r.id, 'created', false, 'changed', v_n);
@@ -1000,9 +1025,13 @@ begin
   insert into public.risk_rule_changes (rule_id, field, was, now, by_name)
   values (r.id, 'retired', 'true', 'false', v_by);
 
-  update public.risk_rules x
-     set retired_at = null, retired_by = null, updated_at = now(), updated_by = v_by
-   where x.id = r.id;
+  begin
+    update public.risk_rules x
+       set retired_at = null, retired_by = null, updated_at = now(), updated_by = v_by
+     where x.id = r.id;
+  exception when unique_violation then
+    raise exception 'Another % rule is already called %. Rename or retire it first.', r.applies, r.label;
+  end;
 
   return jsonb_build_object('id', r.id, 'retired', false, 'enabled', false);
 end $$;
@@ -1062,6 +1091,20 @@ begin
      or has_function_privilege('authenticated', 'public.score_account_on(text,text,date)', 'execute') then
     raise exception 'the scoring is callable through the API';
   end if;
+  if not has_table_privilege('authenticated', 'public.risk_signals', 'select') then
+    raise exception 'the Risk screen cannot read the signal catalogue';
+  end if;
+  if has_table_privilege('anon', 'public.risk_signals', 'select')
+     or has_table_privilege('anon', 'public.risk_signals', 'insert')
+     or has_table_privilege('authenticated', 'public.risk_signals', 'insert')
+     or has_table_privilege('authenticated', 'public.risk_signals', 'update')
+     or has_table_privilege('authenticated', 'public.risk_signals', 'delete')
+     or has_table_privilege('authenticated', 'public.risk_signals', 'truncate') then
+    raise exception 'the signal catalogue can be read anonymously or written through the API';
+  end if;
+  if exists (select 1 from public.risk_signals s where s.id = 'channel' and s.available) then
+    raise exception 'the channel signal is offered although orders do not record one';
+  end if;
 
   /* ---- the built-in scores are unchanged ---- */
   select count(*) into v_n from risk_scores_before;
@@ -1089,13 +1132,16 @@ begin
     perform set_config('request.jwt.claims', null, true);
     select pr.id into v_op from public.profiles pr where pr.persona = 'operator' order by pr.id limit 1;
     select pr.id into v_cons from public.profiles pr where pr.persona = 'consumer' order by pr.id limit 1;
+    /* An order score_order can give a dollar total: in USD, or whose latest
+       rate on or before it (the lookup score_order makes) is above zero. */
     select o.id into v_ord
       from public.orders o
-     where o.total >= 1
+     where o.total >= 0
        and (o.currency = 'USD'
-            or exists (select 1 from public.fx_rates f
-                        where f.base = 'USD' and f.quote = o.currency and f.rate > 0
-                          and f.as_of <= coalesce(o.created_at, now())::date))
+            or (select f.rate from public.fx_rates f
+                 where f.base = 'USD' and f.quote = o.currency
+                   and f.as_of <= coalesce(o.created_at, now())::date
+                 order by f.as_of desc limit 1) > 0)
      order by o.created_at desc nulls last, o.id
      limit 1;
     select ea.id into v_biz from public.enterprise_accounts ea order by ea.id limit 1;
@@ -1108,10 +1154,11 @@ begin
 
     perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
 
-    /* A custom order rule: the order total in USD is at least 1. */
+    /* A custom order rule: the order total in USD is at least 0, so any
+       known dollar total fires it. */
     v_res := public.save_risk_rule(jsonb_build_object(
       'applies', 'order', 'label', 'Self-check order total', 'signal', 'order_total_usd',
-      'comparator', '>=', 'value', 1, 'points', 7));
+      'comparator', '>=', 'value', 0, 'points', 7));
     v_id := v_res ->> 'id';
     if v_id is null or v_id not like 'o-c-%' then
       raise exception 'a custom order rule was given the id %', v_id;
@@ -1122,7 +1169,7 @@ begin
     v_s := public.score_order(v_ord);
     if not exists (select 1 from jsonb_array_elements(v_s -> 'reasons') as e(v)
                     where e.v ->> 'rule' = v_id and (e.v ->> 'points')::integer = 7) then
-      raise exception 'the rule order_total_usd >= 1 did not score order % (%)', v_ord, v_s;
+      raise exception 'the rule order_total_usd >= 0 did not score order % (%)', v_ord, v_s;
     end if;
     if (v_s ->> 'score')::integer <> (v_before ->> 'score')::integer + 7 then
       raise exception 'the custom rule changed the rest of the score (% before, % now)', v_before, v_s;
@@ -1200,7 +1247,10 @@ begin
       end if;
     end if;
 
-    /* Anybody but the operator is refused, with 42501. */
+    /* Anybody but the operator is refused, with 42501, before any other
+       check: the rule is retired first, so a refusal for being retired
+       would not pass for the persona refusal. */
+    perform public.retire_risk_rule(v_id, 'Self-check');
     perform set_config('request.jwt.claims', json_build_object('sub', v_cons, 'role', 'authenticated')::text, true);
     set local role authenticated;
     begin
@@ -1230,12 +1280,16 @@ begin
     end;
     set local role authenticated;
     begin
-      select count(*) into v_n from public.risk_signals;
+      perform public.restore_risk_rule(v_id);
       reset role;
+      raise exception 'a shopper restored a risk rule';
     exception when insufficient_privilege then
       reset role;
-      v_n := 0;
     end;
+    /* Granted select (checked above), so this is RLS answering, not a refusal. */
+    set local role authenticated;
+    select count(*) into v_n from public.risk_signals;
+    reset role;
     if v_n <> 0 then
       raise exception 'a shopper read the signal catalogue';
     end if;

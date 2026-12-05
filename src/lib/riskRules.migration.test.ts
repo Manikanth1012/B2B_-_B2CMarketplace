@@ -170,7 +170,9 @@ describe('risk rules the operator manages, as a migration', () => {
   it('proves the custom rule, retire, restore and refusals in the self-check, and the built-in scores unchanged', () => {
     const last = mig.slice(mig.lastIndexOf('do $$'))
     for (const s of [
-      'the rule order_total_usd >= 1 did not score order',
+      'the rule order_total_usd >= 0 did not score order',
+      'a shopper restored a risk rule',
+      'the signal catalogue can be read anonymously or written through the api',
       'a retired rule still scored order',
       'a restored rule is still retired, or came back switched on',
       'a yes-or-no signal took "at least"',
@@ -181,5 +183,28 @@ describe('risk rules the operator manages, as a migration', () => {
     expect(last).toContain('set local role authenticated;')
     expect(last).toContain('exception when insufficient_privilege then')
     expect(mig).toContain('create temp table if not exists risk_scores_before')
+  })
+
+  it('picks the sample order by the same latest-rate lookup score_order makes, and tests >= 0', () => {
+    const last = squash(mig.slice(mig.lastIndexOf('do $$')))
+    expect(last).toContain("or (select f.rate from public.fx_rates f where f.base = 'usd' and f.quote = o.currency and f.as_of <= coalesce(o.created_at, now())::date order by f.as_of desc limit 1) > 0")
+    expect(last).toContain("'comparator', '>=', 'value', 0, 'points', 7")
+  })
+
+  it('grants the catalogue to signed-in users for reading only, and marks channel as not recorded', () => {
+    expect(mig).toContain('revoke all on public.risk_signals from public, anon;')
+    expect(mig).toContain('revoke insert, update, delete, truncate, references, trigger on public.risk_signals from authenticated;')
+    expect(mig).toContain('grant select on public.risk_signals to authenticated;')
+    expect(mig).toContain('alter table public.risk_signals add column if not exists available boolean not null default true;')
+    expect(mig).toContain("update public.risk_signals s set available = false where s.id = 'channel' and s.available;")
+    expect(squash(fn(mig, 'save_risk_rule'))).toContain('if not sg.available and (v_new or r.signal is distinct from sg.id) then')
+  })
+
+  it('takes a whole cap from 1 to 10000, counts age in whole days, and words a racing duplicate label', () => {
+    const save = squash(fn(mig, 'save_risk_rule'))
+    expect(save).toContain('(v_cap <> trunc(v_cap) or v_cap < 1 or v_cap > 10000)')
+    expect(save.split('exception when unique_violation then').length - 1).toBe(2)
+    expect(squash(fn(mig, 'restore_risk_rule'))).toContain('exception when unique_violation then')
+    expect(squash(fn(mig, 'score_order'))).toContain("'account_age_days', floor(extract(epoch from (v_at - v_joined)) / 86400)::integer,")
   })
 })
