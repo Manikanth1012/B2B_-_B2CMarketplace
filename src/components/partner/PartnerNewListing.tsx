@@ -562,7 +562,7 @@ export function PartnerNewListing({ partnerId }: { partnerId: string }) {
             <div style={{ width: `${(comm / priceNum) * 100}%`, background: 'var(--info)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontSize: 'var(--text-xs)', fontWeight: 600 }}>
               Comm
             </div>
-            <div style={{ width: `${(fee / priceNum) * 100}%`, background: 'var(--border)' }} />
+            <div style={{ width: `${(fee / priceNum) * 100}%`, background: 'var(--warning)' }} title="Payment and per-order fees" />
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: 'var(--text-sm)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--text-tertiary)' }}>Sale price</span><span style={{ fontWeight: 600 }}>${fmt(priceNum)}</span></div>
@@ -761,7 +761,7 @@ export function PartnerNewListing({ partnerId }: { partnerId: string }) {
 
       <div style={{ display: 'flex', alignItems: 'center' }}>
         <Btn variant="secondary" disabled={step === 0} onClick={() => setStep(step - 1)}>
-          <ChevronLeft size={14} /> Back
+          <ChevronLeft size={14} aria-hidden="true" /> Back
         </Btn>
         <div style={{ flex: 1 }} />
         <span className="c-sub" style={{ marginRight: '12px' }}>
@@ -769,7 +769,7 @@ export function PartnerNewListing({ partnerId }: { partnerId: string }) {
         </span>
         {step === STEPS.length - 1
           ? <Btn variant="primary" disabled={saving} onClick={handleSubmit}>{saving ? 'Submitting…' : 'Submit for review'}</Btn>
-          : <Btn variant="primary" onClick={() => setStep(step + 1)}>Continue <ChevronRight size={14} /></Btn>}
+          : <Btn variant="primary" onClick={() => setStep(step + 1)}>Continue <ChevronRight size={14} aria-hidden="true" /></Btn>}
       </div>
     </div>
   )

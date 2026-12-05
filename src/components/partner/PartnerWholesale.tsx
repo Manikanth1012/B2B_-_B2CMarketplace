@@ -131,7 +131,7 @@ export function PartnerWholesale({ partnerId }: { partnerId: string }) {
       <KpiRow label="Wholesale summary">
         <KpiCard variant="ops" label="Running now" value={String(live.length)}
           status={live.length === 1 ? 'standing order' : 'standing orders'} />
-        <KpiCard variant="money" label="Still to come off your settlement" unit="USD"
+        <KpiCard variant="money" label="Still to come off your settlement"
           value={due == null ? '—' : usd(due)}
           tone={due && due > 0 ? 'warning' : undefined}
           context={cycle ? `for ${cycle.period_start} to ${cycle.period_end}` : 'no open cycle'} />
@@ -236,7 +236,7 @@ export function PartnerWholesale({ partnerId }: { partnerId: string }) {
                   from {p.seller ?? 'Aventa Telecom'}
                 </div>
                 <div style={{ fontSize: 'var(--text-lg)', fontWeight: 700 }}>
-                  {price === 0 ? 'Free' : <>{usd(price)}<span className="c-sub" style={{ fontSize: 'var(--text-xs)', fontWeight: 400 }}> / month</span></>}
+                  {price === 0 ? 'Free' : <>{usd(price)}<span className="c-sub"> / month</span></>}
                 </div>
                 {held ? (
                   <div style={{ display: 'flex', gap: '6px', alignItems: 'center', color: 'var(--success)' }}>
@@ -248,7 +248,7 @@ export function PartnerWholesale({ partnerId }: { partnerId: string }) {
                   </div>
                 ) : (
                   <Btn onClick={() => { setTaking(p); setQty('1'); setWhy('') }}>
-                    <ShoppingBag size={14} /> Take this
+                    <ShoppingBag size={14} aria-hidden="true" /> Take this
                   </Btn>
                 )}
               </div>
