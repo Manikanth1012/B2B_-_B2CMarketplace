@@ -1,8 +1,8 @@
 {
   "total": {
-    "fontSize": 112,
-    "hex": 79,
-    "radius": 36
+    "fontSize": 79,
+    "hex": 71,
+    "radius": 33
   },
   "files": {
     "components/AccountView.tsx": {
@@ -197,46 +197,6 @@
     },
     "components/operator/StockLineDetail.tsx": {
       "fontSize": 4,
-      "hex": 0,
-      "radius": 0
-    },
-    "components/partner/PartnerDetails.tsx": {
-      "fontSize": 1,
-      "hex": 0,
-      "radius": 2
-    },
-    "components/partner/PartnerDeveloper.tsx": {
-      "fontSize": 0,
-      "hex": 3,
-      "radius": 1
-    },
-    "components/partner/PartnerIntegrations.tsx": {
-      "fontSize": 0,
-      "hex": 1,
-      "radius": 0
-    },
-    "components/partner/PartnerMisc.tsx": {
-      "fontSize": 1,
-      "hex": 1,
-      "radius": 0
-    },
-    "components/partner/PartnerOnboarding.tsx": {
-      "fontSize": 13,
-      "hex": 0,
-      "radius": 0
-    },
-    "components/partner/PartnerSettlement.tsx": {
-      "fontSize": 9,
-      "hex": 2,
-      "radius": 0
-    },
-    "components/partner/PartnerShell.tsx": {
-      "fontSize": 0,
-      "hex": 1,
-      "radius": 0
-    },
-    "components/partner/PartnerSupport.tsx": {
-      "fontSize": 9,
       "hex": 0,
       "radius": 0
     },
