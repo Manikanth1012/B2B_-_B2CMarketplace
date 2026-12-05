@@ -63,7 +63,7 @@ describe('PartnerSettlementPlan', () => {
     render(<PartnerSettlementPlan partnerId="PTR-1" />)
     /* 1,200 paid in the year: the 10% tier. The cancelled, unpaid and 500-day-old orders do not count. */
     expect(await screen.findByText('USD 1200')).toBeTruthy()
-    const stat = (label: string) => screen.getByText(label).closest('.c-stat')!.querySelector('.c-stat__value')?.textContent
+    const stat = (label: string) => screen.getByText(label).closest('.kpi-card')!.querySelector('.kpi-card__value')?.textContent
     expect(stat('Current rate')).toBe('10%')
     expect(stat('Trailing gross')).toBe('USD 1200')
     expect(document.querySelectorAll('tbody .status-badge').length).toBeGreaterThan(0)
@@ -92,7 +92,7 @@ describe('PartnerSettlementPlan', () => {
     render(<PartnerSettlementPlan partnerId="PTR-1" />)
     expect((await screen.findAllByText("Couldn't work out your trailing volume")).length).toBeGreaterThan(0)
     expect(screen.getByText(/Your order lines did not load \(timeout\)/)).toBeTruthy()
-    const stat = (label: string) => screen.getByText(label).closest('.c-stat')!.querySelector('.c-stat__value')?.textContent
+    const stat = (label: string) => screen.getByText(label).closest('.kpi-card')!.querySelector('.kpi-card__value')?.textContent
     expect(stat('Current rate')).toBe('—')
     expect(stat('Trailing gross')).toBe('—')
     expect(document.body.textContent).not.toMatch(/USD 0\b|\$0\.00 more/)

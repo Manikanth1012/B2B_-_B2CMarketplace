@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react'
 import { Download } from 'lucide-react'
 import {
-  StatCard, SectionCard, Table, Td, StatusPill, fmtMoney, Btn, EmptyState, toast,
-  Modal, FormField, TextArea,
+  SectionCard, Table, Td, StatusPill, fmtMoney, Btn, EmptyState, toast,
+  Modal, FormField, TextArea, PageHeader,
 } from '../operator/shared'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
 import { loadSellerRecord } from '../../lib/partnerRepo'
 import type { SellerRecord } from '../../lib/partnerRepo'
@@ -55,7 +56,7 @@ export function PartnerSettlementPlan({ partnerId }: { partnerId: string }) {
   if (!plan) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Settlement plan</h1>
+        <PageHeader title="Settlement plan" />
         {rec?.loadError || recError
           ? <Callout tone="danger" title="This did not load">{rec?.loadError ?? recError}</Callout>
           : <Callout tone="warning" title="No plan is assigned yet">
@@ -147,21 +148,15 @@ export function PartnerSettlementPlan({ partnerId }: { partnerId: string }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Settlement plan</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            {plan.name} · {plan.model} · applies to every listing you sell
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
+      <PageHeader title="Settlement plan"
+        description={`${plan.name} · ${plan.model} · applies to every listing you sell`}
+        actions={<>
           <Btn variant="secondary" onClick={download} disabled={gmv === null}
             title={gmv === null ? `${UNKNOWN}, so your position on the ladder cannot be written into the schedule` : undefined}>
-            <Download size={14} /> Download schedule
+            <Download size={14} aria-hidden="true" /> Download schedule
           </Btn>
           <Btn variant="primary" onClick={() => { setWhy(defaultCase); setAsking(true) }}>Request a tier review</Btn>
-        </div>
-      </div>
+        </>} />
 
       {volumeError && (
         <Callout tone="danger" title={UNKNOWN}>
@@ -175,12 +170,12 @@ export function PartnerSettlementPlan({ partnerId }: { partnerId: string }) {
         {ahead && ` At $${fmtMoney(ahead.toGo)} more you move to ${ahead.tier.rate}%.`}
       </Callout>
 
-      <div className="stat-row">
-        <StatCard label="Current rate" value={rate === null ? '—' : `${rate}%`} sublabel={rate === null ? UNKNOWN : plan.model} />
-        <StatCard label="Trailing gross" value={gross ?? '—'} sublabel={gross === null ? UNKNOWN : `Rolling 12 months, paid orders${excluded}`} color="var(--brand-navy)" />
-        <StatCard label="Payout cycle" value={plan.cycle.split(',')[0]} sublabel={plan.cycle.split(',')[1] || ''} />
-        <StatCard label="Holdback" value={plan.hold === 'None' ? 'None' : plan.hold.split('(')[0]} sublabel="Protects against returns" />
-      </div>
+      <KpiRow label="Settlement plan summary">
+        <KpiCard variant="ops" label="Current rate" value={rate === null ? '—' : `${rate}%`} context={rate === null ? UNKNOWN : plan.model} />
+        <KpiCard variant="money" label="Trailing gross" value={gross ?? '—'} context={gross === null ? UNKNOWN : `Rolling 12 months, paid orders${excluded}`} />
+        <KpiCard variant="ops" label="Payout cycle" value={plan.cycle.split(',')[0]} context={plan.cycle.split(',')[1] || ''} />
+        <KpiCard variant="ops" label="Holdback" value={plan.hold === 'None' ? 'None' : plan.hold.split('(')[0]} context="Protects against returns" />
+      </KpiRow>
 
       <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '20px' }} className="op-grid-2col">
         <SectionCard title="Commission tiers" subtitle="Trailing 12-month gross value determines your rate">
@@ -196,9 +191,9 @@ export function PartnerSettlementPlan({ partnerId }: { partnerId: string }) {
                         : next ? `$${fmtMoney(t.from)} to $${fmtMoney(next.from)}`
                         : `Above $${fmtMoney(t.from)}`}
                     </Td>
-                    <Td right>{t.rate}%</Td>
-                    <Td right>{(100 - t.rate).toFixed(1)}%</Td>
-                    <Td right>
+                    <Td kind="num">{t.rate}%</Td>
+                    <Td kind="num">{(100 - t.rate).toFixed(1)}%</Td>
+                    <Td kind="status">
                       {gmv === null ? '—'
                         : active ? <StatusPill status="active" />
                         : gmv >= t.from ? <StatusPill status="cleared" />
@@ -271,7 +266,7 @@ export function PartnerSettlementPlan({ partnerId }: { partnerId: string }) {
 function TermRow({ label, value }: { label: string; value: string }) {
   return (
     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-      <span style={{ color: 'var(--text-tertiary)' }}>{label}</span>
+      <span className="c-sub">{label}</span>
       <span style={{ fontWeight: 600, textAlign: 'right', maxWidth: '60%' }}>{value}</span>
     </div>
   )
