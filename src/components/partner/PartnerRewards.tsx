@@ -4,9 +4,12 @@ import {
   Gift, Plus, TriangleAlert as AlertTriangle, Award, Undo2, Trash2,
 } from 'lucide-react'
 import {
-  SectionCard, StatCard, Btn, Modal, FormField, TextInput, TextArea, Select,
-  Table, Td, toast, fmtInt,
+  SectionCard, Btn, Modal, FormField, TextInput, TextArea, Select,
+  Table, Td, toast, fmtInt, PageHeader,
 } from '../operator/shared'
+import { Tabs } from '../ui/Tabs'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { StatusBadge } from '../ui/StatusBadge'
 import { Callout } from '../OnboardingJourney'
 import { useMarket } from '../../lib/MarketContext'
 import { loadSellerRewards, proposeRule, withdrawProposal } from '../../lib/rewardsRepo'
@@ -47,22 +50,24 @@ const PLAIN = { value_per: 1 }
  * A total that spans currencies, shown as the debts it actually is.
  *
  * A stat tile has one big number in it, so the largest bucket takes that slot
- * and the rest go underneath. What must not happen is the three being added:
- * ₹20,542 + KSh 1,200 + AED 37.60 = 21,779.60, which is a real number and not
- * an amount of anything.
+ * and the rest go underneath as a breakdown (rule 9). What must not happen is
+ * the three being added: ₹20,542 + KSh 1,200 + AED 37.60 = 21,779.60, which is
+ * a real number and not an amount of anything.
  */
-function MoneyStat({ label, list, sublabel, colour, fmt }: {
+function MoneyStat({ label, list, sublabel, warn, fmt }: {
   label: string; list: readonly Money[]; sublabel: string
-  colour?: string; fmt: (n: number, c: string) => string
+  warn?: boolean; fmt: (n: number, c: string) => string
 }) {
   const [lead, ...rest] = list
   return (
-    <StatCard
+    <KpiCard
+      variant="money"
       label={label}
+      unit={lead?.currency}
       value={lead ? fmt(lead.amount, lead.currency) : '—'}
-      sublabel={[rest.map(m => `+ ${fmt(m.amount, m.currency)}`).join(' · '), sublabel]
-        .filter(Boolean).join(' · ')}
-      color={colour}
+      breakdown={rest.length ? rest.map(m => ({ label: m.currency, value: fmt(m.amount, m.currency) })) : undefined}
+      tone={warn ? 'warning' : undefined}
+      context={sublabel}
     />
   )
 }
@@ -108,15 +113,9 @@ export function PartnerRewards({ partnerId }: { partnerId: string }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Rewards</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            Points issued on what you sold, what they cost you, and which of them you chose to fund.
-          </p>
-        </div>
-        <Btn variant="primary" onClick={() => setProposing(true)}><Plus size={14} /> Propose a rule</Btn>
-      </div>
+      <PageHeader title="Rewards"
+        description="Points issued on what you sold, what they cost you, and which of them you chose to fund."
+        actions={<Btn variant="primary" onClick={() => setProposing(true)}><Plus size={14} aria-hidden="true" /> Propose a rule</Btn>} />
 
       {snap.loadError && <Callout tone="danger" title="Some of this page did not load">{snap.loadError}</Callout>}
 
@@ -143,9 +142,9 @@ export function PartnerRewards({ partnerId }: { partnerId: string }) {
         </Callout>
       )}
 
-      <div className="stat-row">
-        <StatCard label="Points issued on your sales" value={fmtInt(cost.issued)}
-                  sublabel={`${cost.movements} movements attributed to you`} />
+      <KpiRow label="Rewards summary">
+        <KpiCard variant="ops" label="Points issued on your sales" value={fmtInt(cost.issued)}
+                 status={`${cost.movements} movements attributed to you`} />
         <MoneyStat label="Cost of issuing" list={cost.issuingCost} fmt={fmtIn}
                    sublabel="Your share only — shared rules are split" />
         <MoneyStat label="Cost of redemptions" list={cost.redemptionCost} fmt={fmtIn}
@@ -154,8 +153,8 @@ export function PartnerRewards({ partnerId }: { partnerId: string }) {
                      : 'Nothing redeemed against you yet'} />
         <MoneyStat label="Lands on your settlement" list={cost.total} fmt={fmtIn}
                    sublabel="Issuing, less clawbacks, plus redemptions"
-                   colour={cost.total.some(m => m.amount > 0) ? 'var(--warning)' : undefined} />
-      </div>
+                   warn={cost.total.some(m => m.amount > 0)} />
+      </KpiRow>
 
       {cost.clawed > 0 && (
         <Callout tone="success" title={`${fmtInt(cost.clawed)} points were taken back`}>
@@ -165,21 +164,16 @@ export function PartnerRewards({ partnerId }: { partnerId: string }) {
         </Callout>
       )}
 
-      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-        {([
-          ['cost', `Every point attributed to you (${snap.movements.length})`],
-          ['rules', `Rules that cost you money (${mine.length})`],
-          ['tier', 'What your tier earns you'],
-        ] as const).map(([id, label]) => (
-          <button key={id} onClick={() => setTab(id)} style={{
-            padding: '8px 15px', borderRadius: 'var(--radius)', cursor: 'pointer',
-            fontSize: 'var(--text-sm)', fontWeight: 600, border: '1px solid var(--border)',
-            background: tab === id ? 'var(--brand-navy)' : 'white',
-            color: tab === id ? 'white' : 'var(--text-secondary)',
-          }}>{label}</button>
-        ))}
-      </div>
+      <Tabs ariaLabel="Rewards views" panelIdPrefix="partner-rewards-panel-" value={tab}
+        onChange={id => setTab(id as 'cost' | 'rules' | 'tier')}
+        tabs={[
+          { id: 'cost', label: 'Every point attributed to you', count: snap.movements.length },
+          { id: 'rules', label: 'Rules that cost you money', count: mine.length },
+          { id: 'tier', label: 'What your tier earns you' },
+        ]} />
 
+      <div role="tabpanel" id={`partner-rewards-panel-${tab}`} aria-labelledby={`partner-rewards-panel-${tab}-tab`}
+           style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       {tab === 'cost' && (
         <>
           {perRule.length > 0 && (
@@ -188,14 +182,14 @@ export function PartnerRewards({ partnerId }: { partnerId: string }) {
               <Table headers={['Rule', 'Your share', 'Points', 'Movements', 'Cost to you']}>
                 {perRule.map(r => (
                   <tr key={r.rule.id}>
-                    <Td>
+                    <Td style={{ minWidth: '200px' }}>
                       <div style={{ fontWeight: 600 }}>{r.rule.name}</div>
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{r.rule.id} · {r.rule.rate}×</div>
+                      <div className="c-sub">{r.rule.id} · {r.rule.rate}×</div>
                     </Td>
                     <Td>{r.yourShare}</Td>
-                    <Td right>{fmtInt(r.points)}</Td>
-                    <Td right>{r.movements}</Td>
-                    <Td right style={{ maxWidth: '150px' }}>
+                    <Td kind="num">{fmtInt(r.points)}</Td>
+                    <Td kind="num">{r.movements}</Td>
+                    <Td kind="num">
                       {r.cost.map(m => (
                         <div key={m.currency}><strong>{fmtIn(m.amount, m.currency)}</strong></div>
                       ))}
@@ -262,6 +256,7 @@ export function PartnerRewards({ partnerId }: { partnerId: string }) {
       )}
 
       {tab === 'tier' && <TierPanel record={record} tiers={tiers} fmt={fmtIn} />}
+      </div>
 
       {proposing && snap.programme && (
         <ProposeModal partnerId={partnerId} programme={snap.programme} existing={snap.rules}
@@ -282,29 +277,25 @@ function MovementRow({ m, snap, fmt }: {
   const negative = Number(m.points) < 0
   return (
     <tr>
-      <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', whiteSpace: 'nowrap' }}>{m.when_date}</Td>
-      <Td>
-        <span style={{
-          display: 'inline-flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap',
-          padding: '2px 9px', borderRadius: 'var(--radius-full)',
-          fontSize: 'var(--text-xs)', fontWeight: 600,
-          background: m.type === 'reverse' ? 'var(--success-bg)' : m.type === 'redeem' ? 'var(--info-bg)' : 'var(--bg-alt)',
-          color: m.type === 'reverse' ? 'var(--success)' : m.type === 'redeem' ? 'var(--info)' : 'var(--text-secondary)',
-        }}>{TYPE_LABEL[m.type] ?? m.type}</span>
+      <Td kind="date">{m.when_date}</Td>
+      <Td kind="status">
+        <StatusBadge tone={m.type === 'reverse' ? 'success' : m.type === 'redeem' ? 'info' : 'neutral'}>
+          {TYPE_LABEL[m.type] ?? m.type}
+        </StatusBadge>
       </Td>
-      <Td>
-        <div style={{ fontSize: 'var(--text-sm)' }}>{m.note ?? '—'}</div>
-        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+      <Td style={{ minWidth: '200px' }}>
+        <div>{m.note ?? '—'}</div>
+        <div className="c-sub">
           {m.ref ?? ''}{rule ? ` · ${rule.name}` : ''}
         </div>
       </Td>
-      <Td right style={{ color: negative ? 'var(--success)' : undefined, fontWeight: 600 }}>
+      <Td kind="num" style={{ color: negative ? 'var(--success)' : undefined, fontWeight: 600 }}>
         {negative ? '' : '+'}{fmtInt(Number(m.points))}
       </Td>
-      <Td right>
+      <Td kind="num">
         <div style={{ fontWeight: 600 }}>{fmt(share.amount, share.currency)}</div>
         {rule && rule.funder === 'shared' && rule.split !== null && (
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{100 - rule.split}% share</div>
+          <div className="c-sub">{100 - rule.split}% share</div>
         )}
       </Td>
     </tr>
@@ -324,38 +315,33 @@ function RuleCard({ rule, partnerId, onChanged }: {
             {rule.name}
             <span style={{ color: 'var(--text-tertiary)', fontWeight: 500 }}> · {rule.id}</span>
           </div>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>
+          <div className="c-sub" style={{ marginTop: '2px' }}>
             {rule.rate}× on {own ? 'your products' : rule.scope === 'vertical' ? `everything in ${rule.scope_id}` : 'everything'}
             {' · '}{rule.from}{rule.to ? ` – ${rule.to}` : ' onwards'}
             {rule.cap_per_order ? ` · capped at ${fmtInt(rule.cap_per_order)} points an order` : ' · no cap'}
           </div>
         </div>
-        <span style={{
-          padding: '3px 11px', borderRadius: 'var(--radius-full)', whiteSpace: 'nowrap',
-          fontSize: 'var(--text-xs)', fontWeight: 700,
-          background: rule.status === 'active' ? 'var(--success-bg)'
-            : rule.status === 'pending' ? 'var(--warning-bg)' : 'var(--bg-alt)',
-          color: rule.status === 'active' ? 'var(--success)'
-            : rule.status === 'pending' ? 'var(--warning)' : 'var(--text-tertiary)',
-        }}>{rule.status === 'pending' ? 'Waiting on the marketplace' : rule.status}</span>
+        <StatusBadge tone={rule.status === 'active' ? 'success' : rule.status === 'pending' ? 'warning' : 'neutral'}>
+          {rule.status === 'pending' ? 'Waiting on the marketplace' : rule.status}
+        </StatusBadge>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px', marginTop: '12px' }}>
         <div>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>Your share</div>
+          <div className="c-sub">Your share</div>
           <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{shareLabel(rule)}</div>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>
+          <div className="c-sub" style={{ marginTop: '2px' }}>
             {FUNDERS[rule.funder].note}
           </div>
         </div>
         <div style={{ gridColumn: 'span 2' }}>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>Why it exists</div>
+          <div className="c-sub">Why it exists</div>
           <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.5 }}>{rule.why}</div>
         </div>
       </div>
 
       {rule.proposed_by && (
-        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '8px' }}>
+        <div className="c-sub" style={{ marginTop: '8px' }}>
           Proposed by {rule.proposed_by} on {rule.proposed_on}
           {rule.decided_on ? ` · answered ${rule.decided_on} by ${rule.decided_by}` : ' · not yet answered'}
         </div>
@@ -368,11 +354,11 @@ function RuleCard({ rule, partnerId, onChanged }: {
 
       {withdrawable && (
         <div style={{ marginTop: '12px' }}>
-          <Btn variant="secondary" size="sm" onClick={async () => {
+          <Btn variant="secondary" onClick={async () => {
             const r = await withdrawProposal(rule)
             toast(r.ok ? (r.note ?? 'Withdrawn') : r.reason, r.ok ? 'success' : 'error')
             await onChanged()
-          }}><Trash2 size={12} /> Withdraw it</Btn>
+          }}><Trash2 size={14} aria-hidden="true" /> Withdraw it<span className="sr-only"> {rule.name}</span></Btn>
         </div>
       )}
     </div>
@@ -516,8 +502,8 @@ function ProposeModal({ partnerId, programme, existing, rates, fmt, by, onClose,
       </FormField>
 
       <div style={{ padding: '12px 14px', borderRadius: 'var(--radius)', background: 'var(--bg-alt)' }}>
-        <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, marginBottom: '6px' }}>What agreeing to this commits you to</div>
-        <ul style={{ margin: 0, paddingLeft: '18px', fontSize: 'var(--text-xs)', lineHeight: 1.7, color: 'var(--text-secondary)' }}>
+        <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, marginBottom: '6px' }}>What agreeing to this commits you to</div>
+        <ul style={{ margin: 0, paddingLeft: '18px', fontSize: 'var(--text-sm)', lineHeight: 1.7, color: 'var(--text-secondary)' }}>
           {proposalImpact(p, rates, fmt).map((l, i) => <li key={i}>{l}</li>)}
         </ul>
       </div>
