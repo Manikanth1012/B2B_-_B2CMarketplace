@@ -130,6 +130,21 @@ Still open:
 - [x] Nothing moves an invoice from open to overdue after its due date (as before). Done in spec 14.
 - [ ] Seller settlement lines and ledger postings are not written for the new orders.
 
+## Now (2026-12-05)
+
+- **Requirement drawer fix** (merged 7d624d1). Documents now have an explicit Mandatory / Optional / Conditional choice, and the condition is asked only for Conditional. Form rows line up at the top. There is a new shared `c-field-row--form` and `c-choice-group`.
+- **Spec 22: risk rules the operator manages.** Branch `risk-rules-editor`, worktree `scratchpad/wt-risk`, in progress.
+  - On/off saves at once.
+  - Operators add rules built from a signal catalogue.
+  - Rules are retired and restored, never deleted.
+  - Migration `20261205100000` goes to the user after the merge.
+- **Spec 23: commission agreed per category.** The spec is written. It starts after spec 22 merges, on branch `commission-per-category`, with migration `20261205200000`.
+  - Plans are managed and versioned by the operator.
+  - Each seller has one accepted plan per category, and the Agreements gate requires it.
+  - Settlement reads the category's plan. The seed keeps every current rate.
+- **Spec 18 task 8a** (partner selling screens) is done and in review.
+- **Follow-up from 8a:** Partner Performance shows demo figures as the seller's own (`./data` and hard-coded numbers). Replace them with real data or "Couldn't load", as the dashboards do.
+
 ## Paused 2026-12-01 (user asked to stop and save tokens for the week)
 
 Where everything stands; nothing half-merged on main:
