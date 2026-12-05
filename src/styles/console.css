@@ -340,3 +340,23 @@ textarea.c-input { resize: vertical; min-height: 88px; height: auto; padding: 10
 .c-sub { color: var(--slate-600); }
 .c-section-pad { padding: var(--space-5); }
 .c-mono { font-family: var(--font-mono); }
+
+/* A share of a target used (spec 24). The words beside it carry the figure. */
+.c-meter { height: 6px; border-radius: var(--radius-full); background: var(--border-light); overflow: hidden; }
+.c-meter__fill { display: block; height: 100%; border-radius: var(--radius-full); background: var(--brand-navy); }
+.c-meter__fill--warning { background: var(--warning); }
+.c-meter__fill--danger { background: var(--danger); }
+.c-meter__fill--done { background: var(--success); }
+
+/* The SLA panel above a ticket's conversation. */
+.c-sla { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border-light); display: flex; flex-direction: column; gap: var(--space-3); }
+.c-sla__head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.c-sla__title { margin: 0; font-size: var(--text-xs); font-weight: 700; color: var(--text-tertiary); text-transform: uppercase; }
+.c-sla__clock { display: flex; flex-direction: column; gap: var(--space-1); }
+.c-sla__label { font-size: var(--text-xs); font-weight: 600; color: var(--text-secondary); }
+.c-sla__figures { font-size: var(--text-xs); color: var(--text); font-variant-numeric: tabular-nums; }
+.c-sla__pending { font-size: var(--text-xs); font-weight: 600; color: var(--warning); }
+.c-sla__history { margin: var(--space-1) 0 0; padding-left: var(--space-5); font-size: var(--text-xs); color: var(--text-secondary); display: flex; flex-direction: column; gap: 2px; }
+.c-sla__source { margin: 0; font-size: var(--text-xs); color: var(--text-tertiary); }
+.c-level-chip { display: inline-flex; align-items: center; padding: 0 var(--space-2); border-radius: var(--radius-pill); background: var(--warning-bg); color: var(--warning); border: 1px solid var(--warning-border); font-size: var(--text-xs); font-weight: 700; line-height: 1.6; }
+.c-due-lines { display: flex; flex-direction: column; gap: 2px; margin-bottom: var(--space-3); font-size: var(--text-xs); color: var(--text-secondary); }
