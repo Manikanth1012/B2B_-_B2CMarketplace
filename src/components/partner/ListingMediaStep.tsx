@@ -12,7 +12,7 @@
  */
 import { useRef, useState } from 'react'
 import { Image as ImageIcon, Film, Trash2, Upload } from 'lucide-react'
-import { Btn, toast } from '../operator/shared'
+import { Btn, TextInput, toast } from '../operator/shared'
 import { addListingMedia, removeListingMedia } from '../../lib/listingMediaRepo'
 import {
   MAX_IMAGES, MIN_EDGE, IMAGE_MAX_BYTES, IMAGE_TYPES, VIDEO_TYPES,
@@ -76,7 +76,7 @@ export function ListingMediaStep({ partnerId, draftId, media, onChange }: {
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
         <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>Media</span>
-        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+        <span className="c-sub">
           1 to {MAX_IMAGES} images · {MIN_EDGE}px minimum · up to {IMAGE_MAX_BYTES / 1024 / 1024} MB each
         </span>
       </div>
@@ -86,7 +86,7 @@ export function ListingMediaStep({ partnerId, draftId, media, onChange }: {
           {shots.map((m, i) => (
             <div key={m.path} style={{
               display: 'flex', gap: '12px', alignItems: 'center', padding: '10px',
-              border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', background: 'white',
+              border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', background: 'var(--surface)',
             }}>
               <div style={{ width: 64, height: 64, flexShrink: 0, borderRadius: 'var(--radius)', overflow: 'hidden', background: 'var(--bg-alt)' }}>
                 {m.kind === 'image'
@@ -94,32 +94,27 @@ export function ListingMediaStep({ partnerId, draftId, media, onChange }: {
                   : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-tertiary)' }}><Film size={22} /></div>}
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginBottom: '4px' }}>
+                <div className="c-sub" style={{ marginBottom: '4px' }}>
                   {m.name}
                   {/* Said rather than left to be discovered — a seller should
                       know which of six photographs became the card. */}
                   {m.kind === 'image' && i === 0 && ' · shown on the card'}
                   {m.kind === 'video' && ' · video'}
                 </div>
-                <input
+                <TextInput
                   value={m.alt}
                   onChange={e => describe(m, e.target.value)}
                   placeholder="Describe it — read by anyone who cannot see it"
                   aria-label={`Description of ${m.name}`}
-                  style={{
-                    width: '100%', padding: '6px 8px', borderRadius: 'var(--radius)',
-                    border: `1px solid ${m.alt.trim() ? 'var(--border)' : 'var(--warning)'}`,
-                    fontSize: 'var(--text-sm)', outline: 'none', color: 'var(--text)',
-                  }}
+                  style={m.alt.trim() ? undefined : { borderColor: 'var(--warning)' }}
                 />
               </div>
-              <button
+              <Btn variant="tertiary" icon
                 onClick={() => remove(m)}
                 aria-label={`Remove ${m.name}`}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-tertiary)' }}
               >
-                <Trash2 size={16} />
-              </button>
+                <Trash2 size={16} aria-hidden="true" />
+              </Btn>
             </div>
           ))}
         </div>
@@ -140,13 +135,13 @@ export function ListingMediaStep({ partnerId, draftId, media, onChange }: {
           {busy ? 'Uploading…' : 'Drop files here, or add one:'}
         </div>
         <div style={{ display: 'flex', gap: '7px', justifyContent: 'center', marginTop: '10px' }}>
-          <Btn variant="secondary" size="sm" disabled={busy || images.length >= MAX_IMAGES}
+          <Btn variant="secondary" disabled={busy || images.length >= MAX_IMAGES}
             onClick={() => imageInput.current?.click()}>
-            <ImageIcon size={14} /> Add image
+            <ImageIcon size={14} aria-hidden="true" /> Add image
           </Btn>
-          <Btn variant="secondary" size="sm" disabled={busy || media.some(m => m.kind === 'video')}
+          <Btn variant="secondary" disabled={busy || media.some(m => m.kind === 'video')}
             onClick={() => videoInput.current?.click()}>
-            <Film size={14} /> Add video
+            <Film size={14} aria-hidden="true" /> Add video
           </Btn>
         </div>
 
@@ -163,7 +158,7 @@ export function ListingMediaStep({ partnerId, draftId, media, onChange }: {
       </div>
 
       {outstanding.length > 0 && (
-        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '8px' }}>
+        <div className="c-sub" style={{ marginTop: '8px' }}>
           Still needs {outstanding.length === 1 ? outstanding[0]
             : `${outstanding.slice(0, -1).join(', ')} and ${outstanding[outstanding.length - 1]}`}.
         </div>
