@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import {
   estimateSla, effectiveSla, slaState, minutesLeft, fmtLeft, fmtSigned, parsePayload, payloadVerdict,
-  provenance, medianFirstResponse, canGoLive, syncFailing,
+  provenance, medianFirstResponse, canGoLive, syncFailing, showCentral, outboxStatus,
 } from './ticketSla'
-import type { EscalationStep, SlaTicket, TicketSla, TicketingConnection } from './ticketSla'
+import type { EscalationStep, SlaTicket, TicketSla, TicketingConnection, OutboxRow } from './ticketSla'
+
+const fmt = (iso: string) => iso
 
 const OPEN = '2026-12-01T00:00:00Z'
 const at = (m: number) => new Date(Date.parse(OPEN) + m * 60000)
@@ -67,9 +69,22 @@ describe('the local estimate', () => {
     expect(estimateSla(ticket({ status: 'closed', resolved_at: at(600).toISOString() }), T, MATRIX, at(900)).state).toBe('breached')
   })
 
-  it('uses a central row as it came, and the policy when nothing is stored', () => {
-    const central = { ...estimateSla(ticket(), T, MATRIX, at(10)), source: 'central' as const, state: 'at_risk' as const }
-    expect(effectiveSla(ticket(), central, [], MATRIX, at(10))).toBe(central)
+  it('uses a central row only while live and syncing; otherwise the estimate', () => {
+    const P2 = [{ priority: 'P2', label: 'High', respond_mins: 120, resolve_mins: 480 }]
+    const central = { ...estimateSla(ticket(), T, MATRIX, at(10)), source: 'central' as const, state: 'breached' as const, external_key: 'INC1' }
+    expect(effectiveSla(ticket(), central, P2, MATRIX, at(10), conn({ mode: 'live', status: 'connected' }))).toBe(central)
+    for (const c of [null, conn(), conn({ mode: 'live', last_error_at: at(5).toISOString() })]) {
+      const e = effectiveSla(ticket(), central, P2, MATRIX, at(10), c)
+      expect(e?.source).toBe('local_estimate')
+      expect(e?.state).toBe('on_track')
+    }
+    /* A sandbox demo row shows in sandbox, and never once live. */
+    const demo = { ...central, external_key: 'DEMO-T1' }
+    expect(showCentral(demo, conn())).toBe(true)
+    expect(showCentral(demo, conn({ mode: 'live' }))).toBe(false)
+  })
+
+  it('takes the policy when nothing is stored', () => {
     const e = effectiveSla(ticket(), undefined, [{ priority: 'P2', label: 'High', respond_mins: 120, resolve_mins: 480 }], MATRIX, at(10))
     expect(e?.policy).toBe('P2 High')
     expect(e?.resolve_target_mins).toBe(480)
@@ -98,6 +113,9 @@ describe('time left', () => {
     expect(minutesLeft(p, at(300))).toBe(380)
     const m = estimateSla(ticket({ status: 'resolved', resolved_at: at(50).toISOString() }), T, MATRIX, at(300))
     expect(minutesLeft(m, at(300))).toBeNull()
+    /* A settled ticket that breached is not "overdue by" a growing amount. */
+    const late = estimateSla(ticket({ status: 'closed', resolved_at: at(600).toISOString() }), T, MATRIX, at(900))
+    expect(minutesLeft(late, at(900), true)).toBeNull()
   })
 
   it('formats time left and overdue by', () => {
@@ -141,13 +159,16 @@ describe('provenance and the connection', () => {
   const central: TicketSla = { ...estimateSla(ticket(), T, MATRIX, at(0)), source: 'central', external_key: 'INC0012345', synced_at: at(0).toISOString() }
 
   it('names the system, the sync and the key for central figures', () => {
-    expect(provenance(central, conn(), at(3))).toBe('From ServiceNow · synced 3 min ago · INC0012345')
+    expect(provenance(central, conn(), at(3), fmt)).toBe('From ServiceNow · synced 3 min ago · INC0012345')
+    expect(provenance({ ...central, external_key: 'DEMO-T1' }, conn(), at(3), fmt)).toBe('Demo (sandbox) · synced 3 min ago · DEMO-T1')
   })
 
   it('labels the estimate, and a failed sync', () => {
     const est = estimateSla(ticket(), T, MATRIX, at(0))
-    expect(provenance(est, null, at(0))).toBe('Estimated here: no ticketing system connected')
-    expect(provenance(est, conn({ last_error_at: at(5).toISOString() }), at(10))).toMatch(/^Estimated here: last sync failed at /)
+    expect(provenance(est, null, at(0), fmt)).toBe('Estimated here: no ticketing system connected')
+    expect(provenance(est, conn({ last_error_at: at(5).toISOString() }), at(10), fmt))
+      .toBe(`Estimated here: last sync failed at ${at(5).toISOString()}`)
+    expect(provenance(est, conn({ mode: 'live' }), at(10), fmt)).toBe('Estimated here: not yet synced from ServiceNow')
     expect(syncFailing(conn({ last_error_at: at(5).toISOString(), last_sync_at: at(6).toISOString() }))).toBe(false)
   })
 
@@ -169,5 +190,21 @@ describe('provenance and the connection', () => {
     ]
     expect(medianFirstResponse(ts, {}, now)).toBe(30)
     expect(medianFirstResponse([], {}, now)).toBeNull()
+  })
+})
+
+describe('escalation requests to the central system', () => {
+  const row = (id: number, state: OutboxRow['state'], minsAgo: number): OutboxRow => ({
+    id, ticket_id: 'T1', kind: 'escalate', payload: {}, state, requested_by: null,
+    requested_at: at(100 - minsAgo).toISOString(), confirmed_at: null,
+  })
+
+  it('is pending while young, not confirmed once failed or expired, and none once confirmed', () => {
+    expect(outboxStatus([], 'T1', at(100))).toBeNull()
+    expect(outboxStatus([row(1, 'pending', 5)], 'T1', at(100))).toBe('pending')
+    expect(outboxStatus([row(1, 'sent', 31)], 'T1', at(100))).toBe('failed')
+    expect(outboxStatus([row(1, 'failed', 5)], 'T1', at(100))).toBe('failed')
+    expect(outboxStatus([row(1, 'failed', 20), row(2, 'confirmed', 5)], 'T1', at(100))).toBeNull()
+    expect(outboxStatus([row(1, 'pending', 5)], 'T2', at(100))).toBeNull()
   })
 })

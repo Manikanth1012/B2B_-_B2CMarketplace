@@ -43,6 +43,9 @@ import { AccountPage } from './account/AccountPage'
 import { AccountTabs } from './account/AccountTabs'
 import { BentoCard, Dialog, StatusBadge } from './ui'
 import { statusTone } from '../lib/consoleTone'
+import { loadRequesterSla } from '../lib/ticketSlaRepo'
+import type { RequesterSla } from '../lib/ticketSlaRepo'
+import { TicketDueLines } from './TicketDueLines'
 
 type Tab = 'profile' | 'security' | 'notifications' | 'activity' | 'household' | 'wallet' | 'refunds' | 'bills' | 'support'
 
@@ -1681,6 +1684,10 @@ function SupportTab({ tickets: initialTickets, showToast }: { tickets: ConsumerT
   const [files, setFiles] = useState<File[]>([])
   const [submitting, setSubmitting] = useState(false)
   const ticketsPage = usePaging(tickets, { initialSize: 10 })
+  /* Reply-by and resolve-by times from the SLA the desk works to (spec 24);
+     none before the migration, and the list reads as it always did. */
+  const [due, setDue] = useState<Record<string, RequesterSla>>({})
+  useEffect(() => { void loadRequesterSla().then(setDue).catch(() => setDue({})) }, [])
 
   const createTicket = async () => {
     if (!subject || !message) { showToast('Subject and message are required'); return }
@@ -1831,6 +1838,7 @@ function SupportTab({ tickets: initialTickets, showToast }: { tickets: ConsumerT
                     <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
                       {t.id} · {t.category} · opened {openedOn(t)} · {t.channel}
                     </div>
+                    {t.status !== 'resolved' && t.status !== 'closed' && <TicketDueLines sla={due[t.id]} />}
                     {t.owner && (
                       <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
                         Owner: {t.owner}

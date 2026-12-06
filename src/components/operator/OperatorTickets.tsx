@@ -15,7 +15,7 @@ import { StatusBadge } from '../ui/StatusBadge'
 import { TicketSlaPanel } from './TicketSlaPanel'
 import { loadSlaBook, requestEscalation, demoSync, NO_SLA } from '../../lib/ticketSlaRepo'
 import type { SlaBook } from '../../lib/ticketSlaRepo'
-import { effectiveSla, minutesLeft, fmtSigned, STATE_TEXT, stateTone, medianFirstResponse } from '../../lib/ticketSla'
+import { effectiveSla, minutesLeft, fmtSigned, STATE_TEXT, stateTone, medianFirstResponse, outboxStatus } from '../../lib/ticketSla'
 import type { TicketSla } from '../../lib/ticketSla'
 
 const SETTLED = ['resolved', 'closed']
@@ -66,11 +66,16 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
   }, [slaBook.available])
 
   const slaOf = (t: OperatorTicket): TicketSla | null => slaBook.available
-    ? effectiveSla(t, slaBook.rows[t.id], slaBook.policies, slaBook.matrix, now)
+    ? effectiveSla(t, slaBook.rows[t.id], slaBook.policies, slaBook.matrix, now, slaBook.connection)
     : null
-  const pendingFor = (id: string): string | null => slaBook.outbox.some(o => o.ticket_id === id && o.kind === 'escalate')
-    ? slaBook.connection?.system_name || 'the ticketing system'
-    : null
+  /* The ticket's latest escalation request: still waiting for the central
+     system (Escalate hidden), or not confirmed (failed or expired; Escalate
+     back, to retry). */
+  const requestFor = (id: string): { status: 'pending' | 'failed'; system: string } | null => {
+    const status = outboxStatus(slaBook.outbox, id, now)
+    return status ? { status, system: slaBook.connection?.system_name || 'the ticketing system' } : null
+  }
+  const pendingFor = (id: string): boolean => requestFor(id)?.status === 'pending'
 
   /* Content feedback is a different kind of work, worked on its own screen and
      never counted against the service SLA. This queue is service-only; the
@@ -139,7 +144,17 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
     if (!selected) return
     if (!reply.trim()) { toast('Reply cannot be empty', 'error'); return }
     const messages = [...selected.messages, { who: 'Operator Admin', when: new Date().toISOString().slice(0, 16).replace('T', ' '), text: reply }]
-    await supabase.from('support_tickets').update({ messages, waiting_on_customer: false }).eq('id', selected.id)
+    /* Clearing "waiting on the customer" banks the paused time first, as the
+       guard does for a requester's reply — the guard skips the desk, and
+       without this the pause vanishes and the clock jumps. */
+    const pause: Record<string, unknown> = { waiting_on_customer: false }
+    if (selected.waiting_on_customer) {
+      const since = selected.waiting_since ? Date.parse(selected.waiting_since) : NaN
+      pause.waiting_minutes = (selected.waiting_minutes ?? 0)
+        + (Number.isNaN(since) ? 0 : Math.max(0, Math.floor((Date.now() - since) / 60000)))
+      pause.waiting_since = null
+    }
+    await supabase.from('support_tickets').update({ messages, ...pause }).eq('id', selected.id)
     toast('Reply sent')
     setReply('')
     await refresh()
@@ -313,8 +328,9 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
                 <tr key={t.id} onClick={() => { setSelected(t); setAttachments([]); void loadAttachments(t.id).then(setAttachments) }} style={{ cursor: 'pointer', background: selected?.id === t.id ? 'var(--bg-alt)' : 'transparent' }}>
                   <Td kind="text" title={t.subject}>
                     <div style={{ display: 'flex', alignItems: 'flex-start', gap: '4px' }}>
-                      {t.breached && <AlertTriangle size={14} style={{ color: 'var(--danger)', flex: 'none', marginTop: '3px' }} />}
-                      {t.escalated && <AlertTriangle size={14} style={{ color: 'var(--warning)', flex: 'none', marginTop: '3px' }} />}
+                      {/* With SLA figures the icons follow the same clock as the badge and the KPIs. */}
+                      {(s ? s.state === 'breached' : t.breached) && <AlertTriangle size={14} style={{ color: 'var(--danger)', flex: 'none', marginTop: '3px' }} />}
+                      {(s ? s.escalation_level > 0 : t.escalated) && <AlertTriangle size={14} style={{ color: 'var(--warning)', flex: 'none', marginTop: '3px' }} />}
                       <span className="c-td__clamp" style={{ WebkitLineClamp: 2 }} title={t.subject}>{t.subject}</span>
                     </div>
                   </Td>
@@ -387,8 +403,12 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
                 const s = slaOf(selected)
                 return s && (
                   <TicketSlaPanel sla={s} openedAt={selected.opened_at} now={now}
+                    settled={SETTLED.includes(selected.status)}
                     events={slaBook.escalations.filter(e => e.ticket_id === selected.id)}
-                    pending={pendingFor(selected.id)} connection={slaBook.connection} />
+                    request={requestFor(selected.id)} connection={slaBook.connection}
+                    /* Sandbox only, open tickets only: the central path end to end without a real system. */
+                    onDemoSync={slaBook.connection?.mode === 'sandbox' && !SETTLED.includes(selected.status)
+                      ? () => void handleDemoSync(selected.id) : undefined} />
                 )
               })()}
 
@@ -419,10 +439,6 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
                   {(slaBook.available
                     ? !SETTLED.includes(selected.status) && !pendingFor(selected.id) && (slaOf(selected)?.escalation_level ?? 0) < 3
                     : !selected.escalated) && <Btn variant="secondary" onClick={() => handleEscalate(selected.id)}>Escalate</Btn>}
-                  {/* Sandbox only: shows the central path end to end without a real system. */}
-                  {slaBook.available && slaBook.connection?.mode !== 'live' && (
-                    <Btn variant="secondary" onClick={() => handleDemoSync(selected.id)}>Demo sync</Btn>
-                  )}
                   {(selected.status === 'open' || selected.status === 'new' || selected.status === 'escalated') && (
                     <Btn variant="success" onClick={() => { setResolution(reply); setResolving(true) }}>Resolve</Btn>
                   )}

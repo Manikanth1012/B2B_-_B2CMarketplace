@@ -122,6 +122,14 @@ export async function loadConnection(): Promise<{ available: boolean; connection
   return { available: true, connection: (data ?? null) as TicketingConnection | null }
 }
 
+/** The escalation ladder per priority, read-only here. Empty before the migration. */
+export async function loadMatrix(): Promise<EscalationStep[]> {
+  const { data, error } = await supabase.from('ticket_escalation_matrix').select('*')
+    .order('priority').order('level') as Res
+  if (error) return []
+  return (data ?? []) as EscalationStep[]
+}
+
 /** What a requester may read: due times and the state of their own tickets. */
 export interface RequesterSla {
   ticket_id: string

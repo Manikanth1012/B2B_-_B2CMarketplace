@@ -1,10 +1,43 @@
 import { useEffect, useState } from 'react'
-import { SectionCard, EmptyState, Btn, FormField, TextInput, Select, toast, PageHeader, FieldRow, fmtDateTime } from './shared'
+import { SectionCard, EmptyState, Btn, FormField, TextInput, Select, toast, PageHeader, FieldRow, fmtDateTime, Table, Td } from './shared'
 import { StatusBadge } from '../ui/StatusBadge'
-import { loadConnection, saveConnection, testConnection } from '../../lib/ticketSlaRepo'
+import { loadConnection, saveConnection, testConnection, loadMatrix } from '../../lib/ticketSlaRepo'
 import type { ConnectionForm } from '../../lib/ticketSlaRepo'
 import { CONNECTION_STATUS_TEXT, connectionTone, canGoLive, syncFailing } from '../../lib/ticketSla'
-import type { TicketingConnection, AuthMethod } from '../../lib/ticketSla'
+import type { TicketingConnection, AuthMethod, EscalationStep } from '../../lib/ticketSla'
+
+/**
+ * The escalation ladder, read-only: priority by level, the share of the
+ * resolution target after which each level fires and who it goes to. Pulled
+ * from the central system, or the local default until it sends one; edits
+ * happen there, never here.
+ */
+function MatrixCard({ matrix, system }: { matrix: readonly EscalationStep[]; system: string | null }) {
+  const central = matrix.some(m => m.source === 'central')
+  const priorities = [...new Set(matrix.map(m => m.priority))].sort()
+  const cell = (p: string, level: number) => {
+    const m = matrix.find(x => x.priority === p && x.level === level)
+    return m ? <>{m.share_pct}%<div className="c-sub">{m.escalate_to}</div></> : '—'
+  }
+  return (
+    <SectionCard title="Escalation matrix"
+      subtitle={central ? `Edited in ${system || 'the central system'}; shown here read-only.` : 'The local default, until the central system sends its own.'}
+      action={<StatusBadge tone={central ? 'info' : 'neutral'}>{central ? `From ${system || 'the central system'}` : 'Local default'}</StatusBadge>}>
+      {matrix.length === 0 ? <EmptyState message="No escalation matrix has loaded." /> : (
+        <Table headers={['Priority', 'Level 1', 'Level 2', 'Level 3']}>
+          {priorities.map(p => (
+            <tr key={p}>
+              <Td kind="status"><strong>{p}</strong></Td>
+              <Td kind="text">{cell(p, 1)}</Td>
+              <Td kind="text">{cell(p, 2)}</Td>
+              <Td kind="text">{cell(p, 3)}</Td>
+            </tr>
+          ))}
+        </Table>
+      )}
+    </SectionCard>
+  )
+}
 
 const AUTH: { id: AuthMethod; label: string }[] = [
   { id: 'api_key', label: 'API key' },
@@ -33,8 +66,10 @@ export function OperatorTicketing() {
   const [secret, setSecret] = useState('')
   const [busy, setBusy] = useState<null | 'save' | 'test' | 'mode'>(null)
   const [checks, setChecks] = useState<string[]>([])
+  const [matrix, setMatrix] = useState<EscalationStep[]>([])
 
   useEffect(() => {
+    void loadMatrix().then(setMatrix).catch(() => setMatrix([]))
     void loadConnection().then(r => {
       setAvailable(r.available)
       setConn(r.connection)
@@ -126,6 +161,8 @@ export function OperatorTicketing() {
           {!dirty && !live && !goLive && conn?.base_url && <p className="c-sub">Run a passing test before going live.</p>}
         </div>
       </SectionCard>
+
+      <MatrixCard matrix={matrix} system={conn?.system_name ?? null} />
 
       <SectionCard title="Status">
         <div className="c-section-pad" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>

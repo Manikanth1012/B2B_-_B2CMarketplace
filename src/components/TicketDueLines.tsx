@@ -1,9 +1,5 @@
 import type { RequesterSla } from '../lib/ticketSlaRepo'
-
-function when(at: string): string {
-  const d = new Date(at)
-  return `${d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })} ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
-}
+import { fmtDateTime as when } from './operator/shared'
 
 /**
  * What a requester is promised on one ticket (spec 24): "We'll reply by …" and
