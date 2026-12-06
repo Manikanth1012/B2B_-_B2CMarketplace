@@ -12,6 +12,7 @@ import type { PartnerDirectoryRow } from '../../lib/partnerRepo'
 import { canClearGate, gateIdFor, GATES, SLA_DAYS, deriveTaskState, journeyProgress } from '../../lib/onboarding'
 import type { JourneyStep } from '../../lib/onboarding'
 import { TechChecklist } from '../TechChecklist'
+import { CategoryPlansPanel } from '../CategoryPlansPanel'
 import { JourneyRail, GateDetail, Callout } from '../OnboardingJourney'
 import { ApplicationsQueue } from './ApplicationsQueue'
 import { RequirementsTab } from './OnboardingRequirements'
@@ -311,6 +312,7 @@ function GateActions({ step, snap, onClear, onNote }: {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', borderTop: '1px solid var(--border-light)', paddingTop: '16px' }}>
       {isTech && <TechChecklist tech={snap.tech} mode="operator" />}
+      {gateIdFor(step.row) === 'agree' && <CategoryPlansPanel partnerId={step.row.partner_id} mode="desk" />}
 
       {!verdict.ok && <Callout tone="warning" title="This gate cannot be cleared from here">{verdict.reason}</Callout>}
 

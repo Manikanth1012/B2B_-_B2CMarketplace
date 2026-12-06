@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { CircleAlert as AlertCircle, Clock, CircleCheck as Check, FileText, Plus } from 'lucide-react'
 import { SectionCard, EmptyState, Btn, Modal, FormField, TextInput, TextArea, Select, toast } from '../operator/shared'
 import { TechChecklist } from '../TechChecklist'
+import { CategoryPlansPanel } from '../CategoryPlansPanel'
 import { JourneyRail, GateDetail, Callout } from '../OnboardingJourney'
 import { EvidenceLink } from '../EvidenceLink'
 import { OnboardingFollowups } from '../OnboardingFollowups'
@@ -136,6 +137,7 @@ export function PartnerOnboarding({ partnerId }: { partnerId: string }) {
         <SectionCard title={step.gate.name} subtitle="What you sent, and what this gate asks for">
           <div style={{ padding: '18px 20px' }}>
             <GateDetail step={step} previous={previous} viewer={viewer}>
+              {gateIdFor(step.row) === 'agree' && <CategoryPlansPanel partnerId={partnerId} mode="seller" />}
               {step.row.status === 'current' && gateIdFor(step.row) === 'tech' && (
                 <div style={{ borderTop: '1px solid var(--border-light)', paddingTop: '16px' }}>
                   <h4 style={{ fontSize: 'var(--text-sm)', fontWeight: 700, marginBottom: '4px' }}>Integration milestone</h4>

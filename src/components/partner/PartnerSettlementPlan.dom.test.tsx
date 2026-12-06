@@ -19,6 +19,11 @@ vi.mock('../../lib/fulfilmentRepo', () => ({
 }))
 vi.mock('../../lib/supportRepo', () => ({ loadSupport: vi.fn(), raiseTicket: vi.fn() }))
 vi.mock('../../lib/attachmentRepo', () => ({ attachFile: vi.fn() }))
+/* Commission by category (spec 23) is covered in CategoryPlansPanel.dom.test;
+   here it reads as not migrated yet, which renders nothing. */
+vi.mock('../../lib/commissionRepo', () => ({
+  loadCategoryPlans: async () => ({ ok: false, missing: true, error: 'not migrated' }),
+}))
 
 import { PartnerSettlementPlan } from './PartnerSettlementPlan'
 import { PartnerDashboard } from './PartnerDashboard'

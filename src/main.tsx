@@ -17,6 +17,7 @@ import './styles/account-view.css'
 import './styles/enquiries.css'
 import './styles/bundles.css'
 import './styles/pricebooks.css'
+import './styles/commission.css'
 import './styles/design-system.css'
 
 /* A screen's code that fails to load is most often a deploy that renamed the
