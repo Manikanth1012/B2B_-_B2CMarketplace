@@ -97,8 +97,7 @@ export function PartnerDeveloper({ partnerId }: { partnerId: string }) {
                    : `${liveUsage.successRate}% succeeded · busiest day ${fmtInt(liveUsage.peakDay)} of ${fmtInt(LIMITS.production.quota)}${liveUsage.nearLimit ? ' · near the daily limit' : ''}`}
                  tone={liveUsage.nearLimit ? 'warning' : undefined} />
         <KpiCard variant="ops" label="Waiting on the marketplace" value={String(pending.length)}
-                 status={pending.length ? 'Production requests being decided' : 'Nothing outstanding'}
-                 tone={pending.length ? 'warning' : undefined} />
+                 status={pending.length ? 'Production requests being decided' : 'Nothing outstanding'} />
       </KpiRow>
 
       <Tabs ariaLabel="Developer sections" panelIdPrefix="partner-developer-panel-" value={tab}

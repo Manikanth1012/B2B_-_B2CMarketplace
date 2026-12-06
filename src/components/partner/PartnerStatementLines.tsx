@@ -106,8 +106,8 @@ export function PartnerStatementLines({ partnerId }: { partnerId: string }) {
           background: check.ok ? 'var(--success-bg)' : 'var(--danger-bg)',
         }}>
           {check.ok
-            ? <CheckCircle size={16} style={{ color: 'var(--success)', flexShrink: 0, marginTop: '2px' }} />
-            : <AlertTriangle size={16} style={{ color: 'var(--danger)', flexShrink: 0, marginTop: '2px' }} />}
+            ? <CheckCircle size={16} aria-hidden="true" style={{ color: 'var(--success)', flexShrink: 0, marginTop: '2px' }} />
+            : <AlertTriangle size={16} aria-hidden="true" style={{ color: 'var(--danger)', flexShrink: 0, marginTop: '2px' }} />}
           <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.5 }}>
             {check.ok ? (
               <>

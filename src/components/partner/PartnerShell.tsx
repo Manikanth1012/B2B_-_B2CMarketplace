@@ -115,7 +115,7 @@ export function PartnerShell({ view, onNavigate, onSignOut, children }: PartnerS
 
         <div className="cpe-side__foot">
           <button onClick={onSignOut} className="cpe-side__item">
-            <span className="cpe-side__icon"><LogOut size={18} /></span> Sign out
+            <span className="cpe-side__icon"><LogOut size={18} aria-hidden="true" /></span> Sign out
           </button>
         </div>
       </aside>
@@ -173,16 +173,16 @@ export function PartnerShell({ view, onNavigate, onSignOut, children }: PartnerS
             <AccountMenu
               initials="RK" name="Rajesh Kumar" role="Seller Operations" org="Nimbus Sensors"
               colour="var(--brand-navy)"
-              onSignOut={onSignOut} signOutIcon={<LogOut size={16} />}
+              onSignOut={onSignOut} signOutIcon={<LogOut size={16} aria-hidden="true" />}
               items={[
-                { icon: <User size={16} />, label: 'My details', onClick: () => onNavigate('pt-profile') },
+                { icon: <User size={16} aria-hidden="true" />, label: 'My details', onClick: () => onNavigate('pt-profile') },
                 /* The card is on My details, and it lists the active sessions
                    too — so one item rather than two that land in the same
                    place. It had no name to aim at until `SectionCard` grew an
                    anchor, which is why it did nothing at all. */
-                { icon: <KeyRound size={16} />, label: 'Sign-in & security', onClick: () => onNavigate('pt-profile', 'security') },
-                { icon: <BellIcon size={16} />, label: 'Notifications', onClick: () => onNavigate('pt-notifications') },
-                { icon: <BookOpen size={16} />, label: 'Knowledge base', onClick: () => onNavigate('pt-kb') },
+                { icon: <KeyRound size={16} aria-hidden="true" />, label: 'Sign-in & security', onClick: () => onNavigate('pt-profile', 'security') },
+                { icon: <BellIcon size={16} aria-hidden="true" />, label: 'Notifications', onClick: () => onNavigate('pt-notifications') },
+                { icon: <BookOpen size={16} aria-hidden="true" />, label: 'Knowledge base', onClick: () => onNavigate('pt-kb') },
               ]}
             />
           </div>

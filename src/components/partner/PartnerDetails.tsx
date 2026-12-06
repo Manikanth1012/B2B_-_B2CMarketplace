@@ -51,7 +51,7 @@ function Pill({ tone, children }: { tone: Tone; children: React.ReactNode }) {
   const map: Record<Tone, 'success' | 'warning' | 'danger' | 'info' | 'neutral'> = {
     good: 'success', warn: 'warning', bad: 'danger', info: 'info', quiet: 'neutral',
   }
-  return <StatusBadge tone={map[tone]}>{children}</StatusBadge>
+  return <StatusBadge tone={map[tone]} icon={null}>{children}</StatusBadge>
 }
 
 export function PartnerDetails({ partnerId, anchor }: { partnerId: string; anchor?: string }) {
@@ -114,11 +114,15 @@ export function PartnerDetails({ partnerId, anchor }: { partnerId: string; ancho
       <Tabs ariaLabel="My details sections" panelIdPrefix="partner-details-panel-" value={tab}
             onChange={id => setTab(id as Tab)}
             tabs={([
-              ['you', 'You and sign-in'],
-              ['contacts', `How we reach you (${snap.contacts.length})`],
-              ['settlement', 'Settlement and tax'],
-              ['golive', `Go-live (${rows.filter(r => r.state === 'trading').length} trading)`],
-            ] as const).map(([id, label]) => ({ id, label, count: badges[id] > 0 ? badges[id] : undefined }))} />
+              ['you', 'You and sign-in', false],
+              ['contacts', `How we reach you (${snap.contacts.length})`, true],
+              ['settlement', 'Settlement and tax', false],
+              ['golive', `Go-live (${rows.filter(r => r.state === 'trading').length} trading)`, true],
+            ] as const).map(([id, label, hasTotal]) => hasTotal
+              /* The label already carries its own total, so the attention
+                 number is spoken, not shown beside it. */
+              ? { id, label: <>{label}{badges[id] > 0 && <span className="sr-only"> {badges[id]} needing attention</span>}</> }
+              : { id, label, count: badges[id] > 0 ? badges[id] : undefined })} />
 
       <div role="tabpanel" id={`partner-details-panel-${tab}`} aria-labelledby={`partner-details-panel-${tab}-tab`}
            style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
@@ -533,7 +537,7 @@ function ContactsTab({ snap, partnerId, onChanged }: {
                       await onChanged()
                     }}>Send confirmation</Btn>}
                 {canRemoveContact(c).ok ? (
-                  <button onClick={() => setRemoving(c)} title="Remove"
+                  <button onClick={() => setRemoving(c)} title="Remove" aria-label={`Remove ${c.value}`}
                           style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--danger)', padding: '4px' }}>
                     <Trash2 size={15} aria-hidden="true" />
                   </button>

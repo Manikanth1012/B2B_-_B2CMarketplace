@@ -286,7 +286,7 @@ function DisputeCard({ d, onRespond }: { d: Dispute; onRespond: () => void }) {
                       <Btn variant="secondary" size="sm" onClick={() => void open(a)}>Open</Btn>
                     )}
                     {!settled && (
-                      <Btn variant="secondary" size="sm" onClick={() => void withdraw(a)}>
+                      <Btn variant="secondary" size="sm" aria-label={`Withdraw ${a.filename}`} onClick={() => void withdraw(a)}>
                         <Trash2 size={13} aria-hidden="true" />
                       </Btn>
                     )}

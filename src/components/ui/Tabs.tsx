@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import type React from 'react'
 
-export interface TabDef { id: string; label: string; count?: number; disabled?: boolean }
+export interface TabDef { id: string; label: React.ReactNode; count?: number; disabled?: boolean }
 
 /**
  * Controlled tabs with automatic activation: arrow keys, Home and End move

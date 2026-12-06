@@ -5,7 +5,7 @@ import {
   SectionCard, Table, Td, StatusPill, fmtInt, Btn, toast,
   Modal, FormField, TextArea, PageHeader, RowActions,
 } from '../operator/shared'
-import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
 import { StatusBadge } from '../ui/StatusBadge'
 import { Callout } from '../OnboardingJourney'
 import { PartnerStatementLines } from './PartnerStatementLines'
@@ -18,7 +18,7 @@ import type { SellerRecord } from '../../lib/partnerRepo'
 import { loadDocumentSetup } from '../../lib/documentRepo'
 import { taxLabelFor } from '../../lib/billTemplate'
 import { useMarket } from '../../lib/MarketContext'
-import { byCurrency, formatGroups, money } from '../../lib/money'
+import { byCurrency, money } from '../../lib/money'
 import type { DocumentSetup } from '../../lib/documentRepo'
 import { statementFacts } from '../../lib/documentFacts'
 import type { StatementRow } from '../../lib/documentFacts'
@@ -168,7 +168,7 @@ export function PartnerSettlement({ partnerId }: { partnerId: string }) {
             {/* What the seller's own bank will receive, not what the marketplace
                 booked. Kestrel Devices banks with HDFC in Bengaluru and was being
                 shown a dollar figure its account cannot take. */}
-            <KpiCard variant="money" label="Due to you" value={formatGroups(dueBy, fmtIn, book(0))}
+            <KpiCard variant="money" label="Due to you" {...groupsToKpi(dueBy, fmtIn, book(0))}
                      context={due > 0 ? 'Across statements not yet paid, in the money each is remitted in' : 'Everything raised has been paid'}
                      tone="success" />
             <KpiCard variant="money" label={`Gross — ${current!.period}`} value={book(current!.gross)}
@@ -272,7 +272,7 @@ export function PartnerSettlement({ partnerId }: { partnerId: string }) {
                         </div>
                       )}
                     </Td>
-                    <Td kind="status">
+                    <Td kind="status" nowrap={false}>
                       <StatusPill status={s.status} />
                       <div style={{ marginTop: 'var(--space-1)' }}>
                         {ok
