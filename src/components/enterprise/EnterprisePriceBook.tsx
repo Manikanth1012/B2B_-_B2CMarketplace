@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
-import { SectionCard, Table, Td, StatusPill, Btn, toast, fmtDate, FormField, TextArea, Select, EmptyState } from '../operator/shared'
+import { SectionCard, Table, Td, StatusPill, Btn, toast, fmtDate, FormField, TextArea, Select, EmptyState, PageHeader, FieldRow } from '../operator/shared'
 import { Callout } from '../OnboardingJourney'
 import { PriceTag } from '../pricebooks/PriceTag'
 import { RuleCards } from '../pricebooks/RuleCards'
@@ -105,8 +105,8 @@ export function EnterprisePriceBook() {
     const saved = charged ? Math.max(0, charged.saving) : 0
     return (
       <tr key={p.id}>
-        <Td>{nameOf(p)}</Td>
-        <Td>
+        <Td kind="text" clamp>{nameOf(p)}</Td>
+        <Td kind="num">
           {pub !== null ? <PriceTag price={price} published={pub} currency={p.currency} /> : <PriceTag price={p.unit_price} published={p.unit_price} currency={p.currency} />}
           {charged && charged.clamp !== 'none' && (
             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--warning)', fontWeight: 600 }}>
@@ -114,15 +114,15 @@ export function EnterprisePriceBook() {
             </div>
           )}
         </Td>
-        <Td right>{pub !== null ? <PriceTag price={pub} published={pub} currency={p.currency} /> : '—'}</Td>
-        <Td right>{saved > 0 ? fmtRow(saved, p.currency, price, pub ?? 0) : '—'}</Td>
-        <Td>{p.currency}</Td>
-        <Td>{fmtDate(p.starts_on)} – {p.ends_on ? fmtDate(p.ends_on) : 'open-ended'}</Td>
-        <Td><StatusPill status={priceStandingStatus(standing)} label={standing} /></Td>
+        <Td kind="num">{pub !== null ? <PriceTag price={pub} published={pub} currency={p.currency} /> : '—'}</Td>
+        <Td kind="num">{saved > 0 ? fmtRow(saved, p.currency, price, pub ?? 0) : '—'}</Td>
+        <Td kind="id">{p.currency}</Td>
+        <Td kind="date">{fmtDate(p.starts_on)} – {p.ends_on ? fmtDate(p.ends_on) : 'open-ended'}</Td>
+        <Td kind="status"><StatusPill status={priceStandingStatus(standing)} label={standing} /></Td>
       </tr>
     )
   }
-  const headers = ['Listing', 'Your price', { label: 'Published', align: 'right' as const }, { label: 'Saving', align: 'right' as const }, 'Currency', 'From – to', 'Standing']
+  const headers = ['Listing', { label: 'Your price', align: 'right' as const }, { label: 'Published', align: 'right' as const }, { label: 'Saving', align: 'right' as const }, 'Currency', 'From – to', 'Standing']
 
   const save = async () => {
     setSaving(true); setProblem(null)
@@ -179,30 +179,23 @@ export function EnterprisePriceBook() {
           </ul>
         )}
       {editable && (
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-          <div style={{ flex: '1 1 220px' }}>
-            <FormField label={`Add to ${title.toLowerCase()}`}>
-              <Select value={pick} onChange={e => setPick(e.target.value)}>
-                <option value="">Choose…</option>
-                {options.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-              </Select>
-            </FormField>
-          </div>
-          <Btn variant="secondary" style={{ minHeight: '44px' }} disabled={!pick} onClick={() => void add(kind, pick)}>Add</Btn>
-        </div>
+        <FieldRow className="c-field-row--form">
+          <FormField label={`Add to ${title.toLowerCase()}`}>
+            <Select value={pick} onChange={e => setPick(e.target.value)}>
+              <option value="">Choose…</option>
+              {options.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </Select>
+          </FormField>
+          <Btn variant="secondary" disabled={!pick} onClick={() => void add(kind, pick)}>Add</Btn>
+        </FieldRow>
       )}
     </div>
   )
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Price book</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px', maxWidth: '84ch' }}>
-          The prices Aventa has agreed for your account, and the rules you buy by. A price here is
-          what you are charged; a listing without one is charged at its published price.
-        </p>
-      </div>
+      <PageHeader title="Price book"
+        description="The prices Aventa has agreed for your account, and the rules you buy by. A price here is what you are charged; a listing without one is charged at its published price." />
 
       <div role="alert">{problem && <Callout tone="danger">{problem}</Callout>}</div>
 
