@@ -145,6 +145,8 @@ Still open:
 - **Spec 18 task 8a** (partner selling screens) merged (ccbb9c3). Its minor review points go into task 8b.
 - **Ticket action bar** aligned (merged 49d20f8).
 - **Spec 24: ticket SLAs and escalations from the central ticketing system.** Spec written; being built on branch `ticket-sla` (worktree `scratchpad/wt-sla`), migration `20261205300000`.
+- **Spec 18 task 8b** (seller money and account screens, plus 8a's minor fixes) merged 3a56921 after review and one fix round. Not browser-checked at 1280/390 yet.
+- **Follow-ups from 8b:** the seller Audit log entries, the shell's signed-in user ("Rajesh Kumar / Nimbus Sensors") and its search box are hard-coded; some Settlement figures hard-code "USD".
 - **Follow-up from 8a:** Partner Performance shows demo figures as the seller's own (`./data` and hard-coded numbers). Replace them with real data or "Couldn't load", as the dashboards do.
 
 ## Paused 2026-12-01 (user asked to stop and save tokens for the week)
