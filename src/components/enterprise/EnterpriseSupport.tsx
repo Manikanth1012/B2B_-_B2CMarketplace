@@ -11,6 +11,9 @@ import type { AccountBook } from '../../lib/enterpriseRepo'
 import { loadSupport, raiseTicket, replyToTicket, confirmResolved, reopenTicket } from '../../lib/supportRepo'
 import type { SupportBook } from '../../lib/supportRepo'
 import { attachFile } from '../../lib/attachmentRepo'
+import { loadRequesterSla } from '../../lib/ticketSlaRepo'
+import type { RequesterSla } from '../../lib/ticketSlaRepo'
+import { TicketDueLines } from '../TicketDueLines'
 import { AttachmentPicker } from '../AttachmentPicker'
 import {
   queue, summarise, byCategory, standing, pastTarget, isOpen, duration,
@@ -38,10 +41,13 @@ export function EnterpriseSupport() {
   const [account, setAccount] = useState<AccountBook | null>(null)
   const [raising, setRaising] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
+  /* Due times from the SLA the desk works to (spec 24); empty before the
+     migration, and the thread then reads as it always did. */
+  const [due, setDue] = useState<Record<string, RequesterSla>>({})
 
   const reload = useCallback(async () => {
-    const [s, a] = await Promise.all([loadSupport(), loadAccount()])
-    setBook(s); setAccount(a)
+    const [s, a, d] = await Promise.all([loadSupport(), loadAccount(), loadRequesterSla().catch(() => ({}))])
+    setBook(s); setAccount(a); setDue(d)
   }, [])
   useEffect(() => { void reload() }, [reload])
 
@@ -147,6 +153,7 @@ export function EnterpriseSupport() {
                   {open === t.id && (
                     <tr key={`${t.id}-thread`}>
                       <td colSpan={7} style={{ padding: '14px 18px', background: 'var(--bg-alt)', borderBottom: '1px solid var(--border)' }}>
+                        {isOpen(t) && <TicketDueLines sla={due[t.id]} />}
                         <Thread ticket={t} book={book} account={account} onDone={reload} />
                       </td>
                     </tr>
