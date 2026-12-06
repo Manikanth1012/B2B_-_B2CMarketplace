@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { CircleAlert as AlertCircle, Clock, CircleCheck as Check, FileText, Plus } from 'lucide-react'
-import { SectionCard, EmptyState, Btn, Modal, FormField, TextInput, TextArea, Select, toast } from '../operator/shared'
+import { SectionCard, EmptyState, Btn, Modal, FormField, TextInput, TextArea, Select, toast, PageHeader } from '../operator/shared'
 import { TechChecklist } from '../TechChecklist'
 import { JourneyRail, GateDetail, Callout } from '../OnboardingJourney'
 import { EvidenceLink } from '../EvidenceLink'
@@ -88,16 +88,8 @@ export function PartnerOnboarding({ partnerId }: { partnerId: string }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>
-          {progress.complete ? 'How you came through onboarding' : 'Onboarding'}
-        </h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-          {snap.partnerName} · {progress.cleared} of {progress.total} gates cleared
-          {progress.current ? ` · currently at ${progress.current.gate.name}` : ''}
-          {progress.failed ? ` · stopped at ${progress.failed.gate.name}` : ''}
-        </p>
-      </div>
+      <PageHeader title={progress.complete ? 'How you came through onboarding' : 'Onboarding'}
+        description={`${snap.partnerName} · ${progress.cleared} of ${progress.total} gates cleared${progress.current ? ` · currently at ${progress.current.gate.name}` : ''}${progress.failed ? ` · stopped at ${progress.failed.gate.name}` : ''}`} />
 
       <OnboardingFollowups partnerId={partnerId} />
 
@@ -189,10 +181,10 @@ export function PartnerOnboarding({ partnerId }: { partnerId: string }) {
               <div key={task.id} style={{
                 display: 'flex', gap: '10px', alignItems: 'flex-start', padding: '10px 11px',
                 border: '1px solid var(--border)', borderRadius: 'var(--radius-md)',
-                background: state === 'blocked' ? 'var(--danger-bg)' : 'white',
+                background: state === 'blocked' ? 'var(--danger-bg)' : 'var(--surface)',
               }}>
                 <span style={{ flexShrink: 0, marginTop: '1px', color: state === 'blocked' ? 'var(--danger)' : 'var(--info)' }}>
-                  {state === 'blocked' ? <AlertCircle size={15} /> : <Clock size={15} />}
+                  {state === 'blocked' ? <AlertCircle size={15} aria-hidden="true" /> : <Clock size={15} aria-hidden="true" />}
                 </span>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text)' }}>{task.title}</div>
@@ -200,10 +192,10 @@ export function PartnerOnboarding({ partnerId }: { partnerId: string }) {
                 </div>
                 <div style={{ flexShrink: 0, textAlign: 'right' }}>
                   {/* "Partner" on the operator's screen is "you" on this one. */}
-                  <div style={{ fontSize: '11px', fontWeight: 700, color: task.owner === 'Marketplace' ? 'var(--text-secondary)' : 'var(--brand-navy)' }}>
+                  <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: task.owner === 'Marketplace' ? 'var(--text-secondary)' : 'var(--brand-navy)' }}>
                     {task.owner === 'Marketplace' ? 'The marketplace' : 'You'}
                   </div>
-                  {task.due && <div style={{ fontSize: '11px', color: state === 'blocked' ? 'var(--danger)' : 'var(--text-tertiary)' }}>{task.due}</div>}
+                  {task.due && <div style={{ fontSize: 'var(--text-xs)', color: state === 'blocked' ? 'var(--danger)' : 'var(--text-tertiary)' }}>{task.due}</div>}
                 </div>
               </div>
             ))}
@@ -277,7 +269,7 @@ function CategoryRequirements({ record, viewer, onApplied }: {
                 borderBottom: '1px solid var(--border)',
               }}>
                 <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--text)' }}>{catName(a.category_id)}</strong>
-                <span style={{ fontSize: '11px', color: 'var(--text-secondary)', flex: 1, minWidth: '200px' }}>
+                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', flex: 1, minWidth: '200px' }}>
                   {!readiness.approved
                     ? `Not open yet — ${readiness.outstanding.length} document${readiness.outstanding.length === 1 ? '' : 's'} outstanding`
                     : readiness.clear
@@ -309,14 +301,14 @@ function CategoryRequirements({ record, viewer, onApplied }: {
                       borderTop: i === 0 ? 'none' : '1px solid var(--border-light)',
                     }}>
                       <span style={{ flexShrink: 0, marginTop: '1px', color: yours || expired ? 'var(--danger)' : e.state === 'standing' ? 'var(--text-tertiary)' : 'var(--success)' }}>
-                        {yours || expired ? <AlertCircle size={14} /> : e.state === 'standing' ? <Clock size={14} /> : <CheckCircleIcon />}
+                        {yours || expired ? <AlertCircle size={14} aria-hidden="true" /> : e.state === 'standing' ? <Clock size={14} aria-hidden="true" /> : <CheckCircleIcon />}
                       </span>
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text)' }}>
                           {r?.name ?? e.rule_id}
                         </div>
-                        {r && <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginTop: '1px' }}>{r.descr}</div>}
-                        <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '3px' }}>
+                        {r && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '1px' }}>{r.descr}</div>}
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: '3px' }}>
                           {EVIDENCE_MEANING[e.state]}
                         </div>
                         {/* What was actually handed over, openable. A seller
@@ -328,9 +320,9 @@ function CategoryRequirements({ record, viewer, onApplied }: {
                             <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                               <span style={{
                                 display: 'inline-flex', alignItems: 'center', gap: '5px',
-                                fontSize: '11px', color: 'var(--text)', fontWeight: 600,
+                                fontSize: 'var(--text-xs)', color: 'var(--text)', fontWeight: 600,
                               }}>
-                                <FileText size={11} />
+                                <FileText size={12} aria-hidden="true" />
                                 {e.document}
                                 {e.kind && <span style={{ fontWeight: 400, color: 'var(--text-tertiary)' }}>
                                   {' '}· {e.kind}{e.size ? ` ${e.size}` : ''}
@@ -338,13 +330,13 @@ function CategoryRequirements({ record, viewer, onApplied }: {
                               </span>
                               <EvidenceLink viewer={viewer} doc={{ id: e.id, name: e.document!, path: e.path }} compact />
                             </div>
-                            <div style={{ fontSize: '10px', color: expired ? 'var(--danger)' : 'var(--text-tertiary)', marginTop: '2px' }}>
+                            <div style={{ fontSize: 'var(--text-xs)', color: expired ? 'var(--danger)' : 'var(--text-tertiary)', marginTop: '2px' }}>
                               {e.submitted_at && `You sent it ${fmtDate(e.submitted_at)}${e.submitted_by ? ` — ${e.submitted_by}` : ''}. `}
                               {e.reviewed_at && `Accepted ${fmtDate(e.reviewed_at)}${e.reviewed_by ? ` by ${e.reviewed_by}` : ''}. `}
                               {e.expires_on && `${expired ? 'Expired' : 'Valid to'} ${fmtDate(e.expires_on)}.`}
                             </div>
                             {e.note && (
-                              <div style={{ fontSize: '10px', color: 'var(--text-secondary)', marginTop: '2px', fontStyle: 'italic' }}>
+                              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: '2px', fontStyle: 'italic' }}>
                                 {e.note}
                               </div>
                             )}
@@ -354,7 +346,7 @@ function CategoryRequirements({ record, viewer, onApplied }: {
                       {/* Who has to act. A seller reading a compliance list needs
                           to know which lines are theirs. */}
                       <span style={{
-                        flexShrink: 0, fontSize: '10px', fontWeight: 700,
+                        flexShrink: 0, fontSize: 'var(--text-xs)', fontWeight: 700,
                         color: yours ? 'var(--danger)' : 'var(--text-tertiary)',
                       }}>
                         {yours ? 'You' : e.state === 'submitted' ? 'With us' : '—'}
@@ -380,11 +372,11 @@ function CategoryRequirements({ record, viewer, onApplied }: {
       <div style={{ borderTop: '1px solid var(--border)', padding: '16px 20px' }}>
         <div style={{ display: 'flex', gap: '10px', alignItems: 'baseline', flexWrap: 'wrap', marginBottom: '8px' }}>
           <strong style={{ fontSize: 'var(--text-sm)' }}>Sell somewhere else</strong>
-          <span style={{ fontSize: '11px', color: 'var(--text-tertiary)', flex: 1 }}>
+          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', flex: 1 }}>
             Applying opens a checklist. It does not open the marketplace — that is still the desk's decision.
           </span>
           {openToApply.length > 0 && (
-            <Btn size="sm" onClick={() => setApplying(true)}><Plus size={13} /> Apply for a marketplace</Btn>
+            <Btn size="sm" onClick={() => setApplying(true)}><Plus size={13} aria-hidden="true" /> Apply for a marketplace</Btn>
           )}
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
@@ -394,7 +386,7 @@ function CategoryRequirements({ record, viewer, onApplied }: {
               const open = (c as { self_apply?: boolean }).self_apply !== false
               const asks = record.matrix.filter(m => m.category_id === c.id && m.level === 'enforce').length
               return (
-                <div key={c.id} style={{ display: 'flex', gap: '9px', alignItems: 'baseline', flexWrap: 'wrap', fontSize: '11px' }}>
+                <div key={c.id} style={{ display: 'flex', gap: '9px', alignItems: 'baseline', flexWrap: 'wrap', fontSize: 'var(--text-xs)' }}>
                   <strong style={{ minWidth: '110px' }}>{c.name}</strong>
                   <span style={{ color: 'var(--text-tertiary)', flex: 1, minWidth: '200px' }}>
                     {(c as { self_apply_note?: string }).self_apply_note ?? c.blurb}
@@ -474,13 +466,13 @@ function ApplyForMarketplace({ options, matrix, rules, onClose, onSubmit }: {
                 <div key={a.rule!.id} style={{
                   padding: '8px 11px', borderTop: i === 0 ? 'none' : '1px solid var(--border-light)',
                 }}>
-                  <div style={{ fontSize: '11px', fontWeight: 700 }}>
+                  <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700 }}>
                     {a.rule!.name}
                     <span style={{ fontWeight: 400, color: a.level === 'enforce' ? 'var(--danger)' : 'var(--text-tertiary)' }}>
                       {' '}· {a.level === 'enforce' ? 'required' : 'advisory'}
                     </span>
                   </div>
-                  <div style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>{a.rule!.descr}</div>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{a.rule!.descr}</div>
                 </div>
               ))}
             </div>
@@ -498,5 +490,5 @@ function ApplyForMarketplace({ options, matrix, rules, onClose, onSubmit }: {
 }
 
 function CheckCircleIcon() {
-  return <Check size={14} />
+  return <Check size={14} aria-hidden="true" />
 }

@@ -315,9 +315,9 @@ export function PartnerListings({ partnerId, onNewListing }: {
                       if (!s) return <span className="c-sub">No record</span>
                       return (
                         <div>
-                          <div style={{ fontWeight: 700, color: s.status === 'approved' ? 'var(--success)' : s.status === 'rejected' ? 'var(--danger)' : 'var(--warning)' }}>
+                          <StatusBadge tone={s.status === 'approved' ? 'success' : s.status === 'rejected' ? 'danger' : 'warning'}>
                             {s.status === 'pending' ? `Waiting since ${fmtDate(s.submitted_at)}` : `${s.status} by ${s.reviewed_by}`}
-                          </div>
+                          </StatusBadge>
                           {/* The reason, not just the outcome — a refusal a seller
                               cannot act on comes straight back as a ticket. */}
                           <div className="c-sub">

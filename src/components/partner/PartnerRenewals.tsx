@@ -132,7 +132,7 @@ export function PartnerRenewals({ partnerId }: { partnerId?: string }) {
                       </div>
                     )}
                   </Td>
-                  <Td kind="num">
+                  <Td kind="status">
                     {r.reported || late === 0
                       ? <span className="c-sub">—</span>
                       : <StatusPill status={BAND_TONE[band(late)]} label={`${late} day${late === 1 ? '' : 's'}`} />}
@@ -144,11 +144,11 @@ export function PartnerRenewals({ partnerId }: { partnerId?: string }) {
                   </Td>
                   <Td>
                     {r.reported ? (
-                      <span className="c-sub">Nothing outstanding</span>
+                      <div className="c-row-actions"><span className="c-sub">Nothing outstanding</span></div>
                     ) : r.due > TODAY ? (
-                      <span className="c-sub" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      <div className="c-row-actions"><span className="c-sub">
                         <Clock size={12} aria-hidden="true" /> not due yet
-                      </span>
+                      </span></div>
                     ) : (
                       <RowActions label={r.ref} actions={[
                         { id: 'report', label: 'Report renewal', variant: 'secondary', icon: <Send size={12} aria-hidden="true" />, srOnly: r.ref, onClick: () => start(r) },

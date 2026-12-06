@@ -6,8 +6,10 @@ import {
 } from 'lucide-react'
 import {
   SectionCard, Btn, Modal, FormField, TextInput, TextArea, Select,
-  toast, fmtDate,
+  toast, fmtDate, PageHeader,
 } from '../operator/shared'
+import { Tabs } from '../ui/Tabs'
+import { StatusBadge } from '../ui/StatusBadge'
 import { Callout } from '../OnboardingJourney'
 import { useAnchor } from '../useAnchor'
 import { loadMyDetails, saveProfile, setAway, setMfa, signOutOtherSessions,
@@ -46,20 +48,10 @@ type Tab = 'you' | 'contacts' | 'settlement' | 'golive'
 type Tone = 'good' | 'warn' | 'bad' | 'quiet' | 'info'
 
 function Pill({ tone, children }: { tone: Tone; children: React.ReactNode }) {
-  const map: Record<Tone, { bg: string; color: string }> = {
-    good: { bg: 'var(--success-bg)', color: 'var(--success)' },
-    warn: { bg: 'var(--warning-bg)', color: 'var(--warning)' },
-    bad: { bg: 'var(--danger-bg)', color: 'var(--danger)' },
-    info: { bg: 'var(--info-bg)', color: 'var(--info)' },
-    quiet: { bg: 'var(--bg-alt)', color: 'var(--text-tertiary)' },
+  const map: Record<Tone, 'success' | 'warning' | 'danger' | 'info' | 'neutral'> = {
+    good: 'success', warn: 'warning', bad: 'danger', info: 'info', quiet: 'neutral',
   }
-  return (
-    <span style={{
-      display: 'inline-flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap',
-      padding: '2px 10px', borderRadius: 'var(--radius-full)',
-      fontSize: 'var(--text-xs)', fontWeight: 600, ...map[tone],
-    }}>{children}</span>
-  )
+  return <StatusBadge tone={map[tone]} icon={null}>{children}</StatusBadge>
 }
 
 export function PartnerDetails({ partnerId, anchor }: { partnerId: string; anchor?: string }) {
@@ -103,13 +95,8 @@ export function PartnerDetails({ partnerId, anchor }: { partnerId: string; ancho
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>My details</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-          {snap.me ? `${snap.me.job_title} · ` : ''}{partner?.name ?? partnerId}
-          {partner ? ` · ${partner.country} · seller since ${partner.joined}` : ''}
-        </p>
-      </div>
+      <PageHeader title="My details"
+        description={`${snap.me ? `${snap.me.job_title} · ` : ''}${partner?.name ?? partnerId}${partner ? ` · ${partner.country} · seller since ${partner.joined}` : ''}`} />
 
       {snap.loadError && <Callout tone="danger" title="Some of this page did not load">{snap.loadError}</Callout>}
       {record.loadError && <Callout tone="danger" title="Your seller record did not load">{record.loadError}</Callout>}
@@ -122,49 +109,39 @@ export function PartnerDetails({ partnerId, anchor }: { partnerId: string; ancho
         </Callout>
       )}
 
-      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-        {([
-          ['you', 'You and sign-in'],
-          ['contacts', `How we reach you (${snap.contacts.length})`],
-          ['settlement', 'Settlement and tax'],
-          ['golive', `Go-live (${rows.filter(r => r.state === 'trading').length} trading)`],
-        ] as const).map(([id, label]) => (
-          <button key={id} onClick={() => setTab(id)} style={{
-            padding: '8px 15px', borderRadius: 'var(--radius)', cursor: 'pointer',
-            fontSize: 'var(--text-sm)', fontWeight: 600, border: '1px solid var(--border)',
-            background: tab === id ? 'var(--brand-navy)' : 'white',
-            color: tab === id ? 'white' : 'var(--text-secondary)',
-            display: 'flex', alignItems: 'center', gap: '7px',
-          }}>
-            {label}
-            {badges[id] > 0 && (
-              <span style={{
-                minWidth: '18px', height: '18px', borderRadius: '9px', padding: '0 5px',
-                background: tab === id ? 'rgba(255,255,255,0.25)' : 'var(--warning-bg)',
-                color: tab === id ? 'white' : 'var(--warning)',
-                fontSize: '11px', fontWeight: 700,
-                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-              }}>{badges[id]}</span>
-            )}
-          </button>
-        ))}
-      </div>
+      {/* The number beside a tab is how many things on it want attention (the
+          old amber badge), not a total. */}
+      <Tabs ariaLabel="My details sections" panelIdPrefix="partner-details-panel-" value={tab}
+            onChange={id => setTab(id as Tab)}
+            tabs={([
+              ['you', 'You and sign-in', false],
+              ['contacts', `How we reach you (${snap.contacts.length})`, true],
+              ['settlement', 'Settlement and tax', false],
+              ['golive', `Go-live (${rows.filter(r => r.state === 'trading').length} trading)`, true],
+            ] as const).map(([id, label, hasTotal]) => hasTotal
+              /* The label already carries its own total, so the attention
+                 number is spoken, not shown beside it. */
+              ? { id, label: <>{label}{badges[id] > 0 && <span className="sr-only"> {badges[id]} needing attention</span>}</> }
+              : { id, label, count: badges[id] > 0 ? badges[id] : undefined })} />
 
-      {tab === 'you' && (
-        <>
-          <YouTab snap={snap} onChanged={reload} />
-          <PartnerCompanyFacts record={record} />
-        </>
-      )}
-      {tab === 'contacts' && <ContactsTab snap={snap} partnerId={partnerId} onChanged={reload} />}
-      {tab === 'settlement' && (
-        <SettlementTab snap={snap} partnerId={partnerId}
-                       country={partner?.country ?? ''} onChanged={reload} />
-      )}
-      {tab === 'golive' && (
-        <GoLiveTab rows={rows} snap={snap} partnerId={partnerId}
-                   companyName={partner?.name ?? partnerId} onChanged={reload} />
-      )}
+      <div role="tabpanel" id={`partner-details-panel-${tab}`} aria-labelledby={`partner-details-panel-${tab}-tab`}
+           style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        {tab === 'you' && (
+          <>
+            <YouTab snap={snap} onChanged={reload} />
+            <PartnerCompanyFacts record={record} />
+          </>
+        )}
+        {tab === 'contacts' && <ContactsTab snap={snap} partnerId={partnerId} onChanged={reload} />}
+        {tab === 'settlement' && (
+          <SettlementTab snap={snap} partnerId={partnerId}
+                         country={partner?.country ?? ''} onChanged={reload} />
+        )}
+        {tab === 'golive' && (
+          <GoLiveTab rows={rows} snap={snap} partnerId={partnerId}
+                     companyName={partner?.name ?? partnerId} onChanged={reload} />
+        )}
+      </div>
     </div>
   )
 }
@@ -238,7 +215,7 @@ function YouTab({ snap, onChanged }: { snap: MyDetails; onChanged: () => Promise
                    </Btn>}>
         <div style={{ padding: '20px' }}>
           {err && <div style={{ marginBottom: '14px', fontSize: 'var(--text-sm)', color: 'var(--danger)', fontWeight: 600 }}>{err}</div>}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0 16px' }}>
+          <div className="c-field-row c-field-row--form">
             <FormField label="Name" required>
               <TextInput value={name} onChange={e => setName(e.target.value)} />
             </FormField>
@@ -259,7 +236,7 @@ function YouTab({ snap, onChanged }: { snap: MyDetails; onChanged: () => Promise
 
           <div style={{ height: '1px', background: 'var(--border-light)', margin: '4px 0 18px' }} />
           <h4 style={{ fontSize: 'var(--text-sm)', fontWeight: 700, marginBottom: '12px' }}>How things are shown to you</h4>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0 16px' }}>
+          <div className="c-field-row c-field-row--form">
             <FormField label="Time zone" hint="Timestamps, cycle dates and settlement run times follow this.">
               <Select value={tz} onChange={e => setTz(e.target.value)}>
                 {TIMEZONES.map(o => <option key={o}>{o}</option>)}
@@ -305,7 +282,7 @@ function YouTab({ snap, onChanged }: { snap: MyDetails; onChanged: () => Promise
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '20px' }}>
         <SectionCard anchor="security" title="Your sign-in and security"
                      action={<Btn variant="primary" size="sm" onClick={() => setPwdOpen(true)}>
-                       <Key size={13} /> Change password
+                       <Key size={13} aria-hidden="true" /> Change password
                      </Btn>}>
           <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
             <SecurityRow
@@ -365,7 +342,7 @@ function YouTab({ snap, onChanged }: { snap: MyDetails; onChanged: () => Promise
                 </div>
                 {gaps.map((g, i) => (
                   <div key={i} style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
-                    <AlertTriangle size={14} style={{ color: 'var(--warning)', flexShrink: 0, marginTop: '2px' }} />
+                    <AlertTriangle size={14} aria-hidden="true" style={{ color: 'var(--warning)', flexShrink: 0, marginTop: '2px' }} />
                     <div style={{ fontSize: 'var(--text-xs)' }}>
                       <strong>{g.who} — {g.what}.</strong>{' '}
                       <span style={{ color: 'var(--text-tertiary)' }}>{g.why}</span>
@@ -458,7 +435,7 @@ function PasswordModal({ me, authEmail, onClose, onChanged }: {
       </FormField>
       {nw.length > 0 && (
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: '-8px 0 16px' }}>
-          <div style={{ flex: 1, height: '4px', borderRadius: '2px', background: 'var(--border)', overflow: 'hidden' }}>
+          <div style={{ flex: 1, height: '4px', borderRadius: 'var(--radius-sm)', background: 'var(--border)', overflow: 'hidden' }}>
             <div style={{
               width: `${(strength.level / 3) * 100}%`, height: '100%',
               background: strength.level >= 3 ? 'var(--success)' : strength.level === 2 ? 'var(--warning)' : 'var(--danger)',
@@ -506,13 +483,13 @@ function ContactsTab({ snap, partnerId, onChanged }: {
           <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
             {gaps.map(g => (
               <div key={g.purpose} style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
-                <AlertTriangle size={16} style={{ color: 'var(--warning)', flexShrink: 0, marginTop: '2px' }} />
+                <AlertTriangle size={16} aria-hidden="true" style={{ color: 'var(--warning)', flexShrink: 0, marginTop: '2px' }} />
                 <div style={{ flex: 1 }}>
                   <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{g.label}</div>
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', lineHeight: 1.5 }}>{g.ifMissing}</div>
                 </div>
                 <Btn variant="secondary" size="sm" onClick={() => setAdding(g.purpose)}>
-                  <Plus size={12} /> Add one
+                  <Plus size={12} aria-hidden="true" /> Add one
                 </Btn>
               </div>
             ))}
@@ -530,7 +507,7 @@ function ContactsTab({ snap, partnerId, onChanged }: {
       {groups.map(({ spec, rows }) => (
         <SectionCard key={spec.id} title={spec.label} subtitle={spec.sends}
                      action={<Btn variant="secondary" size="sm" onClick={() => setAdding(spec.id)}>
-                       <Plus size={12} /> Add
+                       <Plus size={12} aria-hidden="true" /> Add
                      </Btn>}>
           <div style={{ padding: rows.length === 0 ? '16px 20px' : '8px 20px 16px' }}>
             {rows.length === 0 ? (
@@ -553,21 +530,21 @@ function ContactsTab({ snap, partnerId, onChanged }: {
                   </div>
                 </div>
                 {c.verified
-                  ? <Pill tone="good"><CheckCircle size={11} /> Verified</Pill>
+                  ? <Pill tone="good"><CheckCircle size={12} aria-hidden="true" /> Verified</Pill>
                   : <Btn variant="secondary" size="sm" onClick={async () => {
                       const r = await verifyContact(c)
                       toast(r.ok ? (r.note ?? 'Verified') : r.reason, r.ok ? 'success' : 'error')
                       await onChanged()
                     }}>Send confirmation</Btn>}
                 {canRemoveContact(c).ok ? (
-                  <button onClick={() => setRemoving(c)} title="Remove"
+                  <button onClick={() => setRemoving(c)} title="Remove" aria-label={`Remove ${c.value}`}
                           style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--danger)', padding: '4px' }}>
-                    <Trash2 size={15} />
+                    <Trash2 size={15} aria-hidden="true" />
                   </button>
                 ) : (
                   <span title="This is the address you sign in with"
                         style={{ color: 'var(--text-tertiary)', padding: '4px', display: 'inline-flex' }}>
-                    <Lock size={15} />
+                    <Lock size={15} aria-hidden="true" />
                   </span>
                 )}
               </div>
@@ -747,7 +724,7 @@ function SettlementTab({ snap, partnerId, country, onChanged }: {
               marketplace cannot, without a logged reason naming who looked.
             </span>
             <Btn variant="secondary" size="sm" onClick={() => setReveal(!reveal)}>
-              {reveal ? <><EyeOff size={13} /> Hide it</> : <><Eye size={13} /> Show in full</>}
+              {reveal ? <><EyeOff size={13} aria-hidden="true" /> Hide it</> : <><Eye size={13} aria-hidden="true" /> Show in full</>}
             </Btn>
           </div>
         </div>
@@ -755,7 +732,7 @@ function SettlementTab({ snap, partnerId, country, onChanged }: {
 
       <SectionCard title="Tax position" subtitle={`${bank.residency} · ${bank.tax_label} ${maskTaxId(bank.tax_id)}`}
                    action={<Btn variant="secondary" size="sm" onClick={() => setTreaty(true)}>
-                     <FileText size={13} /> Record a certificate
+                     <FileText size={13} aria-hidden="true" /> Record a certificate
                    </Btn>}>
         <div style={{ padding: '20px' }}>
           <div style={{ marginBottom: '16px' }}>
@@ -823,7 +800,7 @@ function BankChangeModal({ partnerId, bank, country, by, onClose, onChanged }: {
         </Callout>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0 16px' }}>
+      <div className="c-field-row c-field-row--form">
         <FormField label="Account holder" required
                    hint="It has to match the registered entity. A personal account in a director’s name is refused.">
           <TextInput value={draft.holder} onChange={set('holder')} />
@@ -951,8 +928,8 @@ function GoLiveTab({ rows, snap, partnerId, companyName, onChanged }: {
                   background: r.state === 'empty' || r.state === 'paused' ? 'var(--warning-bg)' : 'var(--bg-alt)',
                 }}>
                   {r.state === 'empty' || r.state === 'paused'
-                    ? <AlertTriangle size={15} style={{ color: 'var(--warning)', flexShrink: 0, marginTop: '2px' }} />
-                    : <Clock size={15} style={{ color: 'var(--text-tertiary)', flexShrink: 0, marginTop: '2px' }} />}
+                    ? <AlertTriangle size={15} aria-hidden="true" style={{ color: 'var(--warning)', flexShrink: 0, marginTop: '2px' }} />
+                    : <Clock size={15} aria-hidden="true" style={{ color: 'var(--text-tertiary)', flexShrink: 0, marginTop: '2px' }} />}
                   <div style={{ flex: 1, minWidth: '200px', fontSize: 'var(--text-sm)', lineHeight: 1.5 }}>
                     {r.next}
                     {r.pausedReason && (
@@ -971,7 +948,7 @@ function GoLiveTab({ rows, snap, partnerId, companyName, onChanged }: {
                 <div style={{ marginTop: '14px' }}>
                   <Btn variant="secondary" size="sm"
                        onClick={() => setPausing({ categoryId: r.category_id, name: r.name, live: r.live })}>
-                    <Store size={13} /> Pause my storefront here
+                    <Store size={13} aria-hidden="true" /> Pause my storefront here
                   </Btn>
                 </div>
               )}
@@ -982,7 +959,7 @@ function GoLiveTab({ rows, snap, partnerId, companyName, onChanged }: {
                     toast(res.ok ? (res.note ?? 'Reopened') : res.reason, res.ok ? 'success' : 'error')
                     await onChanged()
                   }}>
-                    <CheckCircle size={13} /> Reopen it
+                    <CheckCircle size={13} aria-hidden="true" /> Reopen it
                   </Btn>
                 </div>
               )}
