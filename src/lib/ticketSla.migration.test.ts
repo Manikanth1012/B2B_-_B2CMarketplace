@@ -77,8 +77,36 @@ describe('ticket SLA migration', () => {
     expect(ingest).toContain('v_updated = cur.central_updated_at and cur.external_key is not distinct from v_key')
   })
 
-  it('never lets the estimate overwrite a central row', () => {
-    expect(fn('ticket_sla_apply_estimate')).toContain("if cur.source = 'central' then return false; end if;")
+  it('keeps a central row only while the connection is live; otherwise it goes back to the estimate', () => {
+    expect(fn('ticket_sla_apply_estimate')).toContain("if cur.source = 'central' and public.ticketing_is_live() then return false; end if;")
+    /* Ingest's own flag updates do not re-estimate the row it just wrote. */
+    expect(fn('ingest_ticket_sla')).toContain("set_config('aventa.sla_ingesting', 'on', true)")
+    expect(fn('support_tickets_refresh_sla')).toContain("current_setting('aventa.sla_ingesting', true)")
+  })
+
+  it('lets the integration claim and fail outbox requests, and expires unconfirmed ones', () => {
+    for (const name of ['claim_ticketing_outbox', 'fail_ticketing_outbox']) {
+      const body = fn(name)
+      expect(body).toContain('public.ticketing_writer()')
+      expect(body).toContain("errcode = '42501'")
+    }
+    expect(fn('claim_ticketing_outbox')).toContain('for update skip locked')
+    expect(sql).toContain('grant execute on function public.claim_ticketing_outbox(integer) to authenticated, service_role;')
+    expect(fn('request_ticket_escalation')).toContain("o.requested_at < now() - interval '30 minutes'")
+  })
+
+  it('refuses a reused key, a future time and content feedback on ingest', () => {
+    const ingest = fn('ingest_ticket_sla')
+    expect(ingest).toContain("v_updated > now() + interval '5 minutes'")
+    expect(ingest).toContain('is already linked to another marketplace ticket')
+    expect(ingest).toContain("v_cat is not distinct from 'content feedback'")
+  })
+
+  it('labels demo data as a demo and runs it on open tickets only', () => {
+    const demo = fn('demo_ticket_sla_sync')
+    expect(demo).toContain("v_sys := 'demo (sandbox)'")
+    expect(demo).toContain("'the demo sync runs on open tickets only.'")
+    expect(demo).not.toMatch(/'at', now\(\)/)
   })
 
   it('escalates through the outbox when live and locally otherwise', () => {
@@ -94,7 +122,7 @@ describe('ticket SLA migration', () => {
   })
 
   it('gives requesters a narrow view without names or clock internals', () => {
-    const at = sql.indexOf('create or replace view public.ticket_sla_requester as')
+    const at = sql.indexOf('create or replace view public.ticket_sla_requester with (security_barrier = true) as')
     expect(at).toBeGreaterThan(0)
     const view = sql.slice(at, sql.indexOf(';', at))
     for (const col of ['escalated_to', 'next_escalation_to', 'escalation_level', 'elapsed_mins', 'external_key']) {
@@ -130,5 +158,9 @@ describe('ticket SLA migration', () => {
     expect(chk).toContain("'unchanged'")
     expect(chk).toContain('raise notice')
     expect(chk).not.toMatch(/now\(\)/)
+    /* Scoping for each requester kind, skipped by name when there is none. */
+    for (const who of ['shopper', 'business', 'seller']) expect(chk).toContain(`no ${who === 'business' ? 'business user' : who === 'seller' ? 'seller user' : 'shopper'} with a service ticket`)
+    /* Central assertions run with the connection live. */
+    expect(chk.indexOf("set mode = 'live'")).toBeLessThan(chk.indexOf("'unchanged'"))
   })
 })

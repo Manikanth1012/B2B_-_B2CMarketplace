@@ -7,10 +7,18 @@ const repo = vi.hoisted(() => ({
   loadConnection: vi.fn(),
   saveConnection: vi.fn(),
   testConnection: vi.fn(),
+  loadMatrix: vi.fn((): Promise<unknown[]> => Promise.resolve([])),
 }))
 vi.mock('../../lib/ticketSlaRepo', () => repo)
 
 import { OperatorTicketing } from './OperatorTicketing'
+import type { EscalationStep } from '../../lib/ticketSla'
+
+const ladder = (source: 'local_default' | 'central'): EscalationStep[] => ['P1', 'P2'].flatMap(priority => [
+  { priority, level: 1, share_pct: 50, escalate_to: 'Team lead', source },
+  { priority, level: 2, share_pct: 100, escalate_to: 'Service manager', source },
+  { priority, level: 3, share_pct: 150, escalate_to: 'Head of support', source },
+])
 
 const conn = (over: Partial<TicketingConnection> = {}): TicketingConnection => ({
   id: 1, system_name: 'ServiceNow', base_url: 'https://acme.service-now.com', auth_method: 'api_key',
@@ -19,9 +27,29 @@ const conn = (over: Partial<TicketingConnection> = {}): TicketingConnection => (
   updated_at: '2026-12-05T00:00:00Z', updated_by: null, ...over,
 })
 
-afterEach(() => { cleanup(); vi.clearAllMocks() })
+afterEach(() => { cleanup(); vi.clearAllMocks(); repo.loadMatrix.mockImplementation(() => Promise.resolve([])) })
 
 describe('OperatorTicketing', () => {
+  it('shows the escalation matrix read-only, labelled as the local default', async () => {
+    repo.loadMatrix.mockResolvedValueOnce(ladder('local_default'))
+    repo.loadConnection.mockResolvedValueOnce({ available: true, connection: conn() })
+    render(<OperatorTicketing />)
+    expect(await screen.findByText('Escalation matrix')).toBeTruthy()
+    expect(screen.getByText('Local default')).toBeTruthy()
+    expect(screen.getByText('The local default, until the central system sends its own.')).toBeTruthy()
+    expect(screen.getAllByText('Head of support')).toHaveLength(2)
+    expect(screen.getAllByText('150%')).toHaveLength(2)
+    expect(screen.queryByRole('textbox', { name: /share|level/i })).toBeNull()
+  })
+
+  it('labels a matrix pulled from the central system, edited there', async () => {
+    repo.loadMatrix.mockResolvedValueOnce(ladder('central'))
+    repo.loadConnection.mockResolvedValueOnce({ available: true, connection: conn({ mode: 'live', status: 'connected', last_test_ok: true }) })
+    render(<OperatorTicketing />)
+    expect(await screen.findByText('From ServiceNow')).toBeTruthy()
+    expect(screen.getByText('Edited in ServiceNow; shown here read-only.')).toBeTruthy()
+  })
+
   it('goes live only after a passing test', async () => {
     repo.loadConnection.mockResolvedValueOnce({ available: true, connection: conn() })
     render(<OperatorTicketing />)

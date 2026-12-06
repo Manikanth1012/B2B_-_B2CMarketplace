@@ -42,11 +42,13 @@ const MATRIX = [
   { priority: 'P2', level: 2, share_pct: 100, escalate_to: 'Service manager' },
   { priority: 'P2', level: 3, share_pct: 150, escalate_to: 'Head of support' },
 ]
+/* Live and syncing: central figures are the clock. */
 const CONN = {
-  id: 1, system_name: 'ServiceNow', base_url: null, auth_method: 'api_key', secret_hint: null, mode: 'sandbox',
-  status: 'not_configured', last_test_at: null, last_test_ok: null, last_test_note: null, last_sync_at: null,
-  last_error: null, last_error_at: null, updated_at: iso(-100), updated_by: null,
+  id: 1, system_name: 'ServiceNow', base_url: 'https://acme.service-now.com', auth_method: 'api_key', secret_hint: '…k3y9',
+  mode: 'live', status: 'connected', last_test_at: iso(-50), last_test_ok: true, last_test_note: null,
+  last_sync_at: iso(-0.05), last_error: null, last_error_at: null, updated_at: iso(-100), updated_by: null,
 }
+const SANDBOX = { ...CONN, mode: 'sandbox', status: 'test_passed', last_sync_at: null }
 const CENTRAL = {
   ticket_id: 'T-C', external_key: 'INC0012345', policy: 'P2 High (ServiceNow)', respond_target_mins: 120,
   respond_due_at: iso(-3), responded_at: iso(-4.5), resolve_target_mins: 480, resolve_due_at: iso(1.5),
@@ -115,9 +117,42 @@ describe('OperatorTickets with SLA figures', () => {
     render(<OperatorTickets />)
     fireEvent.click(await screen.findByText('Sensors will not pair'))
     const panel = await screen.findByRole('region', { name: 'SLA' })
-    expect(within(panel).getByText('Estimated here: no ticketing system connected')).toBeTruthy()
+    expect(within(panel).getByText('Estimated here: not yet synced from ServiceNow')).toBeTruthy()
     expect(within(panel).getByText(/6 h of 8 h · 2 h left/)).toBeTruthy()
     expect(within(panel).getAllByRole('meter')).toHaveLength(2)
+    /* Live: no demo button. */
+    expect(within(panel).queryByRole('button', { name: 'Demo sync' })).toBeNull()
+  })
+
+  it('shows the estimate instead of central figures when the last sync failed', async () => {
+    db.ticketing_connection = { data: [{ ...CONN, status: 'sync_failed', last_error: 'timeout', last_error_at: iso(-0.01) }], error: null }
+    render(<OperatorTickets />)
+    fireEvent.click(await screen.findByText('Invoice needs a transfer'))
+    const panel = await screen.findByRole('region', { name: 'SLA' })
+    expect(within(panel).getByText(/^Estimated here: last sync failed at /)).toBeTruthy()
+    expect(within(panel).queryByText(/INC0012345/)).toBeNull()
+    expect(within(panel).getByText(/5 h of 8 h · 3 h left/)).toBeTruthy()
+  })
+
+  it('without a live connection, shows the estimate and offers a demo sync on open tickets', async () => {
+    db.ticketing_connection = { data: [SANDBOX], error: null }
+    rpc.mockResolvedValue({ data: { ok: true, result: 'applied' }, error: null })
+    render(<OperatorTickets />)
+    fireEvent.click(await screen.findByText('Invoice needs a transfer'))
+    const panel = await screen.findByRole('region', { name: 'SLA' })
+    expect(within(panel).getByText('Estimated here: no ticketing system connected')).toBeTruthy()
+    fireEvent.click(within(panel).getByRole('button', { name: 'Demo sync' }))
+    await vi.waitFor(() => expect(rpc).toHaveBeenCalledWith('demo_ticket_sla_sync', { p_ticket: 'T-C' }))
+    expect(screen.queryAllByRole('button', { name: 'Demo sync' })).toHaveLength(1)
+  })
+
+  it('a request the central system never confirmed says so, and Escalate comes back', async () => {
+    db.ticketing_outbox = { data: [{ id: 7, ticket_id: 'T-A', kind: 'escalate', payload: { level: 1 }, state: 'sent',
+      requested_by: 'op', requested_at: iso(-1), confirmed_at: null }], error: null }
+    render(<OperatorTickets />)
+    fireEvent.click(await screen.findByText('Sensors will not pair'))
+    expect(await screen.findByText('Escalation not confirmed — retry')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Escalate' })).toBeTruthy()
   })
 
   it('Escalate asks the central system and the ticket says it is waiting for it', async () => {
