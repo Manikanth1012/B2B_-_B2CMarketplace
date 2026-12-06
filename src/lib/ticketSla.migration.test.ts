@@ -78,7 +78,13 @@ describe('ticket SLA migration', () => {
   })
 
   it('keeps a central row only while the connection is live; otherwise it goes back to the estimate', () => {
-    expect(fn('ticket_sla_apply_estimate')).toContain("if cur.source = 'central' and public.ticketing_is_live() then return false; end if;")
+    const apply = fn('ticket_sla_apply_estimate')
+    expect(apply).toContain("if cur.source = 'central' and public.ticketing_is_live()")
+    /* A failed sync is not the official clock either (R3). */
+    expect(apply).toContain("c.status = 'sync_failed'")
+    expect(sql).toContain("'a central row stayed central after its sync failed'")
+    /* The self-check claims its own request first, whatever else is queued (R1). */
+    expect(sql).toContain("set requested_at = '-infinity' where o.id = v_oid;\n    perform public.claim_ticketing_outbox(1);")
     /* Ingest's own flag updates do not re-estimate the row it just wrote. */
     expect(fn('ingest_ticket_sla')).toContain("set_config('aventa.sla_ingesting', 'on', true)")
     expect(fn('support_tickets_refresh_sla')).toContain("current_setting('aventa.sla_ingesting', true)")

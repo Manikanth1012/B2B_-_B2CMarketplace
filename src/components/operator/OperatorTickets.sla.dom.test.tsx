@@ -11,7 +11,7 @@ vi.mock('../../lib/supabase', () => {
   const builder = (table: string) => {
     const answer = (): Answer => db[table] ?? { data: [], error: null }
     const b: Record<string, unknown> = {}
-    for (const m of ['select', 'order', 'eq', 'in', 'delete', 'insert']) b[m] = () => b
+    for (const m of ['select', 'order', 'eq', 'in', 'gte', 'limit', 'delete', 'insert']) b[m] = () => b
     b.update = (v: unknown) => { updates.push({ table, v }); return b }
     b.maybeSingle = () => {
       const a = answer()

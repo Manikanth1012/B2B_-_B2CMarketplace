@@ -307,7 +307,10 @@ begin
     /* Central figures are the official clock only while the connection is
        live. Without one (sandbox, or a connection taken back), a central row —
        a demo sync, or an abandoned system's — goes back to the estimate. */
-    if cur.source = 'central' and public.ticketing_is_live() then return false; end if;
+    if cur.source = 'central' and public.ticketing_is_live()
+       and not exists (select 1 from public.ticketing_connection c where c.id = 1 and c.status = 'sync_failed') then
+      return false;
+    end if;
     v_old := cur.escalation_level;
   end if;
 
@@ -1116,7 +1119,7 @@ begin
     update public.support_tickets st set waiting_on_customer = false, waiting_since = null where st.id = v_tk;
 
     /* Central figures are the official clock while the connection is live. */
-    update public.ticketing_connection c set mode = 'live', system_name = 'Self-check desk' where c.id = 1;
+    update public.ticketing_connection c set mode = 'live', status = 'connected', system_name = 'Self-check desk' where c.id = 1;
 
     /* 2: ingesting the same payload twice changes nothing the second time. */
     v_res := public.ingest_ticket_sla(jsonb_build_object(
@@ -1152,9 +1155,16 @@ begin
     if (select x.source from public.ticket_sla x where x.ticket_id = v_tk) <> 'central' then
       raise exception 'the local estimate overwrote live central figures';
     end if;
+    /* Live but its last sync failed: not the official clock either, so the
+       requester sees the estimate whenever the desk does. */
+    update public.ticketing_connection c set status = 'sync_failed' where c.id = 1;
+    perform public.ticket_sla_apply_estimate(v_tk, v_open + interval '10 minutes');
+    if (select x.source from public.ticket_sla x where x.ticket_id = v_tk) <> 'local_estimate' then
+      raise exception 'a central row stayed central after its sync failed';
+    end if;
     /* Not live, the central row goes back to the labelled estimate, keeping
        its key and the level it reached. */
-    update public.ticketing_connection c set mode = 'sandbox' where c.id = 1;
+    update public.ticketing_connection c set mode = 'sandbox', status = 'test_passed' where c.id = 1;
     perform public.ticket_sla_apply_estimate(v_tk, v_open + interval '10 minutes');
     select x.escalation_level into v_lvl from public.ticket_sla x where x.ticket_id = v_tk;
     if (select x.source from public.ticket_sla x where x.ticket_id = v_tk) <> 'local_estimate'
@@ -1172,7 +1182,7 @@ begin
       raise exception 'a local escalation did not escalate (%)', v_res;
     end if;
     v_lvl := v_lvl + 1;
-    update public.ticketing_connection c set mode = 'live' where c.id = 1;
+    update public.ticketing_connection c set mode = 'live', status = 'connected' where c.id = 1;
     v_res := public.request_ticket_escalation(v_tk, 'Self-check');
     v_oid := (v_res ->> 'outbox_id')::bigint;
     if v_res ->> 'mode' <> 'outbox'
@@ -1180,8 +1190,11 @@ begin
        or (select o.state from public.ticketing_outbox o where o.id = v_oid) <> 'pending' then
       raise exception 'a live escalation did not go to the outbox (%)', v_res;
     end if;
-    /* The integration takes it, then reports it could not deliver it. */
-    perform public.claim_ticketing_outbox(200);
+    /* The integration takes it, then reports it could not deliver it. Made the
+       oldest request first, so a live queue of older pending rows cannot keep
+       it out of the one row claimed. */
+    update public.ticketing_outbox o set requested_at = '-infinity' where o.id = v_oid;
+    perform public.claim_ticketing_outbox(1);
     if (select o.state from public.ticketing_outbox o where o.id = v_oid) <> 'sent' then
       raise exception 'claiming the outbox did not take the pending request';
     end if;
