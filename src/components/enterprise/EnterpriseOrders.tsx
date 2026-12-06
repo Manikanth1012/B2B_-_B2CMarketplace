@@ -4,8 +4,9 @@ import { useBundleNames } from '../bundles/useBundleNames'
 import { supabase } from '../../lib/supabase'
 import { ShoppingCart, TriangleAlert as AlertTriangle, Package, Check } from 'lucide-react'
 import {
-  StatCard, SectionCard, Table, Td, StatusPill, fmtInt, Btn, EmptyState,
+  SectionCard, Table, Td, StatusPill, fmtInt, Btn, EmptyState, PageHeader,
 } from '../operator/shared'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
 import { Pager, usePaging } from '../Pager'
 import { useAccountMoney } from './money'
@@ -111,13 +112,11 @@ export function EnterpriseOrders() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Orders</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
+      <PageHeader title="Orders"
+        description={<>
           {orders.length} placed by {account.account?.company ?? 'this account'} · {inFlight.length} in flight
           {failed.length ? ` · ${failed.length} with a problem` : ''}
-        </p>
-      </div>
+        </>} />
 
       {error && <Callout tone="danger" title="Some of this did not load">{error}</Callout>}
 
@@ -130,17 +129,17 @@ export function EnterpriseOrders() {
         </Callout>
       ))}
 
-      <div className="stat-row">
-        <StatCard label="In flight" value={fmtInt(inFlight.length)}
-                  sublabel="Being provisioned or delivered" color="var(--brand-accent-dark)" />
-        <StatCard label="Completed" value={fmtInt(complete.length)}
-                  sublabel="Delivered or in service" color="var(--success)" />
-        <StatCard label="With a problem" value={fmtInt(failed.length)}
-                  sublabel={failed.length ? 'Each one says what went wrong' : 'Nothing outstanding'}
-                  color={failed.length ? 'var(--danger)' : undefined} />
-        <StatCard label="Ordered in total" value={money0(spend)}
-                  sublabel={`Across ${new Set(orders.map(o => o.seller)).size} sellers`} />
-      </div>
+      <KpiRow label="Order summary">
+        <KpiCard label="In flight" value={fmtInt(inFlight.length)}
+                 context="Being provisioned or delivered" />
+        <KpiCard label="Completed" value={fmtInt(complete.length)}
+                 context="Delivered or in service" tone="success" />
+        <KpiCard label="With a problem" value={fmtInt(failed.length)}
+                 context={failed.length ? 'Each one says what went wrong' : 'Nothing outstanding'}
+                 tone={failed.length ? 'danger' : undefined} />
+        <KpiCard label="Ordered in total" value={money0(spend)}
+                 context={`Across ${new Set(orders.map(o => o.seller)).size} sellers`} />
+      </KpiRow>
 
       <Callout tone="info" title="Every order here traces back to who authorised it">
         An order on a business account is the middle of a chain: a requisition authorised it, an invoice
@@ -167,16 +166,16 @@ export function EnterpriseOrders() {
                         </div>
                       )}
                     </Td>
-                    <Td right style={{ fontSize: 'var(--text-xs)' }}>{o.seller}</Td>
-                    <Td right style={{ fontSize: 'var(--text-xs)' }}>{nameOf(o.ordered_by)}</Td>
-                    <Td right style={{ fontWeight: 600 }}>{money(Number(o.total))}</Td>
-                    <Td right style={{ fontSize: 'var(--text-xs)', minWidth: '150px' }}>
+                    <Td kind="text" clamp>{o.seller}</Td>
+                    <Td kind="text" clamp>{nameOf(o.ordered_by)}</Td>
+                    <Td kind="num" style={{ fontWeight: 600 }}>{money(Number(o.total))}</Td>
+                    <Td kind="text" style={{ minWidth: '150px' }}>
                       <div style={{ fontWeight: 600, color: o.failed ? 'var(--danger)' : undefined }}>
                         {o.stages[o.stage] ?? '—'}
                       </div>
                       <Rail stage={o.stage} stages={o.stages} failed={o.failed} />
                     </Td>
-                    <Td right>
+                    <Td kind="status">
                       <StatusPill status={o.failed ? 'rejected' : done(o) ? 'resolved' : 'open'} />
                       {refundsFor(o.order_ref).length > 0 && (
                         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--warning)', marginTop: '2px' }}>
@@ -206,10 +205,10 @@ export function EnterpriseOrders() {
 
 function Rail({ stage, stages, failed }: { stage: number; stages: string[]; failed: boolean }) {
   return (
-    <div style={{ display: 'flex', gap: '2px', marginTop: '4px', justifyContent: 'flex-end' }}>
+    <div style={{ display: 'flex', gap: '2px', marginTop: '4px' }}>
       {stages.map((s, i) => (
         <span key={s} title={s} style={{
-          width: '18px', height: '4px', borderRadius: '2px',
+          width: '18px', height: '4px', borderRadius: 'var(--radius-sm)',
           background: i > stage ? 'var(--border)' : failed && i === stage ? 'var(--danger)' : 'var(--brand-accent-dark)',
         }} />
       ))}
@@ -240,10 +239,10 @@ function Detail({ order, items, account, refunds, tickets }: {
           ...g.lines.map(i => (
           <tr key={i.id} className={g.selectionId ? 'bundle-row-part' : undefined}>
             <Td>{i.product_name}</Td>
-            <Td right style={{ fontSize: 'var(--text-xs)' }}>{i.fulfil === 'digital' ? 'Provisioned' : 'Shipped'}</Td>
-            <Td right>{fmtInt(i.quantity)}</Td>
-            <Td right>{money(Number(i.price))}</Td>
-            <Td right style={{ fontWeight: 600 }}>{money(Number(i.price) * i.quantity)}</Td>
+            <Td kind="text">{i.fulfil === 'digital' ? 'Provisioned' : 'Shipped'}</Td>
+            <Td kind="num">{fmtInt(i.quantity)}</Td>
+            <Td kind="num">{money(Number(i.price))}</Td>
+            <Td kind="num" style={{ fontWeight: 600 }}>{money(Number(i.price) * i.quantity)}</Td>
           </tr>
           )),
         ])}
