@@ -303,13 +303,13 @@ export function RequisitionPanel({ onRaised, onQuoteRequested }: {
   }
 
   const field = {
-    width: '100%', padding: '8px 10px', borderRadius: 'var(--radius)',
+    width: '100%', padding: '8px 10px', borderRadius: 'var(--radius-control)',
     border: '1px solid var(--border)', fontSize: 'var(--text-sm)',
-    outline: 'none', color: 'var(--text)', background: 'white',
+    outline: 'none', color: 'var(--text)', background: 'var(--surface)',
   } as const
   /* Only after a press. Red on open would be the form telling somebody off for
      not having filled in a form they have just been shown. */
-  const wanting = { ...field, border: '1px solid var(--danger)', background: 'var(--danger-bg, #fff5f5)' } as const
+  const wanting = { ...field, border: '1px solid var(--danger)', background: 'var(--danger-bg)' } as const
   const label = {
     display: 'block', fontSize: 'var(--text-xs)', fontWeight: 600,
     color: 'var(--text-secondary)', marginBottom: '4px',
@@ -339,8 +339,8 @@ export function RequisitionPanel({ onRaised, onQuoteRequested }: {
                 : `${count} ${count === 1 ? 'unit' : 'units'} across ${basket.lines.length} ${basket.lines.length === 1 ? 'line' : 'lines'}`}
             </div>
           </div>
-          <button onClick={() => setOpen(false)} aria-label="Close" style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-tertiary)' }}>
-            <X size={20} />
+          <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="c-btn c-btn--tertiary c-btn--icon">
+            <X size={20} aria-hidden="true" />
           </button>
         </header>
 
@@ -369,7 +369,7 @@ export function RequisitionPanel({ onRaised, onQuoteRequested }: {
                 </div>
               )}
               {/* What is in it */}
-              <div style={{ background: 'white', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)' }}>
+              <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)' }}>
                 {groupBySelection(basket.lines).map((g, gi) => g.selectionId ? (() => {
                   const meta = g.lines[0].bundle
                   return (
@@ -427,8 +427,8 @@ export function RequisitionPanel({ onRaised, onQuoteRequested }: {
                     <div style={{ width: 96, textAlign: 'right', fontWeight: 700, fontSize: 'var(--text-sm)' }}>
                       {money(round2(l.quantity * l.unit_price), basket.currency)}
                     </div>
-                    <button onClick={() => remove(l.product_id)} disabled={busy} aria-label={`Remove ${l.name}`} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-tertiary)' }}>
-                      <Trash2 size={16} />
+                    <button type="button" onClick={() => remove(l.product_id)} disabled={busy} aria-label={`Remove ${l.name}`} className="c-btn c-btn--tertiary c-btn--icon">
+                      <Trash2 size={16} aria-hidden="true" />
                     </button>
                   </div>
                   {(() => {
@@ -568,14 +568,14 @@ export function RequisitionPanel({ onRaised, onQuoteRequested }: {
             )}
             <div style={{ display: 'flex', gap: '8px', justifyContent: 'space-between' }}>
               <Btn variant="secondary" size="sm" onClick={() => { empty(); toast('Emptied', 'info') }}>Empty it</Btn>
-              <button className="btn btn-cyan" onClick={raise} disabled={blocked || busy}>
+              <Btn variant="primary" onClick={raise} disabled={blocked || busy}>
                 {/* Never "Raise and order": raising writes a pending
                     requisition and nothing else. Confirming it on Approvals is
                     what places the order, even when nobody else has to sign. */}
                 {busy ? 'Raising…'
                   : v?.need === 'none' ? `Raise — ${money(total, basket.currency)}`
                   : `Raise for approval — ${money(total, basket.currency)}`}
-              </button>
+              </Btn>
             </div>
           </footer>
         )}
