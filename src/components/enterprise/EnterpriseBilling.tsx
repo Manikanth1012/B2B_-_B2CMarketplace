@@ -4,7 +4,8 @@ import {
   SectionCard, Table, Td, Id, StatusPill, fmtInt, Btn, toast, Modal,
   FormField, TextArea, EmptyState, PageHeader, RowActions,
 } from '../operator/shared'
-import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
+import { byCurrency, money as asMoney, formatGroups, rankingIn } from '../../lib/money'
 import { Callout } from '../OnboardingJourney'
 import { useAccountMoney } from './money'
 import { loadAccount, payInvoice, disputeInvoice, invoiceCsv } from '../../lib/enterpriseRepo'
@@ -21,7 +22,7 @@ import { billPdf, pdfNameFor, saveBlob } from '../../lib/billPdf'
 import type { AccountBook } from '../../lib/enterpriseRepo'
 import {
   outstanding, budgetPosition, bySeller, byCostCentre, reconcileInvoice, arrears,
-  taxPosition, committed, idleSeats, renewingWithin, day,
+  taxPosition, idleSeats, renewingWithin, day,
 } from '../../lib/enterprise'
 import type { Invoice } from '../../lib/enterprise'
 import { Pager, usePaging } from '../Pager'
@@ -78,8 +79,25 @@ export function EnterpriseBilling() {
 
   const due = outstanding(book.invoices)
   const budget = budgetPosition(book.invoices, account, TODAY)
-  const com = committed(book.subscriptions)
   const idle = idleSeats(book.subscriptions)
+  /* Invoices and subscriptions each carry their own currency (a buyer may buy
+     in a second one the market takes), so every sum is grouped, never added. */
+  const rank = rankingIn(account.currency, moneyBook.rates, TODAY)
+  const invCur = (i: Invoice) => i.currency || account.currency
+  const subCur = (s: { currency?: string | null }) => s.currency || account.currency
+  const dueBy = byCurrency(book.invoices.filter(i => i.status === 'open' || i.status === 'overdue').map(i => asMoney(i.total, invCur(i))))
+  const overdueBy = byCurrency(book.invoices.filter(i => i.status === 'overdue').map(i => asMoney(i.total, invCur(i))))
+  const dueKpi = groupsToKpi(dueBy, fmtIn, '—', rank)
+  const liveSubs = book.subscriptions.filter(s => s.status !== 'cancelled')
+  const billedBy = byCurrency(liveSubs.map(s => asMoney(s.monthly, subCur(s))))
+  const renewingBy = byCurrency(liveSubs.filter(s => s.status === 'active').map(s => asMoney(s.monthly, subCur(s))))
+  const runningOutBy = byCurrency(liveSubs.filter(s => s.status !== 'active').map(s => asMoney(s.monthly, subCur(s))))
+  const billedKpi = groupsToKpi(billedBy, fmtIn, '—', rank)
+  const idleBy = byCurrency(book.subscriptions.filter(s => s.status === 'active')
+    .map(s => asMoney((s.quantity - s.seats_used) * s.unit_price, subCur(s))))
+  const idleYearBy = idleBy.map(g => ({ ...g, total: asMoney(g.total.amount * 12, g.currency) }))
+  const monthBill = currentInvoice(book)
+  const monthMoney = (n: number) => fmtIn(n, monthBill ? invCur(monthBill) : account.currency)
   const tax = taxPosition(account, book.invoices, fmtIn)
   const late = book.invoices.filter(i => i.status === 'overdue')
   const sellers = new Set(book.invoiceLines.map(l => l.seller))
@@ -122,7 +140,7 @@ export function EnterpriseBilling() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       <PageHeader title="Billing"
-        description={<>One invoice covers every seller · {account.terms} · {money(due.total)} outstanding</>} />
+        description={<>One invoice covers every seller · {account.terms} · {formatGroups(dueBy, fmtIn, fmtIn(0, account.currency))} outstanding</>} />
 
       {book.loadError && <Callout tone="danger" title="Some of this did not load">{book.loadError}</Callout>}
 
@@ -136,7 +154,7 @@ export function EnterpriseBilling() {
         const a = arrears(i, TODAY)
         return (
           <Callout key={i.id} tone={a?.stage === 'suspended' ? 'danger' : 'warning'}
-                   title={`${i.id} is overdue — ${money(i.total)} was due ${day(i.due)}`}>
+                   title={`${i.id} is overdue — ${fmtIn(i.total, invCur(i))} was due ${day(i.due)}`}>
             {a ? `${a.days} day${a.days === 1 ? '' : 's'} late. ${a.what}` : ''}
             {i.note ? ` ${i.note}` : ''}
           </Callout>
@@ -144,14 +162,16 @@ export function EnterpriseBilling() {
       })}
 
       <KpiRow label="Billing summary">
-        <KpiCard variant="money" label="Outstanding" value={money(due.total)} unit={account.currency}
-                 context={`${due.count} unsettled${due.overdue ? ` · ${money(due.overdue)} of it overdue` : ''}`}
-                 tone={due.overdue ? 'danger' : undefined} />
-        <KpiCard variant="money" label="Billed each month" value={money(com.billed)} unit={account.currency}
-                 context={com.suspended
-                   ? `${money(com.renewing)} renewing · ${money(com.suspended)} running to contract end`
+        <KpiCard variant="money" label="Outstanding" value={dueKpi.value} unit={dueKpi.unit}
+                 breakdown={dueKpi.breakdown}
+                 context={`${due.count} unsettled${overdueBy.length ? ` · ${formatGroups(overdueBy, fmtIn)} of it overdue` : ''}`}
+                 tone={overdueBy.length ? 'danger' : undefined} />
+        <KpiCard variant="money" label="Billed each month" value={billedKpi.value} unit={billedKpi.unit}
+                 breakdown={billedKpi.breakdown}
+                 context={runningOutBy.length
+                   ? `${formatGroups(renewingBy, fmtIn)} renewing · ${formatGroups(runningOutBy, fmtIn)} running to contract end`
                    : `${book.subscriptions.filter(s => s.status === 'active').length} subscriptions`} />
-        <KpiCard variant="money" label="Budget used" value={`${budget.pct}%`}
+        <KpiCard variant="ops" label="Budget used" value={`${budget.pct}%`}
                  context={`${money0(budget.spent)} of ${money0(budget.budget)} · ${budget.yearPct}% of the year gone · ${budget.ahead ? 'ahead of the year' : 'not ahead of the year'}${budget.excluded.length ? ` · excludes ${budget.excluded.map(x => fmtIn(x.amount, x.currency)).join(', ')}` : ''}`}
                  tone={budget.ahead ? 'warning' : 'success'} />
         <KpiCard variant="ops" label="Sellers on one invoice" value={fmtInt(sellers.size)}
@@ -167,7 +187,7 @@ export function EnterpriseBilling() {
 
       {idle.worst && (
         <Callout tone="info" title={`${fmtInt(idle.seats)} seats are paid for and not assigned`}>
-          About {money(idle.monthly)} a month, {money(idle.monthly * 12)} a year. The largest single piece is{' '}
+          About {formatGroups(idleBy, fmtIn)} a month, {formatGroups(idleYearBy, fmtIn)} a year. The largest single piece is{' '}
           {idle.worst.name} — {fmtInt(idle.worst.quantity - idle.worst.seats_used)} of {fmtInt(idle.worst.quantity)}{' '}
           {idle.worst.unit.replace('/mo', '')} unassigned. Reducing at renewal is the cheapest saving on this page.
         </Callout>
@@ -231,7 +251,7 @@ export function EnterpriseBilling() {
               <tr key={r.seller}>
                 <Td kind="text" clamp>{r.seller}</Td>
                 <Td kind="num">{r.lines}</Td>
-                <Td kind="num">{money(r.amount)}</Td>
+                <Td kind="num">{monthMoney(r.amount)}</Td>
                 <Td kind="num">{r.share}%</Td>
               </tr>
             ))}
@@ -246,7 +266,7 @@ export function EnterpriseBilling() {
             ).map(r => (
               <tr key={r.id}>
                 <Td kind="text">{r.name}<div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{r.id}</div></Td>
-                <Td kind="num">{money(r.amount)}</Td>
+                <Td kind="num">{monthMoney(r.amount)}</Td>
                 <Td kind="num">{r.share}%</Td>
               </tr>
             ))}
@@ -266,13 +286,13 @@ export function EnterpriseBilling() {
                   <Td kind="text" clamp>{s.seller}</Td>
                   <Td kind="num">{fmtInt(s.quantity)}</Td>
                   <Td kind="num">{fmtInt(s.seats_used)}</Td>
-                  <Td kind="num">{money(s.monthly)}</Td>
+                  <Td kind="num">{fmtIn(s.monthly, subCur(s))}</Td>
                   <Td kind="date">{day(s.renews)}</Td>
                   <Td kind="text" style={{ maxWidth: '320px' }}>
                     {s.status === 'suspended'
                       ? 'Does not renew — it ends on this date'
                       : s.auto_renew
-                        ? `Renews automatically at ${money(s.monthly)} a month`
+                        ? `Renews automatically at ${fmtIn(s.monthly, subCur(s))} a month`
                         : 'Will lapse unless somebody renews it'}
                   </Td>
                 </tr>
