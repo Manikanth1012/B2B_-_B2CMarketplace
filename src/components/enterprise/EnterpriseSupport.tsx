@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback } from 'react'
 import { LifeBuoy, Plus, TriangleAlert as AlertTriangle, Pause, Send } from 'lucide-react'
 import {
-  StatCard, SectionCard, Table, Td, StatusPill, fmtInt, Btn, toast, Modal,
-  FormField, TextArea, TextInput, Select, EmptyState,
+  SectionCard, Table, Td, StatusPill, fmtInt, Btn, toast, Modal,
+  FormField, TextArea, TextInput, Select, EmptyState, PageHeader,
 } from '../operator/shared'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
 import { Pager, usePaging } from '../Pager'
 import { loadAccount } from '../../lib/enterpriseRepo'
@@ -65,16 +66,12 @@ export function EnterpriseSupport() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Support</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            {s.open} open · {s.past} past target · {s.resolved} resolved.
-            Everyone on the account sees every ticket, whoever raised it.
-          </p>
-        </div>
-        <Btn onClick={() => setRaising(true)}><Plus size={14} /> Raise a ticket</Btn>
-      </div>
+      <PageHeader title="Support"
+        description={<>
+          {s.open} open · {s.past} past target · {s.resolved} resolved.
+          Everyone on the account sees every ticket, whoever raised it.
+        </>}
+        actions={<Btn onClick={() => setRaising(true)}><Plus size={14} aria-hidden="true" /> Raise a ticket</Btn>} />
 
       {book.loadError && <Callout tone="danger" title="Some of this did not load">{book.loadError}</Callout>}
 
@@ -94,20 +91,20 @@ export function EnterpriseSupport() {
         </Callout>
       )}
 
-      <div className="stat-row">
-        <StatCard label="Open" value={fmtInt(s.open)}
-                  sublabel={s.unassigned ? `${s.unassigned} not picked up yet` : 'All assigned'}
-                  color={s.open ? 'var(--brand-accent-dark)' : 'var(--success)'} />
-        <StatCard label="Past target" value={fmtInt(s.past)}
-                  sublabel={s.past ? 'Escalated automatically' : 'Everything inside its target'}
-                  color={s.past ? 'var(--danger)' : 'var(--success)'} />
-        <StatCard label="Waiting on you" value={fmtInt(s.waiting)}
-                  sublabel="The clock is paused — not counted against them"
-                  color={s.waiting ? 'var(--warning)' : undefined} />
-        <StatCard label="Resolved" value={fmtInt(s.resolved)}
-                  sublabel={s.medianWorked !== null ? `Median ${duration(s.medianWorked)} of worked time` : 'None yet'}
-                  color="var(--success)" />
-      </div>
+      <KpiRow label="Support summary">
+        <KpiCard variant="ops" label="Open" value={fmtInt(s.open)}
+                 context={s.unassigned ? `${s.unassigned} not picked up yet` : 'All assigned'}
+                 tone={s.open ? undefined : 'success'} />
+        <KpiCard variant="ops" label="Past target" value={fmtInt(s.past)}
+                 context={s.past ? 'Escalated automatically' : 'Everything inside its target'}
+                 tone={s.past ? 'danger' : 'success'} />
+        <KpiCard variant="ops" label="Waiting on you" value={fmtInt(s.waiting)}
+                 context="The clock is paused — not counted against them"
+                 tone={s.waiting ? 'warning' : undefined} />
+        <KpiCard variant="ops" label="Resolved" value={fmtInt(s.resolved)}
+                 context={s.medianWorked !== null ? `Median ${duration(s.medianWorked)} of worked time` : 'None yet'}
+                 tone="success" />
+      </KpiRow>
 
       <SectionCard title="Your tickets"
                    subtitle="Worked first, then closest to target. Click a row to read the thread.">
@@ -118,31 +115,29 @@ export function EnterpriseSupport() {
               return (
                 <>
                   <tr key={t.id} onClick={() => setOpen(open === t.id ? null : t.id)} style={{ cursor: 'pointer' }}>
-                    <Td>
+                    <Td kind="id">
                       <div style={{ fontWeight: 600 }}>{t.id}</div>
                       <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
                         {book.categories.find(c => c.id === t.category)?.label ?? t.category}
                       </div>
                     </Td>
-                    <Td>
+                    <Td kind="text">
                       <div>{t.subject}</div>
                       {t.ref && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{t.ref}</div>}
                     </Td>
-                    <Td right style={{ fontSize: 'var(--text-xs)' }}>{t.opened_by}</Td>
-                    <Td right>
+                    <Td kind="text" clamp>{t.opened_by}</Td>
+                    <Td kind="status">
                       <span style={{
-                        fontSize: 'var(--text-xs)', fontWeight: 700,
+                        fontWeight: 700,
                         color: t.priority === 'P1' ? 'var(--danger)' : t.priority === 'P2' ? 'var(--warning)' : 'var(--text-secondary)',
                       }}>{t.priority}</span>
                     </Td>
-                    <Td right style={{ fontSize: 'var(--text-xs)' }}>{waitingOn(t)}</Td>
-                    <Td right style={{
-                      fontSize: 'var(--text-xs)', maxWidth: '230px', textAlign: 'right',
-                      /* A sentence in a right-aligned cell, which does not wrap by default. */
-                      whiteSpace: 'normal',
+                    <Td kind="text">{waitingOn(t)}</Td>
+                    <Td kind="text" style={{
+                      maxWidth: '230px',
                       color: st.state === 'over' ? 'var(--danger)' : st.state === 'paused' ? 'var(--warning)' : 'var(--text-tertiary)',
                     }}>{st.text}</Td>
-                    <Td right>
+                    <Td kind="status">
                       <StatusPill status={
                         t.status === 'escalated' ? 'escalated'
                           : t.status === 'waiting' ? 'pending'
@@ -172,10 +167,10 @@ export function EnterpriseSupport() {
           <Table headers={['Category', 'Raised', 'Still open', 'Past target']}>
             {byCategory(book.tickets, book.categories, NOW).map(c => (
               <tr key={c.id}>
-                <Td>{c.label}</Td>
-                <Td right>{c.total}</Td>
-                <Td right>{c.open || '—'}</Td>
-                <Td right style={{ color: c.past ? 'var(--danger)' : undefined }}>{c.past || '—'}</Td>
+                <Td kind="text">{c.label}</Td>
+                <Td kind="num">{c.total}</Td>
+                <Td kind="num">{c.open || '—'}</Td>
+                <Td kind="num" style={{ color: c.past ? 'var(--danger)' : undefined }}>{c.past || '—'}</Td>
               </tr>
             ))}
           </Table>
@@ -186,10 +181,10 @@ export function EnterpriseSupport() {
           <Table headers={['Priority', 'What it means', 'First reply', 'Resolution']}>
             {book.sla.map(s2 => (
               <tr key={s2.priority}>
-                <Td><strong>{s2.priority}</strong> {s2.label}</Td>
-                <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', maxWidth: '280px', lineHeight: 1.4 }}>{s2.meaning}</Td>
-                <Td right>{duration(s2.respond_mins)}</Td>
-                <Td right>{duration(s2.resolve_mins)}</Td>
+                <Td kind="text"><strong>{s2.priority}</strong> {s2.label}</Td>
+                <Td kind="text" style={{ color: 'var(--text-tertiary)', maxWidth: '280px', lineHeight: 1.4 }}>{s2.meaning}</Td>
+                <Td kind="num">{duration(s2.respond_mins)}</Td>
+                <Td kind="num">{duration(s2.resolve_mins)}</Td>
               </tr>
             ))}
           </Table>
@@ -316,7 +311,7 @@ function Thread({ ticket, book, account, onDone }: {
             {/* No "close it" here on purpose. An open ticket is one the desk
                 has not answered yet, and a requester closing it themselves is
                 a question that went unanswered and got filed as resolved. */}
-            <Btn size="sm" onClick={send} disabled={busy || !reply.trim()}><Send size={12} /> Reply</Btn>
+            <Btn size="sm" onClick={send} disabled={busy || !reply.trim()}><Send size={12} aria-hidden="true" /> Reply</Btn>
           </div>
         </div>
       )}
