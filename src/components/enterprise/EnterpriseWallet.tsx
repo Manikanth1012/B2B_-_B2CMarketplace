@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { WalletCard } from '../WalletCard'
 import { Callout } from '../OnboardingJourney'
+import { PageHeader } from '../operator/shared'
 import { loadAccount } from '../../lib/enterpriseRepo'
 import type { AccountBook } from '../../lib/enterpriseRepo'
 
@@ -28,13 +29,8 @@ export function EnterpriseWallet() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Wallet</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-          Money the marketplace is holding for {account?.account?.company ?? 'this account'}, and every
-          movement of it.
-        </p>
-      </div>
+      <PageHeader title="Wallet"
+        description={<>Money the marketplace is holding for {account?.account?.company ?? 'this account'}, and every movement of it.</>} />
 
       <WalletCard
         whose="company"
