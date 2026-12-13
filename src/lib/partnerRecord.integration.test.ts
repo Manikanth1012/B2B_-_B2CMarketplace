@@ -383,13 +383,43 @@ describe('settlement statements', () => {
     }
   })
 
-  it('charges the rate on the plan the seller counter-signed', async () => {
+  it('charges the rate on the plan the seller agreed, category by category', async () => {
     const { data } = await supabase.from('settlement_statements')
-      .select('id,commission_rate,plan:commission_plans(id,base_rate)')
-      .returns<{ id: string; commission_rate: number; plan: { id: string; base_rate: number } | null }[]>()
+      .select('id,partner_id,commission_rate,plan:commission_plans(id,base_rate)')
+      .returns<{ id: string; partner_id: string | null; commission_rate: number; plan: { id: string; base_rate: number } | null }[]>()
+
+    /* Spec 23 (20261213100000): a seller whose categories are all carried over
+       from their plan (seeded) settles at that plan's base rate, as before.
+       A seller with an agreement made since settles each line on the ladder of
+       the plan agreed for its category on its date, so their statement's rate
+       is a mix and is checked line by line instead. Before the migration the
+       table does not exist and every seller is held to the base rate. */
+    const agreed = new Set<string>()
+    const rows = await supabase.from('partner_category_plans').select('partner_id,seeded')
+    if (!rows.error) {
+      for (const r of (rows.data ?? []) as { partner_id: string; seeded: boolean }[]) if (!r.seeded) agreed.add(r.partner_id)
+    }
+
     for (const s of data ?? []) {
       if (!s.plan) continue
-      expect(Number(s.commission_rate), `${s.id} charges a rate the seller never agreed`).toBe(Number(s.plan.base_rate))
+      if (!s.partner_id || !agreed.has(s.partner_id)) {
+        expect(Number(s.commission_rate), `${s.id} charges a rate the seller never agreed`).toBe(Number(s.plan.base_rate))
+        continue
+      }
+      const { data: lines } = await supabase.from('settlement_lines')
+        .select('id,category_id,occurred_on,commission_rate').eq('statement_id', s.id)
+      for (const l of (lines ?? []) as { id: string; category_id: string; occurred_on: string; commission_rate: number }[]) {
+        const { data: planId } = await supabase.rpc('category_plan_for', {
+          p_partner: s.partner_id, p_category: l.category_id, p_on: l.occurred_on,
+        })
+        const { data: plan } = await supabase.from('commission_plans').select('base_rate,tiers').eq('id', planId as string).maybeSingle()
+        const p = plan as { base_rate: number; tiers: { from: number; rate: number }[] } | null
+        expect(p, `${l.id} resolves to no plan`).not.toBeNull()
+        /* A step of the governing plan's ladder, or the rate the line was
+           recorded at under the seller's own plan (a carried-over row). */
+        const steps = new Set([Number(p!.base_rate), ...p!.tiers.map(t => Number(t.rate)), Number(s.plan.base_rate)])
+        expect(steps.has(Number(l.commission_rate)), `${l.id} is charged ${l.commission_rate}%, on no step of the plan agreed for it`).toBe(true)
+      }
     }
   })
 

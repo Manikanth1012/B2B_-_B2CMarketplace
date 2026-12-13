@@ -29,6 +29,13 @@ import type { Viewer } from '../../lib/evidence'
    seller supplied is the job — so the viewer is a constant rather than state. */
 const OPERATOR: Viewer = { persona: 'operator' }
 import { PartnerSettlementTab } from './PartnerSettlementTab'
+import { CommissionPlansTab } from './CommissionPlansTab'
+import { CategoryPlansPanel } from '../CategoryPlansPanel'
+import { proposePlan, loadPlansBook, loadAgreements } from '../../lib/commissionRepo'
+import { plansFor, commissionBlock } from '../../lib/commissionPlans'
+import type { CategoryPlanRow } from '../../lib/commissionPlans'
+import { ProposeBeforeApprove } from './ProposeBeforeApprove'
+import type { ManagedPlan } from '../../lib/commissionPlans'
 import { ColumnChart, DonutChart } from './charts'
 import {
   loadPartnerDirectory, loadPartnerDetail, movePartner,
@@ -89,6 +96,7 @@ export function OperatorPartners({ focus = null }: { focus?: string | null } = {
   const [detail, setDetail] = useState<PartnerDetail | null>(null)
   const [tab, setTab] = useState<Tab>('overview')
   const [moveTo, setMoveTo] = useState<PartnerStatus | null>(null)
+  const [view, setView] = useState<'sellers' | 'plans'>('sellers')
 
   const refresh = useCallback(async () => {
     const d = await loadPartnerDirectory()
@@ -150,8 +158,19 @@ export function OperatorPartners({ focus = null }: { focus?: string | null } = {
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       <PageHeader
         title="Sellers"
-        description={`${rows.length} on record · ${rows.reduce((n, r) => n + r.liveListings, 0)} live listings between them`} />
+        description={`${rows.length} on record · ${rows.reduce((n, r) => n + r.liveListings, 0)} live listings between them`}>
+        <Tabs ariaLabel="Sellers" panelIdPrefix="op-ptr-panel-" value={view}
+          onChange={id => setView(id as 'sellers' | 'plans')}
+          tabs={[{ id: 'sellers', label: 'Sellers' }, { id: 'plans', label: 'Commission plans' }]} />
+      </PageHeader>
 
+      {view === 'plans' && (
+        <div id="op-ptr-panel-plans" role="tabpanel" aria-labelledby="op-ptr-panel-plans-tab">
+          <CommissionPlansTab />
+        </div>
+      )}
+
+      {view === 'sellers' && <>
       {dirError && <Callout tone="danger" title="Some of this screen did not load">{dirError}</Callout>}
 
       {/* State first, because "how many are stuck" is the question a partner
@@ -360,6 +379,7 @@ export function OperatorPartners({ focus = null }: { focus?: string | null } = {
           onConfirm={reason => handleMove(moveTo, reason)}
         />
       )}
+      </>}
     </div>
   )
 }
@@ -431,6 +451,8 @@ function Overview({ detail, tier, catName, onMove, othersOnPlan }: {
         ) : <PlanBody plan={plan} catName={catName} othersOnPlan={othersOnPlan} />}
       </div>
 
+      <CategoryPlansPanel partnerId={p.id} mode="operator" />
+
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', borderTop: '1px solid var(--border-light)', paddingTop: '14px' }}>
         {transitionsFrom(p.status).map(t => (
           <Btn key={t.to} size="sm" variant={t.to === 'suspended' || t.to === 'rejected' ? 'danger' : 'secondary'}
@@ -472,7 +494,7 @@ function PlanBody({ plan, catName, othersOnPlan }: {
       </div>
       <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', margin: 0 }}>
         {next && `The rate ${next.tier.rate < opening ? 'falls' : 'rises'} to ${next.tier.rate}% at $${fmtMoney(next.tier.from)} of cumulative gross value. `}
-        {othersOnPlan > 0 && `${othersOnPlan} other seller${othersOnPlan === 1 ? ' is' : 's are'} on the same schedule — editing it edits theirs too.`}
+        {othersOnPlan > 0 && `${othersOnPlan} other seller${othersOnPlan === 1 ? ' is' : 's are'} on the same schedule — changing it makes a new version, which each seller accepts before it applies to them.`}
       </p>
     </div>
   )
@@ -489,6 +511,17 @@ function Categories({ detail, categories, catName, onChanged }: {
   const [adding, setAdding] = useState(false)
   const [withdrawing, setWithdrawing] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  /* The seller's commission agreements: a trading seller's category opens only
+     with one (spec 23). Null when not migrated or not loaded; the database
+     still decides. */
+  const [agreements, setAgreements] = useState<CategoryPlanRow[] | null>(null)
+  const [proposingFor, setProposingFor] = useState<string | null>(null)
+  const partnerKey = detail.partner?.id ?? ''
+  useEffect(() => {
+    let live = true
+    if (partnerKey) void loadAgreements(partnerKey).then(r => { if (live) setAgreements(r) })
+    return () => { live = false }
+  }, [partnerKey, detail])
 
   const partner = detail.partner!
   const applied = [...detail.approvals].sort((a, b) =>
@@ -507,6 +540,17 @@ function Categories({ detail, categories, catName, onChanged }: {
       return true
     } finally { setBusy(false) }
   }
+
+  /* Granting a category asks for the plan to propose (spec 23): the seller
+     can list in it once they accept, or the operator confirms it for them. */
+  const addWithPlan = (categoryId: string, reason: string, planId: string | null) => run(async () => {
+    const res = await addPartnerCategory({ partnerId: partner.id, categoryId, actor: ACTOR, reason })
+    if (!res.ok || !planId) return res
+    const proposed = await proposePlan({ partnerId: partner.id, categoryId, planId, effective: null, note: reason })
+    return proposed.ok
+      ? { ok: true, note: `${res.note ?? 'Category added.'} ${planId} proposed. Once the seller accepts it, you can approve the category.` }
+      : { ok: true, note: `${res.note ?? 'Category added.'} The plan was not proposed: ${proposed.error}` }
+  }, 'Category added')
 
   const addSection = (
     <SectionCard
@@ -539,8 +583,8 @@ function Categories({ detail, categories, catName, onChanged }: {
             partnerName={partner.name} partnerStatus={partner.status}
             addable={addable} approvals={detail.approvals} categories={categories}
             onClose={() => setAdding(false)}
-            onSubmit={async (categoryId, reason) => {
-              const done = await run(() => addPartnerCategory({ partnerId: partner.id, categoryId, actor: ACTOR, reason }), 'Category added')
+            onSubmit={async (categoryId, reason, planId) => {
+              const done = await addWithPlan(categoryId, reason, planId)
               if (done) setAdding(false)
             }}
           />
@@ -594,12 +638,20 @@ function Categories({ detail, categories, catName, onChanged }: {
                   const verdict = canApproveCategory(
                     partner.id, a.category_id, detail.approvals, detail.evidence, detail.matrix, detail.rules)
                   const blocking = blockingRules(partner.id, a.category_id, detail.evidence, detail.matrix, detail.rules)
+                  /* A trading seller's category also needs an agreed plan: ask
+                     for one to propose first, or wait on the one proposed. */
+                  const plan = commissionBlock(partner.status, a.category_id, agreements)
                   return (
-                    <Btn size="sm" disabled={!verdict.ok || busy}
-                         title={verdict.ok ? `Open ${catName(a.category_id)} for this seller` : (verdict as { reason: string }).reason}
-                         onClick={() => void run(
-                           () => approvePartnerCategory({ partnerId: partner.id, categoryId: a.category_id, actor: ACTOR }),
-                           `${catName(a.category_id)} is open`)}>
+                    <Btn size="sm" disabled={!verdict.ok || busy || (plan?.pending != null)}
+                         title={!verdict.ok ? (verdict as { reason: string }).reason
+                           : plan ? plan.reason
+                           : `Open ${catName(a.category_id)} for this seller`}
+                         onClick={() => {
+                           if (plan) { setProposingFor(a.category_id); return }
+                           void run(
+                             () => approvePartnerCategory({ partnerId: partner.id, categoryId: a.category_id, actor: ACTOR }),
+                             `${catName(a.category_id)} is open`)
+                         }}>
                       {blocking.length > 0 ? `Blocked — ${blocking.length} rule${blocking.length === 1 ? '' : 's'}` : 'Approve'}
                     </Btn>
                   )
@@ -645,9 +697,21 @@ function Categories({ detail, categories, catName, onChanged }: {
           partnerName={partner.name} partnerStatus={partner.status}
           addable={addable} approvals={detail.approvals} categories={categories}
           onClose={() => setAdding(false)}
-          onSubmit={async (categoryId, reason) => {
-            const done = await run(() => addPartnerCategory({ partnerId: partner.id, categoryId, actor: ACTOR, reason }), 'Category added')
+          onSubmit={async (categoryId, reason, planId) => {
+            const done = await addWithPlan(categoryId, reason, planId)
             if (done) setAdding(false)
+          }}
+        />
+      )}
+
+      {proposingFor && (
+        <ProposeBeforeApprove
+          partnerId={partner.id} partnerName={partner.name}
+          categoryId={proposingFor} categoryName={catName(proposingFor)}
+          onClose={() => setProposingFor(null)}
+          onDone={async (res, text) => {
+            const done = await run(async () => (res.ok ? { ok: true, note: text } : { ok: false, reason: res.error }), text)
+            if (done) setProposingFor(null)
           }}
         />
       )}
@@ -680,10 +744,21 @@ function AddCategoryDialog({ partnerName, partnerStatus, addable, approvals, cat
   approvals: PartnerDetail['approvals']
   categories: Category[]
   onClose: () => void
-  onSubmit: (categoryId: string, reason: string) => void
+  onSubmit: (categoryId: string, reason: string, planId: string | null) => void
 }) {
   const [categoryId, setCategoryId] = useState(addable[0]?.id ?? '')
   const [reason, setReason] = useState('')
+  /* The plans that can be proposed with the grant; null until loaded, and
+     stays null before the commission-by-category migration. */
+  const [plans, setPlans] = useState<ManagedPlan[] | null>(null)
+  const [planId, setPlanId] = useState('')
+  useEffect(() => {
+    let live = true
+    void loadPlansBook().then(b => { if (live && b.ok) setPlans(b.value.plans) })
+    return () => { live = false }
+  }, [])
+  const fitting = plans ? plansFor(categoryId, plans) : []
+  useEffect(() => { setPlanId(fitting[0]?.id ?? '') }, [categoryId, plans]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const verdict = canAddCategory(
     partnerStatus, categoryId,
@@ -697,7 +772,7 @@ function AddCategoryDialog({ partnerName, partnerStatus, addable, approvals, cat
     <Modal open onClose={onClose} title={`Add a category to ${partnerName}`}
       footer={<>
         <Btn variant="secondary" size="sm" onClick={onClose}>Cancel</Btn>
-        <Btn size="sm" disabled={!!problem} onClick={() => onSubmit(categoryId, reason)}>Add the category</Btn>
+        <Btn size="sm" disabled={!!problem} onClick={() => onSubmit(categoryId, reason, planId || null)}>Add the category</Btn>
       </>}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
         <Callout tone="info">
@@ -716,6 +791,16 @@ function AddCategoryDialog({ partnerName, partnerStatus, addable, approvals, cat
           <TextArea value={reason} onChange={e => setReason(e.target.value)} rows={3}
                     placeholder="e.g. Signed addendum 4 to the reseller agreement, countersigned 30 Jul 2026." />
         </FormField>
+
+        {plans && (
+          <FormField label="Commission plan to propose"
+            hint="The seller accepts it in their console, or you accept it for them with a note. Accepting does not open the category: once it is accepted, you can approve it.">
+            <Select value={planId} onChange={e => setPlanId(e.target.value)}>
+              <option value="">Propose one later</option>
+              {fitting.map(p => <option key={p.id} value={p.id}>{p.name} ({p.id})</option>)}
+            </Select>
+          </FormField>
+        )}
 
         {problem && <Callout tone="danger">{problem}</Callout>}
       </div>

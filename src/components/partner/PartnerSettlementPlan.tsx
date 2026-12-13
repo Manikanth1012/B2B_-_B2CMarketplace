@@ -17,6 +17,7 @@ import { AttachmentPicker } from '../AttachmentPicker'
 import { loadSellerVolume, type VolumeBook } from '../../lib/fulfilmentRepo'
 import { sellerTierVolume } from '../../lib/sellerVolume'
 import { useMarket } from '../../lib/MarketContext'
+import { CategoryPlansPanel } from '../CategoryPlansPanel'
 
 /* Reads the plan the seller actually settles on. The hard-coded one quoted a
    12% base against CP-IOT-STD, which settles at 11% — a number a seller reads
@@ -63,6 +64,7 @@ export function PartnerSettlementPlan({ partnerId }: { partnerId: string }) {
               A commission schedule is counter-signed at the agreements gate, and nothing settles without one.
               Your onboarding page shows which gate you are on.
             </Callout>}
+        <CategoryPlansPanel partnerId={partnerId} mode="seller" />
       </div>
     )
   }
@@ -169,6 +171,8 @@ export function PartnerSettlementPlan({ partnerId }: { partnerId: string }) {
         gross value and are recalculated on the first of each month.
         {ahead && ` At $${fmtMoney(ahead.toGo)} more you move to ${ahead.tier.rate}%.`}
       </Callout>
+
+      <CategoryPlansPanel partnerId={partnerId} mode="seller" />
 
       <KpiRow label="Settlement plan summary">
         <KpiCard variant="ops" label="Current rate" value={rate === null ? '—' : `${rate}%`} context={rate === null ? UNKNOWN : plan.model} />
