@@ -1,8 +1,8 @@
 {
   "total": {
-    "fontSize": 79,
-    "hex": 64,
-    "radius": 29
+    "fontSize": 70,
+    "hex": 62,
+    "radius": 24
   },
   "files": {
     "components/AccountView.tsx": {
@@ -119,31 +119,6 @@
       "fontSize": 8,
       "hex": 0,
       "radius": 0
-    },
-    "components/enterprise/EnterpriseAgreement.tsx": {
-      "fontSize": 6,
-      "hex": 0,
-      "radius": 0
-    },
-    "components/enterprise/EnterpriseProfile.tsx": {
-      "fontSize": 0,
-      "hex": 0,
-      "radius": 2
-    },
-    "components/enterprise/EnterpriseShell.tsx": {
-      "fontSize": 1,
-      "hex": 2,
-      "radius": 1
-    },
-    "components/enterprise/EnterpriseTeam.tsx": {
-      "fontSize": 1,
-      "hex": 0,
-      "radius": 0
-    },
-    "components/enterprise/EnterpriseViews.tsx": {
-      "fontSize": 1,
-      "hex": 0,
-      "radius": 2
     },
     "components/operator/ApplicationsQueue.tsx": {
       "fontSize": 5,

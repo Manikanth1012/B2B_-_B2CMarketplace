@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
-import { SectionCard, Table, Td, EmptyState } from '../operator/shared'
+import { SectionCard, Table, Td, EmptyState, PageHeader } from '../operator/shared'
+import { StatusBadge } from '../ui/StatusBadge'
 import { Callout } from '../OnboardingJourney'
 import { Pager, usePaging } from '../Pager'
 import { loadAccount } from '../../lib/enterpriseRepo'
@@ -43,13 +44,9 @@ export function EnterpriseAudit() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Audit Log</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px', maxWidth: '72ch' }}>
-          <strong>Your account only.</strong> Who raised what, who signed it and what it cost — the evidence trail behind your
-          procurement. It is drawn from the records themselves, so it cannot drift from what the other screens show.
-        </p>
-      </div>
+      <PageHeader title="Audit Log"
+        description={<><strong>Your account only.</strong> Who raised what, who signed it and what it cost — the evidence trail behind your
+          procurement. It is drawn from the records themselves, so it cannot drift from what the other screens show.</>} />
 
       {error && <Callout tone="warning" title="Some of this did not load">{error}</Callout>}
 
@@ -60,18 +57,14 @@ export function EnterpriseAudit() {
             <Table headers={['When', 'Who', 'Action', 'Detail', 'Severity']}>
               {page.rows.map((e, i) => (
                 <tr key={i}>
-                  <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', whiteSpace: 'nowrap' }}>{day(e.when)}</Td>
-                  <Td>{e.who}</Td>
-                  <Td>{e.action}</Td>
-                  <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{e.detail}</Td>
-                  <Td right>
-                    <span style={{
-                      fontSize: 'var(--text-xs)', fontWeight: 600, padding: '2px 8px', borderRadius: 'var(--radius-full)',
-                      background: e.severity === 'high' ? 'var(--danger-bg)' : e.severity === 'normal' ? 'var(--info-bg)' : 'var(--bg-alt)',
-                      color: e.severity === 'high' ? 'var(--danger)' : e.severity === 'normal' ? 'var(--info)' : 'var(--text-tertiary)',
-                    }}>
+                  <Td kind="date">{day(e.when)}</Td>
+                  <Td kind="text" clamp>{e.who}</Td>
+                  <Td kind="text" clamp>{e.action}</Td>
+                  <Td kind="text" clamp>{e.detail}</Td>
+                  <Td kind="status">
+                    <StatusBadge tone={e.severity === 'high' ? 'danger' : e.severity === 'normal' ? 'info' : 'neutral'}>
                       {e.severity}
-                    </span>
+                    </StatusBadge>
                   </Td>
                 </tr>
               ))}

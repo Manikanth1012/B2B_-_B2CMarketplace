@@ -22,11 +22,11 @@ function RequisitionButton() {
       aria-label={`Requisition — ${count} ${count === 1 ? 'unit' : 'units'}`}
       style={{ padding: '8px', borderRadius: 'var(--radius)', color: 'var(--text-secondary)', position: 'relative' }}
     >
-      <ShoppingCart size={20} />
-      <span style={{
+      <ShoppingCart size={20} aria-hidden="true" />
+      <span aria-hidden="true" style={{
         position: 'absolute', top: '0', right: '0', minWidth: '17px', height: '17px',
-        padding: '0 4px', borderRadius: '9px', background: 'var(--brand-accent-dark, #006B6B)',
-        color: 'white', fontSize: '10px', fontWeight: 700,
+        padding: '0 4px', borderRadius: 'var(--radius-pill)', background: 'var(--brand-accent-dark)',
+        color: 'var(--text-inverse)', fontSize: 'var(--text-xs)', fontWeight: 700,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}>
         {count > 99 ? '99+' : count}
@@ -107,8 +107,8 @@ export function EnterpriseShell({ view, onNavigate, onSignOut, children }: Enter
             <span className="cpe-side__divider" aria-hidden />
             <AventaWordmark size={20} />
           </div>
-          <button onClick={() => setMobileNavOpen(false)} className="show-mobile" aria-label="Close menu" style={{ color: 'white' }}>
-            <X size={20} />
+          <button onClick={() => setMobileNavOpen(false)} className="show-mobile" aria-label="Close menu" style={{ color: 'var(--text-inverse)' }}>
+            <X size={20} aria-hidden="true" />
           </button>
         </div>
 
@@ -125,7 +125,7 @@ export function EnterpriseShell({ view, onNavigate, onSignOut, children }: Enter
                     className={`cpe-side__item${active ? ' is-active' : ''}`}
                     aria-current={active ? 'page' : undefined}
                   >
-                    <span className="cpe-side__icon">{item.icon}</span>
+                    <span className="cpe-side__icon" aria-hidden="true">{item.icon}</span>
                     {item.label}
                   </button>
                 )
@@ -136,31 +136,31 @@ export function EnterpriseShell({ view, onNavigate, onSignOut, children }: Enter
 
         <div className="cpe-side__foot">
           <button onClick={onSignOut} className="cpe-side__item">
-            <span className="cpe-side__icon"><LogOut size={18} /></span> Sign out
+            <span className="cpe-side__icon" aria-hidden="true"><LogOut size={18} /></span> Sign out
           </button>
         </div>
       </aside>
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }} className="op-main">
         <header style={{
-          background: 'white', borderBottom: '1px solid var(--border)',
+          background: 'var(--surface)', borderBottom: '1px solid var(--border)',
           height: 'var(--header-height)', display: 'flex', alignItems: 'center', gap: '16px',
           padding: '0 24px', position: 'sticky', top: 0, zIndex: 100,
         }}>
-          <button onClick={() => setMobileNavOpen(true)} className="show-mobile" style={{ color: 'var(--text)' }}>
-            <Menu size={22} />
+          <button onClick={() => setMobileNavOpen(true)} className="show-mobile" aria-label="Open menu" style={{ color: 'var(--text)' }}>
+            <Menu size={22} aria-hidden="true" />
           </button>
 
           <div style={{ flex: 1, maxWidth: '400px', position: 'relative' }} className="hide-mobile">
             <input
-              type="text" placeholder="Search catalogue, orders, subscriptions..."
+              type="text" aria-label="Search" placeholder="Search catalogue, orders, subscriptions..."
               style={{
                 width: '100%', padding: '8px 12px 8px 36px', borderRadius: 'var(--radius)',
                 border: '1px solid var(--border)', fontSize: 'var(--text-sm)', outline: 'none',
                 background: 'var(--bg-alt)', color: 'var(--text)',
               }}
             />
-            <Search size={16} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)' }} />
+            <Search size={16} aria-hidden="true" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)' }} />
           </div>
 
           <div style={{ flex: 1 }} />
@@ -200,12 +200,12 @@ export function EnterpriseShell({ view, onNavigate, onSignOut, children }: Enter
               title="Notifications"
               style={{ padding: '8px', borderRadius: 'var(--radius)', color: 'var(--text-secondary)', position: 'relative', background: 'none', border: 'none', cursor: 'pointer' }}
             >
-              <BellIcon size={20} />
+              <BellIcon size={20} aria-hidden="true" />
             </button>
             <ContextualHelp persona="enterprise" view={view} onOpenCatalogue={() => onNavigate('en-kb')} />
             <AccountMenu
               initials="VS" name="Vikram Shah" role="Procurement Lead" org="SmartBuild Ltd"
-              colour="#006B6B"
+              colour="var(--brand-accent-dark)"
               onSignOut={onSignOut} signOutIcon={<LogOut size={16} />}
               items={[
                 { icon: <User size={16} />, label: 'My details', onClick: () => onNavigate('en-profile') },

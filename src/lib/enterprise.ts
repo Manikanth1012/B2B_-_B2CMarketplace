@@ -166,6 +166,8 @@ export interface Subscription {
   unit_price: number
   unit: string
   monthly: number
+  /* What the subscription is billed in; absent means the account's currency. */
+  currency?: string | null
   cost_centre: string | null
   started: string
   renews: string

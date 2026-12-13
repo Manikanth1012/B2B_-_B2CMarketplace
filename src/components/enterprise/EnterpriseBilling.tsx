@@ -1,9 +1,11 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Download, Wallet, Receipt, TriangleAlert as AlertTriangle, Building2 } from 'lucide-react'
 import {
-  StatCard, SectionCard, Table, Td, Id, StatusPill, fmtInt, Btn, toast, Modal,
-  FormField, TextArea, EmptyState,
+  SectionCard, Table, Td, Id, StatusPill, fmtInt, Btn, toast, Modal,
+  FormField, TextArea, EmptyState, PageHeader, RowActions,
 } from '../operator/shared'
+import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
+import { byCurrency, money as asMoney, formatGroups, rankingIn } from '../../lib/money'
 import { Callout } from '../OnboardingJourney'
 import { useAccountMoney } from './money'
 import { loadAccount, payInvoice, disputeInvoice, invoiceCsv } from '../../lib/enterpriseRepo'
@@ -20,7 +22,7 @@ import { billPdf, pdfNameFor, saveBlob } from '../../lib/billPdf'
 import type { AccountBook } from '../../lib/enterpriseRepo'
 import {
   outstanding, budgetPosition, bySeller, byCostCentre, reconcileInvoice, arrears,
-  taxPosition, committed, idleSeats, renewingWithin, day,
+  taxPosition, idleSeats, renewingWithin, day,
 } from '../../lib/enterprise'
 import type { Invoice } from '../../lib/enterprise'
 import { Pager, usePaging } from '../Pager'
@@ -77,8 +79,25 @@ export function EnterpriseBilling() {
 
   const due = outstanding(book.invoices)
   const budget = budgetPosition(book.invoices, account, TODAY)
-  const com = committed(book.subscriptions)
   const idle = idleSeats(book.subscriptions)
+  /* Invoices and subscriptions each carry their own currency (a buyer may buy
+     in a second one the market takes), so every sum is grouped, never added. */
+  const rank = rankingIn(account.currency, moneyBook.rates, TODAY)
+  const invCur = (i: Invoice) => i.currency || account.currency
+  const subCur = (s: { currency?: string | null }) => s.currency || account.currency
+  const dueBy = byCurrency(book.invoices.filter(i => i.status === 'open' || i.status === 'overdue').map(i => asMoney(i.total, invCur(i))))
+  const overdueBy = byCurrency(book.invoices.filter(i => i.status === 'overdue').map(i => asMoney(i.total, invCur(i))))
+  const dueKpi = groupsToKpi(dueBy, fmtIn, '—', rank)
+  const liveSubs = book.subscriptions.filter(s => s.status !== 'cancelled')
+  const billedBy = byCurrency(liveSubs.map(s => asMoney(s.monthly, subCur(s))))
+  const renewingBy = byCurrency(liveSubs.filter(s => s.status === 'active').map(s => asMoney(s.monthly, subCur(s))))
+  const runningOutBy = byCurrency(liveSubs.filter(s => s.status !== 'active').map(s => asMoney(s.monthly, subCur(s))))
+  const billedKpi = groupsToKpi(billedBy, fmtIn, '—', rank)
+  const idleBy = byCurrency(book.subscriptions.filter(s => s.status === 'active')
+    .map(s => asMoney((s.quantity - s.seats_used) * s.unit_price, subCur(s))))
+  const idleYearBy = idleBy.map(g => ({ ...g, total: asMoney(g.total.amount * 12, g.currency) }))
+  const monthBill = currentInvoice(book)
+  const monthMoney = (n: number) => fmtIn(n, monthBill ? invCur(monthBill) : account.currency)
   const tax = taxPosition(account, book.invoices, fmtIn)
   const late = book.invoices.filter(i => i.status === 'overdue')
   const sellers = new Set(book.invoiceLines.map(l => l.seller))
@@ -120,14 +139,8 @@ export function EnterpriseBilling() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Billing</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            One invoice covers every seller · {account.terms} · {money(due.total)} outstanding
-          </p>
-        </div>
-      </div>
+      <PageHeader title="Billing"
+        description={<>One invoice covers every seller · {account.terms} · {formatGroups(dueBy, fmtIn, fmtIn(0, account.currency))} outstanding</>} />
 
       {book.loadError && <Callout tone="danger" title="Some of this did not load">{book.loadError}</Callout>}
 
@@ -141,27 +154,29 @@ export function EnterpriseBilling() {
         const a = arrears(i, TODAY)
         return (
           <Callout key={i.id} tone={a?.stage === 'suspended' ? 'danger' : 'warning'}
-                   title={`${i.id} is overdue — ${money(i.total)} was due ${day(i.due)}`}>
+                   title={`${i.id} is overdue — ${fmtIn(i.total, invCur(i))} was due ${day(i.due)}`}>
             {a ? `${a.days} day${a.days === 1 ? '' : 's'} late. ${a.what}` : ''}
             {i.note ? ` ${i.note}` : ''}
           </Callout>
         )
       })}
 
-      <div className="stat-row">
-        <StatCard label="Outstanding" value={money(due.total)}
-                  sublabel={`${due.count} unsettled${due.overdue ? ` · ${money(due.overdue)} of it overdue` : ''}`}
-                  color={due.overdue ? 'var(--danger)' : undefined} />
-        <StatCard label="Billed each month" value={money(com.billed)}
-                  sublabel={com.suspended
-                    ? `${money(com.renewing)} renewing · ${money(com.suspended)} running to contract end`
-                    : `${book.subscriptions.filter(s => s.status === 'active').length} subscriptions`} />
-        <StatCard label="Budget used" value={`${budget.pct}%`}
-                  sublabel={`${money0(budget.spent)} of ${money0(budget.budget)} · ${budget.yearPct}% of the year gone · ${budget.ahead ? 'ahead of the year' : 'not ahead of the year'}${budget.excluded.length ? ` · excludes ${budget.excluded.map(x => fmtIn(x.amount, x.currency)).join(', ')}` : ''}`}
-                  color={budget.ahead ? 'var(--warning)' : 'var(--success)'} />
-        <StatCard label="Sellers on one invoice" value={fmtInt(sellers.size)}
-                  sublabel="The marketplace settles each of them separately" />
-      </div>
+      <KpiRow label="Billing summary">
+        <KpiCard variant="money" label="Outstanding" value={dueKpi.value} unit={dueKpi.unit}
+                 breakdown={dueKpi.breakdown}
+                 context={`${due.count} unsettled${overdueBy.length ? ` · ${formatGroups(overdueBy, fmtIn)} of it overdue` : ''}`}
+                 tone={overdueBy.length ? 'danger' : undefined} />
+        <KpiCard variant="money" label="Billed each month" value={billedKpi.value} unit={billedKpi.unit}
+                 breakdown={billedKpi.breakdown}
+                 context={runningOutBy.length
+                   ? `${formatGroups(renewingBy, fmtIn)} renewing · ${formatGroups(runningOutBy, fmtIn)} running to contract end`
+                   : `${book.subscriptions.filter(s => s.status === 'active').length} subscriptions`} />
+        <KpiCard variant="ops" label="Budget used" value={`${budget.pct}%`}
+                 context={`${money0(budget.spent)} of ${money0(budget.budget)} · ${budget.yearPct}% of the year gone · ${budget.ahead ? 'ahead of the year' : 'not ahead of the year'}${budget.excluded.length ? ` · excludes ${budget.excluded.map(x => fmtIn(x.amount, x.currency)).join(', ')}` : ''}`}
+                 tone={budget.ahead ? 'warning' : 'success'} />
+        <KpiCard variant="ops" label="Sellers on one invoice" value={fmtInt(sellers.size)}
+                 context="The marketplace settles each of them separately" />
+      </KpiRow>
 
       {budget.ahead && (
         <Callout tone="warning" title="Spend is ahead of the year">
@@ -172,7 +187,7 @@ export function EnterpriseBilling() {
 
       {idle.worst && (
         <Callout tone="info" title={`${fmtInt(idle.seats)} seats are paid for and not assigned`}>
-          About {money(idle.monthly)} a month, {money(idle.monthly * 12)} a year. The largest single piece is{' '}
+          About {formatGroups(idleBy, fmtIn)} a month, {formatGroups(idleYearBy, fmtIn)} a year. The largest single piece is{' '}
           {idle.worst.name} — {fmtInt(idle.worst.quantity - idle.worst.seats_used)} of {fmtInt(idle.worst.quantity)}{' '}
           {idle.worst.unit.replace('/mo', '')} unassigned. Reducing at renewal is the cheapest saving on this page.
         </Callout>
@@ -180,13 +195,13 @@ export function EnterpriseBilling() {
 
       <SectionCard title="Invoices" subtitle="Click a row to see every line behind the total">
         {book.invoices.length === 0 ? <EmptyState message="No invoices have been issued yet" /> : (
-          <Table headers={['Invoice', 'Issued', 'Due', 'Subscriptions', 'One-off', 'Tax', 'Total', 'State', '']}>
+          <Table headers={['Invoice', 'Issued', 'Due', 'Subscriptions', 'One-off', 'Tax', 'Total', 'State', 'Actions']}>
             {page.rows.map(i => {
               const lines = book.invoiceLines.filter(l => l.invoice_id === i.id)
               return (
                 <>
                   <tr key={i.id} onClick={() => setOpen(open === i.id ? null : i.id)} style={{ cursor: 'pointer' }}>
-                    <Td>
+                    <Td kind="id">
                       {/* An identifier, so it holds its line. The hyphens in
                           `INV-2026-0779` are break opportunities CSS takes by
                           default, and the column was printing it down three
@@ -194,27 +209,23 @@ export function EnterpriseBilling() {
                       <div style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}><Id>{i.id}</Id></div>
                       <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{i.period}</div>
                     </Td>
-                    <Td right style={{ fontSize: 'var(--text-xs)' }}>{day(i.issued)}</Td>
-                    <Td right style={{ fontSize: 'var(--text-xs)' }}>{day(i.due)}</Td>
-                    <Td right>{i.recurring ? money(i.recurring) : '—'}</Td>
-                    <Td right>{i.oneoff ? money(i.oneoff) : '—'}</Td>
-                    <Td right>{money(i.tax)}</Td>
-                    <Td right style={{ fontWeight: 700 }}>{money(i.total)}</Td>
-                    <Td right>
+                    <Td kind="date">{day(i.issued)}</Td>
+                    <Td kind="date">{day(i.due)}</Td>
+                    <Td kind="num">{i.recurring ? fmtIn(i.recurring, i.currency) : '—'}</Td>
+                    <Td kind="num">{i.oneoff ? fmtIn(i.oneoff, i.currency) : '—'}</Td>
+                    <Td kind="num">{fmtIn(i.tax, i.currency)}</Td>
+                    <Td kind="num" style={{ fontWeight: 700 }}>{fmtIn(i.total, i.currency)}</Td>
+                    <Td kind="status">
                       <StatusPill status={i.status === 'overdue' ? 'escalated' : i.status === 'paid' ? 'resolved' : i.status === 'disputed' ? 'pending' : 'open'} />
                       {i.paid_on && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>{day(i.paid_on)}</div>}
                     </Td>
-                    <Td right>
-                      <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }} onClick={e => e.stopPropagation()}>
-                        <Btn variant="secondary" size="sm" onClick={() => { void download(i) }}><Download size={12} /> PDF</Btn>
-                        <Btn variant="secondary" size="sm" onClick={() => downloadCsv(i)}>CSV</Btn>
-                        {i.status !== 'paid' && (
-                          <>
-                            <Btn variant="secondary" size="sm" onClick={() => setDisputing(i)}>Query</Btn>
-                            <Btn size="sm" onClick={() => setPaying(i)}>Pay</Btn>
-                          </>
-                        )}
-                      </div>
+                    <Td>
+                      <RowActions label={i.id} actions={[
+                        i.status !== 'paid' && { id: 'pay', label: 'Pay', variant: 'primary' as const, srOnly: i.id, onClick: () => setPaying(i) },
+                        i.status !== 'paid' && { id: 'query', label: 'Query', variant: 'secondary' as const, srOnly: i.id, onClick: () => setDisputing(i) },
+                        { id: 'pdf', label: 'PDF', variant: 'secondary' as const, srOnly: i.id, icon: <Download size={12} aria-hidden="true" />, onClick: () => { void download(i) } },
+                        { id: 'csv', label: 'CSV', variant: 'secondary' as const, srOnly: i.id, onClick: () => downloadCsv(i) },
+                      ]} />
                     </Td>
                   </tr>
                   {open === i.id && (
@@ -238,10 +249,10 @@ export function EnterpriseBilling() {
           <Table headers={['Seller', 'Lines', 'Monthly', 'Share']}>
             {bySeller(book.invoiceLines.filter(l => l.invoice_id === currentInvoice(book)?.id && l.kind === 'subscription')).map(r => (
               <tr key={r.seller}>
-                <Td>{r.seller}</Td>
-                <Td right>{r.lines}</Td>
-                <Td right>{money(r.amount)}</Td>
-                <Td right>{r.share}%</Td>
+                <Td kind="text" clamp>{r.seller}</Td>
+                <Td kind="num">{r.lines}</Td>
+                <Td kind="num">{monthMoney(r.amount)}</Td>
+                <Td kind="num">{r.share}%</Td>
               </tr>
             ))}
           </Table>
@@ -254,9 +265,9 @@ export function EnterpriseBilling() {
               book.centres,
             ).map(r => (
               <tr key={r.id}>
-                <Td>{r.name}<div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{r.id}</div></Td>
-                <Td right>{money(r.amount)}</Td>
-                <Td right>{r.share}%</Td>
+                <Td kind="text">{r.name}<div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{r.id}</div></Td>
+                <Td kind="num">{monthMoney(r.amount)}</Td>
+                <Td kind="num">{r.share}%</Td>
               </tr>
             ))}
           </Table>
@@ -270,18 +281,18 @@ export function EnterpriseBilling() {
             <Table headers={['Service', 'Seller', 'Licensed', 'Assigned', 'Monthly', 'Renews', 'What happens']}>
               {renewingWithin(book.subscriptions, 90, TODAY).map(s => (
                 <tr key={s.id}>
-                  <Td><div style={{ fontWeight: 600 }}>{s.name}</div>
+                  <Td kind="text"><div style={{ fontWeight: 600 }}>{s.name}</div>
                       <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{s.contract_ref}</div></Td>
-                  <Td right style={{ fontSize: 'var(--text-xs)' }}>{s.seller}</Td>
-                  <Td right>{fmtInt(s.quantity)}</Td>
-                  <Td right>{fmtInt(s.seats_used)}</Td>
-                  <Td right>{money(s.monthly)}</Td>
-                  <Td right style={{ fontSize: 'var(--text-xs)' }}>{day(s.renews)}</Td>
-                  <Td right style={{ fontSize: 'var(--text-xs)', maxWidth: '320px', textAlign: 'right' }}>
+                  <Td kind="text" clamp>{s.seller}</Td>
+                  <Td kind="num">{fmtInt(s.quantity)}</Td>
+                  <Td kind="num">{fmtInt(s.seats_used)}</Td>
+                  <Td kind="num">{fmtIn(s.monthly, subCur(s))}</Td>
+                  <Td kind="date">{day(s.renews)}</Td>
+                  <Td kind="text" style={{ maxWidth: '320px' }}>
                     {s.status === 'suspended'
                       ? 'Does not renew — it ends on this date'
                       : s.auto_renew
-                        ? `Renews automatically at ${money(s.monthly)} a month`
+                        ? `Renews automatically at ${fmtIn(s.monthly, subCur(s))} a month`
                         : 'Will lapse unless somebody renews it'}
                   </Td>
                 </tr>
@@ -352,17 +363,17 @@ function InvoiceDetail({ invoice, book }: { invoice: Invoice; book: AccountBook 
       <Table headers={['What', 'Seller', 'Cost centre', 'Qty', 'Unit', 'Amount']}>
         {lines.map(l => (
           <tr key={l.id}>
-            <Td>
+            <Td kind="text">
               {l.description}
               {l.requisition_id && <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}> · {l.requisition_id}</span>}
             </Td>
-            <Td right style={{ fontSize: 'var(--text-xs)' }}>{l.seller}</Td>
-            <Td right style={{ fontSize: 'var(--text-xs)' }}>
+            <Td kind="text" clamp>{l.seller}</Td>
+            <Td kind="text" clamp>
               {book.centres.find(c => c.id === l.cost_centre)?.name ?? 'Not allocated'}
             </Td>
-            <Td right>{l.quantity === null ? '—' : fmtInt(l.quantity)}</Td>
-            <Td right>{l.unit_price === null ? '—' : money(l.unit_price)}</Td>
-            <Td right style={{ fontWeight: 600 }}>{money(l.amount)}</Td>
+            <Td kind="num">{l.quantity === null ? '—' : fmtInt(l.quantity)}</Td>
+            <Td kind="num">{l.unit_price === null ? '—' : money(l.unit_price)}</Td>
+            <Td kind="num" style={{ fontWeight: 600 }}>{money(l.amount)}</Td>
           </tr>
         ))}
       </Table>

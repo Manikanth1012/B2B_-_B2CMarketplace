@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Download, FileSignature } from 'lucide-react'
-import { SectionCard, StatCard, Btn, StatusPill, Table, Td, toast, fmtInt } from '../operator/shared'
+import { SectionCard, Btn, StatusPill, Table, Td, toast, fmtInt, PageHeader, RowActions } from '../operator/shared'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
 import { loadMyContract, signedCopyUrl } from '../../lib/contractsRepo'
 import {
@@ -51,17 +52,8 @@ export function EnterpriseAgreement() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>
-          Your agreement
-        </h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px', maxWidth: '84ch' }}>
-          The master services agreement your account buys under — the term, the payment terms,
-          who signed it, and every amendment since. You are charged the price published for your
-          market unless your Price book holds a price of its own for a listing; the agreement
-          itself is not a rate card and changes nothing about what anything costs.
-        </p>
-      </div>
+      <PageHeader title="Your agreement"
+        description="The master services agreement your account buys under — the term, the payment terms, who signed it, and every amendment since. You are charged the price published for your market unless your Price book holds a price of its own for a listing; the agreement itself is not a rate card and changes nothing about what anything costs." />
 
       {!c ? (
         /* The state that stops everything. Said plainly and with what to do,
@@ -80,22 +72,24 @@ export function EnterpriseAgreement() {
       {book.history.length > 0 && (
         <SectionCard title="Earlier agreements"
           subtitle="Kept rather than replaced, so what you were on in an earlier year has an answer.">
-          <Table headers={['Reference', 'Term', 'Payment terms', 'Standing', '']}>
+          <Table headers={['Reference', 'Term', 'Payment terms', 'Standing', 'Actions']}>
             {book.history.map(h => {
               const s = standingOf(h, today)
               return (
                 <tr key={h.id}>
-                  <Td>
-                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}>{h.id}</div>
-                    <div style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>{h.title}</div>
+                  <Td kind="id">
+                    <div style={{ fontFamily: 'var(--font-mono)' }}>{h.id}</div>
+                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{h.title}</div>
                   </Td>
-                  <Td style={{ fontSize: 'var(--text-xs)' }}>{h.starts_on} → {h.ends_on}</Td>
-                  <Td style={{ fontSize: 'var(--text-xs)' }}>{h.terms}</Td>
-                  <Td><StatusPill status={STANDING_TONE[s]} label={STANDING_LABEL[s]} /></Td>
-                  <Td right>
-                    <Btn size="sm" variant="secondary" onClick={() => download(h.document_path)}>
-                      <Download size={13} /> Copy
-                    </Btn>
+                  <Td kind="date">{h.starts_on} → {h.ends_on}</Td>
+                  <Td kind="text">{h.terms}</Td>
+                  <Td kind="status"><StatusPill status={STANDING_TONE[s]} label={STANDING_LABEL[s]} /></Td>
+                  <Td>
+                    <RowActions label={h.id} actions={[{
+                      id: 'copy', label: 'Copy', srOnly: h.id, variant: 'secondary',
+                      icon: <Download size={13} aria-hidden="true" />,
+                      onClick: () => { void download(h.document_path) },
+                    }]} />
                   </Td>
                 </tr>
               )
@@ -123,21 +117,21 @@ function Live({ contract, amendments, today, fmtIn, onDownload }: {
         {whatHappensNext(contract, today)}
       </Callout>
 
-      <div className="stat-row">
-        <StatCard label="Reference" value={contract.id} sublabel={contract.title} />
-        <StatCard label="Payment terms" value={contract.terms}
-          sublabel={`Invoiced in ${contract.currency}`} />
-        <StatCard label="Days left" value={fmtInt(Math.max(0, left))}
-          sublabel={by ? `Notice due by ${by}` : 'No notice period'}
-          color={s === 'expiring' ? 'var(--warning)' : undefined} />
-        <StatCard label="Amendments" value={fmtInt(ordered.length)}
-          sublabel={ordered.length ? `Latest effective ${ordered[ordered.length - 1].effective_on}` : 'None since signature'} />
-      </div>
+      <KpiRow label="Agreement summary">
+        <KpiCard variant="ops" label="Reference" value={contract.id} context={contract.title} />
+        <KpiCard variant="ops" label="Payment terms" value={contract.terms}
+          context={`Invoiced in ${contract.currency}`} />
+        <KpiCard variant="ops" label="Days left" value={fmtInt(Math.max(0, left))}
+          context={by ? `Notice due by ${by}` : 'No notice period'}
+          tone={s === 'expiring' ? 'warning' : undefined} />
+        <KpiCard variant="ops" label="Amendments" value={fmtInt(ordered.length)}
+          context={ordered.length ? `Latest effective ${ordered[ordered.length - 1].effective_on}` : 'None since signature'} />
+      </KpiRow>
 
       <SectionCard title="The agreement"
         subtitle="Signed by both sides. The copy below is the one that was countersigned."
         action={<Btn size="sm" variant="secondary" onClick={() => onDownload(contract.document_path)}>
-          <Download size={13} /> Signed copy
+          <Download size={13} aria-hidden="true" /> Signed copy
         </Btn>}>
         <div style={{ padding: '16px 18px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '14px' }}>
           <Fact label="Signed on" value={contract.signed_on} />
@@ -158,24 +152,26 @@ function Live({ contract, amendments, today, fmtIn, onDownload }: {
       {ordered.length > 0 && (
         <SectionCard title="Amendments"
           subtitle="In the order they took effect, which is not always the order they were signed.">
-          <Table headers={['What changed', 'Was', 'Now', 'Effective', '']}>
+          <Table headers={['What changed', 'Was', 'Now', 'Effective', 'Actions']}>
             {ordered.map(a => (
               <tr key={a.id}>
-                <Td>
-                  <strong style={{ fontSize: 'var(--text-sm)' }}>{AMENDMENT_LABEL[a.kind]}</strong>
-                  <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', fontFamily: 'var(--font-mono)' }}>{a.id}</div>
-                  <div style={{ fontSize: '10px', color: 'var(--text-secondary)', marginTop: '3px', maxWidth: '36ch' }}>{a.why}</div>
+                <Td kind="text">
+                  <strong>{AMENDMENT_LABEL[a.kind]}</strong>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', fontFamily: 'var(--font-mono)' }}>{a.id}</div>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: '3px', maxWidth: '36ch' }}>{a.why}</div>
                 </Td>
-                <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', maxWidth: '24ch' }}>{a.was}</Td>
-                <Td style={{ fontSize: 'var(--text-xs)', maxWidth: '24ch' }}>{a.now_says}</Td>
-                <Td style={{ fontSize: 'var(--text-xs)' }}>
+                <Td kind="text" style={{ color: 'var(--text-tertiary)', maxWidth: '24ch' }}>{a.was}</Td>
+                <Td kind="text" style={{ maxWidth: '24ch' }}>{a.now_says}</Td>
+                <Td kind="date">
                   {a.effective_on}
-                  <div style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>signed {a.signed_on}</div>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>signed {a.signed_on}</div>
                 </Td>
-                <Td right>
-                  <Btn size="sm" variant="secondary" onClick={() => onDownload(a.document_path)}>
-                    <Download size={13} /> Copy
-                  </Btn>
+                <Td>
+                  <RowActions label={a.id} actions={[{
+                    id: 'copy', label: 'Copy', srOnly: a.id, variant: 'secondary',
+                    icon: <Download size={13} aria-hidden="true" />,
+                    onClick: () => { onDownload(a.document_path) },
+                  }]} />
                 </Td>
               </tr>
             ))}
@@ -199,11 +195,11 @@ function Live({ contract, amendments, today, fmtIn, onDownload }: {
 function Fact({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <div>
-      <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '.04em' }}>
+      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '.04em' }}>
         {label}
       </div>
       <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, marginTop: '2px' }}>{value}</div>
-      {hint && <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', marginTop: '2px' }}>{hint}</div>}
+      {hint && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>{hint}</div>}
     </div>
   )
 }
