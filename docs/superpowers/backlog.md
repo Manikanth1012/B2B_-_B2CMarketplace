@@ -248,7 +248,11 @@ scope, to confirm with the user when it starts:
 - tickets, disputes and enquiries;
 - bundles with per-line prices;
 - notification log history;
-- enough volume to make the dashboards, reports and charts meaningful.
+- enough volume to make the dashboards, reports and charts meaningful;
+- added 2026-12-13 (user confirmed synthetic data stays in the queue): data for the newer features too — open
+  service tickets in every SLA state (today's 23 are all old and settled), a few custom risk rules and held/flagged
+  orders, sellers on different commission plans per category with pending proposals (spec 23), applications on
+  market-specific onboarding requirement sets (spec 21), bill adverts and basket reminders in the log.
 
 ## Spec 19 — scheduled reminders (n−x / n+x) and configurable basket windows (2026-11-27; merged 2026-11-28: part 1 backend, migration 20261127400000 applied and verified; part 2 UI — Basket rules drawer per market, Schedule section on dated rules, reminders job counts)
 
