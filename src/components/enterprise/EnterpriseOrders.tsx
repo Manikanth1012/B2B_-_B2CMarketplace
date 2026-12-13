@@ -6,7 +6,9 @@ import { ShoppingCart, TriangleAlert as AlertTriangle, Package, Check } from 'lu
 import {
   SectionCard, Table, Td, StatusPill, fmtInt, Btn, EmptyState, PageHeader,
 } from '../operator/shared'
-import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
+import { useMarket } from '../../lib/MarketContext'
+import { byCurrency, money as asMoney, rankingIn } from '../../lib/money'
 import { Callout } from '../OnboardingJourney'
 import { Pager, usePaging } from '../Pager'
 import { useAccountMoney } from './money'
@@ -40,6 +42,7 @@ interface Order {
   vertical: string
   failed: boolean
   failed_reason: string | null
+  currency?: string | null
   stage: number
   stages: string[]
   tracking_ref: string | null
@@ -75,7 +78,8 @@ export function EnterpriseOrders() {
   const [account, setAccount] = useState<AccountBook | null>(null)
   const [open, setOpen] = useState<string | null>(null)
   const [error, setError] = useState('')
-  const { money, money0 } = useAccountMoney(account?.account?.currency)
+  const { money } = useAccountMoney(account?.account?.currency)
+  const { fmtIn, book: moneyBook } = useMarket()
 
   const reload = useCallback(async () => {
     const [o, i, r, t, a] = await Promise.all([
@@ -104,7 +108,12 @@ export function EnterpriseOrders() {
   const inFlight = orders.filter(o => !o.failed && !done(o))
   const failed = orders.filter(o => o.failed)
   const complete = orders.filter(done)
-  const spend = orders.reduce((a, o) => a + Number(o.total), 0)
+  /* Orders carry their own currency, so the total is grouped, never added. */
+  const home = account.account?.currency ?? 'USD'
+  const orderCurrency = (o: Order) => o.currency ?? home
+  const spend = groupsToKpi(
+    byCurrency(orders.map(o => asMoney(Number(o.total), orderCurrency(o)))),
+    fmtIn, '—', rankingIn(home, moneyBook.rates, new Date().toISOString().slice(0, 10)))
 
   const nameOf = (id: string | null) => account.members.find(m => m.id === id)?.name ?? '—'
   const refundsFor = (ref: string) => refunds.filter(r => r.order_ref === ref)
@@ -130,14 +139,15 @@ export function EnterpriseOrders() {
       ))}
 
       <KpiRow label="Order summary">
-        <KpiCard label="In flight" value={fmtInt(inFlight.length)}
+        <KpiCard variant="ops" label="In flight" value={fmtInt(inFlight.length)}
                  context="Being provisioned or delivered" />
-        <KpiCard label="Completed" value={fmtInt(complete.length)}
+        <KpiCard variant="ops" label="Completed" value={fmtInt(complete.length)}
                  context="Delivered or in service" tone="success" />
-        <KpiCard label="With a problem" value={fmtInt(failed.length)}
+        <KpiCard variant="ops" label="With a problem" value={fmtInt(failed.length)}
                  context={failed.length ? 'Each one says what went wrong' : 'Nothing outstanding'}
                  tone={failed.length ? 'danger' : undefined} />
-        <KpiCard label="Ordered in total" value={money0(spend)}
+        <KpiCard variant="money" label="Ordered in total" value={spend.value} unit={spend.unit}
+                 breakdown={spend.breakdown}
                  context={`Across ${new Set(orders.map(o => o.seller)).size} sellers`} />
       </KpiRow>
 
@@ -168,7 +178,7 @@ export function EnterpriseOrders() {
                     </Td>
                     <Td kind="text" clamp>{o.seller}</Td>
                     <Td kind="text" clamp>{nameOf(o.ordered_by)}</Td>
-                    <Td kind="num" style={{ fontWeight: 600 }}>{money(Number(o.total))}</Td>
+                    <Td kind="num" style={{ fontWeight: 600 }}>{fmtIn(Number(o.total), orderCurrency(o))}</Td>
                     <Td kind="text" style={{ minWidth: '150px' }}>
                       <div style={{ fontWeight: 600, color: o.failed ? 'var(--danger)' : undefined }}>
                         {o.stages[o.stage] ?? '—'}

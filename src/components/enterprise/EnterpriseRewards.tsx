@@ -100,13 +100,13 @@ export function EnterpriseRewards() {
       </Callout>
 
       <KpiRow label="Rewards summary">
-        <KpiCard label="Balance" value={fmtInt(member.balance)}
+        <KpiCard variant="money" label="Balance" value={fmtInt(member.balance)}
                  context={`Worth ${money(pointsWorth(member.balance, rate))}${spokenFor ? ` · ${fmtInt(spokenFor)} already proposed` : ''}`} />
-        <KpiCard label="Tier" value={progress.current?.name ?? member.tier}
+        <KpiCard variant="ops" label="Tier" value={progress.current?.name ?? member.tier}
                  context={`${progress.current?.multiplier ?? 1}× on everything the company buys`} />
-        <KpiCard label="Qualifying spend" value={money0(Number(member.qualify_12m))}
+        <KpiCard variant="money" label="Qualifying spend" value={money0(Number(member.qualify_12m))}
                  context="Rolling twelve months across every seller" />
-        <KpiCard label="Earned all time" value={fmtInt(s.earned)}
+        <KpiCard variant="ops" label="Earned all time" value={fmtInt(s.earned)}
                  context={`${fmtInt(s.redeemed)} spent · ${s.movements} movements`} tone="success" />
       </KpiRow>
 
@@ -131,7 +131,7 @@ export function EnterpriseRewards() {
 
       <SectionCard title="The business ladder"
                    subtitle={`Organisations qualify on business thresholds — the retail ladder tops out at ${money0(topRetailRung(book.tiers, book.thresholds, member.currency))}, which any company clears on its first invoice`}>
-        <Table headers={['Tier', 'Qualifying spend', 'Earn rate', 'What it gives you', '']}>
+        <Table headers={['Tier', 'Qualifying spend', 'Earn rate', 'What it gives you', 'Standing']}>
           {ladder.map(t => {
             const held = t.id === member.tier
             return (

@@ -339,9 +339,9 @@ export function RequisitionPanel({ onRaised, onQuoteRequested }: {
                 : `${count} ${count === 1 ? 'unit' : 'units'} across ${basket.lines.length} ${basket.lines.length === 1 ? 'line' : 'lines'}`}
             </div>
           </div>
-          <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="c-btn c-btn--tertiary c-btn--icon">
+          <Btn variant="tertiary" icon onClick={() => setOpen(false)} aria-label="Close">
             <X size={20} aria-hidden="true" />
-          </button>
+          </Btn>
         </header>
 
         <div className="req-drawer__body">
@@ -427,9 +427,9 @@ export function RequisitionPanel({ onRaised, onQuoteRequested }: {
                     <div style={{ width: 96, textAlign: 'right', fontWeight: 700, fontSize: 'var(--text-sm)' }}>
                       {money(round2(l.quantity * l.unit_price), basket.currency)}
                     </div>
-                    <button type="button" onClick={() => remove(l.product_id)} disabled={busy} aria-label={`Remove ${l.name}`} className="c-btn c-btn--tertiary c-btn--icon">
+                    <Btn variant="tertiary" icon onClick={() => remove(l.product_id)} disabled={busy} aria-label={`Remove ${l.name}`}>
                       <Trash2 size={16} aria-hidden="true" />
-                    </button>
+                    </Btn>
                   </div>
                   {(() => {
                     const c = marked.find(m => m.product_id === l.product_id)
@@ -568,7 +568,7 @@ export function RequisitionPanel({ onRaised, onQuoteRequested }: {
             )}
             <div style={{ display: 'flex', gap: '8px', justifyContent: 'space-between' }}>
               <Btn variant="secondary" size="sm" onClick={() => { empty(); toast('Emptied', 'info') }}>Empty it</Btn>
-              <Btn variant="primary" onClick={raise} disabled={blocked || busy}>
+              <Btn variant="accent" onClick={raise} disabled={blocked || busy}>
                 {/* Never "Raise and order": raising writes a pending
                     requisition and nothing else. Confirming it on Approvals is
                     what places the order, even when nobody else has to sign. */}

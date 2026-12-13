@@ -81,11 +81,11 @@ export function EnterpriseNumbers() {
       )}
 
       <KpiRow label="Numbers summary">
-        <KpiCard label="Numbers in use" value={String(e.inUse)}
+        <KpiCard variant="ops" label="Numbers in use" value={String(e.inUse)}
                  context="Voice lines and device connectivity" />
-        <KpiCard label="In your devices" value={String(e.onDevices)}
+        <KpiCard variant="ops" label="In your devices" value={String(e.onDevices)}
                  context="SIMs fitted to sensors and gateways you bought" />
-        <KpiCard label="Suspended" value={String(e.suspended)}
+        <KpiCard variant="ops" label="Suspended" value={String(e.suspended)}
                  context={e.suspended ? 'Still allocated to you and not billing traffic' : 'Nothing suspended'}
                  tone={e.suspended ? 'warning' : undefined} />
       </KpiRow>
@@ -101,7 +101,8 @@ export function EnterpriseNumbers() {
             search={{ value: q, onChange: setQ, ariaLabel: 'Search',
               placeholder: '8912345600001, SKU5007-0000012, ORD-882091' }}
             actions={q ? <Btn variant="secondary" onClick={() => setQ('')}>Clear</Btn> : undefined}
-            summary={<>{shown.length} of {rows.length} · A number, a device serial, an order or a plan.</>} />
+            summary={<>{shown.length} of {rows.length}</>} />
+          <p className="c-sub">A number, a device serial, an order or a plan.</p>
 
           {devices.size > 0 && (
             <SectionCard title={`Connectivity in your devices (${devices.size})`}

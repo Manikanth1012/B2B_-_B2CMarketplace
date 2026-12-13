@@ -105,19 +105,19 @@ export function EnterpriseApprovals() {
 
       {summary && (
         <KpiRow label="Approvals summary">
-          <KpiCard label="Waiting on you" value={fmtInt(summary.mine)}
+          <KpiCard variant="ops" label="Waiting on you" value={fmtInt(summary.mine)}
                    context={summary.blocked ? `${summary.blocked} more need somebody else` : 'Nothing needs another approver'}
                    tone={summary.mine ? 'warning' : 'success'} />
           {/* A total, so it says what it was totalled into. `unpriced` is the
               honest remainder: a queue value quietly computed over four of five
               requisitions is worse than one that names what it left out. */}
-          <KpiCard label={`Value in the queue (${account.currency})`} value={money(summary.value)}
+          <KpiCard variant="money" label={`Value in the queue (${account.currency})`} value={money(summary.value)}
                    context={summary.unpriced
                      ? `${summary.waiting} requisitions · ${summary.unpriced} not converted, so not in this`
                      : `${summary.waiting} requisitions, oldest first`} />
-          <KpiCard label="Decided" value={fmtInt(summary.approved + summary.declined)}
+          <KpiCard variant="ops" label="Decided" value={fmtInt(summary.approved + summary.declined)}
                    context={`${summary.approved} approved · ${summary.declined} declined`} />
-          <KpiCard label="Budget used"
+          <KpiCard variant="money" label="Budget used"
                    value={money(spentThisYear(book.invoices, account))}
                    context={`of ${money0(account.budget_year)} for the year from ${day(account.fy_starts)}${
                      /* Budget spend is in the account's currency only; what it leaves out is named (rule 9). */

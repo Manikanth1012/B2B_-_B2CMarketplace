@@ -5,7 +5,9 @@ import {
   SectionCard, Table, Td, StatusPill, fmtInt, Btn, toast, Modal,
   FormField, TextArea, TextInput, Select, EmptyState, PageHeader,
 } from '../operator/shared'
-import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
+import { useMarket } from '../../lib/MarketContext'
+import { rankingIn } from '../../lib/money'
 import { Callout } from '../OnboardingJourney'
 import { Pager, usePaging } from '../Pager'
 import { loadAccountRefunds, requestRefund } from '../../lib/refundRepo'
@@ -55,6 +57,7 @@ export function EnterpriseRefunds() {
   useEffect(() => { void reload() }, [reload])
 
   const { money } = useAccountMoney(account?.currency)
+  const { fmtIn, book: moneyBook } = useMarket()
 
   /* Above the loading guard: `usePaging` is a hook, and a hook after an early
      return runs on some renders and not others. */
@@ -64,6 +67,10 @@ export function EnterpriseRefunds() {
 
   const { policy } = book
   const s = summarise(book.refunds, NOW)
+  /* Refunds carry their own currency: grouped, never added. */
+  const rank = rankingIn(account?.currency ?? 'USD', moneyBook.rates, NOW.toISOString().slice(0, 10))
+  const atStake = groupsToKpi(s.atStakeBy, fmtIn, '—', rank)
+  const recovered = groupsToKpi(s.refundedBy, fmtIn, '—', rank)
   const waiting = book.refunds.filter(r => r.state === 'requested')
   const escalated = book.refunds.filter(r => r.state === 'escalated')
 
@@ -91,16 +98,17 @@ export function EnterpriseRefunds() {
       )}
 
       <KpiRow label="Refund summary">
-        <KpiCard label="Waiting on a decision" value={fmtInt(s.open)}
-                 context={s.open ? `${money(s.atStake)} at stake${s.overdue ? ` · ${s.overdue} past the SLA` : ''}` : 'Nothing outstanding'}
+        <KpiCard variant="ops" label="Waiting on a decision" value={fmtInt(s.open)}
+                 context={s.open ? `${atStake.value} at stake${atStake.breakdown ? ' and more in other currencies' : ''}${s.overdue ? ` · ${s.overdue} past the SLA` : ''}` : 'Nothing outstanding'}
                  tone={s.overdue ? 'danger' : s.open ? 'warning' : 'success'} />
-        <KpiCard label="Recovered" value={money(s.refundedValue)}
+        <KpiCard variant="money" label="Recovered" value={recovered.value} unit={recovered.unit}
+                 breakdown={recovered.breakdown}
                  context={`${s.decided} decided${s.heldPct !== null ? ` · ${s.heldPct}% declined` : ''}`}
                  tone="success" />
-        <KpiCard label="Escalated" value={fmtInt(s.escalated)}
+        <KpiCard variant="ops" label="Escalated" value={fmtInt(s.escalated)}
                  context={s.escalated ? 'The marketplace decides these' : 'None escalated'}
                  tone={s.escalated ? 'warning' : undefined} />
-        <KpiCard label="Raised in total" value={fmtInt(book.refunds.length)}
+        <KpiCard variant="ops" label="Raised in total" value={fmtInt(book.refunds.length)}
                  context={`Against ${new Set(book.refunds.map(r => r.seller)).size} sellers`} />
       </KpiRow>
 
