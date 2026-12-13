@@ -88,6 +88,9 @@ describe('CommissionPlansTab', () => {
     await screen.findByRole('button', { name: 'New plan' })
     fireEvent.click(within(rowOf('Plan CP-IOT')).getByRole('button', { name: /Edit/ }))
     const drawer = await screen.findByRole('dialog', { name: 'Edit Plan CP-IOT' })
+    /* In use, so its category is fixed, and the drawer says why. */
+    expect((within(drawer).getByRole('combobox', { name: /^Category/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect(within(drawer).getByText(/Fixed while the plan is in use/)).toBeTruthy()
     fireEvent.change(within(drawer).getByLabelText(/^Cycle/), { target: { value: 'Quarterly, net 30' } })
     expect(within(drawer).queryByRole('button', { name: 'Save as new version' })).toBeNull()
     fireEvent.click(within(drawer).getByRole('button', { name: 'Save plan' }))

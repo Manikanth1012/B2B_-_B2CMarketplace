@@ -87,7 +87,8 @@ describe('commission agreed per category, as a migration', () => {
       'save_commission_plan', 'retire_commission_plan', 'propose_category_plan', 'withdraw_category_plan',
       'accept_category_plan', 'waive_category_plans', 'confirm_commission_waiver', 'revoke_commission_waiver',
       'guard_agreements_gate', 'guard_category_needs_plan', 'audit_partner_plan_change',
-      'apply_category_plan_rates', 'reprice_open_periods', 'run_settlements_core']) {
+      'apply_category_plan_rates', 'reprice_open_periods', 'run_settlements_core', 'settle_to_date',
+      'publish_requirement_version']) {
       expect(fn(mig, name), name).toMatch(/<<\w+>>/)
     }
   })
@@ -204,7 +205,9 @@ describe('commission agreed per category, as a migration', () => {
   it('copies the nightly settlement job from its latest definition, adding only the open-period repricing', () => {
     const was = squash(fn(catchUp, 'settle_to_date'))
     const now = squash(fn(mig, 'settle_to_date'))
+    expect(now).toContain('as $$ <<std>> declare')
     const cut = now
+      .replace(' <<std>>', '')
       .replace(' repriced integer;', '')
       .replace(' repriced := public.reprice_open_periods(p_as_of);', '')
       .replace(", 'today', r, 'repriced', repriced);", ", 'today', r);")
@@ -249,6 +252,23 @@ describe('commission agreed per category, as a migration', () => {
     const last = squash(mig.slice(mig.lastIndexOf('do $$')))
     expect(last).toContain("where st.version_id = v.id and st.key = 'agree' and st.is_gate")
     expect(last).toContain("raise exception 'published seller requirements without an agreements step")
+  })
+
+  it('refuses at publish a seller version with no Agreements step, copying publish_requirement_version from its latest definition', () => {
+    const was = squash(fn(read('20261201100000_onboarding_requirements_by_region.sql'), 'publish_requirement_version'))
+    const now = squash(fn(mig, 'publish_requirement_version'))
+    const guard = "if s.audience = 'seller' and not exists (select 1 from public.onboarding_requirement_steps st where st.version_id = v.id and st.key = 'agree' and st.is_gate) then raise exception 'a seller version needs an agreements step"
+    expect(now).toContain(guard)
+    const i = now.indexOf("if s.audience = 'seller' and not exists")
+    const j = now.indexOf('end if;', i) + 'end if; '.length
+    expect(now.slice(0, i) + now.slice(j)).toBe(was)
+    /* No migration between redefines it. */
+    for (const n of readdirSync(dir).filter(f => f.endsWith('.sql') && f > '20261201100000_onboarding_requirements_by_region.sql' && f !== FILE)) {
+      expect(read(n), n).not.toMatch(/create or replace function (public\.)?publish_requirement_version\(/)
+    }
+    const last = squash(mig.slice(mig.lastIndexOf('do $$')))
+    expect(last).toContain("perform public.publish_requirement_version(v_draft, 'commission self-check', false);")
+    expect(last).toContain("if sqlerrm not like 'a seller version needs an agreements step%' then raise; end if;")
   })
 
   it('treats a seller past Agreements as agreed even with the gate reopened', () => {

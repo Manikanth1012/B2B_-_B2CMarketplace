@@ -157,8 +157,12 @@ function PlanDrawer({ plan, book, onClose, onSaved }: {
       <FormField label="Name" required>
         <TextInput value={form.name} maxLength={80} onChange={e => set({ name: e.target.value })} />
       </FormField>
-      <FormField label="Category" required>
-        <Select value={form.category_id} onChange={e => set({ category_id: e.target.value })}>
+      <FormField label="Category" required
+        hint={plan && inUse
+          ? 'Fixed while the plan is in use: sellers agreed to it for this category. Add a new plan for another category.'
+          : undefined}>
+        <Select value={form.category_id} disabled={plan !== null && inUse}
+          onChange={e => set({ category_id: e.target.value })}>
           <option value="">Every category</option>
           {book.categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
         </Select>

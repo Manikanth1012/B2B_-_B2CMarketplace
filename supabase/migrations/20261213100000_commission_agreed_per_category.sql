@@ -1107,6 +1107,148 @@ create trigger z_guard_category_needs_plan
   before insert or update of approved_at on public.partner_categories
   for each row execute function public.guard_category_needs_plan();
 
+/* `publish_requirement_version`, copied from 20261201100000 (its latest
+   definition). Changed only: a seller version with no gate step keyed
+   'agree' is refused, since that step is the Agreements gate commission by
+   category is agreed at (`og-<partner>-agree`); without it the gate would
+   clear unchecked. */
+create or replace function public.publish_requirement_version(
+  p_version uuid, p_note text, p_apply_to_existing boolean, p_deadline_days integer default 30
+) returns jsonb language plpgsql security definer set search_path = public as $$
+<<pub>>
+declare
+  v       public.onboarding_requirement_versions;
+  s       public.onboarding_requirement_sets;
+  v_prev  public.onboarding_requirement_versions;
+  v_cmp   uuid;
+  v_actor text := public.requirement_actor();
+  v_n     integer;
+  v_keys  jsonb;
+  v_follow integer := 0;
+  v_scope text[];
+  v_unplaced jsonb := '[]'::jsonb;
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception 'Only the marketplace publishes onboarding requirements.';
+  end if;
+  if coalesce(btrim(p_note), '') = '' then
+    raise exception 'Say what changed and why. The note is what the audit log keeps.';
+  end if;
+  if p_deadline_days is null or p_deadline_days < 1 or p_deadline_days > 365 then
+    raise exception 'A deadline is between 1 and 365 days.';
+  end if;
+
+  select * into v from public.onboarding_requirement_versions x where x.id = p_version for update;
+  if v.id is null then raise exception 'There is no such version.'; end if;
+  if v.state <> 'draft' then
+    raise exception 'Version % is already %. Only a draft is published.', v.version, v.state;
+  end if;
+  select * into s from public.onboarding_requirement_sets x where x.id = v.set_id;
+
+  select count(*) into v_n from public.onboarding_requirement_steps st where st.version_id = v.id;
+  if v_n = 0 then
+    raise exception 'A version needs at least one step.';
+  end if;
+
+  /* Spec 23: the seller's Agreements gate is where commission by category is agreed. */
+  if s.audience = 'seller' and not exists (select 1 from public.onboarding_requirement_steps st
+                                            where st.version_id = v.id and st.key = 'agree' and st.is_gate) then
+    raise exception 'A seller version needs an Agreements step (a gate step with the key agree). Commission by category is agreed at that gate; without it the gate would clear with nothing agreed.';
+  end if;
+
+  select * into v_prev from public.onboarding_requirement_versions x
+   where x.set_id = v.set_id and x.state = 'published' for update;
+  /* What the accounts in scope were asked until now: the version this one
+     replaces, or for a market's first version, default's. */
+  v_cmp := coalesce(v_prev.id, public.resolve_requirement_version(s.audience, 'default'));
+
+  perform set_config('aventa.requirement_publish', 'on', true);
+  if v_prev.id is not null then
+    update public.onboarding_requirement_versions
+       set state = 'retired', retired_at = now(), retired_by = v_actor
+     where id = v_prev.id;
+  end if;
+  /* Takes effect on publish: scheduled publishing (a future effective date)
+     is not supported yet, so whatever the draft held is overwritten. */
+  update public.onboarding_requirement_versions
+     set state = 'published', published_at = now(), published_by = v_actor,
+         effective_from = current_date,
+         note = btrim(p_note)
+   where id = v.id;
+  perform set_config('aventa.requirement_publish', '', true);
+
+  select coalesce(jsonb_agg(jsonb_build_object('key', r.key, 'label', r.label)), '[]'::jsonb)
+    into v_keys from public.requirement_repaper_keys(v.id, v_cmp) r;
+
+  if p_apply_to_existing and jsonb_array_length(v_keys) > 0 and s.audience in ('seller', 'business') then
+    /* The markets the set speaks for: its own, or every market still on default. */
+    if s.market = 'default' then
+      select array_agg(m.code) into v_scope from public.markets m
+       where not exists (select 1 from public.onboarding_requirement_sets ms
+                           join public.onboarding_requirement_versions mv on mv.set_id = ms.id
+                          where ms.audience = s.audience and ms.market = m.code and mv.state = 'published');
+    else
+      v_scope := array[s.market];
+    end if;
+
+    /* Accounts whose market cannot be told. A default set speaks for them
+       too (they are on default, having no market of their own); a market's
+       set cannot place them, and the result names them either way. */
+    if s.audience = 'seller' then
+      select coalesce(jsonb_agg(p0.id order by p0.id), '[]'::jsonb) into v_unplaced
+        from public.partners p0
+       where p0.status = 'live' and coalesce(p0.market, public.market_code_of(p0.country)) is null;
+    else
+      select coalesce(jsonb_agg(a0.id order by a0.id), '[]'::jsonb) into v_unplaced
+        from public.enterprise_accounts a0
+       where a0.status = 'active' and a0.market is null;
+    end if;
+
+    /* One audit line for the publish (below), not one per follow-up. */
+    perform set_config('aventa.requirement_quiet', 'on', true);
+    if s.audience = 'seller' then
+      insert into public.onboarding_followups
+        (audience, partner_id, market, version_id, document_key, document_label, reason, due_on, state, created_by)
+      select 'seller', p.id, p.mkt, v.id, k ->> 'key', k ->> 'label', 'Document needed',
+             current_date + p_deadline_days, 'open', v_actor
+        from (select p0.id, coalesce(p0.market, public.market_code_of(p0.country)) as mkt
+                from public.partners p0 where p0.status = 'live') p
+        cross join jsonb_array_elements(v_keys) k
+       where (p.mkt = any (v_scope) or (p.mkt is null and s.market = 'default'))
+         and not exists (select 1 from public.onboarding_followups f
+                          where f.partner_id = p.id and f.document_key = k ->> 'key' and f.state <> 'done');
+    else
+      insert into public.onboarding_followups
+        (audience, account_id, market, version_id, document_key, document_label, reason, due_on, state, created_by)
+      select 'business', a.id, a.market, v.id, k ->> 'key', k ->> 'label', 'Document needed',
+             current_date + p_deadline_days, 'open', v_actor
+        from public.enterprise_accounts a
+        cross join jsonb_array_elements(v_keys) k
+       where a.status = 'active'
+         and (a.market = any (v_scope) or (a.market is null and s.market = 'default'))
+         and not exists (select 1 from public.onboarding_followups f
+                          where f.account_id = a.id and f.document_key = k ->> 'key' and f.state <> 'done');
+    end if;
+    get diagnostics v_follow = row_count;
+    perform set_config('aventa.requirement_quiet', '', true);
+  end if;
+
+  insert into public.operator_audit_log
+    (id, when_ts, actor, role, action, object, category, severity, before_val, after_val, outcome)
+  values
+    ('AUD-ONB-' || replace(gen_random_uuid()::text, '-', ''), now(), v_actor, 'Marketplace operations',
+     'Onboarding requirements published',
+     'onboarding_requirements:' || s.audience || ':' || s.market, 'Onboarding', 'info',
+     case when v_prev.id is null then 'none published' else 'version ' || v_prev.version end,
+     format('version %s: %s (%s required document(s) new or changed; %s follow-up(s) due in %s days; %s account(s) with no market)',
+            v.version, btrim(p_note), jsonb_array_length(v_keys), v_follow, p_deadline_days, jsonb_array_length(v_unplaced)),
+     'success');
+
+  return jsonb_build_object('version_id', v.id, 'version', v.version, 'audience', s.audience, 'market', s.market,
+                            'retired', v_prev.id, 'repaper', v_keys, 'followups', v_follow,
+                            'unplaced', v_unplaced, 'unplaced_included', s.market = 'default');
+end $$;
+
 /* ================================ 5b. a seller's own plan, audited === */
 
 /* Any change to a seller's own plan, audited. It is the fallback for every
@@ -1509,9 +1651,11 @@ end $function$
 /* `settle_to_date`, the nightly settlement job, copied from 20261112700000
    (its latest definition). Changed only: after the runs, the open period of
    every seller with an agreement is repriced to date (`reprice_open_periods`),
-   and the count is returned as `repriced`. No new nightly job. */
+   and the count is returned as `repriced`; the body is labelled `std`. No new
+   nightly job. */
 create or replace function public.settle_to_date(p_as_of date default current_date)
 returns jsonb language plpgsql security definer set search_path = public as $$
+<<std>>
 declare
   first  date;
   me     date;
@@ -1599,6 +1743,7 @@ declare
   v_op2     uuid;
   v_agreed  boolean;
   v_app     text;
+  v_draft   uuid;
 begin
   if not public.is_scheduler() then
     raise exception 'This session (%) is not one the schedule runs as, so the checks below would be refused.', session_user;
@@ -2183,6 +2328,25 @@ begin
       perform set_config('request.jwt.claims', null, true);
       update public.partner_categories pc set approved_at = now(), approved_by = 'Self-check'
        where pc.partner_id = v_l.partner_id and pc.category_id = v_l.category_id;
+    end if;
+
+    /* 4. A seller version without the Agreements step is refused at publish. */
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+    v_draft := null;
+    begin
+      v_draft := public.create_requirement_draft('seller', 'default', null, null, 'Commission self-check');
+      delete from public.onboarding_requirement_steps st where st.version_id = v_draft and st.key = 'agree';
+    exception when others then
+      raise notice 'COMMISSION SELF-CHECK: could not stage a seller draft without its Agreements step (%), so the publish refusal was not checked.', sqlerrm;
+      v_draft := null;
+    end;
+    if v_draft is not null then
+      begin
+        perform public.publish_requirement_version(v_draft, 'Commission self-check', false);
+        raise exception 'a seller version without an Agreements step was published';
+      exception when raise_exception then
+        if sqlerrm not like 'A seller version needs an Agreements step%' then raise; end if;
+      end;
     end if;
 
     perform set_config('request.jwt.claims', null, true);

@@ -548,7 +548,7 @@ function Categories({ detail, categories, catName, onChanged }: {
     if (!res.ok || !planId) return res
     const proposed = await proposePlan({ partnerId: partner.id, categoryId, planId, effective: null, note: reason })
     return proposed.ok
-      ? { ok: true, note: `${res.note ?? 'Category added.'} ${planId} proposed; the seller accepts it before listing.` }
+      ? { ok: true, note: `${res.note ?? 'Category added.'} ${planId} proposed. Once the seller accepts it, you can approve the category.` }
       : { ok: true, note: `${res.note ?? 'Category added.'} The plan was not proposed: ${proposed.error}` }
   }, 'Category added')
 
@@ -794,7 +794,7 @@ function AddCategoryDialog({ partnerName, partnerStatus, addable, approvals, cat
 
         {plans && (
           <FormField label="Commission plan to propose"
-            hint="The seller accepts it in their console, or you confirm it for them with a note, before they can list here.">
+            hint="The seller accepts it in their console, or you accept it for them with a note. Accepting does not open the category: once it is accepted, you can approve it.">
             <Select value={planId} onChange={e => setPlanId(e.target.value)}>
               <option value="">Propose one later</option>
               {fitting.map(p => <option key={p.id} value={p.id}>{p.name} ({p.id})</option>)}

@@ -1,7 +1,8 @@
 /* Approving a category for a trading seller needs an agreed commission plan
  * for it (spec 23; the database refuses otherwise). So Approve asks for the
- * plan to propose first, and sends nothing to approve: the category opens
- * once the seller accepts, or once the operator accepts on their behalf.
+ * plan to propose first, and sends nothing to approve. Accepting the plan does
+ * not open the category: once the seller accepts (or the operator accepts on
+ * their behalf), the operator can approve it.
  */
 import { useEffect, useState } from 'react'
 import { Btn, Modal, FormField, Select, TextArea } from './shared'
@@ -44,7 +45,7 @@ export function ProposeBeforeApprove({ partnerId, partnerName, categoryId, categ
     setBusy(true)
     const res = await proposePlan({ partnerId, categoryId, planId: chosen.id, effective: null, note })
     setBusy(false)
-    await onDone(res, `${chosen.name} proposed for ${categoryName}. It opens once ${partnerName} accepts it, or you accept it on their behalf with a note.`)
+    await onDone(res, `${chosen.name} proposed for ${categoryName}. Once ${partnerName} accepts it (or you accept it on their behalf with a note), you can approve ${categoryName}.`)
   }
 
   return (
@@ -54,8 +55,9 @@ export function ProposeBeforeApprove({ partnerId, partnerName, categoryId, categ
         <Btn size="sm" loading={busy} disabled={!chosen} onClick={() => { void submit() }}>Propose the plan</Btn>
       </>}>
       <Callout tone="info">
-        {partnerName} trades, so {categoryName} opens only with a commission plan agreed for it. Choose the plan to
-        propose. Nothing is approved yet: the category opens once the plan is accepted.
+        {partnerName} trades, so {categoryName} can be approved only with a commission plan agreed for it. Choose
+        the plan to propose. Nothing is approved now: once the seller accepts the plan (or you accept it on their
+        behalf), come back and approve {categoryName}. Accepting does not open it by itself.
       </Callout>
       {error && <Callout tone="danger" title="The plans did not load">{error}</Callout>}
       {plans && plans.length === 0 && (
