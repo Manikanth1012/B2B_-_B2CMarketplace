@@ -130,9 +130,9 @@ export function EnterpriseRefunds() {
                     <Td kind="text" clamp>{r.seller}</Td>
                     <Td kind="id">{r.order_ref}</Td>
                     <Td kind="num" style={{ fontWeight: 600 }}>
-                      {money(Number(r.amount))}
+                      {fmtIn(Number(r.amount), r.currency || account?.currency || 'USD')}
                       {r.refunded !== null && Number(r.refunded) !== Number(r.amount) && (
-                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--success)' }}>{money(Number(r.refunded))} back</div>
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--success)' }}>{fmtIn(Number(r.refunded), r.currency || account?.currency || 'USD')} back</div>
                       )}
                     </Td>
                     <Td kind="text">{REASONS[r.reason].label}</Td>
@@ -183,7 +183,7 @@ export function EnterpriseRefunds() {
                   <Td kind="date" style={{ color: late ? 'var(--danger)' : undefined }}>
                     {day(r.sla_due)}{late ? ' — passed' : ''}
                   </Td>
-                  <Td kind="num">{money(Number(r.amount))}</Td>
+                  <Td kind="num">{fmtIn(Number(r.amount), r.currency || account?.currency || 'USD')}</Td>
                 </tr>
               )
             })}
