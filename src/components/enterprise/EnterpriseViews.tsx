@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import { SquareCheck as CheckSquare, X, Shield, Cpu } from 'lucide-react'
 import { SectionCard, Table, Td, StatusPill, fmtInt, Btn, toast, Modal, PageHeader, RowActions } from '../operator/shared'
-import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
+import { byCurrency, money as asMoney, formatGroups, rankingIn } from '../../lib/money'
 import { Callout } from '../OnboardingJourney'
 import { VERTICAL_NAMES } from './data'
 import { loadAccount, loadEnterpriseCatalogue, setAutoRenew } from '../../lib/enterpriseRepo'
@@ -56,7 +57,9 @@ export function EnterpriseSubs() {
   const reload = useCallback(async () => { setBook(await loadAccount()) }, [])
   useEffect(() => { void reload() }, [reload])
 
-  const { money, money0 } = useAccountMoney(book?.account?.currency)
+  /* Subscriptions are billed in their own currency (an account may buy in a
+     second one its market takes), so sums are grouped and rows print their own. */
+  const { fmtIn, book: moneyBook } = useMarket()
 
   /* Above the loading guard: `usePaging` is a hook, and a hook after an early
      return runs on some renders and not others. */
@@ -76,7 +79,13 @@ export function EnterpriseSubs() {
 
   const subs = book.subscriptions
   const activeSubs = subs.filter(s => s.status === 'active')
-  const mrc = activeSubs.reduce((a, s) => a + Number(s.monthly), 0)
+  const home = book.account?.currency ?? 'USD'
+  const subCur = (s: Subscription) => s.currency || home
+  const rank = rankingIn(home, moneyBook.rates, new Date().toISOString().slice(0, 10))
+  const mrcBy = byCurrency(activeSubs.map(s => asMoney(Number(s.monthly), subCur(s))))
+  const mrcKpi = groupsToKpi(mrcBy, fmtIn, '—', rank)
+  const idleBy = byCurrency(activeSubs.map(s => asMoney((s.quantity - s.seats_used) * s.unit_price, subCur(s))))
+    .filter(g => g.total.amount > 0)
   /* Idle seats and what they cost, from the rules module rather than counted
      again here — the Dashboard shows the same figure and the two disagreeing
      is how a renewal conversation goes wrong. */
@@ -87,7 +96,7 @@ export function EnterpriseSubs() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       <PageHeader title="Subscriptions"
-        description={<>{activeSubs.length} active · {money(mrc)}/month committed · {fmtInt(idle.seats)} unassigned seats</>} />
+        description={<>{activeSubs.length} active · {formatGroups(mrcBy, fmtIn, fmtIn(0, home))}/month committed · {fmtInt(idle.seats)} unassigned seats</>} />
 
       {book.loadError && <Callout tone="danger" title="Some of this did not load">{book.loadError}</Callout>}
 
@@ -102,10 +111,11 @@ export function EnterpriseSubs() {
       ))}
 
       <KpiRow label="Subscriptions summary">
-        <KpiCard variant="money" label="Monthly committed" value={money(mrc)}
+        <KpiCard variant="money" label="Monthly committed" value={mrcKpi.value} unit={mrcKpi.unit}
+                 breakdown={mrcKpi.breakdown}
                  context={`${activeSubs.length} active subscriptions`} />
         <KpiCard variant="ops" label="Unassigned seats" value={fmtInt(idle.seats)}
-                 context={`${money(idle.monthly)}/mo at risk${idle.worst ? ` · worst on ${idle.worst.name}` : ''}`}
+                 context={`${formatGroups(idleBy, fmtIn, fmtIn(0, home))}/mo at risk${idle.worst ? ` · worst on ${idle.worst.name}` : ''}`}
                  tone={idle.seats > 0 ? 'warning' : undefined} />
         <KpiCard variant="ops" label="Suspended" value={fmtInt(suspended.length)}
                  context={suspended.length ? 'Needs replacement decision' : 'None'}
@@ -137,8 +147,8 @@ export function EnterpriseSubs() {
                     </div>
                   )}
               </Td>
-              <Td kind="num">{money(Number(s.unit_price))}</Td>
-              <Td kind="num">{money0(Number(s.monthly))}</Td>
+              <Td kind="num">{fmtIn(Number(s.unit_price), subCur(s))}</Td>
+              <Td kind="num">{fmtIn(Number(s.monthly), subCur(s), { decimals: false })}</Td>
               <Td kind="date">
                 {day(s.renews)}
                 {!s.auto_renew && (
@@ -187,8 +197,8 @@ export function EnterpriseSubs() {
                              managing.seats_used < managing.quantity
                                ? ` — ${managing.quantity - managing.seats_used} sitting idle`
                                : ''}`} />
-              <SubFact label="Each" value={money(Number(managing.unit_price))} />
-              <SubFact label="Monthly" value={money0(Number(managing.monthly))} />
+              <SubFact label="Each" value={fmtIn(Number(managing.unit_price), subCur(managing))} />
+              <SubFact label="Monthly" value={fmtIn(Number(managing.monthly), subCur(managing), { decimals: false })} />
             </div>
 
             {managing.status === 'suspended' && (
@@ -251,7 +261,7 @@ export function EnterpriseMarketplace({ vertical }: { vertical: string }) {
      picker, so a Nairobi account switching to dollars saw dollars on Browse and
      shillings here — and a requisition filled from both would have been holding
      two currencies, which the basket has to refuse. One shelf, one answer. */
-  const { currency: chosen } = useMarket()
+  const { currency: chosen, fmtIn } = useMarket()
   const primary = book?.account?.currency ?? null
   const offered = book?.currencies ?? []
   const currency = primary === null ? null
@@ -325,8 +335,8 @@ export function EnterpriseMarketplace({ vertical }: { vertical: string }) {
           {([['preferred', 'Preferred', nPreferred], ['contract', 'On your price book', nContract]] as const)
             .filter(([k, , n]) => n > 0 || show === k)
             .map(([k, label, n]) => (
-              <Btn key={k} size="sm" className="pb-target" variant={show === k ? 'primary' : 'secondary'} aria-pressed={show === k}
-                   onClick={() => setShow(show === k ? null : k)}>{label} ({n})</Btn>
+              <button key={k} type="button" className="c-chip pb-target" aria-pressed={show === k}
+                      onClick={() => setShow(show === k ? null : k)}>{label} ({n})</button>
             ))}
         </div>
       )}
@@ -348,8 +358,8 @@ export function EnterpriseMarketplace({ vertical }: { vertical: string }) {
                 <Td kind="text"><strong>{s.name}</strong></Td>
                 <Td kind="text" clamp>{s.seller}</Td>
                 <Td kind="num">{fmtInt(s.quantity)}</Td>
-                <Td kind="num">{money(Number(s.unit_price))}</Td>
-                <Td kind="num">{money0(Number(s.monthly))}</Td>
+                <Td kind="num">{fmtIn(Number(s.unit_price), s.currency || primary || 'USD')}</Td>
+                <Td kind="num">{fmtIn(Number(s.monthly), s.currency || primary || 'USD', { decimals: false })}</Td>
                 <Td kind="date">{day(s.renews)}</Td>
                 <Td kind="status"><StatusPill status={s.status} /></Td>
               </tr>
