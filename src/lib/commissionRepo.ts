@@ -1,11 +1,12 @@
 /* Commission plans and the plan agreed per category (spec 23): the one read
- * path and the one write path. Every write is a function in 20261205200000;
+ * path and the one write path. Every write is a function in 20261213100000;
  * before that migration is applied the reads say so (`missing`) and the
  * screens carry on as they were.
  */
 import { supabase } from './supabase'
 import { isMissing } from './basketRepo'
 import type { Category } from '../types'
+import { recordedRates } from './commissionPlans'
 import type { CategoryPlanRow, ManagedPlan, PlanDraft } from './commissionPlans'
 
 export type Got<T> = { ok: true; value: T } | { ok: false; missing: boolean; error: string }
@@ -64,21 +65,34 @@ export interface CategoryPlansBook {
   categories: Category[]
   /** Trailing twelve-month gross from the seller's settlement lines, or null if it did not load. */
   volume: number | null
-  waiver: { reason: string; waived_by: string; waived_at: string } | null
+  /** The rate each category's latest line was recorded at. */
+  recorded: Record<string, number>
+  /** Requested categories named in the application that match no category. */
+  unmatched: string[]
+  waiver: Waiver | null
+}
+
+export interface Waiver {
+  reason: string
+  waived_by: string
+  waived_at: string
+  confirmed_by: string | null
+  confirmed_at: string | null
 }
 
 /** One seller's agreements, every state, newest first. */
 export async function loadCategoryPlans(partnerId: string): Promise<Got<CategoryPlansBook>> {
   try {
     const yearAgo = new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10)
-    const [rowRes, reqRes, planRes, catRes, ptRes, volRes, wvRes] = await Promise.all([
+    const [rowRes, reqRes, planRes, catRes, ptRes, volRes, wvRes, unRes] = await Promise.all([
       supabase.from('partner_category_plans').select('*').eq('partner_id', partnerId).order('proposed_at', { ascending: false }),
       supabase.rpc('commission_categories_requested', { p_partner: partnerId }),
       supabase.from('commission_plans').select('*').order('sort_order'),
       supabase.from('categories').select('*').order('sort_order'),
       supabase.from('partners').select('id,plan_id').eq('id', partnerId).maybeSingle(),
-      supabase.from('settlement_lines').select('gross').eq('partner_id', partnerId).gte('occurred_on', yearAgo),
-      supabase.from('commission_agreement_waivers').select('reason,waived_by,waived_at').eq('partner_id', partnerId).maybeSingle(),
+      supabase.from('settlement_lines').select('gross,category_id,commission_rate,occurred_on').eq('partner_id', partnerId).gte('occurred_on', yearAgo),
+      supabase.from('commission_agreement_waivers').select('reason,waived_by,waived_at,confirmed_by,confirmed_at').eq('partner_id', partnerId).maybeSingle(),
+      supabase.rpc('commission_unmatched_requests', { p_partner: partnerId }),
     ])
     if (rowRes.error) return fail(rowRes.error)
     if (reqRes.error) return fail(reqRes.error)
@@ -97,7 +111,11 @@ export async function loadCategoryPlans(partnerId: string): Promise<Got<Category
         categories: (catRes.data ?? []) as Category[],
         volume: volRes.error ? null
           : ((volRes.data ?? []) as { gross: number }[]).reduce((n, l) => n + Number(l.gross), 0),
-        waiver: wvRes.error ? null : (wvRes.data as CategoryPlansBook['waiver']) ?? null,
+        recorded: volRes.error ? {}
+          : recordedRates((volRes.data ?? []) as { category_id: string | null; commission_rate: number; occurred_on: string }[]),
+        unmatched: unRes.error ? []
+          : ((unRes.data ?? []) as ({ answer: string } | string)[]).map(r => (typeof r === 'string' ? r : r.answer)),
+        waiver: wvRes.error ? null : (wvRes.data as Waiver | null) ?? null,
       },
     }
   } catch (e) {
@@ -136,5 +154,26 @@ export const withdrawProposal = (id: string, note: string) =>
 export const acceptProposal = (id: string, note: string | null) =>
   call<{ id: string; effective_from: string | null }>('accept_category_plan', { p_id: id, p_note: note && note.trim() ? note.trim() : null })
 
+/** Asks for a waiver; a second operator confirms it before it counts. */
 export const waiveAgreements = (partnerId: string, reason: string) =>
-  call<{ partner_id: string }>('waive_category_plans', { p_partner: partnerId, p_reason: reason })
+  call<{ partner_id: string; confirmed: boolean }>('waive_category_plans', { p_partner: partnerId, p_reason: reason })
+
+export const confirmWaiver = (partnerId: string) =>
+  call<{ partner_id: string; confirmed: boolean }>('confirm_commission_waiver', { p_partner: partnerId })
+
+export const revokeWaiver = (partnerId: string, reason: string) =>
+  call<{ partner_id: string }>('revoke_commission_waiver', { p_partner: partnerId, p_reason: reason })
+
+/** Whether saving a rate change to this plan makes a new version: the database's own rule. */
+export const planInUse = (planId: string) => call<boolean>('commission_plan_in_use', { p_plan: planId })
+
+/** A seller's agreements only, for screens that need to know what is accepted (Approve). Null when not migrated or not loaded. */
+export async function loadAgreements(partnerId: string): Promise<CategoryPlanRow[] | null> {
+  try {
+    const { data, error } = await supabase.from('partner_category_plans').select('*').eq('partner_id', partnerId)
+    if (error) return null
+    return (data ?? []) as CategoryPlanRow[]
+  } catch {
+    return null
+  }
+}

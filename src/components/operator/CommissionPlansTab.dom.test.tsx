@@ -7,13 +7,17 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 vi.mock('../../lib/supabase', () => ({ supabase: {} }))
 const repo = vi.hoisted(() => ({
   book: null as unknown,
-  save: vi.fn(async () => ({ ok: true, value: { id: 'CP-IOT-v2', versioned: true, from: 'CP-IOT', proposed: 2 } })),
+  save: vi.fn(async (): Promise<{ ok: true; value: { id: string; versioned: boolean; proposed: number; from?: string } }> =>
+    ({ ok: true, value: { id: 'CP-IOT-v2', versioned: true, from: 'CP-IOT', proposed: 2 } })),
   retire: vi.fn(async () => ({ ok: true, value: { id: 'CP-IOT', withdrawn: 0 } })),
+  /* The database's in-use rule, statements included (M8). */
+  inUse: vi.fn(async (id: string) => ({ ok: true, value: id !== 'CP-FRESH' })),
 }))
 vi.mock('../../lib/commissionRepo', () => ({
   loadPlansBook: async () => repo.book,
   savePlan: repo.save,
   retirePlan: repo.retire,
+  planInUse: repo.inUse,
 }))
 
 import { CommissionPlansTab } from './CommissionPlansTab'
@@ -30,7 +34,8 @@ function seed() {
   repo.book = {
     ok: true,
     value: {
-      plans: [PLAN('CP-IOT'), PLAN('CP-OLD', { retired_at: '2026-11-01T00:00:00Z' }), PLAN('CP-ALL', { category_id: null, sort_order: 2 })],
+      plans: [PLAN('CP-IOT'), PLAN('CP-OLD', { retired_at: '2026-11-01T00:00:00Z' }), PLAN('CP-ALL', { category_id: null, sort_order: 2 }),
+        PLAN('CP-FRESH', { sort_order: 3 })],
       categories: [{ id: 'iot', name: 'IoT', sort_order: 1 }],
       rows: [{ partner_id: 'P1', plan_id: 'CP-IOT', state: 'accepted' }, { partner_id: 'P2', plan_id: 'CP-IOT', state: 'accepted' }],
       partners: [{ id: 'P1', plan_id: 'CP-IOT' }, { id: 'P3', plan_id: 'CP-ALL' }],
@@ -67,11 +72,37 @@ describe('CommissionPlansTab', () => {
     fireEvent.click(within(rowOf('Plan CP-IOT')).getByRole('button', { name: /Edit/ }))
     const drawer = await screen.findByRole('dialog', { name: 'Edit Plan CP-IOT' })
     expect(within(drawer).getByText(/This plan is in use/)).toBeTruthy()
-    fireEvent.change(within(drawer).getByLabelText('Base rate %'), { target: { value: '12' } })
+    expect(repo.inUse).toHaveBeenCalledWith('CP-IOT')
+    /* Two decimals, as the database keeps it. */
+    fireEvent.change(within(drawer).getByLabelText('Base rate %'), { target: { value: '12.345' } })
     fireEvent.click(within(drawer).getByRole('button', { name: 'Save as new version' }))
     await waitFor(() => expect(repo.save).toHaveBeenCalledWith(expect.objectContaining({
-      id: 'CP-IOT', base_rate: 12, tiers: [{ from: 0, rate: 12 }, { from: 200000, rate: 9 }],
+      id: 'CP-IOT', base_rate: 12.35, tiers: [{ from: 0, rate: 12.35 }, { from: 200000, rate: 9 }],
     })))
+  })
+
+  it('changes a plan in use in place when the rate does not move', async () => {
+    seed()
+    repo.save.mockResolvedValueOnce({ ok: true, value: { id: 'CP-IOT', versioned: false, proposed: 0 } })
+    render(<CommissionPlansTab />)
+    await screen.findByRole('button', { name: 'New plan' })
+    fireEvent.click(within(rowOf('Plan CP-IOT')).getByRole('button', { name: /Edit/ }))
+    const drawer = await screen.findByRole('dialog', { name: 'Edit Plan CP-IOT' })
+    fireEvent.change(within(drawer).getByLabelText(/^Cycle/), { target: { value: 'Quarterly, net 30' } })
+    expect(within(drawer).queryByRole('button', { name: 'Save as new version' })).toBeNull()
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Save plan' }))
+    await waitFor(() => expect(repo.save).toHaveBeenCalledWith(expect.objectContaining({ id: 'CP-IOT', cycle: 'Quarterly, net 30' })))
+  })
+
+  it('asks the database whether a plan is in use, and says so only when it is', async () => {
+    seed()
+    render(<CommissionPlansTab />)
+    await screen.findByRole('button', { name: 'New plan' })
+    fireEvent.click(within(rowOf('Plan CP-FRESH')).getByRole('button', { name: /Edit/ }))
+    const drawer = await screen.findByRole('dialog', { name: 'Edit Plan CP-FRESH' })
+    await waitFor(() => expect(within(drawer).queryByText(/This plan is in use/)).toBeNull())
+    fireEvent.change(within(drawer).getByLabelText('Base rate %'), { target: { value: '12' } })
+    expect(within(drawer).getByRole('button', { name: 'Save plan' })).toBeTruthy()
   })
 
   it('refuses a ladder that does not ascend before sending it', async () => {

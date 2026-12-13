@@ -1,9 +1,42 @@
 import { describe, expect, it } from 'vitest'
 import {
   tiersValid, planFits, offerable, plansFor, ladderText, sellersOnPlan, formFrom, readPlanForm,
-  categoryLines, stateLabel, missingAgreements,
+  categoryLines, stateLabel, missingAgreements, rateAffecting, recordedRates, commissionBlock, round2,
 } from './commissionPlans'
 import type { CategoryPlanRow, ManagedPlan } from './commissionPlans'
+
+describe('fix round 1', () => {
+  const base = { base_rate: 11, model: 'Commission on sale', tiers: [{ from: 0, rate: 11 }, { from: 200000, rate: 9 }] }
+
+  it('makes a new version only when the base rate, ladder or model moves', () => {
+    expect(rateAffecting(base, { ...base })).toBe(false)
+    expect(rateAffecting(base, { ...base, base_rate: 12, tiers: [{ from: 0, rate: 12 }, { from: 200000, rate: 9 }] })).toBe(true)
+    expect(rateAffecting(base, { ...base, tiers: [{ from: 0, rate: 11 }, { from: 250000, rate: 9 }] })).toBe(true)
+    expect(rateAffecting(base, { ...base, model: 'Wholesale discount off list' })).toBe(true)
+  })
+
+  it('keeps rates to two decimals', () => {
+    expect(round2(7.125)).toBe(7.13)
+    expect(round2(9)).toBe(9)
+  })
+
+  it('reads the latest recorded rate per category', () => {
+    expect(recordedRates([
+      { category_id: 'iot', commission_rate: 11, occurred_on: '2026-11-01' },
+      { category_id: 'iot', commission_rate: 9.5, occurred_on: '2026-12-01' },
+      { category_id: null, commission_rate: 3, occurred_on: '2026-12-02' },
+    ])).toEqual({ iot: 9.5 })
+  })
+
+  it('asks for a plan before a trading seller\'s category is approved, and waits on one proposed', () => {
+    const r = (over: Partial<CategoryPlanRow>) => ({ ...({} as CategoryPlanRow), category_id: 'iot', state: 'accepted', ...over }) as CategoryPlanRow
+    expect(commissionBlock('onboarding', 'iot', [])).toBeNull()
+    expect(commissionBlock('live', 'iot', null)).toBeNull()
+    expect(commissionBlock('live', 'iot', [r({})])).toBeNull()
+    expect(commissionBlock('live', 'iot', [])?.reason).toMatch(/Propose one first/)
+    expect(commissionBlock('suspended', 'iot', [r({ state: 'proposed' })])?.pending?.state).toBe('proposed')
+  })
+})
 
 const plan = (id: string, over: Partial<ManagedPlan> = {}): ManagedPlan => ({
   id, name: id, category_id: 'iot', model: 'Commission on sale', base_rate: 11,
@@ -102,6 +135,29 @@ describe('commission by category', () => {
     expect(lines[0].plan?.id).toBe('A')
     expect(lines[0].current?.id).toBe('NEW')
     expect(stateLabel(lines[0], NOW).text).toBe('Accepted, effective 2027-01-01')
+  })
+
+  it('settles a carried-over category at its recorded rate and an agreement on its ladder', () => {
+    const lines = categoryLines({
+      requested: ['iot', 'device'],
+      rows: [row({ plan_id: 'A', seeded: true }), row({ id: 'X', category_id: 'device', plan_id: 'OWN' })],
+      plans, order, ownPlanId: 'OWN', volume: 250000, recorded: { iot: 10.5 }, now: NOW,
+    })
+    expect(lines[0].agreed).toBe(false)
+    expect(lines[0].rateNow).toBe(10.5)
+    expect(stateLabel(lines[0], NOW).text).toBe('Carried over from the seller\'s plan')
+    /* Device is on the seller's own plan, but by an agreement: the ladder applies. */
+    expect(lines[1].agreed).toBe(true)
+    expect(lines[1].rateNow).toBe(9)
+    expect(lines[1].planIsFor).toBeNull()
+  })
+
+  it('says when a carried-over plan is for another category', () => {
+    const lines = categoryLines({
+      requested: [], rows: [row({ category_id: 'device', plan_id: 'A', seeded: true })],
+      plans, order, ownPlanId: 'A', volume: 0, now: NOW,
+    })
+    expect(lines[0].planIsFor).toBe('iot')
   })
 
   it('an acceptance at onboarding waits for Agreements', () => {

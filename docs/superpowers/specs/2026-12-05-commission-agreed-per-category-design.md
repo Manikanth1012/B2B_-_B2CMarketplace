@@ -105,7 +105,9 @@ So nothing captures which commission applies to which category, or who agreed it
 
 ## Migration (for the user to apply)
 
-`20261205200000_commission_agreed_per_category.sql`:
+`20261213100000_commission_agreed_per_category.sql` (renamed from 20261205200000 so it runs after spec 24's 20261205300000):
+
+- **Pricing basis (fix round 1).** A line governed by an agreement made after the migration settles on that plan's ladder at the seller's trailing twelve-month gross, to two decimals, even when the plan is the seller's own `plan_id`. Lines under the carried-over (seeded) rows or the `plan_id` fallback keep the rate they were recorded at. The open period is repriced when an agreement is accepted and nightly within `settle_to_date`. Only a change to a plan's base rate, ladder or model makes a new version; other edits are in place. A commission waiver needs a second operator to confirm it and can be revoked.
 
 - **Structure.** Plan versioning columns (`supersedes`, `retired_at`) and the `partner_category_plans` table, with RLS:
   - the operator reads all rows;

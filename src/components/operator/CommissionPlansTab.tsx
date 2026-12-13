@@ -1,7 +1,10 @@
 /* Operator › Partners › Commission plans (spec 23). Every plan by category,
  * with its rate ladder and how many sellers are on it. New plan and Edit open
- * a drawer; a plan in use is saved as a new version, which the sellers on the
- * old one are offered. Retire, never delete.
+ * a drawer. A change to the base rate, the ladder or the model of a plan in
+ * use is saved as a new version, which the sellers on the old one are
+ * offered; any other change is made in place. "In use" is the database's own
+ * rule (`commission_plan_in_use`: a seller's plan, any agreement, or a
+ * statement settled on it). Retire, never delete.
  */
 import { useCallback, useEffect, useState } from 'react'
 import {
@@ -11,9 +14,9 @@ import {
 import { Drawer } from '../ui/Drawer'
 import { StatusBadge } from '../ui/StatusBadge'
 import { Callout } from '../OnboardingJourney'
-import { loadPlansBook, savePlan, retirePlan } from '../../lib/commissionRepo'
+import { loadPlansBook, savePlan, retirePlan, planInUse } from '../../lib/commissionRepo'
 import type { PlansBook, Got } from '../../lib/commissionRepo'
-import { formFrom, readPlanForm, ladderText, sellersOnPlan, newerVersion } from '../../lib/commissionPlans'
+import { formFrom, readPlanForm, ladderText, sellersOnPlan, newerVersion, rateAffecting } from '../../lib/commissionPlans'
 import type { ManagedPlan, PlanForm } from '../../lib/commissionPlans'
 
 export function CommissionPlansTab() {
@@ -33,7 +36,7 @@ export function CommissionPlansTab() {
   if (!book.ok) {
     return book.missing
       ? <Callout tone="info" title="Commission plans are not managed here yet">
-          The migration that lets the operator add, version and retire plans (20261205200000) has not been applied.
+          The migration that lets the operator add, version and retire plans (20261213100000) has not been applied.
           Each seller's plan still shows on their record.
         </Callout>
       : <Callout tone="danger" title="The commission plans did not load">{book.error}</Callout>
@@ -92,7 +95,6 @@ export function CommissionPlansTab() {
 
       {editing && (
         <PlanDrawer key={editing.plan?.id ?? 'new'} plan={editing.plan} book={b}
-          inUse={editing.plan ? sellersOnPlan(editing.plan.id, b.rows, b.partners) > 0 || b.rows.some(r => r.plan_id === editing.plan!.id) : false}
           onClose={() => setEditing(null)}
           onSaved={async text => { setEditing(null); toast(text); await load() }} />
       )}
@@ -105,15 +107,26 @@ export function CommissionPlansTab() {
   )
 }
 
-function PlanDrawer({ plan, book, inUse, onClose, onSaved }: {
-  plan: ManagedPlan | null; book: PlansBook; inUse: boolean
+function PlanDrawer({ plan, book, onClose, onSaved }: {
+  plan: ManagedPlan | null; book: PlansBook
   onClose: () => void; onSaved: (text: string) => Promise<void>
 }) {
   const [form, setForm] = useState<PlanForm>(() => formFrom(plan))
   const [tried, setTried] = useState(false)
   const [saving, setSaving] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
+  /* The database's own rule, asked rather than guessed (it also counts
+     statements). Until it answers, assume in use: the cautious wording. */
+  const [inUse, setInUse] = useState<boolean>(plan !== null)
+  useEffect(() => {
+    if (!plan) return
+    let live = true
+    void planInUse(plan.id).then(r => { if (live && r.ok) setInUse(r.value === true) })
+    return () => { live = false }
+  }, [plan])
   const read = readPlanForm(form)
+  /* A new version only when the rate moves on a plan in use. */
+  const versions = plan !== null && inUse && read.ok && rateAffecting(plan, read.draft)
 
   const set = (patch: Partial<PlanForm>) => { setRefusal(null); setForm(f => ({ ...f, ...patch })) }
   const setTier = (i: number, patch: Partial<PlanForm['tiers'][number]>) =>
@@ -135,11 +148,11 @@ function PlanDrawer({ plan, book, inUse, onClose, onSaved }: {
   return (
     <Drawer open onClose={onClose} title={plan ? `Edit ${plan.name}` : 'New commission plan'}
       description={plan && inUse
-        ? 'This plan is in use. Saving makes a new version; sellers stay on this one until they accept the new one.'
+        ? 'This plan is in use. Changing the base rate, the ladder or the model makes a new version, offered to the sellers on this one, who stay on it until they accept. A change to the name, fees, cycle or hold is made in place.'
         : 'Offered to sellers in its category once saved.'}
       footer={<>
         <Btn variant="secondary" size="sm" onClick={onClose}>Cancel</Btn>
-        <Btn size="sm" loading={saving} onClick={() => { void save() }}>{plan ? (inUse ? 'Save as new version' : 'Save plan') : 'Add plan'}</Btn>
+        <Btn size="sm" loading={saving} onClick={() => { void save() }}>{plan ? (versions ? 'Save as new version' : 'Save plan') : 'Add plan'}</Btn>
       </>}>
       <FormField label="Name" required>
         <TextInput value={form.name} maxLength={80} onChange={e => set({ name: e.target.value })} />

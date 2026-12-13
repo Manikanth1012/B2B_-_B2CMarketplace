@@ -1,5 +1,5 @@
 /* Commission agreed per category (spec 23). Pure: the rules the screens show
- * before they write, mirroring what 20261205200000 enforces. The database is
+ * before they write, mirroring what 20261213100000 enforces. The database is
  * the authority; these only stop a form being sent that it would refuse.
  */
 import { rateAt } from './partnerCommerce'
@@ -33,9 +33,24 @@ export interface CategoryPlanRow {
   withdrawn_by: string | null
   withdrawn_at: string | null
   withdraw_note: string | null
+  /** True for the rows the migration carried over from the seller's plan:
+      their lines keep the rate they were recorded at. Absent before the column. */
+  seeded?: boolean
 }
 
 /* ------------------------------------------------------------ plans ---- */
+
+/** Rates are held to two decimals, as the settlement lines hold them. */
+export const round2 = (n: number): number => Math.round(n * 100) / 100
+
+/** Whether a change to a plan moves what a seller pays: the base rate, the ladder or the model.
+    Only such a change makes a new version that sellers accept; the rest is changed in place. */
+export function rateAffecting(plan: Pick<CommissionPlan, 'base_rate' | 'tiers' | 'model'>, draft: Pick<PlanDraft, 'base_rate' | 'tiers' | 'model'>): boolean {
+  if (round2(plan.base_rate) !== draft.base_rate || plan.model !== draft.model) return true
+  const a = plan.tiers.length > 0 ? plan.tiers : [{ from: 0, rate: plan.base_rate }]
+  if (a.length !== draft.tiers.length) return true
+  return a.some((t, i) => t.from !== draft.tiers[i].from || round2(t.rate) !== draft.tiers[i].rate)
+}
 
 /** Steps that each have a volume and a 0-100 rate, each starting above the last. */
 export function tiersValid(tiers: readonly CommissionTier[]): boolean {
@@ -155,7 +170,8 @@ export function readPlanForm(form: PlanForm): { ok: true; draft: PlanDraft } | {
     const rate = num(t.rate)
     if (from === null || from < 0) return { ok: false, error: `Step ${i + 1}: the volume it starts from is a number, 0 or more.` }
     if (rate === null || rate < 0 || rate > 100) return { ok: false, error: `Step ${i + 1}: the rate is a number from 0 to 100.` }
-    tiers.push({ from, rate })
+    /* Two decimals, as the database rounds them and the lines hold them. */
+    tiers.push({ from, rate: round2(rate) })
   }
   if (tiers[0].from !== 0) return { ok: false, error: 'The first step starts from the first sale (0).' }
   if (!tiersValid(tiers)) return { ok: false, error: 'Each step starts above the one before.' }
@@ -187,9 +203,17 @@ export interface CategoryLine {
   plan: ManagedPlan | null
   /** True when the plan shown is the seller's own plan standing in for a category with no row. */
   fallback: boolean
+  /** True when an agreement made since the migration governs today: its lines settle on the ladder. */
+  agreed: boolean
+  /** The rate lines in this category settle at today: the ladder rate under an agreement, else the
+      rate the latest line was recorded at (or the plan's base rate when there is none). */
   rateNow: number | null
+  /** The category the plan shown is for, when that is not this one (a carried-over plan). */
+  planIsFor: string | null
   pending: CategoryPlanRow | null
   pendingPlan: ManagedPlan | null
+  /** The proposal's rate at the seller's trailing twelve-month gross. */
+  pendingRate: number | null
 }
 
 const todayIso = (now: Date) => now.toISOString().slice(0, 10)
@@ -205,6 +229,8 @@ export function categoryLines(input: {
   order: readonly { id: string; sort_order: number }[]
   ownPlanId: string | null
   volume: number | null
+  /** The rate the latest settlement line in each category was recorded at. */
+  recorded?: Readonly<Record<string, number>>
   now?: Date
 }): CategoryLine[] {
   const today = todayIso(input.now ?? new Date())
@@ -224,15 +250,54 @@ export function categoryLines(input: {
         && (!r.ended_at || today < r.ended_at))
       .sort((a, b) => (b.effective_from ?? '').localeCompare(a.effective_from ?? ''))[0] ?? null
     const plan = planOf(inForce?.plan_id) ?? planOf(input.ownPlanId)
+    const agreed = inForce !== null && inForce.seeded !== true
+    const pendingPlan = planOf(pending?.plan_id)
+    const recorded = input.recorded?.[categoryId]
     return {
       categoryId, current,
       plan,
       fallback: !inForce && plan !== null,
-      rateNow: plan ? rateAt(plan, input.volume ?? 0) : null,
+      agreed,
+      rateNow: !plan ? null
+        : agreed ? round2(rateAt(plan, input.volume ?? 0))
+        : recorded ?? plan.base_rate,
+      planIsFor: plan && plan.category_id !== null && plan.category_id !== categoryId ? plan.category_id : null,
       pending,
-      pendingPlan: planOf(pending?.plan_id),
+      pendingPlan,
+      pendingRate: pendingPlan ? round2(rateAt(pendingPlan, input.volume ?? 0)) : null,
     }
   })
+}
+
+/** The rate each category's latest line was recorded at, from the seller's lines. */
+export function recordedRates(lines: readonly { category_id: string | null; commission_rate: number; occurred_on: string }[]): Record<string, number> {
+  const out: Record<string, { on: string; rate: number }> = {}
+  for (const l of lines) {
+    if (!l.category_id) continue
+    const was = out[l.category_id]
+    if (!was || l.occurred_on > was.on) out[l.category_id] = { on: l.occurred_on, rate: Number(l.commission_rate) }
+  }
+  return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.rate]))
+}
+
+/**
+ * Why a category cannot be approved yet for a trading seller: no plan is agreed
+ * for it (the database refuses the same). Null when it can, or when the
+ * agreements did not load (the database still decides).
+ */
+export function commissionBlock(
+  partnerStatus: string, categoryId: string, rows: readonly CategoryPlanRow[] | null,
+): { reason: string; pending: CategoryPlanRow | null } | null {
+  if (rows === null || (partnerStatus !== 'live' && partnerStatus !== 'suspended')) return null
+  const mine = rows.filter(r => r.category_id === categoryId)
+  if (mine.some(r => r.state === 'accepted')) return null
+  const pending = mine.find(r => r.state === 'proposed') ?? null
+  return {
+    pending,
+    reason: pending
+      ? 'A commission plan is proposed and waiting for the seller to accept it (or for you to accept it on their behalf, with a note).'
+      : 'No commission plan is agreed for this category yet. Propose one first.',
+  }
 }
 
 /** Words for a row's state, and the tone to show it in. */
@@ -242,6 +307,7 @@ export function stateLabel(line: CategoryLine, now: Date = new Date()): { text: 
   if (line.current && line.current.effective_from && line.current.effective_from > todayIso(now)) {
     return { text: `Accepted, effective ${line.current.effective_from}`, tone: 'info' }
   }
+  if (line.current?.seeded) return { text: 'Carried over from the seller\'s plan', tone: 'neutral' }
   if (line.current) return { text: 'Agreed', tone: 'success' }
   if (line.fallback) return { text: 'Seller\'s plan', tone: 'neutral' }
   return { text: 'Nothing agreed', tone: 'danger' }

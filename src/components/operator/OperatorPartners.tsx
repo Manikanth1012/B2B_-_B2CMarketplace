@@ -31,8 +31,10 @@ const OPERATOR: Viewer = { persona: 'operator' }
 import { PartnerSettlementTab } from './PartnerSettlementTab'
 import { CommissionPlansTab } from './CommissionPlansTab'
 import { CategoryPlansPanel } from '../CategoryPlansPanel'
-import { proposePlan, loadPlansBook } from '../../lib/commissionRepo'
-import { plansFor } from '../../lib/commissionPlans'
+import { proposePlan, loadPlansBook, loadAgreements } from '../../lib/commissionRepo'
+import { plansFor, commissionBlock } from '../../lib/commissionPlans'
+import type { CategoryPlanRow } from '../../lib/commissionPlans'
+import { ProposeBeforeApprove } from './ProposeBeforeApprove'
 import type { ManagedPlan } from '../../lib/commissionPlans'
 import { ColumnChart, DonutChart } from './charts'
 import {
@@ -509,6 +511,17 @@ function Categories({ detail, categories, catName, onChanged }: {
   const [adding, setAdding] = useState(false)
   const [withdrawing, setWithdrawing] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  /* The seller's commission agreements: a trading seller's category opens only
+     with one (spec 23). Null when not migrated or not loaded; the database
+     still decides. */
+  const [agreements, setAgreements] = useState<CategoryPlanRow[] | null>(null)
+  const [proposingFor, setProposingFor] = useState<string | null>(null)
+  const partnerKey = detail.partner?.id ?? ''
+  useEffect(() => {
+    let live = true
+    if (partnerKey) void loadAgreements(partnerKey).then(r => { if (live) setAgreements(r) })
+    return () => { live = false }
+  }, [partnerKey, detail])
 
   const partner = detail.partner!
   const applied = [...detail.approvals].sort((a, b) =>
@@ -625,12 +638,20 @@ function Categories({ detail, categories, catName, onChanged }: {
                   const verdict = canApproveCategory(
                     partner.id, a.category_id, detail.approvals, detail.evidence, detail.matrix, detail.rules)
                   const blocking = blockingRules(partner.id, a.category_id, detail.evidence, detail.matrix, detail.rules)
+                  /* A trading seller's category also needs an agreed plan: ask
+                     for one to propose first, or wait on the one proposed. */
+                  const plan = commissionBlock(partner.status, a.category_id, agreements)
                   return (
-                    <Btn size="sm" disabled={!verdict.ok || busy}
-                         title={verdict.ok ? `Open ${catName(a.category_id)} for this seller` : (verdict as { reason: string }).reason}
-                         onClick={() => void run(
-                           () => approvePartnerCategory({ partnerId: partner.id, categoryId: a.category_id, actor: ACTOR }),
-                           `${catName(a.category_id)} is open`)}>
+                    <Btn size="sm" disabled={!verdict.ok || busy || (plan?.pending != null)}
+                         title={!verdict.ok ? (verdict as { reason: string }).reason
+                           : plan ? plan.reason
+                           : `Open ${catName(a.category_id)} for this seller`}
+                         onClick={() => {
+                           if (plan) { setProposingFor(a.category_id); return }
+                           void run(
+                             () => approvePartnerCategory({ partnerId: partner.id, categoryId: a.category_id, actor: ACTOR }),
+                             `${catName(a.category_id)} is open`)
+                         }}>
                       {blocking.length > 0 ? `Blocked — ${blocking.length} rule${blocking.length === 1 ? '' : 's'}` : 'Approve'}
                     </Btn>
                   )
@@ -679,6 +700,18 @@ function Categories({ detail, categories, catName, onChanged }: {
           onSubmit={async (categoryId, reason, planId) => {
             const done = await addWithPlan(categoryId, reason, planId)
             if (done) setAdding(false)
+          }}
+        />
+      )}
+
+      {proposingFor && (
+        <ProposeBeforeApprove
+          partnerId={partner.id} partnerName={partner.name}
+          categoryId={proposingFor} categoryName={catName(proposingFor)}
+          onClose={() => setProposingFor(null)}
+          onDone={async (res, text) => {
+            const done = await run(async () => (res.ok ? { ok: true, note: text } : { ok: false, reason: res.error }), text)
+            if (done) setProposingFor(null)
           }}
         />
       )}
