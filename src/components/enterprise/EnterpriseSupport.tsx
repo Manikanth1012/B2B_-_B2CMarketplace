@@ -5,6 +5,7 @@ import {
   FormField, TextArea, TextInput, Select, EmptyState, PageHeader,
 } from '../operator/shared'
 import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { StatusBadge } from '../ui/StatusBadge'
 import { Callout } from '../OnboardingJourney'
 import { Pager, usePaging } from '../Pager'
 import { loadAccount } from '../../lib/enterpriseRepo'
@@ -127,10 +128,9 @@ export function EnterpriseSupport() {
                     </Td>
                     <Td kind="text" clamp>{t.opened_by}</Td>
                     <Td kind="status">
-                      <span style={{
-                        fontWeight: 700,
-                        color: t.priority === 'P1' ? 'var(--danger)' : t.priority === 'P2' ? 'var(--warning)' : 'var(--text-secondary)',
-                      }}>{t.priority}</span>
+                      <StatusBadge tone={t.priority === 'P1' ? 'danger' : t.priority === 'P2' ? 'warning' : 'neutral'}>
+                        {t.priority}
+                      </StatusBadge>
                     </Td>
                     <Td kind="text">{waitingOn(t)}</Td>
                     <Td kind="text" style={{

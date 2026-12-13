@@ -165,8 +165,8 @@ export function EnterpriseTeam() {
                     <div>
                       <div style={{ fontWeight: 600 }}>
                         {p.name}
-                        {p.id === me.id && <span style={{ marginLeft: '6px', fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-tertiary)' }}>you</span>}
-                        {p.out_of_office && <span style={{ marginLeft: '6px', fontSize: 'var(--text-xs)', color: 'var(--warning)' }}>away</span>}
+                        {p.id === me.id && <span style={{ marginLeft: '6px' }}><StatusBadge tone="neutral" icon={null}>you</StatusBadge></span>}
+                        {p.out_of_office && <span style={{ marginLeft: '6px' }}><StatusBadge tone="warning" icon={null}>away</StatusBadge></span>}
                       </div>
                       <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{p.email}</div>
                     </div>
@@ -247,13 +247,13 @@ export function EnterpriseTeam() {
 
       <SectionCard title="What each role may do"
                    subtitle="The whole grid in one place, because “who can sign this” is a question people ask about the account rather than about one role.">
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: `max(${260 + roles.length * 110}px, min-content)` }}>
+        <div className="c-table-wrap">
+          <table className="c-table" style={{ minWidth: `max(${260 + roles.length * 110}px, min-content)` }}>
             <thead>
               <tr>
-                <th style={{ textAlign: 'left', padding: '10px 20px', fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.04em', borderBottom: '1px solid var(--border-light)', minWidth: '260px' }}>Capability</th>
+                <th style={{ textAlign: 'left', minWidth: '260px' }}>Capability</th>
                 {roles.map(r => (
-                  <th key={r.id} style={{ textAlign: 'center', padding: '10px 8px', fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text)', borderBottom: '1px solid var(--border-light)', minWidth: '110px' }}>
+                  <th key={r.id} style={{ textAlign: 'center', minWidth: '110px' }}>
                     {r.name}
                     <div style={{ fontWeight: 400, color: 'var(--text-tertiary)' }}>
                       {holders(r.id, people).length} {holders(r.id, people).length === 1 ? 'person' : 'people'}
@@ -265,15 +265,15 @@ export function EnterpriseTeam() {
             <tbody>
               {CAPABILITIES.map(c => (
                 <tr key={String(c.key)}>
-                  <td style={{ padding: '12px 20px', borderBottom: '1px solid var(--border-light)', verticalAlign: 'top' }}>
-                    <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{c.label}</div>
+                  <td className="c-td" style={{ verticalAlign: 'top' }}>
+                    <div style={{ fontWeight: 600 }}>{c.label}</div>
                     <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', maxWidth: '46ch' }}>{c.note}</div>
                   </td>
                   {roles.map(r => (
-                    <td key={r.id} style={{ textAlign: 'center', padding: '12px 8px', borderBottom: '1px solid var(--border-light)' }}>
+                    <td key={r.id} className="c-td" style={{ textAlign: 'center' }}>
                       {r[c.key] === true
-                        ? <CheckIcon size={16} style={{ color: 'var(--success)' }} aria-label="permitted" />
-                        : <Minus size={16} style={{ color: 'var(--border)' }} aria-label="not permitted" />}
+                        ? <CheckIcon size={16} role="img" style={{ color: 'var(--success)' }} aria-label="permitted" />
+                        : <Minus size={16} role="img" style={{ color: 'var(--border)' }} aria-label="not permitted" />}
                       {c.key === 'approves_finance' && r.approves_finance && (
                         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
                           {r.approve_limit === null ? 'no ceiling' : money0(Number(r.approve_limit))}
@@ -284,17 +284,17 @@ export function EnterpriseTeam() {
                 </tr>
               ))}
               <tr>
-                <td style={{ padding: '12px 20px' }}>
-                  <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>Second factor required</div>
+                <td className="c-td">
+                  <div style={{ fontWeight: 600 }}>Second factor required</div>
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', maxWidth: '46ch' }}>
                     Forced on any role that approves or can reveal the payment instruction. Not a preference at that point.
                   </div>
                 </td>
                 {roles.map(r => (
-                  <td key={r.id} style={{ textAlign: 'center', padding: '12px 8px' }}>
+                  <td key={r.id} className="c-td" style={{ textAlign: 'center' }}>
                     {r.mfa_required
-                      ? <CheckIcon size={16} style={{ color: 'var(--success)' }} aria-label="required" />
-                      : <Minus size={16} style={{ color: 'var(--border)' }} aria-label="not required" />}
+                      ? <CheckIcon size={16} role="img" style={{ color: 'var(--success)' }} aria-label="required" />
+                      : <Minus size={16} role="img" style={{ color: 'var(--border)' }} aria-label="not required" />}
                   </td>
                 ))}
               </tr>
