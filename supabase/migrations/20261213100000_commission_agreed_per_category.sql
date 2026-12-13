@@ -2,46 +2,56 @@
  * Commission agreed per category, at onboarding and after.
  *
  * Spec 23 (docs/superpowers/specs/2026-12-05-commission-agreed-per-category-design.md).
- * Applies after 20261205100000.
+ * 20261213100000: applies after every migration through 20261205300000 (spec 24).
  *
  * `partners.plan_id` gave each seller one plan whatever they sold, nothing
  * ever set it after the seed, and the Agreements gate's "Commission schedule
  * acknowledged" recorded nothing. Now:
  *
  *   1. `commission_plans` gains `supersedes`, `retired_at` and `retired_by`,
- *      a 0-100 rate check and a strictly ascending tier check. The operator
- *      writes plans through `save_commission_plan` (a plan in use is saved as
- *      a new version, `-v2`, and offered to the sellers on the old one) and
- *      `retire_commission_plan` only; the direct-write policy is dropped.
+ *      a 0-100 rate check and a strictly ascending tier check, rates to two
+ *      decimals. The operator writes plans through `save_commission_plan` and
+ *      `retire_commission_plan` only; the direct-write policy is dropped. A
+ *      change to the base rate, the ladder or the model of a plan in use is
+ *      saved as a new version (`-v2`) and offered to the sellers on the old
+ *      one; any other change (name, fees, cycle, hold) is made in place.
  *
  *   2. `partner_category_plans`: one row per proposal, per seller and
  *      category, `proposed` -> `accepted` -> `superseded`, or `withdrawn`. At
- *      most one accepted and one proposed row per seller and category. The
- *      operator reads all rows, a seller their own; writes are functions only:
+ *      most one accepted and one proposed row per seller and category.
+ *      `seeded` marks the rows this migration carried over. The operator
+ *      reads all rows, a seller their own; writes are functions only:
  *      `propose_category_plan`, `withdraw_category_plan`,
- *      `accept_category_plan` (the seller, or the operator with a note) and
- *      `waive_category_plans` (the gate rule, with a reason). Every change is
- *      written to `operator_audit_log`.
+ *      `accept_category_plan` (the seller, or the operator with a note),
+ *      `waive_category_plans` + `confirm_commission_waiver` (dual control:
+ *      a second operator) and `revoke_commission_waiver`. Every change is
+ *      written to `operator_audit_log`, and so is any change to
+ *      `partners.plan_id` (a trigger).
  *
  *   3. `category_plan_for(partner, category, on)`: the accepted plan for that
  *      category on that date, else `partners.plan_id`.
  *
- *   4. The Agreements gate (a trigger on `onboarding_gates`, because the gate
- *      is cleared by an update from the desk rather than by a function)
- *      refuses to clear while a requested category has no accepted plan,
- *      unless a waiver is recorded. Clearing it makes the accepted plans
- *      effective that day. A live seller's new category cannot be approved
- *      until a plan for it is accepted.
+ *   4. The Agreements gate (gate key 'agree'; a trigger on `onboarding_gates`,
+ *      because the gate is cleared by an update from the desk rather than by
+ *      a function) refuses to clear while a requested category has no
+ *      accepted plan, unless a confirmed waiver is recorded, and always while
+ *      a category named in the application matches no category. Clearing it
+ *      makes the accepted plans effective that day. A live seller's new
+ *      category cannot be approved until a plan for it is accepted.
  *
  *   5. `run_settlements_core` (latest copy, from 20261112600000) prices each
  *      unsettled line in the period through `apply_category_plan_rates`
- *      before it adds them up. Only lines whose category plan is not the
- *      seller's own `plan_id` are repriced, at the plan's tier for the
- *      seller's trailing twelve-month gross across all categories.
+ *      before it adds them up. A line is repriced when the row that governs
+ *      it on its date is an agreement made since this migration (not
+ *      seeded), at that plan's tier for the seller's trailing twelve-month
+ *      gross across all categories, to two decimals. Seeded rows and the
+ *      `plan_id` fallback keep the rate the line was recorded at.
+ *      `settle_to_date` (latest copy, from 20261112700000) also reprices the
+ *      open period every night, and accepting an agreement reprices it at once.
  *
- *   6. Seed: an accepted row for every approved category of every seller with
- *      a plan, on that plan, effective from the approval date. So nothing is
- *      repriced and every seller settles exactly as before.
+ *   6. Seed: an accepted, seeded row for every approved category of every
+ *      seller with a plan, on that plan, effective from the approval date. So
+ *      nothing is repriced and every seller settles exactly as before.
  *
  * Idempotent, one transaction, self-check last (rolled back with ZZ999).
  */
@@ -109,7 +119,8 @@ begin
     end if;
     v_from := (v_e ->> 'from')::numeric;
     v_rate := (v_e ->> 'rate')::numeric;
-    if v_from < 0 or v_rate < 0 or v_rate > 100 then
+    /* Two decimals, as `settlement_lines.commission_rate` holds them. */
+    if v_from < 0 or v_rate < 0 or v_rate > 100 or v_rate <> round(v_rate, 2) then
       return false;
     end if;
     if v_prev is not null and v_from <= v_prev then
@@ -129,7 +140,7 @@ alter table public.commission_plans add column if not exists retired_by text;
 
 alter table public.commission_plans drop constraint if exists commission_plans_rate_ck;
 alter table public.commission_plans add constraint commission_plans_rate_ck
-  check (base_rate >= 0 and base_rate <= 100) not valid;
+  check (base_rate >= 0 and base_rate <= 100 and base_rate = round(base_rate, 2)) not valid;
 alter table public.commission_plans drop constraint if exists commission_plans_tiers_ck;
 alter table public.commission_plans add constraint commission_plans_tiers_ck
   check (public.commission_tiers_valid(tiers)) not valid;
@@ -182,6 +193,10 @@ create table if not exists public.partner_category_plans (
   withdrawn_by       text,
   withdrawn_at       timestamptz,
   withdraw_note      text,
+  /* True for the rows this migration carried over from `partners.plan_id`.
+     Their lines keep the rate they were recorded at; a line governed by any
+     other accepted row is priced on that row's plan. */
+  seeded             boolean not null default false,
   constraint partner_category_plans_accepted_ck
     check (state not in ('accepted', 'superseded') or accepted_at is not null),
   constraint partner_category_plans_withdrawn_ck
@@ -189,6 +204,10 @@ create table if not exists public.partner_category_plans (
   constraint partner_category_plans_behalf_ck
     check (not accepted_on_behalf or coalesce(btrim(accept_note), '') <> '')
 );
+
+/* For a re-run over a table made before the column. */
+alter table public.partner_category_plans add column if not exists seeded boolean not null default false;
+update public.partner_category_plans q set seeded = true where q.id like '%-SEED' and not q.seeded;
 
 create unique index if not exists partner_category_plans_one_accepted
   on public.partner_category_plans (partner_id, category_id) where state = 'accepted';
@@ -211,13 +230,48 @@ revoke all on public.partner_category_plans from public, anon;
 revoke insert, update, delete, truncate, references, trigger on public.partner_category_plans from authenticated;
 grant select on public.partner_category_plans to authenticated;
 
-/* The Agreements gate's commission rule, waived for one seller with a reason. */
+/* The Agreements gate's commission rule, waived for one seller with a reason.
+   Dual control, as the gate itself: one operator asks, a different one
+   confirms, and only a confirmed waiver lets the gate clear. */
 create table if not exists public.commission_agreement_waivers (
-  partner_id text primary key references public.partners(id) on delete cascade,
-  reason     text not null check (btrim(reason) <> ''),
-  waived_by  text not null,
-  waived_at  timestamptz not null default now()
+  partner_id    text primary key references public.partners(id) on delete cascade,
+  reason        text not null check (btrim(reason) <> ''),
+  waived_by     text not null,
+  waived_uid    uuid,
+  waived_at     timestamptz not null default now(),
+  confirmed_by  text,
+  confirmed_uid uuid,
+  confirmed_at  timestamptz,
+  constraint commission_waiver_two_people
+    check (confirmed_at is null or (confirmed_uid is not null and confirmed_uid is distinct from waived_uid))
 );
+alter table public.commission_agreement_waivers add column if not exists waived_uid uuid;
+alter table public.commission_agreement_waivers add column if not exists confirmed_by text;
+alter table public.commission_agreement_waivers add column if not exists confirmed_uid uuid;
+alter table public.commission_agreement_waivers add column if not exists confirmed_at timestamptz;
+
+/* What each answer to "Categories you want to list in" means. The options are
+   words on a form; a category is a row. An answer that maps to nothing keeps
+   the Agreements gate shut until the desk corrects the application. */
+create table if not exists public.commission_request_aliases (
+  answer      text primary key,
+  category_id text not null references public.categories(id) on delete cascade
+);
+
+insert into public.commission_request_aliases (answer, category_id)
+select v.answer, v.category_id
+  from (values ('iot', 'iot'), ('security', 'security'), ('devices', 'device'),
+               ('digital content', 'content')) as v(answer, category_id)
+ where exists (select 1 from public.categories c where c.id = v.category_id)
+   and not exists (select 1 from public.commission_request_aliases a where a.answer = v.answer);
+
+alter table public.commission_request_aliases enable row level security;
+drop policy if exists "auth_read_commission_request_aliases" on public.commission_request_aliases;
+create policy "auth_read_commission_request_aliases" on public.commission_request_aliases
+  for select to authenticated using (true);
+revoke all on public.commission_request_aliases from public, anon;
+revoke insert, update, delete, truncate, references, trigger on public.commission_request_aliases from authenticated;
+grant select on public.commission_request_aliases to authenticated;
 
 alter table public.commission_agreement_waivers enable row level security;
 drop policy if exists "operator_read_commission_waivers" on public.commission_agreement_waivers;
@@ -280,10 +334,11 @@ revoke all on function public.category_plan_for(text, text, date) from public, a
 grant execute on function public.category_plan_for(text, text, date) to authenticated;
 
 /* The rate a plan gives at a volume: the highest step at or below it, as the
-   screens read the ladder (partnerCommerce.rateAt), else the base rate. */
+   screens read the ladder (partnerCommerce.rateAt), else the base rate. To
+   two decimals, as a line holds it. */
 create or replace function public.commission_rate_on(p_plan text, p_volume numeric)
 returns numeric language sql stable set search_path = public as $$
-  select coalesce(
+  select round(coalesce(
     (select (t.x ->> 'rate')::numeric
        from public.commission_plans cp
        cross join lateral jsonb_array_elements(
@@ -293,10 +348,45 @@ returns numeric language sql stable set search_path = public as $$
         and (t.x ->> 'from')::numeric <= coalesce(p_volume, 0)
       order by (t.x ->> 'from')::numeric desc
       limit 1),
-    (select cp.base_rate from public.commission_plans cp where cp.id = p_plan))
+    (select cp.base_rate from public.commission_plans cp where cp.id = p_plan)), 2)
 $$;
 
 revoke all on function public.commission_rate_on(text, numeric) from public, anon, authenticated;
+
+/* The category an answer to "Categories you want to list in" names: through
+   the alias table, else a category whose name or id is the answer. Null when
+   it names none. */
+create or replace function public.commission_answer_category(p_answer text)
+returns text language sql stable security definer set search_path = public as $$
+  select coalesce(
+    (select a.category_id from public.commission_request_aliases a where a.answer = lower(btrim(p_answer))),
+    (select c.id from public.categories c
+      where lower(c.name) = lower(btrim(p_answer)) or lower(c.id) = lower(btrim(p_answer))
+      order by c.id limit 1))
+$$;
+
+revoke all on function public.commission_answer_category(text) from public, anon, authenticated;
+
+/* Answers in a seller's application that name no category. Never dropped:
+   the Agreements gate stays shut until the desk corrects them. */
+create or replace function public.commission_unmatched_requests(p_partner text)
+returns table (answer text) language plpgsql stable security definer set search_path = public as $$
+<<um>>
+begin
+  if auth.uid() is not null and public.current_persona() is distinct from 'operator'
+     and public.current_partner_id() is distinct from p_partner then
+    raise exception 'Only the marketplace or the seller reads a seller''s application.' using errcode = '42501';
+  end if;
+  return query
+    select distinct btrim(v.x)
+      from public.applications a
+      cross join lateral unnest(string_to_array(coalesce(public.answer_of(a.id, 'apply-categories'), ''), ',')) as v(x)
+     where a.partner_id = p_partner and btrim(v.x) <> ''
+       and public.commission_answer_category(v.x) is null;
+end $$;
+
+revoke all on function public.commission_unmatched_requests(text) from public, anon;
+grant execute on function public.commission_unmatched_requests(text) to authenticated;
 
 /* The categories a seller asked for: their category rows (approved or not)
    and the categories named in the application they came from. */
@@ -311,27 +401,68 @@ begin
   return query
     select pc.category_id from public.partner_categories pc where pc.partner_id = p_partner
     union
-    select c.id
+    select public.commission_answer_category(v.x)
       from public.applications a
       cross join lateral unnest(string_to_array(coalesce(public.answer_of(a.id, 'apply-categories'), ''), ',')) as v(x)
-      join public.categories c on lower(c.name) = lower(btrim(v.x)) or lower(c.id) = lower(btrim(v.x))
-     where a.partner_id = p_partner;
+     where a.partner_id = p_partner and btrim(v.x) <> ''
+       and public.commission_answer_category(v.x) is not null;
 end $$;
 
 revoke all on function public.commission_categories_requested(text) from public, anon;
 grant execute on function public.commission_categories_requested(text) to authenticated;
 
-/* Past the Agreements gate: it has cleared, or the seller has none. */
+/* The Agreements gate, by its stable key: every gate row is
+   `og-<partner>-<key>`, from the gate ladder (id 'agree') or from a spec 21
+   requirement step (key 'agree'). Never by its display name. */
+create or replace function public.commission_is_agreements_gate(p_gate_id text, p_partner text)
+returns boolean language sql immutable as $$
+  select p_gate_id = 'og-' || p_partner || '-agree'
+$$;
+
+revoke all on function public.commission_is_agreements_gate(text, text) from public, anon, authenticated;
+
+/* Past the Agreements: the gate has cleared, or the seller has none, or the
+   seller trades, or an agreement of theirs has already taken effect (so a
+   gate reopened later does not send their acceptances back to "waiting"). */
 create or replace function public.commission_partner_agreed(p_partner text)
 returns boolean language sql stable security definer set search_path = public as $$
   select not exists (
-    select 1 from public.onboarding_gates g
-     where g.partner_id = p_partner
-       and (g.gate_name = 'Agreements' or g.id like '%-agree')
-       and g.status <> 'cleared')
+           select 1 from public.onboarding_gates g
+            where g.partner_id = p_partner
+              and public.commission_is_agreements_gate(g.id, g.partner_id)
+              and g.status <> 'cleared')
+      or exists (select 1 from public.partners pt where pt.id = p_partner and pt.status in ('live', 'suspended'))
+      or exists (select 1 from public.partner_category_plans q
+                  where q.partner_id = p_partner and q.state in ('accepted', 'superseded')
+                    and q.effective_from is not null)
 $$;
 
 revoke all on function public.commission_partner_agreed(text) from public, anon, authenticated;
+
+/* Whether a plan is in use, by the rule that decides versioning: a seller has
+   it as their own plan, an agreement names it, or a statement settled on it. */
+create or replace function public.commission_plan_used(p_plan text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.partners pt where pt.plan_id = p_plan)
+      or exists (select 1 from public.partner_category_plans q where q.plan_id = p_plan)
+      or exists (select 1 from public.settlement_statements s where s.plan_id = p_plan)
+$$;
+
+revoke all on function public.commission_plan_used(text) from public, anon, authenticated;
+
+/* The same, for the operator's plan drawer. */
+create or replace function public.commission_plan_in_use(p_plan text)
+returns boolean language plpgsql stable security definer set search_path = public as $$
+<<iu>>
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception 'Only the marketplace manages commission plans.' using errcode = '42501';
+  end if;
+  return public.commission_plan_used(p_plan);
+end $$;
+
+revoke all on function public.commission_plan_in_use(text) from public, anon;
+grant execute on function public.commission_plan_in_use(text) to authenticated;
 
 /* Offered: not retired, and the latest version of itself. */
 create or replace function public.commission_plan_offerable(p_plan text)
@@ -383,11 +514,13 @@ revoke all on function public.commission_insert_proposal(text, text, text, date,
 
 /* ====================================================== 4. the writes === */
 
-/* Add a plan, or change one. A plan nobody is on, has been offered or has
-   settled on is changed in place. One that is in use is saved as a new
-   version (`<id>-v<n>`, `supersedes` the old one) and offered to every seller
-   who accepted the old one and has nothing else waiting; they stay on the old
-   version until they accept. */
+/* Add a plan, or change one. Rates are rounded to two decimals. A plan
+   nobody is on, has been offered or has settled on is changed in place, and
+   so is any change that does not move what a seller pays (name, fees, cycle,
+   hold). A change to the base rate, the ladder or the model of a plan in use
+   is saved as a new version (`<id>-v<n>`, `supersedes` the old one) and
+   offered to every seller who accepted the old one and has nothing else
+   waiting; they stay on the old version until they accept. */
 create or replace function public.save_commission_plan(p jsonb)
 returns jsonb language plpgsql security definer set search_path = public as $$
 <<sp>>
@@ -407,6 +540,7 @@ declare
   v_root      text;
   v_n         integer;
   v_used      boolean;
+  v_moves     boolean;
   v_proposed  integer := 0;
   v_row       record;
   v_summary   text;
@@ -431,12 +565,21 @@ begin
   if coalesce(jsonb_typeof(p -> 'base_rate'), '') <> 'number' then
     raise exception 'The base rate is a number from 0 to 100.';
   end if;
-  v_rate := (p ->> 'base_rate')::numeric;
+  /* Two decimals, as a settlement line holds a rate: commission is then
+     computed on exactly the rate that is stored. */
+  v_rate := round((p ->> 'base_rate')::numeric, 2);
   if v_rate < 0 or v_rate > 100 then
     raise exception 'The base rate is a number from 0 to 100, not %.', v_rate;
   end if;
   if jsonb_typeof(v_tiers) = 'array' and jsonb_array_length(v_tiers) = 0 then
     v_tiers := jsonb_build_array(jsonb_build_object('from', 0, 'rate', v_rate));
+  end if;
+  if jsonb_typeof(v_tiers) = 'array' then
+    select coalesce(jsonb_agg(case when jsonb_typeof(e.x -> 'rate') = 'number'
+                                   then jsonb_set(e.x, '{rate}', to_jsonb(round((e.x ->> 'rate')::numeric, 2)))
+                                   else e.x end order by e.n), '[]'::jsonb)
+      into v_tiers
+      from jsonb_array_elements(v_tiers) with ordinality as e(x, n);
   end if;
   if not public.commission_tiers_valid(v_tiers) then
     raise exception 'The tiers are a ladder: each step has a volume it starts from and a rate from 0 to 100, and each starts above the one before.';
@@ -496,11 +639,15 @@ begin
     return jsonb_build_object('id', v_old.id, 'versioned', false, 'proposed', 0, 'unchanged', true);
   end if;
 
-  v_used := exists (select 1 from public.partners pt where pt.plan_id = v_old.id)
-         or exists (select 1 from public.partner_category_plans q where q.plan_id = v_old.id)
-         or exists (select 1 from public.settlement_statements s where s.plan_id = v_old.id);
+  v_used  := public.commission_plan_used(v_old.id);
+  v_moves := v_old.model <> v_model or v_old.base_rate <> v_rate or v_old.tiers <> v_tiers;
 
-  if not v_used then
+  if v_used and v_old.category_id is distinct from v_cat then
+    raise exception '% is in use, so its category stays %. Add a new plan for the other category.',
+      v_old.id, coalesce(v_old.category_id, 'every category');
+  end if;
+
+  if not v_used or not v_moves then
     update public.commission_plans x
        set name = v_name, category_id = v_cat, model = v_model, base_rate = v_rate, tiers = v_tiers,
            fees = v_fees, cycle = v_cycle, hold = v_hold, payment_fee_pct = v_fpct, payment_fee_flat = v_fflat
@@ -756,13 +903,22 @@ begin
     v_row.plan_id || coalesce(' from ' || v_eff::text, ' from the day Agreements clears')
       || coalesce(': ' || nullif(btrim(coalesce(p_note, '')), ''), ''));
 
+  /* In force today: the open period's unsettled lines are priced on it now,
+     so what the seller is shown as accruing is what the run will charge. */
+  if v_eff is not null and v_eff <= current_date then
+    perform public.apply_category_plan_rates(v_row.partner_id, v_eff, current_date);
+  end if;
+
   return jsonb_build_object('id', v_row.id, 'state', 'accepted', 'effective_from', v_eff);
 end $$;
 
 revoke all on function public.accept_category_plan(text, text) from public, anon;
 grant execute on function public.accept_category_plan(text, text) to authenticated;
 
-/* The gate rule, waived for one seller with a reason (as other waivers are). */
+/* The gate rule, waived for one seller with a reason. Dual control, as the
+   Agreements gate itself: this asks for the waiver, and it counts only once
+   a different operator confirms it (`confirm_commission_waiver`). Asking
+   again replaces the reason and needs confirming again. */
 create or replace function public.waive_category_plans(p_partner text, p_reason text)
 returns jsonb language plpgsql security definer set search_path = public as $$
 <<wv>>
@@ -776,37 +932,110 @@ begin
   if not exists (select 1 from public.partners pt where pt.id = p_partner) then
     raise exception 'There is no seller %.', coalesce(p_partner, '(no id)');
   end if;
-  insert into public.commission_agreement_waivers (partner_id, reason, waived_by, waived_at)
-  values (p_partner, btrim(p_reason), public.requirement_actor(), now())
+  insert into public.commission_agreement_waivers
+    (partner_id, reason, waived_by, waived_uid, waived_at, confirmed_by, confirmed_uid, confirmed_at)
+  values (p_partner, btrim(p_reason), public.requirement_actor(), auth.uid(), now(), null, null, null)
   on conflict (partner_id) do update
-    set reason = excluded.reason, waived_by = excluded.waived_by, waived_at = excluded.waived_at;
-  perform public.commission_audit('Commission agreement waived', p_partner, null, btrim(p_reason), 'warning');
-  return jsonb_build_object('partner_id', p_partner, 'waived', true);
+    set reason = excluded.reason, waived_by = excluded.waived_by, waived_uid = excluded.waived_uid,
+        waived_at = excluded.waived_at, confirmed_by = null, confirmed_uid = null, confirmed_at = null;
+  perform public.commission_audit('Commission agreement waiver asked for', p_partner, null,
+    btrim(p_reason) || ' (waiting for a second operator to confirm)', 'warning');
+  return jsonb_build_object('partner_id', p_partner, 'waived', true, 'confirmed', false);
 end $$;
 
 revoke all on function public.waive_category_plans(text, text) from public, anon;
 grant execute on function public.waive_category_plans(text, text) to authenticated;
 
+/* The second operator's confirmation. Not the one who asked. */
+create or replace function public.confirm_commission_waiver(p_partner text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<cw>>
+declare
+  v_w public.commission_agreement_waivers%rowtype;
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception 'Only the marketplace confirms a commission waiver.' using errcode = '42501';
+  end if;
+  select * into v_w from public.commission_agreement_waivers w where w.partner_id = p_partner for update;
+  if not found then
+    raise exception 'No commission waiver is asked for %.', coalesce(p_partner, '(no id)');
+  end if;
+  if v_w.confirmed_at is not null then
+    raise exception 'The commission waiver for % is already confirmed.', p_partner;
+  end if;
+  if auth.uid() is null or auth.uid() is not distinct from v_w.waived_uid then
+    raise exception 'A waiver is confirmed by a second operator, not the one who asked for it.' using errcode = '42501';
+  end if;
+  update public.commission_agreement_waivers w
+     set confirmed_by = public.requirement_actor(), confirmed_uid = auth.uid(), confirmed_at = now()
+   where w.partner_id = p_partner;
+  perform public.commission_audit('Commission agreement waiver confirmed', p_partner,
+    'asked for by ' || v_w.waived_by, v_w.reason, 'warning');
+  return jsonb_build_object('partner_id', p_partner, 'confirmed', true);
+end $$;
+
+revoke all on function public.confirm_commission_waiver(text) from public, anon;
+grant execute on function public.confirm_commission_waiver(text) to authenticated;
+
+/* Withdrawn: the gate rule applies again. */
+create or replace function public.revoke_commission_waiver(p_partner text, p_reason text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<rw>>
+declare
+  v_w public.commission_agreement_waivers%rowtype;
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception 'Only the marketplace revokes a commission waiver.' using errcode = '42501';
+  end if;
+  if coalesce(btrim(p_reason), '') = '' then
+    raise exception 'Say why the waiver is revoked.';
+  end if;
+  select * into v_w from public.commission_agreement_waivers w where w.partner_id = p_partner for update;
+  if not found then
+    raise exception 'There is no commission waiver for %.', coalesce(p_partner, '(no id)');
+  end if;
+  delete from public.commission_agreement_waivers w where w.partner_id = p_partner;
+  perform public.commission_audit('Commission agreement waiver revoked', p_partner,
+    v_w.reason || case when v_w.confirmed_at is null then ' (unconfirmed)' else ' (confirmed by ' || v_w.confirmed_by || ')' end,
+    'revoked: ' || btrim(p_reason), 'warning');
+  return jsonb_build_object('partner_id', p_partner, 'revoked', true);
+end $$;
+
+revoke all on function public.revoke_commission_waiver(text, text) from public, anon;
+grant execute on function public.revoke_commission_waiver(text, text) to authenticated;
+
 /* ============================================= 5. the two gates === */
 
 /* The Agreements gate clears only when every category the seller asked for
-   has an accepted plan, or the rule is waived. Clearing it makes the
-   accepted plans effective that day. */
+   has an accepted plan, or the rule is waived (confirmed by a second
+   operator). An answer in the application that names no category keeps it
+   shut whatever: the desk corrects the application rather than the category
+   quietly dropping out. Clearing it makes the accepted plans effective that
+   day. */
 create or replace function public.guard_agreements_gate()
 returns trigger language plpgsql security definer set search_path = public as $$
 <<gg>>
 declare
-  v_missing text;
-  v_first   text;
+  v_missing   text;
+  v_unmatched text;
+  v_first     text;
 begin
   if new.status is distinct from 'cleared' or old.status = 'cleared' then
     return new;
   end if;
-  if not (new.gate_name = 'Agreements' or new.id like '%-agree') then
+  if not public.commission_is_agreements_gate(new.id, new.partner_id) then
     return new;
   end if;
 
-  if not exists (select 1 from public.commission_agreement_waivers w where w.partner_id = new.partner_id) then
+  select string_agg('"' || u.answer || '"', ', ' order by u.answer) into v_unmatched
+    from public.commission_unmatched_requests(new.partner_id) u;
+  if v_unmatched is not null then
+    raise exception 'Agreements cannot clear: the application asks for %, which is no category on this marketplace. Correct the application''s categories first.', v_unmatched
+      using errcode = '23514';
+  end if;
+
+  if not exists (select 1 from public.commission_agreement_waivers w
+                  where w.partner_id = new.partner_id and w.confirmed_at is not null) then
     select string_agg(coalesce(c.name, r.category_id), ', ' order by c.sort_order, r.category_id)
       into v_missing
       from public.commission_categories_requested(new.partner_id) r
@@ -815,7 +1044,7 @@ begin
                         where q.partner_id = new.partner_id and q.category_id = r.category_id
                           and q.state = 'accepted');
     if v_missing is not null then
-      raise exception 'Agreements cannot clear: no commission plan is accepted for %. Propose one for each category and have the seller accept it, or record a waiver with a reason.', v_missing
+      raise exception 'Agreements cannot clear: no commission plan is accepted for %. Propose one for each category and have the seller accept it, or record a waiver with a reason and have a second operator confirm it.', v_missing
         using errcode = '23514';
     end if;
   end if;
@@ -878,34 +1107,65 @@ create trigger z_guard_category_needs_plan
   before insert or update of approved_at on public.partner_categories
   for each row execute function public.guard_category_needs_plan();
 
+/* ================================ 5b. a seller's own plan, audited === */
+
+/* Any change to a seller's own plan, audited. It is the fallback for every
+   category without an agreement of its own, so it is not changed quietly. */
+create or replace function public.audit_partner_plan_change()
+returns trigger language plpgsql security definer set search_path = public as $$
+<<pp>>
+begin
+  perform public.commission_audit('Seller plan changed', new.id, old.plan_id, coalesce(new.plan_id, 'none'),
+    case when old.plan_id is null then 'info' else 'warning' end);
+  return new;
+end $$;
+
+revoke all on function public.audit_partner_plan_change() from public, anon, authenticated;
+
+drop trigger if exists z_audit_partner_plan_change on public.partners;
+create trigger z_audit_partner_plan_change
+  after update of plan_id on public.partners
+  for each row
+  when (old.plan_id is distinct from new.plan_id)
+  execute function public.audit_partner_plan_change();
+
 /* ======================================== 6. the settlement run === */
 
 /* Prices the unsettled lines of a seller's period on the plan agreed for each
-   line's category on its date. A line whose plan is the seller's own
-   `plan_id` keeps the rate it was recorded at, so the seed changes nothing.
-   Tiers read the seller's trailing twelve-month gross across all categories,
-   to the period's end. Returns how many lines changed. */
+   line's category on its date. A line is repriced when the row that governs
+   it on that date is an agreement made since this migration (not seeded),
+   whatever its plan, including one equal to the seller's own `plan_id`.
+   A line governed by a seeded row, or by no row (the `plan_id` fallback),
+   keeps the rate it was recorded at, so the seed changes nothing. Tiers read
+   the seller's trailing twelve-month gross across all categories, to `p_to`.
+   Rates and commission are to two decimals. Returns how many lines changed. */
 create or replace function public.apply_category_plan_rates(p_partner text, p_from date, p_to date)
 returns integer language plpgsql security definer set search_path = public as $$
 <<ap>>
 declare
-  v_fallback text;
   v_volume   numeric;
   v_n        integer := 0;
 begin
-  select pt.plan_id into v_fallback from public.partners pt where pt.id = p_partner;
   select coalesce(sum(l.gross), 0) into v_volume
     from public.settlement_lines l
    where l.partner_id = p_partner
      and l.occurred_on > (p_to - interval '12 months')::date and l.occurred_on <= p_to;
 
   with priced as (
-    select l.id, public.commission_rate_on(x.plan_id, v_volume) as rate
+    select l.id, public.commission_rate_on(g.plan_id, v_volume) as rate
       from public.settlement_lines l
-      cross join lateral (select public.commission_plan_on(l.partner_id, l.category_id, l.occurred_on) as plan_id) x
+      cross join lateral (
+        select q.plan_id, q.seeded
+          from public.partner_category_plans q
+         where q.partner_id = l.partner_id and q.category_id = l.category_id
+           and q.state in ('accepted', 'superseded')
+           and q.effective_from is not null and q.effective_from <= l.occurred_on
+           and (q.ended_at is null or l.occurred_on < q.ended_at)
+         order by q.effective_from desc, q.accepted_at desc nulls last
+         limit 1) g
      where l.partner_id = p_partner and l.statement_id is null
        and l.occurred_on between p_from and p_to
-       and x.plan_id is not null and x.plan_id is distinct from v_fallback
+       and not g.seeded
   )
   update public.settlement_lines l
      set commission_rate = pr.rate,
@@ -918,6 +1178,33 @@ begin
 end $$;
 
 revoke all on function public.apply_category_plan_rates(text, date, date) from public, anon, authenticated;
+
+/* Every seller with an agreement made since this migration: their open
+   period's unsettled lines, priced to date. Run nightly by `settle_to_date`. */
+create or replace function public.reprice_open_periods(p_as_of date default current_date)
+returns integer language plpgsql security definer set search_path = public as $$
+<<ro>>
+declare
+  v_partner text;
+  v_from    date;
+  v_n       integer := 0;
+begin
+  for v_partner in
+    select distinct q.partner_id from public.partner_category_plans q
+     where not q.seeded and q.state in ('accepted', 'superseded') and q.effective_from is not null
+     order by q.partner_id
+  loop
+    select min(l.occurred_on) into v_from
+      from public.settlement_lines l
+     where l.partner_id = v_partner and l.statement_id is null;
+    if v_from is not null and v_from <= p_as_of then
+      v_n := v_n + public.apply_category_plan_rates(v_partner, v_from, p_as_of);
+    end if;
+  end loop;
+  return v_n;
+end $$;
+
+revoke all on function public.reprice_open_periods(date) from public, anon, authenticated;
 
 /* `run_settlements_core`, copied from 20261112600000 (its latest definition).
    Changed only: before the period's lines are added up, they are priced on
@@ -1219,19 +1506,63 @@ begin
 end $function$
 ;
 
+/* `settle_to_date`, the nightly settlement job, copied from 20261112700000
+   (its latest definition). Changed only: after the runs, the open period of
+   every seller with an agreement is repriced to date (`reprice_open_periods`),
+   and the count is returned as `repriced`. No new nightly job. */
+create or replace function public.settle_to_date(p_as_of date default current_date)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  first  date;
+  me     date;
+  r      jsonb;
+  closed jsonb;
+  caught jsonb := '[]'::jsonb;
+  repriced integer;
+begin
+  if public.current_persona() is distinct from 'operator' and not public.is_scheduler() then
+    raise exception 'Only the marketplace runs settlement.';
+  end if;
+
+  closed := public.close_open_statements(p_as_of);
+
+  /* Every month-end since the oldest unsettled sale, oldest first. A month that
+     was never run is settled late rather than never. */
+  select min(occurred_on) into first
+    from public.settlement_lines where statement_id is null and partner_id is not null;
+  if first is not null then
+    me := (date_trunc('month', first) + interval '1 month' - interval '1 day')::date;
+    while me < p_as_of loop
+      r := public.run_settlements(me, 'Nightly schedule', 'catch-up', null);
+      if coalesce((r ->> 'settled')::int, 0) > 0 then
+        caught := caught || jsonb_build_object('as_of', me, 'run_id', r ->> 'run_id',
+                                               'settled', (r ->> 'settled')::int);
+      end if;
+      me := (date_trunc('month', me) + interval '2 month' - interval '1 day')::date;
+    end loop;
+  end if;
+
+  r := public.run_settlements(p_as_of, 'Nightly schedule', 'scheduled', null);
+  repriced := public.reprice_open_periods(p_as_of);
+  return jsonb_build_object('closed', closed, 'caught_up', caught, 'today', r, 'repriced', repriced);
+end $$;
+
+revoke all on function public.settle_to_date(date) from public, anon, authenticated;
+
 /* ============================================================ 7. seed === */
 
 /* Every approved category of every seller with a plan, on that plan,
-   effective from the approval date: nothing is repriced. */
+   effective from the approval date, marked seeded: nothing is repriced. */
 insert into public.partner_category_plans
   (id, partner_id, category_id, plan_id, state, proposed_by, proposed_at,
-   accepted_by, accepted_at, effective_from, note)
+   accepted_by, accepted_at, effective_from, note, seeded)
 select 'PCP-' || pc.partner_id || '-' || pc.category_id || '-SEED',
        pc.partner_id, pc.category_id, pt.plan_id, 'accepted',
        'Agreed before commission by category', pc.approved_at,
        coalesce(pc.approved_by, 'Agreed before commission by category'), pc.approved_at,
        pc.approved_at::date,
-       'Carried over from the seller''s plan when commission became per category (20261205200000).'
+       'Carried over from the seller''s plan when commission became per category (20261213100000).',
+       true
   from public.partner_categories pc
   join public.partners pt on pt.id = pc.partner_id
  where pc.approved_at is not null and pt.plan_id is not null
@@ -1264,6 +1595,10 @@ declare
   v_rate    numeric;
   v_ry      numeric;
   v_rt      numeric;
+  v_vol     numeric;
+  v_op2     uuid;
+  v_agreed  boolean;
+  v_app     text;
 begin
   if not public.is_scheduler() then
     raise exception 'This session (%) is not one the schedule runs as, so the checks below would be refused.', session_user;
@@ -1282,6 +1617,10 @@ begin
      or has_function_privilege('anon', 'public.withdraw_category_plan(text,text)', 'execute')
      or has_function_privilege('anon', 'public.accept_category_plan(text,text)', 'execute')
      or has_function_privilege('anon', 'public.waive_category_plans(text,text)', 'execute')
+     or has_function_privilege('anon', 'public.confirm_commission_waiver(text)', 'execute')
+     or has_function_privilege('anon', 'public.revoke_commission_waiver(text,text)', 'execute')
+     or has_function_privilege('anon', 'public.commission_plan_in_use(text)', 'execute')
+     or has_function_privilege('anon', 'public.commission_unmatched_requests(text)', 'execute')
      or has_function_privilege('anon', 'public.category_plan_for(text,text,date)', 'execute') then
     raise exception 'an anonymous caller can reach the commission functions';
   end if;
@@ -1292,11 +1631,18 @@ begin
      or not has_function_privilege('authenticated', 'public.accept_category_plan(text,text)', 'execute')
      or not has_function_privilege('authenticated', 'public.waive_category_plans(text,text)', 'execute')
      or not has_function_privilege('authenticated', 'public.category_plan_for(text,text,date)', 'execute')
+     or not has_function_privilege('authenticated', 'public.confirm_commission_waiver(text)', 'execute')
+     or not has_function_privilege('authenticated', 'public.revoke_commission_waiver(text,text)', 'execute')
+     or not has_function_privilege('authenticated', 'public.commission_plan_in_use(text)', 'execute')
+     or not has_function_privilege('authenticated', 'public.commission_unmatched_requests(text)', 'execute')
      or not has_function_privilege('authenticated', 'public.commission_categories_requested(text)', 'execute') then
     raise exception 'the screens cannot call the commission functions';
   end if;
   if has_function_privilege('authenticated', 'public.apply_category_plan_rates(text,date,date)', 'execute')
+     or has_function_privilege('authenticated', 'public.reprice_open_periods(date)', 'execute')
      or has_function_privilege('authenticated', 'public.commission_plan_on(text,text,date)', 'execute')
+     or has_function_privilege('authenticated', 'public.commission_plan_used(text)', 'execute')
+     or has_function_privilege('authenticated', 'public.commission_answer_category(text)', 'execute')
      or has_function_privilege('authenticated', 'public.commission_insert_proposal(text,text,text,date,text)', 'execute')
      or has_function_privilege('authenticated', 'public.commission_audit(text,text,text,text,text)', 'execute') then
     raise exception 'an internal commission function is callable through the API';
@@ -1326,27 +1672,75 @@ begin
     raise exception '% approved categories have no accepted plan after the seed', v_n;
   end if;
 
-  /* ---- nothing is repriced: every line of a seller still on the seed
-     resolves to the seller's own plan ---- */
-  select count(*) into v_n
-    from public.settlement_lines l
-    join public.partners pt on pt.id = l.partner_id
-   where not exists (select 1 from public.partner_category_plans q
-                      where q.partner_id = l.partner_id and q.id not like '%-SEED')
-     and public.commission_plan_on(l.partner_id, l.category_id, l.occurred_on) is distinct from pt.plan_id;
+  if exists (select 1 from public.partner_category_plans q where q.id like '%-SEED' and not q.seeded) then
+    raise exception 'a carried-over row is not marked seeded';
+  end if;
+
+  /* ---- the Agreements gate can be found: every published seller version
+     has a gate step with the key 'agree' (the gate row is og-<partner>-agree).
+     A version without one would let Agreements clear unchecked. ---- */
+  select string_agg(s.market || ' v' || v.version, ', ') into v_cat
+    from public.onboarding_requirement_versions v
+    join public.onboarding_requirement_sets s on s.id = v.set_id
+   where s.audience = 'seller' and v.state = 'published'
+     and not exists (select 1 from public.onboarding_requirement_steps st
+                      where st.version_id = v.id and st.key = 'agree' and st.is_gate);
+  if v_cat is not null then
+    raise exception 'published seller requirements without an Agreements step (key agree): %. Commission by category could not stop that gate clearing.', v_cat;
+  end if;
+  if not exists (select 1 from public.onboarding_gate_ladder gl where gl.id = 'agree') then
+    raise exception 'the gate ladder has no Agreements gate (id agree)';
+  end if;
+
+  /* ---- every option of "Categories you want to list in" names a category ---- */
+  select string_agg(btrim(o.x), ', ') into v_cat
+    from public.application_fields f
+    cross join lateral unnest(string_to_array(coalesce(f.options, ''), ',')) as o(x)
+   where f.id = 'apply-categories' and btrim(o.x) <> ''
+     and public.commission_answer_category(o.x) is null;
+  if v_cat is not null then
+    raise notice 'COMMISSION SELF-CHECK: the application offers % as a category, which matches none; an applicant who picks it is held at Agreements until the desk corrects it.', v_cat;
+  end if;
+
+  /* ---- a seller's own plan changed outside the functions: their carried-over
+     rows keep the rate their lines were recorded at, so nothing moves; said,
+     not refused. ---- */
+  select count(distinct q.partner_id) into v_n
+    from public.partner_category_plans q
+    join public.partners pt on pt.id = q.partner_id
+   where q.seeded and q.state = 'accepted' and q.plan_id is distinct from pt.plan_id;
   if v_n > 0 then
-    raise exception '% settlement lines would now be priced on a plan other than their seller''s own', v_n;
+    raise notice 'COMMISSION SELF-CHECK: % sellers have a plan_id other than the one their categories were carried over on (changed outside the functions); skipped, as carried-over rows keep their recorded rates.', v_n;
+  end if;
+
+  /* ---- nothing is repriced: over every unsettled line of every seller,
+     the repricing changes none (rolled back either way) ---- */
+  v_n := 0;
+  begin
+    select coalesce(sum(public.apply_category_plan_rates(x.partner_id, x.first_on, current_date)), 0) into v_n
+      from (select l.partner_id, min(l.occurred_on) as first_on
+              from public.settlement_lines l
+             where l.statement_id is null and l.partner_id is not null
+               and not exists (select 1 from public.partner_category_plans q
+                                where q.partner_id = l.partner_id and not q.seeded)
+             group by l.partner_id) x;
+    raise exception using errcode = 'ZZ999', message = 'rolling the repricing dry run back';
+  exception when sqlstate 'ZZ999' then
+    null;
+  end;
+  if v_n > 0 then
+    raise exception '% unsettled lines of sellers on carried-over plans only would be repriced', v_n;
   end if;
   select count(*) into v_n from (
     select s.id from public.settlement_statements s order by s.period_end desc nulls last, s.id limit 25) x;
-  raise notice 'COMMISSION SELF-CHECK: no line on the % latest statements, or any other, changes plan.', v_n;
+  raise notice 'COMMISSION SELF-CHECK: no line of a seller on carried-over plans is repriced (% latest statements sampled by the run below).', v_n;
 
   /* ---- today's settlement run, before and after, the same ---- */
   select * into v_before from commission_settle_before limit 1;
   if not found then
     raise notice 'COMMISSION SELF-CHECK: no settlement dry run was taken before the copy, so the before/after comparison did not run.';
   elsif exists (select 1 from public.partner_category_plans q
-                 where q.id not like '%-SEED' and q.state in ('accepted', 'superseded')
+                 where not q.seeded and q.state in ('accepted', 'superseded')
                    and q.effective_from is not null) then
     raise notice 'COMMISSION SELF-CHECK: sellers have agreed plans since the seed, so a changed run is expected; the before/after comparison did not run.';
   else
@@ -1520,14 +1914,23 @@ begin
                       where a.action like 'Commission plan accepted%' and a.object = v_s.partner_id || '/' || v_s.category_id) then
         raise exception 'accepting a plan was not audited';
       end if;
-      perform public.apply_category_plan_rates(v_s.partner_id, current_date - 1, current_date);
+      /* Accepting repriced today's line at once (no explicit call here). */
       if (select l.commission_rate from public.settlement_lines l where l.id = 'SL-ZZCOMM-TODAY') <> v_rate
          or (select l.commission from public.settlement_lines l where l.id = 'SL-ZZCOMM-TODAY') <> v_rate
          or (select l.commission_rate from public.settlement_lines l where l.id = 'SL-ZZCOMM-YDAY') is distinct from v_ry then
-        raise exception 'the new plan did not price the line from its effective date only';
+        raise exception 'accepting the new plan did not price the line from its effective date only';
       end if;
 
-      /* A plan in use is saved as a new version, offered to the seller on it. */
+      /* The nightly job reprices the open period: a line whose rate was
+         recorded wrongly is put right by settle_to_date's repricing step. */
+      update public.settlement_lines l set commission_rate = 1, commission = 1, net = 99 where l.id = 'SL-ZZCOMM-TODAY';
+      perform public.reprice_open_periods(current_date);
+      if (select l.commission_rate from public.settlement_lines l where l.id = 'SL-ZZCOMM-TODAY') is distinct from v_rate then
+        raise exception 'the nightly repricing left an agreed line at its recorded rate';
+      end if;
+
+      /* A rate change to a plan in use is saved as a new version, offered to
+         the seller on it. */
       perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
       v_res := public.save_commission_plan(jsonb_build_object(
         'id', v_plan, 'name', 'Self-check plan', 'category_id', v_s.category_id, 'model', 'Commission on sale',
@@ -1546,6 +1949,28 @@ begin
       exception when raise_exception then
         if sqlerrm not like '%has a newer version%' then raise; end if;
       end;
+
+      /* A change that does not move the rate (the cycle) is made in place:
+         no new version, nothing more offered, and it is audited. */
+      v_res := public.save_commission_plan(jsonb_build_object(
+        'id', v_plan2, 'name', 'Self-check plan', 'category_id', v_s.category_id, 'model', 'Commission on sale',
+        'base_rate', v_rate + 1, 'tiers', '[]'::jsonb, 'fees', 'None', 'cycle', 'Quarterly, net 30', 'hold', 'None'));
+      if coalesce((v_res ->> 'versioned')::boolean, true) or v_res ->> 'id' is distinct from v_plan2
+         or (select x.cycle from public.commission_plans x where x.id = v_plan2) <> 'Quarterly, net 30'
+         or (select count(*) from public.partner_category_plans q where q.plan_id = v_plan2 and q.state = 'proposed') <> 1
+         or not exists (select 1 from public.operator_audit_log a where a.action = 'Commission plan changed' and a.object = v_plan2) then
+        raise exception 'a cycle-only change to a plan in use did not change it in place (%)', v_res;
+      end if;
+      /* Rates are kept to two decimals. */
+      v_res := public.save_commission_plan(jsonb_build_object(
+        'name', 'Self-check rounding', 'category_id', v_s.category_id, 'model', 'Commission on sale',
+        'base_rate', 7.125, 'tiers', jsonb_build_array(jsonb_build_object('from', 0, 'rate', 7.125)),
+        'fees', 'None', 'cycle', 'Monthly, net 30', 'hold', 'None'));
+      if (select x.base_rate from public.commission_plans x where x.id = v_res ->> 'id') <> 7.13
+         or (select (x.tiers -> 0 ->> 'rate')::numeric from public.commission_plans x where x.id = v_res ->> 'id') <> 7.13 then
+        raise exception 'a rate of 7.125 was not kept as 7.13';
+      end if;
+
       perform public.retire_commission_plan(v_plan2, 'Self-check');
       if exists (select 1 from public.partner_category_plans q where q.plan_id = v_plan2 and q.state = 'proposed') then
         raise exception 'retiring a plan left its proposals waiting';
@@ -1557,6 +1982,40 @@ begin
         if sqlerrm not like '%is retired%' then raise; end if;
       end;
       perform set_config('request.jwt.claims', null, true);
+
+      /* An agreement on the seller's own plan, with plan_id empty beforehand:
+         the plan_id is filled in, and the line is still priced on the
+         agreement's ladder rather than kept at its recorded rate. */
+      if public.commission_plan_offerable(v_prev)
+         and exists (select 1 from public.commission_plans x
+                      where x.id = v_prev and (x.category_id is null or x.category_id = v_s.category_id)) then
+        update public.partners pt set plan_id = null where pt.id = v_s.partner_id;
+        update public.settlement_lines l set commission_rate = 1, commission = 1, net = 99 where l.id = 'SL-ZZCOMM-TODAY';
+        perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+        v_prop := public.propose_category_plan(v_s.partner_id, v_s.category_id, v_prev, current_date, 'Self-check');
+        perform public.accept_category_plan(v_prop, 'Self-check: agreed on paper');
+        perform set_config('request.jwt.claims', null, true);
+        if (select pt.plan_id from public.partners pt where pt.id = v_s.partner_id) is distinct from v_prev then
+          raise exception 'accepting a plan did not fill in the seller''s empty plan_id';
+        end if;
+        select coalesce(sum(l.gross), 0) into v_vol from public.settlement_lines l
+         where l.partner_id = v_s.partner_id
+           and l.occurred_on > (current_date - interval '12 months')::date and l.occurred_on <= current_date;
+        if (select l.commission_rate from public.settlement_lines l where l.id = 'SL-ZZCOMM-TODAY')
+           is distinct from public.commission_rate_on(v_prev, v_vol) then
+          raise exception 'an agreement on the seller''s own plan kept the recorded rate instead of the agreed one';
+        end if;
+        if (select l.commission_rate from public.settlement_lines l where l.id = 'SL-ZZCOMM-YDAY') is distinct from v_ry then
+          raise exception 'yesterday''s line, under the carried-over row, was repriced';
+        end if;
+        if not exists (select 1 from public.operator_audit_log a
+                        where a.action = 'Seller plan changed' and a.object = v_s.partner_id) then
+          raise exception 'a change to partners.plan_id was not audited';
+        end if;
+      else
+        raise notice 'COMMISSION SELF-CHECK: the seller''s own plan % is not offered for %, so the own-plan agreement case did not run.', v_prev, v_s.category_id;
+      end if;
+      perform set_config('request.jwt.claims', null, true);
     end if;
 
     /* 2. The Agreements gate refuses until every requested category is
@@ -1565,8 +2024,9 @@ begin
     select g.id, g.partner_id into v_g
       from public.onboarding_gates g
       join public.partners pt on pt.id = g.partner_id and pt.status <> 'rejected'
-     where (g.gate_name = 'Agreements' or g.id like '%-agree')
+     where public.commission_is_agreements_gate(g.id, g.partner_id)
        and exists (select 1 from public.commission_categories_requested(g.partner_id))
+       and not exists (select 1 from public.commission_unmatched_requests(g.partner_id))
      order by (g.status <> 'cleared') desc, g.partner_id
      limit 1;
     if v_g.id is null then
@@ -1577,6 +2037,9 @@ begin
        where q.partner_id = v_g.partner_id and q.state in ('accepted', 'proposed');
       delete from public.commission_agreement_waivers w where w.partner_id = v_g.partner_id;
       update public.onboarding_gates g set status = 'current' where g.id = v_g.id;
+      /* A seller who trades, or had a plan in force, is past Agreements even
+         with the gate reopened: an acceptance takes effect today. */
+      v_agreed := public.commission_partner_agreed(v_g.partner_id);
       begin
         update public.onboarding_gates g set status = 'cleared' where g.id = v_g.id;
         raise exception 'the Agreements gate cleared with no accepted plan';
@@ -1584,12 +2047,70 @@ begin
         if sqlerrm not like 'Agreements cannot clear%' then raise; end if;
       end;
 
+      /* An answer in the application that names no category keeps the gate
+         shut, with the answer named. */
+      select a.id into v_app from public.applications a
+       where a.partner_id = v_g.partner_id
+         and exists (select 1 from public.application_answers aa
+                      where aa.application_id = a.id and aa.field_id = 'apply-categories')
+       order by a.id limit 1;
+      if v_app is null then
+        raise notice 'COMMISSION SELF-CHECK: % has no application answer for its categories, so the unmatched-answer refusal was not checked.', v_g.partner_id;
+      else
+        update public.application_answers aa set value = aa.value || ',Self-check nowhere'
+         where aa.application_id = v_app and aa.field_id = 'apply-categories';
+        begin
+          update public.onboarding_gates g set status = 'cleared' where g.id = v_g.id;
+          raise exception 'the Agreements gate cleared with an answer that names no category';
+        exception when check_violation then
+          if sqlerrm not like '%"Self-check nowhere"%' then raise; end if;
+        end;
+        update public.application_answers aa set value = left(aa.value, length(aa.value) - length(',Self-check nowhere'))
+         where aa.application_id = v_app and aa.field_id = 'apply-categories';
+      end if;
+
+      /* A waiver needs a second operator: unconfirmed it does nothing, and the
+         operator who asked cannot confirm it. Revoked, the rule is back. */
+      select pr.id into v_op2 from public.profiles pr
+       where pr.persona = 'operator' and pr.id <> v_op order by pr.id limit 1;
       perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
       perform public.waive_category_plans(v_g.partner_id, 'Self-check');
+      begin
+        perform public.confirm_commission_waiver(v_g.partner_id);
+        raise exception 'the operator who asked for a waiver confirmed it';
+      exception when insufficient_privilege then
+        null;
+      end;
       perform set_config('request.jwt.claims', null, true);
-      update public.onboarding_gates g set status = 'cleared' where g.id = v_g.id;
-      update public.onboarding_gates g set status = 'current' where g.id = v_g.id;
-      delete from public.commission_agreement_waivers w where w.partner_id = v_g.partner_id;
+      begin
+        update public.onboarding_gates g set status = 'cleared' where g.id = v_g.id;
+        raise exception 'the Agreements gate cleared on an unconfirmed waiver';
+      exception when check_violation then
+        if sqlerrm not like 'Agreements cannot clear%' then raise; end if;
+      end;
+      if v_op2 is null then
+        raise notice 'COMMISSION SELF-CHECK: only one operator profile, so a confirmed waiver clearing the gate was not checked.';
+      else
+        perform set_config('request.jwt.claims', json_build_object('sub', v_op2, 'role', 'authenticated')::text, true);
+        perform public.confirm_commission_waiver(v_g.partner_id);
+        perform set_config('request.jwt.claims', null, true);
+        update public.onboarding_gates g set status = 'cleared' where g.id = v_g.id;
+        update public.onboarding_gates g set status = 'current' where g.id = v_g.id;
+      end if;
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+      perform public.revoke_commission_waiver(v_g.partner_id, 'Self-check');
+      if exists (select 1 from public.commission_agreement_waivers w where w.partner_id = v_g.partner_id)
+         or not exists (select 1 from public.operator_audit_log a
+                         where a.action = 'Commission agreement waiver revoked' and a.object = v_g.partner_id) then
+        raise exception 'revoking a waiver did not remove it, or was not audited';
+      end if;
+      perform set_config('request.jwt.claims', null, true);
+      begin
+        update public.onboarding_gates g set status = 'cleared' where g.id = v_g.id;
+        raise exception 'the Agreements gate cleared after its waiver was revoked';
+      exception when check_violation then
+        if sqlerrm not like 'Agreements cannot clear%' then raise; end if;
+      end;
 
       perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
       for v_cat in select r.category_id from public.commission_categories_requested(v_g.partner_id) r loop
@@ -1606,8 +2127,15 @@ begin
         perform public.accept_category_plan(v_prop, 'Self-check: agreed on paper');
       end loop;
       perform set_config('request.jwt.claims', null, true);
-      if exists (select 1 from public.partner_category_plans q
-                  where q.partner_id = v_g.partner_id and q.state = 'accepted' and q.effective_from is not null) then
+      if v_agreed then
+        /* Reopened for a seller already past it: effective today, no gap. */
+        if exists (select 1 from public.partner_category_plans q
+                    where q.partner_id = v_g.partner_id and q.state = 'accepted'
+                      and q.effective_from is distinct from current_date) then
+          raise exception 'a plan accepted with the gate reopened did not take effect today';
+        end if;
+      elsif exists (select 1 from public.partner_category_plans q
+                     where q.partner_id = v_g.partner_id and q.state = 'accepted' and q.effective_from is not null) then
         raise exception 'a plan accepted at onboarding took effect before the gate cleared';
       end if;
       update public.onboarding_gates g set status = 'cleared' where g.id = v_g.id;
