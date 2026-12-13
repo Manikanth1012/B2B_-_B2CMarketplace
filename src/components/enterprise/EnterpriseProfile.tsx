@@ -5,8 +5,9 @@ import {
   Monitor, Eye, KeyRound, CircleCheck as CheckCircle, CircleAlert as AlertCircle,
 } from 'lucide-react'
 import {
-  SectionCard, Btn, toast, Modal, FormField, TextInput, Select, StatCard, Table, Td,
+  SectionCard, Btn, toast, Modal, FormField, TextInput, Select, Table, Td, PageHeader, RowActions,
 } from '../operator/shared'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
 import { OnboardingFollowups } from '../OnboardingFollowups'
 import { useAnchor } from '../useAnchor'
@@ -113,15 +114,9 @@ export function EnterpriseProfile({ anchor }: { anchor?: string }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>My Details</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            {me.title} · {org.company} · on the account since {day(me.joined)}
-          </p>
-        </div>
-        <Btn variant="primary" disabled={!draft} onClick={() => draft && run(saveProfile(draft, me))}>Save changes</Btn>
-      </div>
+      <PageHeader title="My Details"
+        description={<>{me.title} · {org.company} · on the account since {day(me.joined)}</>}
+        actions={<Btn variant="primary" disabled={!draft} onClick={() => draft && run(saveProfile(draft, me))}>Save changes</Btn>} />
 
       {me.must_reset && (
         <Callout tone="danger" title="Your password has to be set before your next sign-in">
@@ -271,12 +266,12 @@ export function EnterpriseProfile({ anchor }: { anchor?: string }) {
         </div>
 
         {sessions.length > 0 && (
-          <><Table headers={['Device', 'Where', 'Started', 'Last seen', '']}>
+          <><Table headers={['Device', 'Where', 'Started', 'Last seen', 'Actions']}>
             {sessionsPage.rows.map(s => (
               <tr key={s.id}>
-                <Td>
+                <Td kind="text">
                   <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                    <Monitor size={14} style={{ color: 'var(--text-tertiary)' }} />
+                    <Monitor size={14} aria-hidden="true" style={{ color: 'var(--text-tertiary)' }} />
                     <div>
                       <div style={{ fontWeight: 600 }}>
                         {s.device}
@@ -286,16 +281,19 @@ export function EnterpriseProfile({ anchor }: { anchor?: string }) {
                     </div>
                   </div>
                 </Td>
-                <Td style={{ fontSize: 'var(--text-xs)' }}>
+                <Td kind="text">
                   {s.location}
-                  <div style={{ color: 'var(--text-tertiary)' }}>{s.ip}{s.trusted ? ' · recognised' : ' · not recognised before'}</div>
+                  <div style={{ color: 'var(--text-tertiary)', fontSize: 'var(--text-xs)' }}>{s.ip}{s.trusted ? ' · recognised' : ' · not recognised before'}</div>
                 </Td>
-                <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{when(s.started)}</Td>
-                <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{when(s.last_seen)}</Td>
-                <Td right>
-                  <Btn size="sm" variant="secondary" disabled={s.current}
-                       title={s.current ? 'Use sign out in the account menu' : undefined}
-                       onClick={() => run(endSession(s))}>Sign out</Btn>
+                <Td kind="date">{when(s.started)}</Td>
+                <Td kind="date">{when(s.last_seen)}</Td>
+                <Td>
+                  <RowActions label={s.device} actions={[{
+                    id: 'signout', label: 'Sign out', variant: 'secondary', srOnly: s.device,
+                    disabled: s.current,
+                    title: s.current ? 'Use sign out in the account menu' : undefined,
+                    onClick: () => { void run(endSession(s)) },
+                  }]} />
                 </Td>
               </tr>
             ))}
@@ -377,18 +375,18 @@ export function EnterpriseProfile({ anchor }: { anchor?: string }) {
       {canSeeBilling && credit && billing && review && (
         <SectionCard title="Credit position" subtitle="What the account owes right now against the limit it was assessed on.">
           <div style={{ padding: '20px' }}>
-            <div className="stat-row">
-              <StatCard label="Limit" value={money0(credit.limit)} sublabel={billing.terms} />
-              <StatCard label="Committed" value={money0(credit.committed)} sublabel="Invoiced and not yet paid" />
-              <StatCard label="Headroom" value={money0(credit.headroom)}
-                        color={credit.state === 'clear' ? undefined : credit.state === 'watch' ? 'var(--warning)' : 'var(--danger)'}
-                        sublabel={`${credit.pct}% of the line drawn · ${credit.state === 'clear' ? 'comfortable' : credit.state === 'watch' ? 'getting close' : 'at the limit'}`} />
-              <StatCard label="Next review" value={review.due ? day(review.due) : '—'}
-                        color={review.overdue ? 'var(--danger)' : undefined}
-                        sublabel={review.overdue ? 'Overdue' : review.inDays !== null ? `in ${review.inDays} days` : ''} />
-            </div>
+            <KpiRow label="Credit position">
+              <KpiCard variant="money" label="Limit" value={money0(credit.limit)} context={billing.terms} />
+              <KpiCard variant="money" label="Committed" value={money0(credit.committed)} context="Invoiced and not yet paid" />
+              <KpiCard variant="money" label="Headroom" value={money0(credit.headroom)}
+                       tone={credit.state === 'clear' ? undefined : credit.state === 'watch' ? 'warning' : 'danger'}
+                       context={`${credit.pct}% of the line drawn · ${credit.state === 'clear' ? 'comfortable' : credit.state === 'watch' ? 'getting close' : 'at the limit'}`} />
+              <KpiCard variant="ops" label="Next review" value={review.due ? day(review.due) : '—'}
+                       tone={review.overdue ? 'danger' : undefined}
+                       context={review.overdue ? 'Overdue' : review.inDays !== null ? `in ${review.inDays} days` : ''} />
+            </KpiRow>
 
-            <div style={{ height: '8px', borderRadius: '4px', background: 'var(--bg-alt)', overflow: 'hidden' }}>
+            <div aria-hidden="true" style={{ height: '8px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-alt)', overflow: 'hidden', marginTop: '16px' }}>
               <div style={{
                 height: '100%', width: `${Math.min(100, credit.pct)}%`,
                 background: credit.state === 'clear' ? 'var(--success)' : credit.state === 'watch' ? 'var(--warning)' : 'var(--danger)',
@@ -554,7 +552,7 @@ function PasswordModal({ open, onClose, email, onDone }: {
       </FormField>
       {next && (
         <div style={{ marginTop: '-8px', marginBottom: '14px' }}>
-          <div style={{ height: '5px', borderRadius: '3px', background: 'var(--bg-alt)', overflow: 'hidden' }}>
+          <div aria-hidden="true" style={{ height: '5px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-alt)', overflow: 'hidden' }}>
             <div style={{ height: '100%', width: `${strength.score / 5 * 100}%`, background: strength.score <= 2 ? 'var(--danger)' : strength.score === 3 ? 'var(--warning)' : 'var(--success)' }} />
           </div>
           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
