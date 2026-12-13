@@ -7,7 +7,7 @@ import {
 import {
   SectionCard, Btn, Modal, FormField, TextInput, TextArea, Select,
   Table, Td, EmptyState, toast, fmtInt, StatusPill, FilterBar, DateRangeFilter,
-  PageHeader, RowActions,
+  PageHeader, RowActions, ConfirmDialog,
 } from './shared'
 import { Tabs } from '../ui/Tabs'
 import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
@@ -194,6 +194,7 @@ function RulesTab({ book, persona, onPersona, onEdit, onReload, silent, schedule
   onReload: () => Promise<void>
   silent: Rule[]
 }) {
+  const [deleting, setDeleting] = useState<Rule | null>(null)
   const rules = book.rules.filter(r => r.persona === persona).sort((a, b) => a.sort_order - b.sort_order)
   /* Reset to page 1 when the persona changes — the list is a different list. */
   const rulesPage = usePaging(rules, { resetKey: persona })
@@ -268,7 +269,7 @@ function RulesTab({ book, persona, onPersona, onEdit, onReload, silent, schedule
                     <RowActions label={r.name} actions={[
                       { id: 'edit', label: 'Edit', variant: 'secondary', icon: <Pencil size={12} />, srOnly: `rule ${r.id}`, onClick: () => onEdit(r) },
                       !r.mandatory && { id: 'toggle', label: r.enabled ? 'Pause' : 'Resume', variant: 'secondary', srOnly: `rule ${r.id}`, onClick: () => toggle(r) },
-                      { id: 'delete', label: 'Delete', variant: 'danger', onClick: () => remove(r) },
+                      { id: 'delete', label: 'Delete', variant: 'danger', onClick: () => setDeleting(r) },
                     ]} />
                   </Td>
                 </tr>
@@ -280,6 +281,12 @@ function RulesTab({ book, persona, onPersona, onEdit, onReload, silent, schedule
       </SectionCard>
 
       </div>
+
+      <ConfirmDialog open={deleting !== null} onClose={() => setDeleting(null)}
+        onConfirm={() => { if (deleting) void remove(deleting) }}
+        title="Delete notification rule?"
+        message={`${deleting?.name ?? 'This rule'} will be removed along with its wording. This can't be undone.`}
+        confirmLabel="Delete rule" danger />
 
       {datedRules.length > 0 && schedule.missing && (
         <Callout tone="info" title="Reminder schedules">{MIGRATION_NOTICE} Until the migration is applied, rules on dated events send only when their event happens.</Callout>

@@ -19,6 +19,7 @@ export function OperatorChannels() {
   const [loading, setLoading] = useState(true)
   const [editModal, setEditModal] = useState<OperatorChannel | null>(null)
   const [addModal, setAddModal] = useState(false)
+  const [deleting, setDeleting] = useState<OperatorChannel | null>(null)
 
   useEffect(() => {
     void (async () => {
@@ -119,7 +120,7 @@ export function OperatorChannels() {
                   <RowActions label={c.name} actions={[
                     { id: 'edit', label: 'Edit', variant: 'secondary', srOnly: c.name, onClick: () => setEditModal(c) },
                     { id: 'toggle', label: c.enabled ? 'Disable' : 'Enable', variant: 'secondary', srOnly: c.name, onClick: () => handleToggle(c) },
-                    { id: 'delete', label: 'Delete', variant: 'danger', srOnly: c.name, onClick: () => handleDelete(c.id) },
+                    { id: 'delete', label: 'Delete', variant: 'danger', srOnly: c.name, onClick: () => setDeleting(c) },
                   ]} />
                 </Td>
               </tr>
@@ -141,6 +142,11 @@ export function OperatorChannels() {
         </div>
       </SectionCard>
 
+      <ConfirmDialog open={deleting !== null} onClose={() => setDeleting(null)}
+        onConfirm={() => { if (deleting) void handleDelete(deleting.id) }}
+        title="Delete channel?"
+        message={`${deleting?.name ?? 'This channel'} will be removed. This can't be undone.`}
+        confirmLabel="Delete channel" danger />
       {(editModal || addModal) && <ChannelModal channel={editModal} onClose={() => { setEditModal(null); setAddModal(false) }} onSave={handleSave} />}
     </div>
   )
