@@ -2,9 +2,12 @@ import { useState, useEffect, useCallback } from 'react'
 import { RotateCcw, Plus, TriangleAlert as AlertTriangle, Clock } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import {
-  StatCard, SectionCard, Table, Td, StatusPill, fmtInt, Btn, toast, Modal,
-  FormField, TextArea, TextInput, Select, EmptyState,
+  SectionCard, Table, Td, StatusPill, fmtInt, Btn, toast, Modal,
+  FormField, TextArea, TextInput, Select, EmptyState, PageHeader,
 } from '../operator/shared'
+import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
+import { useMarket } from '../../lib/MarketContext'
+import { rankingIn } from '../../lib/money'
 import { Callout } from '../OnboardingJourney'
 import { Pager, usePaging } from '../Pager'
 import { loadAccountRefunds, requestRefund } from '../../lib/refundRepo'
@@ -54,6 +57,7 @@ export function EnterpriseRefunds() {
   useEffect(() => { void reload() }, [reload])
 
   const { money } = useAccountMoney(account?.currency)
+  const { fmtIn, book: moneyBook } = useMarket()
 
   /* Above the loading guard: `usePaging` is a hook, and a hook after an early
      return runs on some renders and not others. */
@@ -63,20 +67,18 @@ export function EnterpriseRefunds() {
 
   const { policy } = book
   const s = summarise(book.refunds, NOW)
+  /* Refunds carry their own currency: grouped, never added. */
+  const rank = rankingIn(account?.currency ?? 'USD', moneyBook.rates, NOW.toISOString().slice(0, 10))
+  const atStake = groupsToKpi(s.atStakeBy, fmtIn, '—', rank)
+  const recovered = groupsToKpi(s.refundedBy, fmtIn, '—', rank)
   const waiting = book.refunds.filter(r => r.state === 'requested')
   const escalated = book.refunds.filter(r => r.state === 'escalated')
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Refunds</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            Money back to {account?.company ?? 'the account'} that paid. The seller decides, and the marketplace steps in if they do not.
-          </p>
-        </div>
-        <Btn onClick={() => setAsking(true)} disabled={!policy}><Plus size={14} /> Ask for a refund</Btn>
-      </div>
+      <PageHeader title="Refunds"
+        description={<>Money back to {account?.company ?? 'the account'} that paid. The seller decides, and the marketplace steps in if they do not.</>}
+        actions={<Btn onClick={() => setAsking(true)} disabled={!policy}><Plus size={14} aria-hidden="true" /> Ask for a refund</Btn>} />
 
       {book.loadError && <Callout tone="danger" title="Some of this did not load">{book.loadError}</Callout>}
 
@@ -95,19 +97,20 @@ export function EnterpriseRefunds() {
         </Callout>
       )}
 
-      <div className="stat-row">
-        <StatCard label="Waiting on a decision" value={fmtInt(s.open)}
-                  sublabel={s.open ? `${money(s.atStake)} at stake${s.overdue ? ` · ${s.overdue} past the SLA` : ''}` : 'Nothing outstanding'}
-                  color={s.overdue ? 'var(--danger)' : s.open ? 'var(--warning)' : 'var(--success)'} />
-        <StatCard label="Recovered" value={money(s.refundedValue)}
-                  sublabel={`${s.decided} decided${s.heldPct !== null ? ` · ${s.heldPct}% declined` : ''}`}
-                  color="var(--success)" />
-        <StatCard label="Escalated" value={fmtInt(s.escalated)}
-                  sublabel={s.escalated ? 'The marketplace decides these' : 'None escalated'}
-                  color={s.escalated ? 'var(--warning)' : undefined} />
-        <StatCard label="Raised in total" value={fmtInt(book.refunds.length)}
-                  sublabel={`Against ${new Set(book.refunds.map(r => r.seller)).size} sellers`} />
-      </div>
+      <KpiRow label="Refund summary">
+        <KpiCard variant="ops" label="Waiting on a decision" value={fmtInt(s.open)}
+                 context={s.open ? `${atStake.value} at stake${atStake.breakdown ? ' and more in other currencies' : ''}${s.overdue ? ` · ${s.overdue} past the SLA` : ''}` : 'Nothing outstanding'}
+                 tone={s.overdue ? 'danger' : s.open ? 'warning' : 'success'} />
+        <KpiCard variant="money" label="Recovered" value={recovered.value} unit={recovered.unit}
+                 breakdown={recovered.breakdown}
+                 context={`${s.decided} decided${s.heldPct !== null ? ` · ${s.heldPct}% declined` : ''}`}
+                 tone="success" />
+        <KpiCard variant="ops" label="Escalated" value={fmtInt(s.escalated)}
+                 context={s.escalated ? 'The marketplace decides these' : 'None escalated'}
+                 tone={s.escalated ? 'warning' : undefined} />
+        <KpiCard variant="ops" label="Raised in total" value={fmtInt(book.refunds.length)}
+                 context={`Against ${new Set(book.refunds.map(r => r.seller)).size} sellers`} />
+      </KpiRow>
 
       <SectionCard title="Requests" subtitle="Click a row for what was said and what happens next">
         {book.refunds.length === 0 ? (
@@ -119,29 +122,28 @@ export function EnterpriseRefunds() {
               return (
                 <>
                   <tr key={r.id} onClick={() => setOpen(open === r.id ? null : r.id)} style={{ cursor: 'pointer' }}>
-                    <Td style={{ fontSize: 'var(--text-xs)', whiteSpace: 'nowrap' }}>
+                    <Td kind="date">
                       <div style={{ fontWeight: 600 }}>{day(r.requested)}</div>
-                      <div style={{ color: 'var(--text-tertiary)' }}>{r.id}</div>
+                      <div style={{ color: 'var(--text-tertiary)', fontSize: 'var(--text-xs)' }}>{r.id}</div>
                     </Td>
-                    <Td>{r.item}</Td>
-                    <Td right style={{ fontSize: 'var(--text-xs)' }}>{r.seller}</Td>
-                    <Td right style={{ fontSize: 'var(--text-xs)' }}>{r.order_ref}</Td>
-                    <Td right style={{ fontWeight: 600 }}>
-                      {money(Number(r.amount))}
+                    <Td kind="text" clamp>{r.item}</Td>
+                    <Td kind="text" clamp>{r.seller}</Td>
+                    <Td kind="id">{r.order_ref}</Td>
+                    <Td kind="num" style={{ fontWeight: 600 }}>
+                      {fmtIn(Number(r.amount), r.currency || account?.currency || 'USD')}
                       {r.refunded !== null && Number(r.refunded) !== Number(r.amount) && (
-                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--success)' }}>{money(Number(r.refunded))} back</div>
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--success)' }}>{fmtIn(Number(r.refunded), r.currency || account?.currency || 'USD')} back</div>
                       )}
                     </Td>
-                    <Td right style={{ fontSize: 'var(--text-xs)' }}>{REASONS[r.reason].label}</Td>
-                    <Td right style={{ fontSize: 'var(--text-xs)' }}>{ownership(r).owner === 'seller' ? r.seller : 'The marketplace'}</Td>
-                    <Td right>
+                    <Td kind="text">{REASONS[r.reason].label}</Td>
+                    <Td kind="text" clamp>{ownership(r).owner === 'seller' ? r.seller : 'The marketplace'}</Td>
+                    <Td kind="status">
                       <StatusPill status={pillFor(r)} />
                       {clock && (r.state === 'requested' || r.state === 'escalated') && (
                         <div style={{
-                          fontSize: 'var(--text-xs)', marginTop: '2px', maxWidth: '220px', textAlign: 'right',
-                          /* Prose, in a right-aligned cell that does not wrap
-                             by default because most of them hold figures. This
-                             one is a sentence and has to. */
+                          fontSize: 'var(--text-xs)', marginTop: '2px', maxWidth: '220px',
+                          /* Prose in a status cell that does not wrap by
+                             default: this one is a sentence and has to. */
                           whiteSpace: 'normal',
                           color: clock.level === 'overdue' || clock.level === 'gone' ? 'var(--danger)' : 'var(--text-tertiary)',
                         }}>
@@ -175,13 +177,13 @@ export function EnterpriseRefunds() {
               const late = clock?.level === 'overdue' || clock?.level === 'gone'
               return (
                 <tr key={r.id}>
-                  <Td style={{ fontWeight: 600 }}>{r.id}</Td>
-                  <Td>{r.item}</Td>
-                  <Td right>{own.owner === 'seller' ? r.seller : 'The marketplace'}</Td>
-                  <Td right style={{ fontSize: 'var(--text-xs)', color: late ? 'var(--danger)' : undefined }}>
+                  <Td kind="id" style={{ fontWeight: 600 }}>{r.id}</Td>
+                  <Td kind="text" clamp>{r.item}</Td>
+                  <Td kind="text" clamp>{own.owner === 'seller' ? r.seller : 'The marketplace'}</Td>
+                  <Td kind="date" style={{ color: late ? 'var(--danger)' : undefined }}>
                     {day(r.sla_due)}{late ? ' — passed' : ''}
                   </Td>
-                  <Td right>{money(Number(r.amount))}</Td>
+                  <Td kind="num">{fmtIn(Number(r.amount), r.currency || account?.currency || 'USD')}</Td>
                 </tr>
               )
             })}
@@ -194,10 +196,10 @@ export function EnterpriseRefunds() {
         <Table headers={['Category', 'Requests', 'Still open', 'At stake']}>
           {byCategory(book.refunds).map(c => (
             <tr key={c.category_id}>
-              <Td>{c.category_id}</Td>
-              <Td right>{c.total}</Td>
-              <Td right>{c.open || '—'}</Td>
-              <Td right>{c.value ? money(c.value) : '—'}</Td>
+              <Td kind="text">{c.category_id}</Td>
+              <Td kind="num">{c.total}</Td>
+              <Td kind="num">{c.open || '—'}</Td>
+              <Td kind="num">{c.value ? money(c.value) : '—'}</Td>
             </tr>
           ))}
         </Table>

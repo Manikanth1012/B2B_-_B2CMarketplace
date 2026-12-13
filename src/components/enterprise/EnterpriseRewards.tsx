@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Zap, Star, Gift, Lock, TrendingUp } from 'lucide-react'
 import {
-  StatCard, SectionCard, Table, Td, StatusPill, fmtInt, Btn, toast, Modal,
-  FormField, TextArea, TextInput, Select, EmptyState,
+  SectionCard, Table, Td, StatusPill, fmtInt, Btn, toast, Modal,
+  FormField, TextArea, TextInput, Select, EmptyState, PageHeader,
 } from '../operator/shared'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
 import { Pager, usePaging } from '../Pager'
 import { useMarket } from '../../lib/MarketContext'
@@ -84,19 +85,13 @@ export function EnterpriseRewards() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Rewards</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            What {member.name} has earned on its spend, what it is worth, and who is allowed to spend it.
-          </p>
-        </div>
-        {mayPropose && options.length > 0 && (
+      <PageHeader title="Rewards"
+        description={<>What {member.name} has earned on its spend, what it is worth, and who is allowed to spend it.</>}
+        actions={mayPropose && options.length > 0 ? (
           <Btn onClick={() => setProposing(options.find(o => canAfford(o, member)) ?? options[0])}>
-            <Zap size={14} /> Propose a redemption
+            <Zap size={14} aria-hidden="true" /> Propose a redemption
           </Btn>
-        )}
-      </div>
+        ) : undefined} />
 
       {book.loadError && <Callout tone="danger" title="Some of this did not load">{book.loadError}</Callout>}
 
@@ -104,18 +99,16 @@ export function EnterpriseRewards() {
         {policy.note}
       </Callout>
 
-      <div className="stat-row">
-        <StatCard label="Balance" value={fmtInt(member.balance)}
-                  sublabel={`Worth ${money(pointsWorth(member.balance, rate))}${spokenFor ? ` · ${fmtInt(spokenFor)} already proposed` : ''}`}
-                  color="var(--brand-accent-dark)" />
-        <StatCard label="Tier" value={progress.current?.name ?? member.tier}
-                  sublabel={`${progress.current?.multiplier ?? 1}× on everything the company buys`}
-                  color="var(--brand-navy)" />
-        <StatCard label="Qualifying spend" value={money0(Number(member.qualify_12m))}
-                  sublabel="Rolling twelve months across every seller" />
-        <StatCard label="Earned all time" value={fmtInt(s.earned)}
-                  sublabel={`${fmtInt(s.redeemed)} spent · ${s.movements} movements`} color="var(--success)" />
-      </div>
+      <KpiRow label="Rewards summary">
+        <KpiCard variant="money" label="Balance" value={fmtInt(member.balance)}
+                 context={`Worth ${money(pointsWorth(member.balance, rate))}${spokenFor ? ` · ${fmtInt(spokenFor)} already proposed` : ''}`} />
+        <KpiCard variant="ops" label="Tier" value={progress.current?.name ?? member.tier}
+                 context={`${progress.current?.multiplier ?? 1}× on everything the company buys`} />
+        <KpiCard variant="money" label="Qualifying spend" value={money0(Number(member.qualify_12m))}
+                 context="Rolling twelve months across every seller" />
+        <KpiCard variant="ops" label="Earned all time" value={fmtInt(s.earned)}
+                 context={`${fmtInt(s.redeemed)} spent · ${s.movements} movements`} tone="success" />
+      </KpiRow>
 
       {progress.top ? (
         <Callout tone="success" title={`${progress.current?.name} held — there is nothing above it`}>
@@ -138,18 +131,18 @@ export function EnterpriseRewards() {
 
       <SectionCard title="The business ladder"
                    subtitle={`Organisations qualify on business thresholds — the retail ladder tops out at ${money0(topRetailRung(book.tiers, book.thresholds, member.currency))}, which any company clears on its first invoice`}>
-        <Table headers={['Tier', 'Qualifying spend', 'Earn rate', 'What it gives you', '']}>
+        <Table headers={['Tier', 'Qualifying spend', 'Earn rate', 'What it gives you', 'Standing']}>
           {ladder.map(t => {
             const held = t.id === member.tier
             return (
               <tr key={t.id} style={held ? { background: 'var(--bg-alt)' } : undefined}>
-                <Td><span style={{ fontWeight: held ? 800 : 600 }}>{t.name}</span></Td>
-                <Td right>{money0(Number(t.qualify_spend))}</Td>
-                <Td right>{t.multiplier}×</Td>
-                <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', lineHeight: 1.5 }}>
+                <Td kind="text"><span style={{ fontWeight: held ? 800 : 600 }}>{t.name}</span></Td>
+                <Td kind="num">{money0(Number(t.qualify_spend))}</Td>
+                <Td kind="num">{t.multiplier}×</Td>
+                <Td kind="text" style={{ color: 'var(--text-secondary)', lineHeight: 1.5 }}>
                   {t.benefits.join(' · ')}
                 </Td>
-                <Td right>{held ? <StatusPill status="active" /> : Number(t.qualify_spend) < Number(member.qualify_12m) ? <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>passed</span> : <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{money0(Number(t.qualify_spend) - Number(member.qualify_12m))} away</span>}</Td>
+                <Td kind="status">{held ? <StatusPill status="active" /> : Number(t.qualify_spend) < Number(member.qualify_12m) ? <span style={{ color: 'var(--text-secondary)' }}>passed</span> : <span style={{ color: 'var(--text-secondary)' }}>{money0(Number(t.qualify_spend) - Number(member.qualify_12m))} away</span>}</Td>
               </tr>
             )
           })}
@@ -245,17 +238,17 @@ export function EnterpriseRewards() {
           <Table headers={['Rule', 'Marketplace', 'Funded by', 'Times', 'Points']}>
             {byRule(book.movements, book.rules).map(r => (
               <tr key={r.id}>
-                <Td>
+                <Td kind="text">
                   <div style={{ fontWeight: 600 }}>{r.rule?.name ?? r.id}</div>
                   {r.rule?.why && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', maxWidth: '220px', lineHeight: 1.4 }}>{r.rule.why}</div>}
                 </Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>{r.rule?.scope === 'vertical' ? r.rule.scope_id : 'everything'}</Td>
+                <Td kind="text">{r.rule?.scope === 'vertical' ? r.rule.scope_id : 'everything'}</Td>
                 {/* Capped for the same reason as the notification rules table:
                     one prose column taking 181px of five was the whole
                     overflow. */}
-                <Td right style={{ fontSize: 'var(--text-xs)', maxWidth: '130px' }}>{FUNDER_LABEL[r.funder] ?? r.funder}</Td>
-                <Td right>{r.count}</Td>
-                <Td right style={{ fontWeight: 600 }}>{fmtInt(r.points)}</Td>
+                <Td kind="text" clamp style={{ maxWidth: '130px' }}>{FUNDER_LABEL[r.funder] ?? r.funder}</Td>
+                <Td kind="num">{r.count}</Td>
+                <Td kind="num" style={{ fontWeight: 600 }}>{fmtInt(r.points)}</Td>
               </tr>
             ))}
           </Table>
@@ -265,12 +258,12 @@ export function EnterpriseRewards() {
           <Table headers={['Marketplace', 'Movements', 'Points', 'Worth']}>
             {byVertical(book.movements, book.rules).map(v => (
               <tr key={v.vertical}>
-                <Td>{v.vertical}</Td>
-                <Td right>{v.count}</Td>
-                <Td right>{fmtInt(v.points)}</Td>
+                <Td kind="text">{v.vertical}</Td>
+                <Td kind="num">{v.count}</Td>
+                <Td kind="num">{fmtInt(v.points)}</Td>
                 {/* What the movements said they were worth when they were
                     posted, not the points put back through today's rate. */}
-                <Td right>{money(v.value)}</Td>
+                <Td kind="num">{money(v.value)}</Td>
               </tr>
             ))}
           </Table>
@@ -281,15 +274,15 @@ export function EnterpriseRewards() {
         <Table headers={['When', 'What', 'Reference', 'Rule', 'Funded by', 'Points', 'Worth']}>
           {ledger.rows.map(m => (
             <tr key={m.id}>
-              <Td style={{ whiteSpace: 'nowrap', fontSize: 'var(--text-xs)' }}>{m.when_date}</Td>
-              <Td style={{ fontSize: 'var(--text-xs)' }}>{m.note}</Td>
-              <Td right style={{ fontSize: 'var(--text-xs)' }}>{m.ref ?? '—'}</Td>
-              <Td right style={{ fontSize: 'var(--text-xs)' }}>{m.rule_id ?? '—'}</Td>
-              <Td right style={{ fontSize: 'var(--text-xs)' }}>{m.funder ? FUNDER_LABEL[m.funder] ?? m.funder : '—'}</Td>
-              <Td right style={{ fontWeight: 600, color: Number(m.points) < 0 ? 'var(--danger)' : 'var(--success)' }}>
+              <Td kind="date">{m.when_date}</Td>
+              <Td kind="text" clamp>{m.note}</Td>
+              <Td kind="id">{m.ref ?? '—'}</Td>
+              <Td kind="id">{m.rule_id ?? '—'}</Td>
+              <Td kind="text" clamp>{m.funder ? FUNDER_LABEL[m.funder] ?? m.funder : '—'}</Td>
+              <Td kind="num" style={{ fontWeight: 600, color: Number(m.points) < 0 ? 'var(--danger)' : 'var(--success)' }}>
                 {Number(m.points) > 0 ? '+' : ''}{fmtInt(Number(m.points))}
               </Td>
-              <Td right>{fmtIn(Number(m.value), m.currency)}</Td>
+              <Td kind="num">{fmtIn(Number(m.value), m.currency)}</Td>
             </tr>
           ))}
         </Table>
@@ -301,19 +294,19 @@ export function EnterpriseRewards() {
           <Table headers={['Request', 'What', 'Proposed by', 'Points', 'Released by', 'Outcome']}>
             {history.map(r => (
               <tr key={r.id}>
-                <Td><div style={{ fontWeight: 600 }}>{r.id}</div>
+                <Td kind="id"><div style={{ fontWeight: 600 }}>{r.id}</div>
                     <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{r.proposed_on}</div></Td>
-                <Td>
+                <Td kind="text">
                   <div>{book.options.find(o => o.id === r.option_id)?.name ?? r.option_id}</div>
                   {r.decision_note && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', maxWidth: '360px', lineHeight: 1.4 }}>{r.decision_note}</div>}
                 </Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>{account.members.find(m => m.id === r.proposed_by)?.name ?? r.proposed_by}</Td>
-                <Td right>{fmtInt(r.points)}<div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{fmtIn(Number(r.value), r.currency)}</div></Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>
+                <Td kind="text" clamp>{account.members.find(m => m.id === r.proposed_by)?.name ?? r.proposed_by}</Td>
+                <Td kind="num">{fmtInt(r.points)}<div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{fmtIn(Number(r.value), r.currency)}</div></Td>
+                <Td kind="text">
                   {account.members.find(m => m.id === r.released_by)?.name ?? '—'}
-                  <div style={{ color: 'var(--text-tertiary)' }}>{r.released_on ?? ''}</div>
+                  <div style={{ color: 'var(--text-tertiary)', fontSize: 'var(--text-xs)' }}>{r.released_on ?? ''}</div>
                 </Td>
-                <Td right>
+                <Td kind="status">
                   <StatusPill status={r.state === 'declined' ? 'rejected' : r.state === 'withdrawn' ? 'draft' : 'approved'} />
                   {r.applied_to && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>{r.applied_to}</div>}
                 </Td>

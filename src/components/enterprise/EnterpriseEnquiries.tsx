@@ -7,7 +7,7 @@
  * guard_quoted_line holds them to it.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Btn, FormField, TextArea, TextInput, toast, fmtDateTime } from '../operator/shared'
+import { Btn, FormField, TextArea, TextInput, toast, fmtDateTime, PageHeader } from '../operator/shared'
 import { Dialog } from '../ui/Dialog'
 import { Callout } from '../OnboardingJourney'
 import { EnquiryList } from '../enquiries/EnquiryList'
@@ -151,14 +151,8 @@ export function EnterpriseEnquiries() {
 
   return (
     <div className="enq">
-      <div>
-        <h1>Enquiries</h1>
-        <p className="enq__lede">
-          Quotes, demos and questions this account has asked, and what each is waiting on. Ask for a quote or a demo
-          from any listing, for a quote on your whole requisition from the requisition drawer, or use Contact Sales
-          in the header.
-        </p>
-      </div>
+      <PageHeader title="Enquiries"
+        description="Quotes, demos and questions this account has asked, and what each is waiting on. Ask for a quote or a demo from any listing, for a quote on your whole requisition from the requisition drawer, or use Contact Sales in the header." />
 
       {book?.loadError && (
         <Callout tone="warning" title="Enquiries are not available yet">

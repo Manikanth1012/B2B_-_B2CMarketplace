@@ -189,7 +189,7 @@ export function EnterpriseListingModal(
             </div>
 
             <div className="cpe-note">
-              <Package size={14} style={{ flexShrink: 0, marginTop: '2px' }} />
+              <Package size={14} aria-hidden="true" style={{ flexShrink: 0, marginTop: '2px' }} />
               Adding this puts it on a requisition. Nothing is ordered and nothing is charged until the
               requisition is approved by whoever the account's policy names for the amount.
             </div>
@@ -202,7 +202,7 @@ export function EnterpriseListingModal(
 
             {listing.rating > 0 && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '10px', fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
-                <Star size={13} style={{ color: 'var(--star)' }} fill="var(--star)" />
+                <Star size={13} aria-hidden="true" style={{ color: 'var(--star)' }} fill="var(--star)" />
                 {listing.rating} · {fmtInt(listing.reviews)} reviews from buyers on this marketplace
               </div>
             )}

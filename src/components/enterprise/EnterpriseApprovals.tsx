@@ -4,9 +4,11 @@ import {
   History, Users, Wallet,
 } from 'lucide-react'
 import {
-  StatCard, SectionCard, Table, Td, StatusPill, fmtInt, Btn, toast, Modal,
-  FormField, TextArea, TextInput, EmptyState,
+  SectionCard, Table, Td, StatusPill, fmtInt, Btn, toast, Modal,
+  FormField, TextArea, TextInput, EmptyState, PageHeader,
 } from '../operator/shared'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { StatusBadge } from '../ui/StatusBadge'
 import { Callout } from '../OnboardingJourney'
 import { Pager, usePaging } from '../Pager'
 import { useAccountMoney } from './money'
@@ -77,18 +79,14 @@ export function EnterpriseApprovals() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Approvals</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-            {queue.length} waiting · purchases at or above {money0(policy.threshold)} need finance approval
-            {policy.security_signoff ? ', and security purchases need IT sign-off whatever they cost' : ''}
-          </p>
-        </div>
-        {may(me, book.roles, 'can_set_policy') && (
-          <Btn variant="secondary" onClick={() => setEditPolicy(true)}><Shield size={14} /> Policy</Btn>
-        )}
-      </div>
+      <PageHeader title="Approvals"
+        description={<>
+          {queue.length} waiting · purchases at or above {money0(policy.threshold)} need finance approval
+          {policy.security_signoff ? ', and security purchases need IT sign-off whatever they cost' : ''}
+        </>}
+        actions={may(me, book.roles, 'can_set_policy') ? (
+          <Btn variant="secondary" onClick={() => setEditPolicy(true)}><Shield size={14} aria-hidden="true" /> Policy</Btn>
+        ) : undefined} />
 
       {book.loadError && <Callout tone="danger" title="Some of this did not load">{book.loadError}</Callout>}
 
@@ -106,25 +104,25 @@ export function EnterpriseApprovals() {
       )}
 
       {summary && (
-        <div className="stat-row">
-          <StatCard label="Waiting on you" value={fmtInt(summary.mine)}
-                    sublabel={summary.blocked ? `${summary.blocked} more need somebody else` : 'Nothing needs another approver'}
-                    color={summary.mine ? 'var(--warning)' : 'var(--success)'} />
+        <KpiRow label="Approvals summary">
+          <KpiCard variant="ops" label="Waiting on you" value={fmtInt(summary.mine)}
+                   context={summary.blocked ? `${summary.blocked} more need somebody else` : 'Nothing needs another approver'}
+                   tone={summary.mine ? 'warning' : 'success'} />
           {/* A total, so it says what it was totalled into. `unpriced` is the
               honest remainder: a queue value quietly computed over four of five
               requisitions is worse than one that names what it left out. */}
-          <StatCard label={`Value in the queue (${account.currency})`} value={money(summary.value)}
-                    sublabel={summary.unpriced
-                      ? `${summary.waiting} requisitions · ${summary.unpriced} not converted, so not in this`
-                      : `${summary.waiting} requisitions, oldest first`} />
-          <StatCard label="Decided" value={fmtInt(summary.approved + summary.declined)}
-                    sublabel={`${summary.approved} approved · ${summary.declined} declined`} />
-          <StatCard label="Budget used"
-                    value={money(spentThisYear(book.invoices, account))}
-                    sublabel={`of ${money0(account.budget_year)} for the year from ${day(account.fy_starts)}${
-                      /* Budget spend is in the account's currency only; what it leaves out is named (rule 9). */
-                      excludedText(excludedFromBudget(book.invoices, account), fmtIn)}`} />
-        </div>
+          <KpiCard variant="money" label={`Value in the queue (${account.currency})`} value={money(summary.value)}
+                   context={summary.unpriced
+                     ? `${summary.waiting} requisitions · ${summary.unpriced} not converted, so not in this`
+                     : `${summary.waiting} requisitions, oldest first`} />
+          <KpiCard variant="ops" label="Decided" value={fmtInt(summary.approved + summary.declined)}
+                   context={`${summary.approved} approved · ${summary.declined} declined`} />
+          <KpiCard variant="money" label="Budget used"
+                   value={money(spentThisYear(book.invoices, account))}
+                   context={`of ${money0(account.budget_year)} for the year from ${day(account.fy_starts)}${
+                     /* Budget spend is in the account's currency only; what it leaves out is named (rule 9). */
+                     excludedText(excludedFromBudget(book.invoices, account), fmtIn)}`} />
+        </KpiRow>
       )}
 
       {atRisk.length > 0 && (
@@ -147,15 +145,15 @@ export function EnterpriseApprovals() {
         <Table headers={['Person', 'Role', 'Cost centre', 'Raised', 'Waiting', 'Approved value']}>
           {byRequester(book.requisitions, book.members, judge).map(r => (
             <tr key={r.member.id}>
-              <Td><div style={{ fontWeight: 600 }}>{r.member.name}</div>
+              <Td kind="text"><div style={{ fontWeight: 600 }}>{r.member.name}</div>
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{r.member.title}</div></Td>
-              <Td right style={{ fontSize: 'var(--text-xs)' }}>{roleName(r.member.role, book.roles)}</Td>
-              <Td right style={{ fontSize: 'var(--text-xs)' }}>
+              <Td kind="text">{roleName(r.member.role, book.roles)}</Td>
+              <Td kind="text" clamp>
                 {book.centres.find(c => c.id === r.member.cost_centre)?.name ?? r.member.cost_centre ?? '—'}
               </Td>
-              <Td right>{r.raised}</Td>
-              <Td right>{r.pending || '—'}</Td>
-              <Td right>{money(r.value)}
+              <Td kind="num">{r.raised}</Td>
+              <Td kind="num">{r.pending || '—'}</Td>
+              <Td kind="num">{money(r.value)}
                 {r.unpriced > 0 && (
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
                     +{r.unpriced} not converted
@@ -173,20 +171,20 @@ export function EnterpriseApprovals() {
             const u = centreUse(c)
             return (
               <tr key={c.id}>
-                <Td><div style={{ fontWeight: 600 }}>{c.name}</div>
+                <Td kind="text"><div style={{ fontWeight: 600 }}>{c.name}</div>
                     <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{c.id}</div></Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>{c.owner}</Td>
-                <Td right>{money(c.cap_quarter)}</Td>
-                <Td right>{money(c.spent_quarter)}</Td>
-                <Td right style={{ color: u.over ? 'var(--danger)' : undefined }}>{money(u.left)}</Td>
-                <Td right>
+                <Td kind="text" clamp>{c.owner}</Td>
+                <Td kind="num">{money(c.cap_quarter)}</Td>
+                <Td kind="num">{money(c.spent_quarter)}</Td>
+                <Td kind="num" style={{ color: u.over ? 'var(--danger)' : undefined }}>{money(u.left)}</Td>
+                <Td kind="num">
                   <div style={{ minWidth: '110px' }}>
-                    <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: u.pct >= 90 ? 'var(--danger)' : u.pct >= 75 ? 'var(--warning)' : 'var(--text-secondary)' }}>
+                    <div style={{ fontWeight: 700, color: u.pct >= 90 ? 'var(--danger)' : u.pct >= 75 ? 'var(--warning)' : 'var(--text-secondary)' }}>
                       {u.pct}%
                     </div>
-                    <div style={{ height: '6px', borderRadius: '3px', background: 'var(--bg-alt)', overflow: 'hidden', marginTop: '3px' }}>
+                    <div aria-hidden="true" style={{ height: '6px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-alt)', overflow: 'hidden', marginTop: '3px' }}>
                       <div style={{
-                        height: '100%', width: `${Math.min(100, u.pct)}%`, borderRadius: '3px',
+                        height: '100%', width: `${Math.min(100, u.pct)}%`, borderRadius: 'var(--radius-sm)',
                         background: u.pct >= 90 ? 'var(--danger)' : u.pct >= 75 ? 'var(--warning)' : 'var(--brand-accent-dark)',
                       }} />
                     </div>
@@ -203,9 +201,9 @@ export function EnterpriseApprovals() {
           <><Table headers={['Request', 'Item', 'Requester', 'Value', 'Needed', 'Decided by', 'Outcome']}>
             {historyPage.rows.map(r => (
               <tr key={r.id}>
-                <Td><div style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{r.id}</div>
+                <Td kind="id"><div style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{r.id}</div>
                     <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{day(r.raised_on)}</div></Td>
-                <Td>
+                <Td kind="text">
                   <div>{r.title}</div>
                   {r.decision_note && (
                     <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', maxWidth: '380px', lineHeight: 1.4 }}>
@@ -213,17 +211,17 @@ export function EnterpriseApprovals() {
                     </div>
                   )}
                 </Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>{nameOf(book.members, r.raised_by)}</Td>
+                <Td kind="text" clamp>{nameOf(book.members, r.raised_by)}</Td>
                 {/* What was ordered, in what the seller was paid — not the
                     account's primary currency, which is only the money the
                     limits are set in. */}
-                <Td right>{fmtIn(r.amount, r.currency)}{r.model === 'monthly' ? '/mo' : ''}</Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>{NEED_LABEL[r.need]}</Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>
+                <Td kind="num">{fmtIn(r.amount, r.currency)}{r.model === 'monthly' ? '/mo' : ''}</Td>
+                <Td kind="text">{NEED_LABEL[r.need]}</Td>
+                <Td kind="text">
                   {nameOf(book.members, r.decided_by)}
-                  <div style={{ color: 'var(--text-tertiary)' }}>{day(r.decided_on)}</div>
+                  <div style={{ color: 'var(--text-tertiary)', fontSize: 'var(--text-xs)' }}>{day(r.decided_on)}</div>
                 </Td>
-                <Td right>
+                <Td kind="status">
                   <StatusPill status={r.state === 'approved' ? 'approved' : r.state === 'declined' ? 'rejected' : 'draft'} />
                   {r.order_ref && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>{r.order_ref}</div>}
                   {/* Approved with no order against it is the state a buyer will
@@ -308,19 +306,13 @@ function RequisitionCard({ book, req, at, onDecide }: {
       <div style={{ padding: '20px' }}>
         <div style={{ display: 'flex', gap: '14px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
           <div style={{ width: '40px', height: '40px', borderRadius: 'var(--radius)', background: 'var(--bg-alt)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <Icon size={20} style={{ color: 'var(--text-tertiary)' }} />
+            <Icon size={20} aria-hidden="true" style={{ color: 'var(--text-tertiary)' }} />
           </div>
           <div style={{ flex: 1, minWidth: '240px' }}>
             <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
               <StatusPill status="pending" />
-              <span style={{ fontSize: 'var(--text-xs)', padding: '2px 8px', borderRadius: 'var(--radius)', background: 'var(--bg-alt)', color: 'var(--text-tertiary)' }}>
-                {NEED_LABEL[req.need]}
-              </span>
-              {centre && (
-                <span style={{ fontSize: 'var(--text-xs)', padding: '2px 8px', borderRadius: 'var(--radius)', background: 'var(--bg-alt)', color: 'var(--text-tertiary)' }}>
-                  {centre.name}
-                </span>
-              )}
+              <StatusBadge tone="neutral" icon={null}>{NEED_LABEL[req.need]}</StatusBadge>
+              {centre && <StatusBadge tone="neutral" icon={null}>{centre.name}</StatusBadge>}
               {req.po_ref && (
                 <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{req.po_ref}</span>
               )}
@@ -364,7 +356,7 @@ function RequisitionCard({ book, req, at, onDecide }: {
                 const standing = lineStanding(l, shows)
                 return (
                 <tr key={l.id}>
-                  <Td>
+                  <Td kind="text">
                     <div>{l.name}</div>
                     {standing === 'on' && (
                       <span className="pb-badge pb-badge--contract" style={{ marginTop: '4px' }}>Your price</span>
@@ -373,10 +365,10 @@ function RequisitionCard({ book, req, at, onDecide }: {
                       <div style={{ marginTop: '4px' }}><OffContractMarker reason={l.off_contract_reason ?? undefined} /></div>
                     )}
                   </Td>
-                  <Td right style={{ fontSize: 'var(--text-xs)' }}>{l.seller}</Td>
-                  <Td right>{fmtInt(l.quantity)}</Td>
-                  <Td right>{money(l.unit_price)}</Td>
-                  <Td right style={{ fontWeight: 600 }}>{money(l.line_total)}</Td>
+                  <Td kind="text" clamp>{l.seller}</Td>
+                  <Td kind="num">{fmtInt(l.quantity)}</Td>
+                  <Td kind="num">{money(l.unit_price)}</Td>
+                  <Td kind="num" style={{ fontWeight: 600 }}>{money(l.line_total)}</Td>
                 </tr>
                 )
               })}

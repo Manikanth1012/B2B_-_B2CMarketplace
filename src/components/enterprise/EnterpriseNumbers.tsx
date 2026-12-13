@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react'
-import { Smartphone, Cpu, Search } from 'lucide-react'
+import { Smartphone, Cpu } from 'lucide-react'
 import {
-  SectionCard, Table, Td, EmptyState, StatCard, Btn, FormField, TextInput,
+  SectionCard, Table, Td, EmptyState, Btn, PageHeader, FilterBar,
 } from '../operator/shared'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { StatusBadge } from '../ui/StatusBadge'
 import { Callout } from '../OnboardingJourney'
 import {
   KIND_LABEL, STATE_LABEL, STATE_TONE, PURPOSE_LABEL, ESIM_ORDER, ESIM_LABEL,
@@ -64,12 +66,8 @@ export function EnterpriseNumbers() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Numbers &amp; SIMs</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
-          Every number on the account, and which device each one is in.
-        </p>
-      </div>
+      <PageHeader title="Numbers & SIMs"
+        description="Every number on the account, and which device each one is in." />
 
       {dark.length > 0 && (
         <Callout tone="danger" title={`${dark.length} of your devices have a SIM and no number`}>
@@ -82,14 +80,15 @@ export function EnterpriseNumbers() {
         </Callout>
       )}
 
-      <div className="stat-row">
-        <StatCard label="Numbers in use" value={String(e.inUse)}
-                  sublabel="Voice lines and device connectivity" />
-        <StatCard label="In your devices" value={String(e.onDevices)}
-                  sublabel="SIMs fitted to sensors and gateways you bought" />
-        <StatCard label="Suspended" value={String(e.suspended)}
-                  sublabel={e.suspended ? 'Still allocated to you and not billing traffic' : 'Nothing suspended'} />
-      </div>
+      <KpiRow label="Numbers summary">
+        <KpiCard variant="ops" label="Numbers in use" value={String(e.inUse)}
+                 context="Voice lines and device connectivity" />
+        <KpiCard variant="ops" label="In your devices" value={String(e.onDevices)}
+                 context="SIMs fitted to sensors and gateways you bought" />
+        <KpiCard variant="ops" label="Suspended" value={String(e.suspended)}
+                 context={e.suspended ? 'Still allocated to you and not billing traffic' : 'Nothing suspended'}
+                 tone={e.suspended ? 'warning' : undefined} />
+      </KpiRow>
 
       {rows.length === 0 ? (
         <SectionCard title="Nothing allocated yet"
@@ -98,20 +97,12 @@ export function EnterpriseNumbers() {
         </SectionCard>
       ) : (
         <>
-          <SectionCard title="Find one" subtitle="A number, a device serial, an order or a plan.">
-            <div style={{ padding: '14px 20px', display: 'flex', gap: '8px', alignItems: 'flex-end' }}>
-              <div style={{ flex: 1 }}>
-                <FormField label="Search">
-                  <TextInput value={q} onChange={ev => setQ(ev.target.value)}
-                             placeholder="8912345600001, SKU5007-0000012, ORD-882091" />
-                </FormField>
-              </div>
-              {q && <Btn variant="secondary" size="sm" onClick={() => setQ('')}>Clear</Btn>}
-              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', paddingBottom: '10px' }}>
-                <Search size={12} style={{ verticalAlign: 'middle' }} /> {shown.length} of {rows.length}
-              </span>
-            </div>
-          </SectionCard>
+          <FilterBar ariaLabel="Find a number"
+            search={{ value: q, onChange: setQ, ariaLabel: 'Search',
+              placeholder: '8912345600001, SKU5007-0000012, ORD-882091' }}
+            actions={q ? <Btn variant="secondary" onClick={() => setQ('')}>Clear</Btn> : undefined}
+            summary={<>{shown.length} of {rows.length}</>} />
+          <p className="c-sub">A number, a device serial, an order or a plan.</p>
 
           {devices.size > 0 && (
             <SectionCard title={`Connectivity in your devices (${devices.size})`}
@@ -123,22 +114,22 @@ export function EnterpriseNumbers() {
                   const any = sim ?? msisdn!
                   return (
                     <tr key={serial}>
-                      <Td>
+                      <Td kind="text" clamp>
                         <span style={{ display: 'inline-flex', gap: '6px', alignItems: 'center' }}>
-                          <Cpu size={13} style={{ color: 'var(--text-tertiary)' }} />
+                          <Cpu size={13} aria-hidden="true" style={{ color: 'var(--text-tertiary)' }} />
                           {any.device ?? 'A device'}
                         </span>
                       </Td>
-                      <Td right style={{ fontFamily: 'ui-monospace, monospace', fontSize: 'var(--text-xs)' }}>{serial}</Td>
-                      <Td right style={{ fontFamily: 'ui-monospace, monospace', fontSize: 'var(--text-xs)' }}>
+                      <Td kind="id" style={{ fontFamily: 'var(--font-mono)' }}>{serial}</Td>
+                      <Td kind="id" style={{ fontFamily: 'var(--font-mono)' }}>
                         {sim?.value ?? <span style={{ color: 'var(--danger)' }}>none</span>}
                       </Td>
-                      <Td right style={{ fontFamily: 'ui-monospace, monospace', fontSize: 'var(--text-xs)' }}>
+                      <Td kind="id" style={{ fontFamily: 'var(--font-mono)' }}>
                         {msisdn?.value ?? <span style={{ color: 'var(--danger)' }}>none</span>}
                       </Td>
-                      <Td right style={{ fontSize: 'var(--text-xs)' }}>{any.plan ?? '—'}</Td>
-                      <Td right style={{ fontSize: 'var(--text-xs)' }}>{any.device_order ?? any.order_ref ?? '—'}</Td>
-                      <Td right>
+                      <Td kind="text" clamp>{any.plan ?? '—'}</Td>
+                      <Td kind="id">{any.device_order ?? any.order_ref ?? '—'}</Td>
+                      <Td kind="status">
                         <Pill state={any.state} />
                       </Td>
                     </tr>
@@ -154,17 +145,17 @@ export function EnterpriseNumbers() {
               <Table headers={['Number', 'Kind', 'What for', 'Plan', 'Since', 'State']}>
                 {loose.map(r => (
                   <tr key={r.id}>
-                    <Td style={{ fontFamily: 'ui-monospace, monospace', fontSize: 'var(--text-xs)' }}>
+                    <Td kind="id" style={{ fontFamily: 'var(--font-mono)' }}>
                       <span style={{ display: 'inline-flex', gap: '6px', alignItems: 'center' }}>
-                        <Smartphone size={13} style={{ color: 'var(--text-tertiary)' }} />
+                        <Smartphone size={13} aria-hidden="true" style={{ color: 'var(--text-tertiary)' }} />
                         {r.value}
                       </span>
                     </Td>
-                    <Td right style={{ fontSize: 'var(--text-xs)' }}>{KIND_LABEL[r.kind]}</Td>
-                    <Td right style={{ fontSize: 'var(--text-xs)' }}>{PURPOSE_LABEL[r.purpose]}</Td>
-                    <Td right style={{ fontSize: 'var(--text-xs)' }}>{r.plan ?? '—'}</Td>
-                    <Td right style={{ fontSize: 'var(--text-xs)' }}>{r.assigned_on ?? '—'}</Td>
-                    <Td right><Pill state={r.state} /></Td>
+                    <Td kind="text">{KIND_LABEL[r.kind]}</Td>
+                    <Td kind="text">{PURPOSE_LABEL[r.purpose]}</Td>
+                    <Td kind="text" clamp>{r.plan ?? '—'}</Td>
+                    <Td kind="date">{r.assigned_on ?? '—'}</Td>
+                    <Td kind="status"><Pill state={r.state} /></Td>
                   </tr>
                 ))}
               </Table>
@@ -177,20 +168,20 @@ export function EnterpriseNumbers() {
               <Table headers={['SIM', 'Where it has got to', 'Changed']}>
                 {profiles.map(p => (
                   <tr key={p.iccid}>
-                    <Td style={{ fontFamily: 'ui-monospace, monospace', fontSize: 'var(--text-xs)' }}>{p.iccid}</Td>
-                    <Td right>
-                      <div style={{ display: 'flex', gap: '3px', alignItems: 'center', justifyContent: 'flex-end' }}>
+                    <Td kind="id" style={{ fontFamily: 'var(--font-mono)' }}>{p.iccid}</Td>
+                    <Td kind="status">
+                      <div style={{ display: 'flex', gap: '3px', alignItems: 'center' }}>
                         {ESIM_ORDER.filter(s => s !== 'deleted').map(s => (
-                          <span key={s} title={ESIM_LABEL[s]} style={{
+                          <span key={s} title={ESIM_LABEL[s]} aria-hidden="true" style={{
                             width: '9px', height: '9px', borderRadius: '50%',
                             background: ESIM_ORDER.indexOf(s) <= ESIM_ORDER.indexOf(p.state)
                               ? 'var(--success)' : 'var(--gray-100)',
                           }} />
                         ))}
-                        <span style={{ fontSize: 'var(--text-xs)', marginLeft: '6px' }}>{ESIM_LABEL[p.state]}</span>
+                        <span style={{ marginLeft: '6px' }}>{ESIM_LABEL[p.state]}</span>
                       </div>
                     </Td>
-                    <Td right style={{ fontSize: 'var(--text-xs)' }}>{p.changed_on ?? p.released_on}</Td>
+                    <Td kind="date">{p.changed_on ?? p.released_on}</Td>
                   </tr>
                 ))}
               </Table>
@@ -211,14 +202,8 @@ export function EnterpriseNumbers() {
 
 function Pill({ state }: { state: HeldNumber['state'] }) {
   const tone = STATE_TONE[state]
-  const colour = tone === 'active' ? { bg: '#DCFCE7', fg: '#15803D' }
-    : tone === 'pending' ? { bg: '#FEF3C7', fg: '#92400E' }
-    : tone === 'paused' ? { bg: '#FEF3C7', fg: '#92400E' }
-    : { bg: 'var(--slate-100)', fg: 'var(--slate-600)' }
-  return (
-    <span style={{
-      padding: '2px 10px', borderRadius: '999px', fontSize: 'var(--text-xs)', fontWeight: 700,
-      background: colour.bg, color: colour.fg,
-    }}>{STATE_LABEL[state]}</span>
-  )
+  const badge = tone === 'active' ? 'success'
+    : tone === 'pending' || tone === 'paused' ? 'warning'
+    : 'neutral'
+  return <StatusBadge tone={badge}>{STATE_LABEL[state]}</StatusBadge>
 }

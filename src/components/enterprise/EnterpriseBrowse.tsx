@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { BundleCards } from '../bundles/BundleCard'
 import type { CSSProperties } from 'react'
 import { toast } from '../operator/shared'
+import { Callout } from '../OnboardingJourney'
 /* The card resolves its photo with the same resolver the storefront and the
    basket use (`getProductImage`). A business buyer and a shopper are looking at
    one `products` row — SKU-4001 is the same handset on both shelves — so the
@@ -252,8 +253,8 @@ export function EnterpriseBrowse() {
         onClear={reset}
         above={
           <>
-            <div className="info-strip">
-              <div>
+            <div style={{ marginBottom: '16px' }}>
+              <Callout tone="info">
                 Everything here is pre-approved for business purchase. {policy
                   ? `Anything at or above ${money0(Number(policy.threshold))} needs finance approval before the order is placed${policy.security_signoff ? '; security purchases also need IT sign-off whatever they cost' : ''}.`
                   : 'Your account’s approval thresholds are loading.'}
@@ -266,7 +267,7 @@ export function EnterpriseBrowse() {
                       : `Priced in ${currency}. The ${money0(Number(policy?.threshold ?? 0))} threshold stays in ${primary}, and a requisition raised in ${currency} is converted to it at the rate on the day it is raised.`}
                   </div>
                 )}
-              </div>
+              </Callout>
             </div>
             {shelves.length > 0 && (
               <div className="cat-row cat-row--compact" style={{ '--cat-cols': Math.min(shelves.length, 6), marginBottom: '16px' } as CSSProperties}>
