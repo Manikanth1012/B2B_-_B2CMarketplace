@@ -3,9 +3,11 @@ import {
   UserPlus, Shield, Lock, Check as CheckIcon, Minus, Pencil, Trash2, KeyRound,
 } from 'lucide-react'
 import {
-  SectionCard, Table, Td, StatusPill, StatCard, Btn, toast, Modal, FormField,
-  TextInput, TextArea, Select,
+  SectionCard, Table, Td, StatusPill, Btn, toast, Modal, FormField,
+  TextInput, TextArea, Select, PageHeader, RowActions,
 } from '../operator/shared'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { StatusBadge } from '../ui/StatusBadge'
 import { Callout } from '../OnboardingJourney'
 import { Pager, usePaging } from '../Pager'
 import { useAccountMoney } from './money'
@@ -98,26 +100,22 @@ export function EnterpriseTeam() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>Team &amp; Roles</h1>
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px', maxWidth: '68ch' }}>
-            {here.length} {here.length === 1 ? 'person' : 'people'} across {roles.length} roles. These are the same roles the
-            approval policy refers to, so changing what a role may do changes who a requisition routes to.
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
+      <PageHeader title="Team & Roles"
+        description={<>
+          {here.length} {here.length === 1 ? 'person' : 'people'} across {roles.length} roles. These are the same roles the
+          approval policy refers to, so changing what a role may do changes who a requisition routes to.
+        </>}
+        actions={<>
           {canSetPolicy && (
             <Btn variant="secondary" onClick={() => setEditing({ draft: { ...BLANK_ROLE } })}>
-              <Shield size={14} style={{ verticalAlign: '-2px', marginRight: '6px' }} />Create a role
+              <Shield size={14} aria-hidden="true" /> Create a role
             </Btn>
           )}
           <Btn variant="primary" disabled={!canManage} onClick={() => setInviting(true)}
                title={canManage ? undefined : 'Only somebody who manages people on this account can invite a colleague'}>
-            <UserPlus size={14} style={{ verticalAlign: '-2px', marginRight: '6px' }} />Invite a colleague
+            <UserPlus size={14} aria-hidden="true" /> Invite a colleague
           </Btn>
-        </div>
-      </div>
+        </>} />
 
       {!canManage && (
         <Callout tone="info" title="You can read this list but not change it">
@@ -126,16 +124,16 @@ export function EnterpriseTeam() {
         </Callout>
       )}
 
-      <div className="stat-row">
-        <StatCard label="People" value={String(here.length)} sublabel={`${active.length} active`} />
-        <StatCard label="Roles" value={String(roles.length)}
-                  sublabel={`${roles.filter(r => r.system).length} built-in, ${roles.filter(r => !r.system).length} custom`} />
-        <StatCard label="Invited, not yet joined" value={String(invited.length)}
-                  sublabel={invited.length ? 'Links expire 14 days after sending' : 'Nothing outstanding'} />
-        <StatCard label="Outstanding on security" value={String(gaps.length)}
-                  color={gaps.length ? 'var(--danger)' : undefined}
-                  sublabel={gaps.length ? gapSummary(gaps) : 'Nothing to act on'} />
-      </div>
+      <KpiRow label="Team summary">
+        <KpiCard variant="ops" label="People" value={String(here.length)} context={`${active.length} active`} />
+        <KpiCard variant="ops" label="Roles" value={String(roles.length)}
+                 context={`${roles.filter(r => r.system).length} built-in, ${roles.filter(r => !r.system).length} custom`} />
+        <KpiCard variant="ops" label="Invited, not yet joined" value={String(invited.length)}
+                 context={invited.length ? 'Links expire 14 days after sending' : 'Nothing outstanding'} />
+        <KpiCard variant="risk" label="Outstanding on security" value={String(gaps.length)}
+                 tone={gaps.length ? 'danger' : undefined}
+                 context={gaps.length ? gapSummary(gaps) : 'Nothing to act on'} />
+      </KpiRow>
 
       {gaps.length > 0 && (
         <SectionCard title="Outstanding on security" subtitle="Worst first. Deliberately a list of names rather than a score — a number out of ten tells nobody what to do.">
@@ -143,7 +141,7 @@ export function EnterpriseTeam() {
             {gaps.map((g, i) => (
               <div key={i} style={{ display: 'flex', gap: '10px', alignItems: 'flex-start', padding: '10px 0', borderBottom: i < gaps.length - 1 ? '1px solid var(--border-light)' : 'none' }}>
                 <span style={{ color: g.kind === 'mfa' ? 'var(--danger)' : 'var(--warning)', marginTop: '2px' }}>
-                  {g.kind === 'mfa' ? <Lock size={15} /> : <KeyRound size={15} />}
+                  {g.kind === 'mfa' ? <Lock size={15} aria-hidden="true" /> : <KeyRound size={15} aria-hidden="true" />}
                 </span>
                 <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>{g.what}</div>
               </div>
@@ -154,14 +152,14 @@ export function EnterpriseTeam() {
 
       <SectionCard title={`People at ${account?.account?.company ?? 'this account'}`}
                    subtitle={`${active.length} active · ${invited.length} invited${suspended.length ? ` · ${suspended.length} suspended` : ''}`}>
-        <><Table headers={['Name', 'Role', 'What they may do', 'Cost centre', 'Last signed in', 'MFA', 'State', '']}>
+        <><Table headers={['Name', 'Role', 'What they may do', 'Cost centre', 'Last signed in', 'MFA', 'State', 'Actions']}>
           {peoplePage.rows.map(p => {
             const r = roleOf(p, roles)
             return (
               <tr key={p.id}>
-                <Td>
+                <Td kind="text">
                   <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-                    <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: 'var(--brand-navy)', color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 'var(--text-xs)', flexShrink: 0 }}>
+                    <div aria-hidden="true" style={{ width: '32px', height: '32px', borderRadius: '50%', background: 'var(--brand-navy)', color: 'var(--text-inverse)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 'var(--text-xs)', flexShrink: 0 }}>
                       {p.name.split(' ').map(w => w[0]).join('').slice(0, 2)}
                     </div>
                     <div>
@@ -174,29 +172,32 @@ export function EnterpriseTeam() {
                     </div>
                   </div>
                 </Td>
-                <Td>
+                <Td kind="text">
                   <div style={{ fontWeight: 600 }}>{r?.name ?? p.role}</div>
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{p.title}</div>
                 </Td>
-                <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+                <Td kind="text" clamp style={{ color: 'var(--text-secondary)' }}>
                   {r ? summariseRole(r, cur) : '—'}
                 </Td>
-                <Td style={{ fontSize: 'var(--text-xs)' }}>
+                <Td kind="text" clamp>
                   {centres.find(c => c.id === p.cost_centre)?.name ?? p.cost_centre ?? '—'}
                 </Td>
-                <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{when(p.last_sign_in)}</Td>
-                <Td right>
+                <Td kind="date">{when(p.last_sign_in)}</Td>
+                <Td kind="status">
                   {p.mfa
-                    ? <span style={{ fontSize: 'var(--text-xs)', color: 'var(--success)', fontWeight: 600 }}>{p.mfa_method ?? 'On'}</span>
-                    : <span style={{ fontSize: 'var(--text-xs)', color: r?.mfa_required ? 'var(--danger)' : 'var(--text-tertiary)', fontWeight: 600 }}>
+                    ? <StatusBadge tone="success">{p.mfa_method ?? 'On'}</StatusBadge>
+                    : <StatusBadge tone={r?.mfa_required ? 'danger' : 'neutral'}>
                         {r?.mfa_required ? 'Required, missing' : 'Off'}
-                      </span>}
+                      </StatusBadge>}
                 </Td>
-                <Td right><StatusPill status={p.status === 'invited' ? 'pending' : p.status} /></Td>
-                <Td right>
-                  <Btn size="sm" variant="secondary" disabled={!canManage || p.id === me.id}
-                       title={p.id === me.id ? 'Your own record is on My Details' : undefined}
-                       onClick={() => setManaging(p)}>Manage</Btn>
+                <Td kind="status"><StatusPill status={p.status === 'invited' ? 'pending' : p.status} /></Td>
+                <Td>
+                  <RowActions label={p.name} actions={[{
+                    id: 'manage', label: 'Manage', variant: 'secondary', srOnly: p.name,
+                    disabled: !canManage || p.id === me.id,
+                    title: p.id === me.id ? 'Your own record is on My Details' : undefined,
+                    onClick: () => setManaging(p),
+                  }]} />
                 </Td>
               </tr>
             )
@@ -209,34 +210,33 @@ export function EnterpriseTeam() {
         title="Roles"
         subtitle="A role is a bundle of permissions with a name the approval policy can refer to. Built-in roles can be edited but not deleted, because work is routed to them by name."
       >
-        <><Table headers={['Role', 'What it is for', 'Approves up to', 'People', '']}>
+        <><Table headers={['Role', 'What it is for', 'Approves up to', 'People', 'Actions']}>
           {rolesPage.rows.map(r => {
             const held = holders(r.id, people)
             return (
               <tr key={r.id}>
-                <Td>
+                <Td kind="text">
                   <div style={{ fontWeight: 600 }}>{r.name}</div>
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
                     {r.id}{r.system ? ' · built-in' : ' · custom'}{r.mfa_required ? ' · second factor required' : ''}
                   </div>
                 </Td>
-                <Td style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', maxWidth: '38ch' }}>{r.description}</Td>
-                <Td right style={{ fontSize: 'var(--text-xs)' }}>
+                <Td kind="text" style={{ color: 'var(--text-secondary)', maxWidth: '38ch' }}>{r.description}</Td>
+                <Td kind="num">
                   {r.approves_finance ? (r.approve_limit === null ? 'any value' : money0(Number(r.approve_limit))) : '—'}
                 </Td>
-                <Td right>{held.length ? held.length : <span style={{ color: 'var(--text-tertiary)' }}>Nobody</span>}</Td>
-                <Td right>
-                  <div style={{ display: 'inline-flex', gap: '6px' }}>
-                    <Btn size="sm" variant="secondary" disabled={!canSetPolicy}
-                         onClick={() => setEditing({ role: r, draft: toDraft(r) })}>
-                      <Pencil size={12} style={{ verticalAlign: '-2px' }} />
-                    </Btn>
-                    <Btn size="sm" variant="secondary" disabled={!canSetPolicy || r.system || held.length > 0}
-                         title={r.system ? 'Built-in roles cannot be deleted' : held.length ? 'Somebody still holds this role' : undefined}
-                         onClick={() => setConfirmDelete(r)}>
-                      <Trash2 size={12} style={{ verticalAlign: '-2px' }} />
-                    </Btn>
-                  </div>
+                <Td kind="num">{held.length ? held.length : <span style={{ color: 'var(--text-tertiary)' }}>Nobody</span>}</Td>
+                <Td>
+                  <RowActions label={r.name} actions={[
+                    { id: 'edit', label: 'Edit', variant: 'secondary', srOnly: r.name, disabled: !canSetPolicy,
+                      icon: <Pencil size={12} aria-hidden="true" />,
+                      onClick: () => setEditing({ role: r, draft: toDraft(r) }) },
+                    { id: 'delete', label: 'Delete', variant: 'secondary', srOnly: r.name,
+                      disabled: !canSetPolicy || r.system || held.length > 0,
+                      title: r.system ? 'Built-in roles cannot be deleted' : held.length ? 'Somebody still holds this role' : undefined,
+                      icon: <Trash2 size={12} aria-hidden="true" />,
+                      onClick: () => setConfirmDelete(r) },
+                  ]} />
                 </Td>
               </tr>
             )
@@ -275,7 +275,7 @@ export function EnterpriseTeam() {
                         ? <CheckIcon size={16} style={{ color: 'var(--success)' }} aria-label="permitted" />
                         : <Minus size={16} style={{ color: 'var(--border)' }} aria-label="not permitted" />}
                       {c.key === 'approves_finance' && r.approves_finance && (
-                        <div style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
                           {r.approve_limit === null ? 'no ceiling' : money0(Number(r.approve_limit))}
                         </div>
                       )}
