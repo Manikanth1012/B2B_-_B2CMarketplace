@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { TriangleAlert, PackageSearch, Truck, CircleSlash } from 'lucide-react'
 import {
   SectionCard, EmptyState, Btn, StatusPill, Table, Td, toast,
-  Modal, FormField, TextInput, TextArea, Select, fmtInt, PageHeader, FilterBar, RowActions, fmtDateTime,
+  Modal, FormField, TextInput, TextArea, Select, fmtInt, PageHeader, FilterBar, RowActions, fmtDateTime, ConfirmDialog,
 } from './shared'
 import { Tabs } from '../ui/Tabs'
 import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
@@ -388,6 +388,7 @@ function OrderDetail({ order, book, today, onClose, onChanged }: {
   const { fmtIn } = useMarket()
   const [busy, setBusy] = useState(false)
   const [failing, setFailing] = useState(false)
+  const [removing, setRemoving] = useState(false)
   const [why, setWhy] = useState('')
   const [tracking, setTracking2] = useState(false)
   const [carrier, setCarrier] = useState(order.carrier ?? '')
@@ -529,7 +530,7 @@ function OrderDetail({ order, book, today, onClose, onChanged }: {
         {order.status === 'placed' && !order.failed && (
           <Btn size="sm" variant="secondary" disabled={busy}
                title="Only possible for an order nothing has touched — no payment, no fulfilment, no invoice."
-               onClick={() => void run(() => removeOrder(order), `${order.order_ref} removed.`)}>
+               onClick={() => setRemoving(true)}>
             Remove as a duplicate
           </Btn>
         )}
@@ -575,6 +576,11 @@ function OrderDetail({ order, book, today, onClose, onChanged }: {
           </FormField>
         </Modal>
       )}
+      <ConfirmDialog open={removing} onClose={() => setRemoving(false)}
+        onConfirm={() => { void run(() => removeOrder(order), `${order.order_ref} removed.`) }}
+        title="Remove this order?"
+        message={`${order.order_ref} will be removed as a duplicate. This can't be undone.`}
+        confirmLabel="Remove order" danger />
     </Modal>
   )
 }

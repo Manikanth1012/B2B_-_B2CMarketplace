@@ -37,6 +37,7 @@ export function OperatorSettlement({ focus = null }: { focus?: string | null } =
   const [statements, setStatements] = useState<SettlementStatement[]>([])
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<string>('all')
+  const [deleting, setDeleting] = useState<SettlementStatement | null>(null)
   const [q, setQ] = useState('')
   const [detailModal, setDetailModal] = useState<SettlementStatement | null>(null)
   const [addModal, setAddModal] = useState(false)
@@ -165,7 +166,7 @@ export function OperatorSettlement({ focus = null }: { focus?: string | null } =
                     { id: 'view', label: 'View', variant: 'secondary', srOnly: s.partner_name, onClick: () => setDetailModal(s) },
                     s.status === 'pending' && { id: 'approve', label: 'Approve', variant: 'success', srOnly: s.partner_name, onClick: () => { void handleApprove(s.id) } },
                     s.status === 'pending' && { id: 'reject', label: 'Reject', variant: 'danger', srOnly: s.partner_name, onClick: () => setRejectModal(s) },
-                    { id: 'delete', label: 'Delete', variant: 'danger', srOnly: s.partner_name, onClick: () => { void handleDelete(s.id) } },
+                    { id: 'delete', label: 'Delete', variant: 'danger', srOnly: s.partner_name, onClick: () => setDeleting(s) },
                   ]} />
                 </Td>
               </tr>
@@ -233,6 +234,11 @@ export function OperatorSettlement({ focus = null }: { focus?: string | null } =
         setAddModal(false)
         await refresh()
       }} />}
+      <ConfirmDialog open={deleting !== null} onClose={() => setDeleting(null)}
+        onConfirm={() => { if (deleting) void handleDelete(deleting.id) }}
+        title="Delete statement?"
+        message={`The statement for ${deleting?.partner_name ?? 'this partner'} will be removed. This can't be undone.`}
+        confirmLabel="Delete statement" danger />
     </div>
   )
 }

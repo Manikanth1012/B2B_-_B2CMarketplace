@@ -14,7 +14,7 @@ import type { UnitRollup, Drift } from '../../lib/serials'
 import { useMarket } from '../../lib/MarketContext'
 import {
   SectionCard, Table, Td, StatusPill, EmptyState, fmtInt, fmtDate,
-  Btn, Modal, FormField, TextInput, Select, toast, PageHeader, RowActions, FieldRow,
+  Btn, Modal, FormField, TextInput, Select, toast, ConfirmDialog, PageHeader, RowActions, FieldRow,
 } from './shared'
 import { Tabs } from '../ui/Tabs'
 import { StatusBadge } from '../ui/StatusBadge'
@@ -39,6 +39,7 @@ export function OperatorInventory() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [tab, setTab] = useState<'stock' | 'serials' | 'warehouses'>('stock')
+  const [deletingWh, setDeletingWh] = useState<OperatorWarehouse | null>(null)
   /* The counts under every line, aggregated in the database. One row per stock
      line, not one per unit — there are four thousand units and counting them
      in the browser would report a percentage of the first thousand PostgREST
@@ -327,7 +328,7 @@ export function OperatorInventory() {
                   <Td>
                     <RowActions label={w.name} actions={[
                       { id: 'edit', label: 'Edit', variant: 'secondary', onClick: () => setWhModal(w) },
-                      { id: 'delete', label: 'Delete', variant: 'danger', onClick: () => { void handleDeleteWh(w.id) } },
+                      { id: 'delete', label: 'Delete', variant: 'danger', onClick: () => setDeletingWh(w) },
                     ]} />
                   </Td>
                 </tr>
@@ -378,6 +379,11 @@ export function OperatorInventory() {
           nextSort={warehouses.length > 0 ? Math.max(...warehouses.map(x => x.sort_order)) + 1 : 0}
         />
       )}
+      <ConfirmDialog open={deletingWh !== null} onClose={() => setDeletingWh(null)}
+        onConfirm={() => { if (deletingWh) void handleDeleteWh(deletingWh.id) }}
+        title="Delete warehouse?"
+        message={`${deletingWh?.name ?? 'This warehouse'} will be removed. This can't be undone.`}
+        confirmLabel="Delete warehouse" danger />
     </div>
   )
 }
