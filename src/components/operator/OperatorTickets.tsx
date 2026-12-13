@@ -29,6 +29,7 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
   const [prioSel, setPrio] = useState('all')
   const [catSel, setCat] = useState('all')
   const [selected, setSelected] = useState<OperatorTicket | null>(null)
+  const [deleting, setDeleting] = useState<OperatorTicket | null>(null)
   /* What the customer sent with the complaint. Loaded when a ticket is opened
      rather than with the queue: most tickets have none, and a request per row
      to find that out is a request per row wasted. */
@@ -445,13 +446,19 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
                   {selected.status === 'resolved' && (
                     <Btn variant="secondary" onClick={() => setOffline(true)}>They agreed on the phone</Btn>
                   )}
-                  <Btn variant="danger" className="c-action-bar__end" onClick={() => handleDelete(selected.id)}>Delete</Btn>
+                  <Btn variant="danger" className="c-action-bar__end" onClick={() => setDeleting(selected)}>Delete</Btn>
                 </div>
               </div>
             </div>
           ) : <EmptyState message="Click a ticket to see details" />}
         </SectionCard>
       </div>
+
+      <ConfirmDialog open={deleting !== null} onClose={() => setDeleting(null)}
+        onConfirm={() => { if (deleting) void handleDelete(deleting.id) }}
+        title="Delete ticket?"
+        message={`${deleting?.subject ?? 'This ticket'} will be removed along with its conversation. This can't be undone.`}
+        confirmLabel="Delete ticket" danger />
 
       {/* Resolving. The note is not paperwork — it is what the requester reads
           before deciding whether to agree, which is now a decision they make. */}

@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { Plus, Pause, Play, Trash2, Pencil, TriangleAlert, Image as ImageIcon, ExternalLink } from 'lucide-react'
 import {
   SectionCard, EmptyState, Btn, Modal, FormField, TextInput, Select,
-  Table, Td, toast, fmtInt, PageHeader, RowActions,
+  Table, Td, toast, fmtInt, PageHeader, RowActions, ConfirmDialog,
 } from './shared'
 import { Tabs } from '../ui/Tabs'
 import { KpiCard, KpiRow } from '../ui/KpiCard'
@@ -37,6 +37,7 @@ export function OperatorBanners() {
   const [snap, setSnap] = useState<BannerSnapshot | null>(null)
   const [tab, setTab] = useState<'banners' | 'slots'>('banners')
   const [editing, setEditing] = useState<BannerRow | 'new' | null>(null)
+  const [deleting, setDeleting] = useState<BannerRow | null>(null)
 
   const reload = useCallback(async () => setSnap(await loadBanners()), [])
   useEffect(() => { void reload() }, [reload])
@@ -205,7 +206,7 @@ export function OperatorBanners() {
                           : (b.status === 'paused' || b.status === 'draft') && { id: 'status', label: 'Set live', variant: 'secondary', icon: <Play size={12} />, srOnly: b.name ?? b.title,
                               onClick: () => void act(() => setBannerStatus({ id: b.id, status: 'live', actor: ACTOR }), 'Live') },
                         b.impressions === 0 && { id: 'delete', label: 'Delete', variant: 'danger', icon: <Trash2 size={12} />, srOnly: b.name ?? b.title,
-                          onClick: () => void act(() => deleteBanner({ id: b.id, actor: ACTOR }), 'Deleted') },
+                          onClick: () => setDeleting(b) },
                       ]} />
                     </Td>
                   </tr>
@@ -218,6 +219,12 @@ export function OperatorBanners() {
 
       {tab === 'banners' && snap.banners.length === 0 && <EmptyState message="No banners yet" />}
       </div>
+
+      <ConfirmDialog open={deleting !== null} onClose={() => setDeleting(null)}
+        onConfirm={() => { if (deleting) void act(() => deleteBanner({ id: deleting.id, actor: ACTOR }), 'Deleted') }}
+        title="Delete banner?"
+        message={`${deleting ? (deleting.name ?? deleting.title) : 'This banner'} will be removed. This can't be undone.`}
+        confirmLabel="Delete banner" danger />
 
       {editing && (
         <BannerEditor

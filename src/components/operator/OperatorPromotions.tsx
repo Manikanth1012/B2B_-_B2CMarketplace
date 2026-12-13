@@ -12,6 +12,7 @@ export function OperatorPromotions() {
   const [loading, setLoading] = useState(true)
   const [editModal, setEditModal] = useState<OperatorPromotion | null>(null)
   const [addModal, setAddModal] = useState(false)
+  const [deleting, setDeleting] = useState<OperatorPromotion | null>(null)
 
   useEffect(() => {
     supabase.from('operator_promotions').select('*').order('sort_order').then(({ data }) => {
@@ -94,7 +95,7 @@ export function OperatorPromotions() {
                     <RowActions label={p.name} actions={[
                       { id: 'edit', label: 'Edit', variant: 'secondary', srOnly: p.name, onClick: () => setEditModal(p) },
                       { id: 'toggle', label: p.status === 'active' ? 'Pause' : 'Resume', variant: 'secondary', srOnly: p.name, onClick: () => handleToggle(p) },
-                      { id: 'delete', label: 'Delete', variant: 'danger', srOnly: p.name, onClick: () => handleDelete(p.id) },
+                      { id: 'delete', label: 'Delete', variant: 'danger', srOnly: p.name, onClick: () => setDeleting(p) },
                     ]} />
                   </Td>
                 </tr>
@@ -105,6 +106,11 @@ export function OperatorPromotions() {
         )}
       </SectionCard>
 
+      <ConfirmDialog open={deleting !== null} onClose={() => setDeleting(null)}
+        onConfirm={() => { if (deleting) void handleDelete(deleting.id) }}
+        title="Delete promotion?"
+        message={`${deleting?.name ?? 'This promotion'} will be removed. This can't be undone.`}
+        confirmLabel="Delete promotion" danger />
       {(editModal || addModal) && <PromoModal promo={editModal} onClose={() => { setEditModal(null); setAddModal(false) }} onSave={handleSave} />}
     </div>
   )

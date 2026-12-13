@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { Pager, usePaging } from '../Pager'
 import { supabase } from '../../lib/supabase'
 import type { OperatorRole, OperatorUser } from '../../types'
-import { SectionCard, Table, Td, StatusPill, EmptyState, fmtDateTime, Btn, Modal, FormField, TextInput, Select, TextArea, toast, PageHeader, RowActions } from './shared'
+import { SectionCard, Table, Td, StatusPill, EmptyState, fmtDateTime, Btn, Modal, FormField, TextInput, Select, TextArea, toast, ConfirmDialog, PageHeader, RowActions } from './shared'
 import { Tabs } from '../ui/Tabs'
 import { StatusBadge } from '../ui/StatusBadge'
 import {
@@ -17,6 +17,8 @@ export function OperatorRoles() {
   const [tab, setTab] = useState<'roles' | 'users'>('roles')
   const [editRole, setEditRole] = useState<OperatorRole | null>(null)
   const [addRoleModal, setAddRoleModal] = useState(false)
+  const [deletingRole, setDeletingRole] = useState<OperatorRole | null>(null)
+  const [removingUser, setRemovingUser] = useState<OperatorUser | null>(null)
   const [addUserModal, setAddUserModal] = useState(false)
   const [editUser, setEditUser] = useState<OperatorUser | null>(null)
   /* What the console actually has. The form used to ask an operator to type
@@ -132,7 +134,7 @@ export function OperatorRoles() {
                     <Td>
                       <RowActions label={r.name} actions={[
                         { id: 'edit', label: 'Edit', variant: 'secondary', srOnly: r.name, onClick: () => setEditRole(r) },
-                        { id: 'delete', label: 'Delete', variant: 'danger', srOnly: r.name, onClick: () => handleDeleteRole(r.id) },
+                        { id: 'delete', label: 'Delete', variant: 'danger', srOnly: r.name, onClick: () => setDeletingRole(r) },
                       ]} />
                     </Td>
                   </tr>
@@ -161,7 +163,7 @@ export function OperatorRoles() {
                   <Td>
                     <RowActions label={u.name} actions={[
                       { id: 'edit', label: 'Edit', variant: 'secondary', srOnly: u.name, onClick: () => setEditUser(u) },
-                      { id: 'remove', label: 'Remove', variant: 'danger', srOnly: u.name, onClick: () => handleDeleteUser(u.id) },
+                      { id: 'remove', label: 'Remove', variant: 'danger', srOnly: u.name, onClick: () => setRemovingUser(u) },
                     ]} />
                   </Td>
                 </tr>
@@ -173,6 +175,16 @@ export function OperatorRoles() {
         </div>
       )}
 
+      <ConfirmDialog open={deletingRole !== null} onClose={() => setDeletingRole(null)}
+        onConfirm={() => { if (deletingRole) void handleDeleteRole(deletingRole.id) }}
+        title="Delete role?"
+        message={`${deletingRole?.name ?? 'This role'} will be removed. This can't be undone.`}
+        confirmLabel="Delete role" danger />
+      <ConfirmDialog open={removingUser !== null} onClose={() => setRemovingUser(null)}
+        onConfirm={() => { if (removingUser) void handleDeleteUser(removingUser.id) }}
+        title="Remove user?"
+        message={`${removingUser?.name ?? 'This user'} will be removed from the operator team. This can't be undone.`}
+        confirmLabel="Remove user" danger />
       {(editRole || addRoleModal) && <RoleModal role={editRole} caps={caps} cats={cats} onClose={() => { setEditRole(null); setAddRoleModal(false) }} onSave={handleSaveRole} />}
       {(editUser || addUserModal) && <UserModal user={editUser} roles={roles} onClose={() => { setEditUser(null); setAddUserModal(false) }} onSave={handleSaveUser} />}
     </div>
