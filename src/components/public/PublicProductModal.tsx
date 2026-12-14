@@ -66,7 +66,7 @@ export function PublicProductModal({ product, onClose, onAddToBasket, onNotifyMe
         tabIndex={-1}
         onClick={e => e.stopPropagation()}
         style={{
-          background: 'white', borderRadius: 'var(--radius-lg)', boxShadow: 'var(--shadow-lg)',
+          background: 'var(--surface)', borderRadius: 'var(--radius-lg)', boxShadow: 'var(--shadow-lg)',
           width: 'min(920px, 100%)', padding: '24px', position: 'relative', outline: 'none',
         }}
       >
@@ -75,7 +75,7 @@ export function PublicProductModal({ product, onClose, onAddToBasket, onNotifyMe
           aria-label="Close"
           style={{
             position: 'absolute', top: '14px', right: '14px', zIndex: 1,
-            background: 'white', border: '1px solid var(--border)', borderRadius: '50%',
+            background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '50%',
             width: '32px', height: '32px', display: 'flex', alignItems: 'center',
             justifyContent: 'center', cursor: 'pointer', color: 'var(--text-secondary)',
           }}

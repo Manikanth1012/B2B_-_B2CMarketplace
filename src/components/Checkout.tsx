@@ -425,7 +425,7 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
                           display: 'flex', alignItems: 'flex-start', gap: '10px', textAlign: 'left',
                           padding: '12px 14px', borderRadius: 'var(--radius)', cursor: 'pointer',
                           border: `1px solid ${chosen === a.id ? 'var(--brand-accent-dark)' : 'var(--border)'}`,
-                          background: chosen === a.id ? 'rgba(0, 198, 181, 0.06)' : 'white',
+                          background: chosen === a.id ? 'var(--bg-alt)' : 'var(--surface)',
                         }}
                       >
                         <MapPin size={15} style={{ marginTop: '2px', color: chosen === a.id ? 'var(--brand-accent-dark)' : 'var(--text-tertiary)', flexShrink: 0 }} />
@@ -533,7 +533,7 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
                             padding: '16px',
                             borderRadius: 'var(--radius)',
                             border: on ? '2px solid var(--brand-accent)' : '1px solid var(--border)',
-                            background: on ? 'rgba(0, 198, 181, 0.05)' : 'white',
+                            background: on ? 'var(--bg-alt)' : 'var(--surface)',
                             transition: 'all 150ms ease',
                             textAlign: 'left',
                             opacity: off ? 0.55 : 1,
@@ -546,14 +546,14 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
                           <div style={{ flex: 1 }}>
                             <div style={{ display: 'flex', gap: '8px', alignItems: 'baseline', flexWrap: 'wrap' }}>
                               <span style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>{m.label}</span>
-                              <span style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>
+                              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
                                 via {who} · {m.typical}
                               </span>
                               {/* The reason to choose it, on the row. A shopper
                                   who has to open the option to find out what it
                                   would cost a month does not open it. */}
                               {!off && each != null && months != null && (
-                                <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--brand-accent-dark)' }}>
+                                <span style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--brand-accent-dark)' }}>
                                   from {fmt(each)}/mo over {months} months
                                 </span>
                               )}
@@ -568,7 +568,7 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
                             {/* Whose money it is, before they pick it rather
                                 than after they are on somebody else's page. */}
                             {!off && isFinanced(m) && (
-                              <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', marginTop: '3px', fontStyle: 'italic' }}>
+                              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '3px', fontStyle: 'italic' }}>
                                 Indicative — {who} sets the plan and states any interest before you confirm. You repay them, not Aventa.
                               </div>
                             )}

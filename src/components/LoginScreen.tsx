@@ -98,8 +98,8 @@ const PERSONA_META: Record<Persona, { label: string; sub: string; user: string; 
     user: 'Rajesh Kumar · Nimbus Sensors',
     icon: <Store size={24} />,
     accentBg: 'rgba(94,75,155,0.2)',
-    accentFg: '#B8A4E8',
-    accentColor: '#7C63D6',
+    accentFg: 'var(--accent-on-dark-2)',
+    accentColor: 'var(--chart-5)',
   },
   enterprise: {
     label: 'Enterprise Buyer',
@@ -107,8 +107,8 @@ const PERSONA_META: Record<Persona, { label: string; sub: string; user: string; 
     user: 'Vikram Shah · SmartBuild Ltd',
     icon: <Building2 size={24} />,
     accentBg: 'rgba(0,107,107,0.25)',
-    accentFg: '#4FCDCD',
-    accentColor: '#006B6B',
+    accentFg: 'var(--info-border)',
+    accentColor: 'var(--teal-700)',
   },
 }
 
@@ -219,7 +219,7 @@ export function LoginScreen(
             style={{
               marginBottom: 'var(--space-6)', padding: 'var(--space-4)',
               borderRadius: 'var(--radius)', background: 'rgba(0, 198, 181, 0.16)',
-              border: '1px solid rgba(0, 198, 181, 0.4)', color: 'white',
+              border: '1px solid rgba(0, 198, 181, 0.4)', color: 'var(--surface)',
               fontSize: 'var(--text-sm)', textAlign: 'center', lineHeight: 1.5,
             }}
           >
@@ -229,7 +229,7 @@ export function LoginScreen(
         {demo && !selected ? (
           <>
             <div style={{ textAlign: 'center', marginBottom: 'var(--space-8)' }}>
-              <h1 style={{ color: 'white', fontSize: 'var(--text-3xl)', fontWeight: 800, marginBottom: 'var(--space-2)' }}>
+              <h1 style={{ color: 'var(--surface)', fontSize: 'var(--text-3xl)', fontWeight: 800, marginBottom: 'var(--space-2)' }}>
                 Welcome back
               </h1>
               <p style={{ color: 'rgba(255,255,255,0.6)', fontSize: 'var(--text-base)' }}>
@@ -271,7 +271,7 @@ export function LoginScreen(
                       {meta.icon}
                     </div>
                     <div style={{ flex: 1 }}>
-                      <div style={{ color: 'white', fontSize: 'var(--text-base)', fontWeight: 700 }}>{meta.label}</div>
+                      <div style={{ color: 'var(--surface)', fontSize: 'var(--text-base)', fontWeight: 700 }}>{meta.label}</div>
                       <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: 'var(--text-sm)', marginTop: '2px' }}>
                         {meta.sub}
                       </div>
@@ -285,7 +285,7 @@ export function LoginScreen(
         ) : (
           <>
             <div style={{
-              background: 'white',
+              background: 'var(--surface)',
               borderRadius: 'var(--radius-xl)',
               padding: 'var(--space-8)',
               boxShadow: 'var(--shadow-xl)',
@@ -345,11 +345,11 @@ export function LoginScreen(
                         flex: 1, textAlign: 'left', cursor: 'pointer',
                         padding: '9px 11px', borderRadius: 'var(--radius)',
                         border: `1px solid ${i === activeShopper ? 'var(--brand-accent)' : 'var(--border)'}`,
-                        background: i === activeShopper ? 'rgba(0, 198, 181, 0.06)' : 'white',
+                        background: i === activeShopper ? 'var(--bg-alt)' : 'var(--surface)',
                       }}
                     >
                       <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text)' }}>{c.where}</div>
-                      <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', marginTop: '1px' }}>{c.money}</div>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '1px' }}>{c.money}</div>
                     </button>
                   ))}
                 </div>
@@ -443,7 +443,7 @@ export function LoginScreen(
                 </div>
 
                 {resetNotice && (
-                  <div role="status" style={{ marginBottom: 'var(--space-4)', padding: 'var(--space-3)', borderRadius: 'var(--radius)', background: 'rgba(0, 198, 181, 0.16)', border: '1px solid rgba(0, 198, 181, 0.4)', color: 'white', fontSize: 'var(--text-xs)', lineHeight: 1.5 }}>
+                  <div role="status" style={{ marginBottom: 'var(--space-4)', padding: 'var(--space-3)', borderRadius: 'var(--radius)', background: 'rgba(0, 198, 181, 0.16)', border: '1px solid rgba(0, 198, 181, 0.4)', color: 'var(--surface)', fontSize: 'var(--text-xs)', lineHeight: 1.5 }}>
                     {resetNotice}
                   </div>
                 )}
@@ -454,7 +454,7 @@ export function LoginScreen(
                   style={{
                     width: '100%', padding: '14px',
                     borderRadius: 'var(--radius)',
-                    background: 'var(--brand-accent-dark)', color: 'white',
+                    background: 'var(--brand-accent-dark)', color: 'var(--surface)',
                     fontSize: 'var(--text-base)', fontWeight: 700,
                     border: 'none', cursor: loading ? 'not-allowed' : 'pointer',
                     opacity: loading ? 0.7 : 1,

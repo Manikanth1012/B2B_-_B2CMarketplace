@@ -215,7 +215,7 @@ export function KnowledgeBase({ persona, title, myRole = null, feedbackAs, previ
                           {/* Null, not zero, when nobody has voted — "0% helpful"
                               and "nobody has said" are different facts. */}
                           {helpfulness(f) !== null && (
-                            <span style={{ fontSize: '11px', color: 'var(--text-tertiary)' }}>
+                            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
                               {helpfulness(f)}% of {f.asked.toLocaleString()} readers found this helpful
                             </span>
                           )}
@@ -238,7 +238,7 @@ export function KnowledgeBase({ persona, title, myRole = null, feedbackAs, previ
             {shown.map(a => (
               <button key={a.id} onClick={() => setOpen(a)} style={{
                 textAlign: 'left', padding: '14px', borderRadius: 'var(--radius-md)',
-                border: '1px solid var(--border)', background: 'white', cursor: 'pointer',
+                border: '1px solid var(--border)', background: 'var(--surface)', cursor: 'pointer',
               }}>
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '4px' }}>
                   <span className="pill">{kbKind(a.kind).label}</span>

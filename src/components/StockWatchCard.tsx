@@ -109,7 +109,7 @@ export function StockWatchCard({ showToast, onAddToCart, onChanged }: {
         onConfirm={() => { if (cancelling) void cancel(cancelling) }}
         title="Cancel this alert?"
         message={cancelling ? `Cancel the alert for ${nameOf(cancelling)}? Nothing will be sent when it is back in stock.` : ''}
-        confirmLabel="Cancel alert"
+        confirmLabel="Cancel alert" cancelLabel="Keep it"
       />
     </div>
   )

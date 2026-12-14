@@ -163,7 +163,7 @@ function Pick({ busy, onChoose, onRegisterInstead }: {
             onClick={() => onChoose(d.subject, d.secret)}
             style={{
               textAlign: 'left', cursor: busy ? 'wait' : 'pointer', padding: '13px 15px',
-              borderRadius: 'var(--radius)', border: '1px solid var(--border)', background: 'white',
+              borderRadius: 'var(--radius)', border: '1px solid var(--border)', background: 'var(--surface)',
             }}>
             <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text)' }}>{d.who}</div>
             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>
@@ -206,7 +206,7 @@ function Outcome({ begun, busy, onProceed, onRegisterInstead }: {
         <>
           {step.step !== 'enter' && (
             <div style={{
-              background: 'white', border: '1px solid var(--border)',
+              background: 'var(--surface)', border: '1px solid var(--border)',
               borderRadius: 'var(--radius-md)', padding: '18px', marginTop: '20px',
             }}>
               <h2 style={{ fontSize: 'var(--text-sm)', fontWeight: 700, marginBottom: '10px' }}>
@@ -229,7 +229,7 @@ function Outcome({ begun, busy, onProceed, onRegisterInstead }: {
                   </span>
                 </div>
               ))}
-              <p style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginTop: '10px' }}>
+              <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '10px' }}>
                 <ShieldCheck size={11} style={{ verticalAlign: '-1px', color: 'var(--success)' }} /> verified by Aventa
                 on {begun.assertion.kyc_verified_on}. The rest is held by Aventa but not verified.
               </p>
@@ -286,7 +286,7 @@ function Confirm({ begun, busy, password, onPassword, onConfirm }: {
       </Callout>
 
       <div style={{
-        background: 'white', border: '1px solid var(--border)',
+        background: 'var(--surface)', border: '1px solid var(--border)',
         borderRadius: 'var(--radius-md)', padding: '20px', marginTop: '18px',
       }}>
         <FormField label="Marketplace password for this account" required>

@@ -117,7 +117,7 @@ export function Footer({ onNavigate }: FooterProps) {
 function FooterCol({ title, links }: { title: string; links: { label: string; onClick: () => void }[] }) {
   return (
     <div>
-      <h4 style={{ color: 'white', fontWeight: 600, fontSize: 'var(--text-sm)', marginBottom: '16px' }}>{title}</h4>
+      <h4 style={{ color: 'var(--surface)', fontWeight: 600, fontSize: 'var(--text-sm)', marginBottom: '16px' }}>{title}</h4>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
         {links.map((link) => (
           <button

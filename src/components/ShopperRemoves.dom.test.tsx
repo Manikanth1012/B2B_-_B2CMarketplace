@@ -70,7 +70,7 @@ describe('StockWatchCard cancel', () => {
     const user = await setup()
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText(/Widget Pro/)).toBeTruthy()
-    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await user.click(within(dialog).getByRole('button', { name: 'Keep it' }))
     expect(hoisted.deletes).toEqual([])
   })
   it('Confirm cancels it', async () => {

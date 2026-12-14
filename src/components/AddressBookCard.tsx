@@ -109,6 +109,7 @@ export function AddressBookCard({ showToast }: { showToast: (m: string) => void 
               >
                 <Trash2 size={13} aria-hidden="true" />
               </Btn>
+              {!canDelete(a, addresses) && <span className="av-hint av-hint--inline">Make another address the default first</span>}
             </div>
           </div>
         ))}

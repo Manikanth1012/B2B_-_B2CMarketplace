@@ -60,7 +60,7 @@ export function NotifyMeModal({ product, profile, onClose, onWatched }: {
         role="dialog"
         aria-modal="true"
         aria-label={`Tell me when ${product.name} is back`}
-        style={{ background: 'white', borderRadius: 'var(--radius-lg)', width: '100%', maxWidth: '440px', boxShadow: 'var(--shadow-lg)', overflow: 'hidden' }}
+        style={{ background: 'var(--surface)', borderRadius: 'var(--radius-lg)', width: '100%', maxWidth: '440px', boxShadow: 'var(--shadow-lg)', overflow: 'hidden' }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '20px 24px', borderBottom: '1px solid var(--border-light)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -88,8 +88,8 @@ export function NotifyMeModal({ product, profile, onClose, onWatched }: {
                     padding: '8px 16px', borderRadius: 'var(--radius)', cursor: 'pointer',
                     fontSize: 'var(--text-sm)', fontWeight: 600,
                     border: `1px solid ${channel === c ? 'var(--brand-accent-dark)' : 'var(--border)'}`,
-                    background: channel === c ? 'var(--brand-accent-dark)' : 'white',
-                    color: channel === c ? 'white' : 'var(--text-secondary)',
+                    background: channel === c ? 'var(--brand-accent-dark)' : 'var(--surface)',
+                    color: channel === c ? 'var(--surface)' : 'var(--text-secondary)',
                   }}
                 >
                   {c}

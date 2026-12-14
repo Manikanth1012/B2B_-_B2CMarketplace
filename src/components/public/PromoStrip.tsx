@@ -50,7 +50,7 @@ export function PromoStrip({ slides, onNavigate }: {
           }}>
             <div style={{
               fontSize: 'clamp(0.95rem, 1.5vw, var(--text-xl))', fontWeight: 800,
-              color: 'white', lineHeight: 1.2, letterSpacing: '-0.01em',
+              color: 'var(--surface)', lineHeight: 1.2, letterSpacing: '-0.01em',
             }}>
               {banner.title}
             </div>
