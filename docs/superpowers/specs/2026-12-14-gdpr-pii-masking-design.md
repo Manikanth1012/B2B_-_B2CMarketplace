@@ -127,3 +127,36 @@ Encryption at rest and right-to-erasure workflows are later items. They are list
 ## Order
 
 Built on its own branch, `pii-masking`, after spec 23. The operator screens that show personal data are switched to the protected views in the same branch.
+
+## Addendum (2026-12-14): who sees each field, set per field and per persona
+
+The user asked for a management page where the admin or operator chooses, for each field, whether it is PI or PII, whether it is masked, and for which personas. Section 1 already covers tagging and the masking rule. This addendum adds the "for which personas" part.
+
+**Visibility grid.** Each row of `pii_columns` gets a visibility grid, stored as a `visibility jsonb` column. It maps each audience to `full`, `masked` or `hidden`. `hidden` returns null instead of a masked value. The audiences are:
+
+| Audience | Who | Default |
+|---|---|---|
+| `role:<operator role id>` | each operator role, by id | `full` if the role holds the class capability (`pii.view_pi` or `pii.view_pii`), else `masked` |
+| `seller_counterparty` | a seller reading a buyer's data on orders and tickets they serve | `full` for shipping name, phone and address (needed to fulfil), `masked` for email, `hidden` for everything PII |
+| `business_colleague` | a business user reading another user of their own account | `full` |
+| `subject` | the person or account the data is about | always `full`; it cannot be changed (GDPR right of access) |
+
+**How a value is resolved.** `pii_reveal` looks up the caller's audience and that column's grid. The order of checks is:
+
+1. the scheduler or service role sees `full`;
+2. the data subject sees `full`;
+3. an active unmask grant gives `full` for its scope and duration;
+4. otherwise the grid decides;
+5. a role or audience missing from the grid falls back to the class capability for operators, and to the defaults above for sellers and colleagues.
+
+Unmask grants (section 4) still lift a `masked` or `hidden` value to `full`, but only for operators.
+
+**Screen.** On Governance › Data protection, the Columns tab opens a drawer per field with:
+
+- the class (PI or PII);
+- the masking rule;
+- a grid with one row per audience and three options (Full, Masked, Hidden).
+
+The subject row is shown but locked, with the reason. A Roles summary shows, per role, how many fields it sees in full, masked or hidden. Changes need `pii.view_pii`, are audited with before and after values, and take effect immediately.
+
+**Seed.** The grids are filled from today's behaviour, so nothing changes on the day the migration runs. The exceptions are the safer seller defaults above: buyer emails become masked and PII becomes hidden for sellers. The self-check confirms that the demo operator's view is unchanged and that a seller still sees the shipping details on their own orders.
