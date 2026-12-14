@@ -1,20 +1,10 @@
 {
   "total": {
-    "fontSize": 70,
-    "hex": 62,
-    "radius": 24
+    "fontSize": 57,
+    "hex": 27,
+    "radius": 16
   },
   "files": {
-    "components/AccountView.tsx": {
-      "fontSize": 0,
-      "hex": 9,
-      "radius": 1
-    },
-    "components/AddressBookCard.tsx": {
-      "fontSize": 1,
-      "hex": 0,
-      "radius": 1
-    },
     "components/BillDocument.tsx": {
       "fontSize": 1,
       "hex": 1,
@@ -60,28 +50,8 @@
       "hex": 0,
       "radius": 0
     },
-    "components/MyNumberCard.tsx": {
-      "fontSize": 2,
-      "hex": 4,
-      "radius": 1
-    },
-    "components/MyReviewsCard.tsx": {
-      "fontSize": 1,
-      "hex": 7,
-      "radius": 1
-    },
-    "components/NotificationPreferencesView.tsx": {
-      "fontSize": 0,
-      "hex": 0,
-      "radius": 1
-    },
     "components/OnboardingJourney.tsx": {
       "fontSize": 6,
-      "hex": 0,
-      "radius": 0
-    },
-    "components/OrderParts.tsx": {
-      "fontSize": 1,
       "hex": 0,
       "radius": 0
     },
@@ -95,30 +65,10 @@
       "hex": 0,
       "radius": 0
     },
-    "components/PrivacyCard.tsx": {
-      "fontSize": 0,
-      "hex": 10,
-      "radius": 2
-    },
     "components/ProductDetail.tsx": {
       "fontSize": 0,
       "hex": 4,
       "radius": 2
-    },
-    "components/RewardsView.tsx": {
-      "fontSize": 0,
-      "hex": 1,
-      "radius": 0
-    },
-    "components/StockWatchCard.tsx": {
-      "fontSize": 0,
-      "hex": 4,
-      "radius": 1
-    },
-    "components/WalletCard.tsx": {
-      "fontSize": 8,
-      "hex": 0,
-      "radius": 0
     },
     "components/operator/ApplicationsQueue.tsx": {
       "fontSize": 5,
