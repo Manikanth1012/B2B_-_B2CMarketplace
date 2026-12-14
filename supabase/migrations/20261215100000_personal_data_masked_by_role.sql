@@ -1219,6 +1219,64 @@ begin
   return v_n;
 end $$;
 
+/* ======================================= 8b. a seller's bank change, in SQL === */
+
+/* Confirming a seller's requested bank change used to copy the pending values
+   from what the screen had read into the live columns. The screen now reads
+   the protected view, where an operator without pii.view_pii sees
+   `•••• 1234`, and that string would have become the account settlements pay
+   to. The promotion happens here instead, from the row itself, and the client
+   sends no bank values at all. Operator only, Settlement held (scoped or
+   full), audited. */
+create or replace function public.confirm_partner_bank_change(p_partner_id text, p_by text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<cb>>
+declare
+  v_by text;
+  v_n  integer;
+begin
+  if auth.uid() is null or coalesce(public.current_persona(), '') <> 'operator' then
+    raise exception using errcode = '42501', message = 'Only an operator can confirm a bank change.';
+  end if;
+  if public.operator_capability_level('settlement') not in ('scoped', 'full') then
+    raise exception using errcode = '42501', message = 'Confirming a bank change needs a role that holds Settlement.';
+  end if;
+  v_by := coalesce(nullif(btrim(coalesce(p_by, '')), ''), public.risk_operator_name());
+
+  update public.partner_bank b
+     set holder = b.pending_holder, bank = b.pending_bank, branch = b.pending_branch,
+         account = b.pending_account,
+         local_code = coalesce(b.pending_local, b.local_code),
+         swift = coalesce(b.pending_swift, b.swift),
+         /* A new account is a new instruction; the old verification does not
+            carry across. */
+         verified = true, verified_on = current_date, verified_by = v_by,
+         method = 'Two micro-deposits matched',
+         pending_status = 'none',
+         pending_holder = null, pending_bank = null, pending_branch = null, pending_account = null,
+         pending_local = null, pending_swift = null, pending_why = null,
+         pending_requested_on = null, pending_requested_by = null,
+         pending_decided_on = null, pending_decided_by = null, pending_note = null
+   where b.partner_id = p_partner_id and b.pending_status = 'submitted';
+  get diagnostics v_n = row_count;
+  if v_n = 0 then
+    raise exception using errcode = '22023', message = 'There is no change waiting on this account.';
+  end if;
+
+  insert into public.operator_audit_log
+    (id, when_ts, actor, role, action, object, category, severity, before_val, after_val, outcome)
+  values
+    ('AUD-BNK-' || replace(gen_random_uuid()::text, '-', ''), now(), v_by,
+     coalesce((select r.name from public.operator_roles r where r.id = public.current_operator_role_id()),
+              'Marketplace operations'),
+     'bank.change.confirmed', p_partner_id, 'Partners', 'high', null,
+     'Settlement account changed. Settlements from the next run pay to the new account.', 'success');
+  return jsonb_build_object('partner_id', p_partner_id, 'confirmed', true);
+end $$;
+
+revoke all on function public.confirm_partner_bank_change(text, text) from public, anon;
+grant execute on function public.confirm_partner_bank_change(text, text) to authenticated;
+
 /* ============================================ 9. editing the catalogue === */
 
 /* Tag a column, or change a tag's class, kind, rule or note. A new tag must be

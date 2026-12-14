@@ -125,6 +125,15 @@ describe('personal data migration', () => {
     expect(sql).toContain("raise exception 'an analyst added a second operator row for themselves'")
   })
 
+  it('promotes a seller\'s pending bank change in SQL, never from what a screen read', () => {
+    const cb = fn('confirm_partner_bank_change')
+    expect(cb).toContain('account = b.pending_account')
+    expect(cb).toContain("b.pending_status = 'submitted'")
+    expect(cb).toContain("operator_capability_level('settlement') not in ('scoped', 'full')")
+    expect(cb).toContain("errcode = '42501'")
+    expect(cb).toContain("'bank.change.confirmed'")
+  })
+
   it('has a help article for the screen', () => {
     expect(sql).toContain("'op-dataprotection'")
   })
