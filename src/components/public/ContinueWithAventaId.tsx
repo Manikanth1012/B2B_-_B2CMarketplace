@@ -105,14 +105,10 @@ export function ContinueWithAventaId({ onLeave, onRegisterInstead, onDone }: {
   }
 
   return (
-    <div style={{ background: 'var(--bg-alt)', minHeight: '70vh' }}>
-      <div className="container" style={{ paddingTop: '32px', paddingBottom: '56px', maxWidth: '640px' }}>
+    <div className="sx-ContinueWithAventaId-1">
+      <div className="container sx-ContinueWithAventaId-2" >
         <button onClick={stage.at === 'pick' ? onLeave : () => setStage({ at: 'pick' })}
-          style={{
-            background: 'none', border: 'none', padding: 0, cursor: 'pointer', marginBottom: '18px',
-            display: 'inline-flex', alignItems: 'center', gap: '6px',
-            fontSize: 'var(--text-sm)', color: 'var(--text-secondary)',
-          }}>
+          className="sx-ContinueWithAventaId-3">
           <ArrowLeft size={15} /> {stage.at === 'pick' ? 'Back' : 'Use a different Aventa ID'}
         </button>
 
@@ -141,10 +137,10 @@ function Pick({ busy, onChoose, onRegisterInstead }: {
 }) {
   return (
     <>
-      <h1 style={{ fontSize: 'var(--text-3xl)', fontWeight: 800, color: 'var(--text)' }}>
+      <h1 className="sx-ContinueWithAventaId-4">
         Continue with Aventa ID
       </h1>
-      <p style={{ fontSize: 'var(--text-md)', color: 'var(--text-secondary)', marginTop: '10px', lineHeight: 1.6 }}>
+      <p className="sx-ContinueWithAventaId-5">
         If you already have an Aventa account, the marketplace can open one from it. Your name, number,
         address and verified identity come across — there is nothing to fill in.
       </p>
@@ -157,23 +153,20 @@ function Pick({ busy, onChoose, onRegisterInstead }: {
         straight back. Pick a subscriber below to see what the marketplace does with what it is told.
       </Callout>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '18px' }}>
+      <div className="sx-ContinueWithAventaId-6">
         {DEMO_IDENTITIES.map(d => (
           <button key={d.subject} type="button" disabled={busy}
             onClick={() => onChoose(d.subject, d.secret)}
-            style={{
-              textAlign: 'left', cursor: busy ? 'wait' : 'pointer', padding: '13px 15px',
-              borderRadius: 'var(--radius)', border: '1px solid var(--border)', background: 'var(--surface)',
-            }}>
-            <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text)' }}>{d.who}</div>
-            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>
+            className="sx-ContinueWithAventaId-7" style={{ cursor: busy ? 'wait' : 'pointer' }}>
+            <div className="sx-ContinueWithAventaId-8">{d.who}</div>
+            <div className="sx-ContinueWithAventaId-9">
               {d.shows}
             </div>
           </button>
         ))}
       </div>
 
-      <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '20px' }}>
+      <p className="sx-ContinueWithAventaId-10">
         No Aventa account?{' '}
         <button onClick={onRegisterInstead} style={link}>Create one here instead</button> — it takes a minute.
       </p>
@@ -191,13 +184,13 @@ function Outcome({ begun, busy, onProceed, onRegisterInstead }: {
 
   return (
     <>
-      <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>{step.title}</h1>
-      <p style={{ fontSize: 'var(--text-md)', color: 'var(--text-secondary)', marginTop: '10px', lineHeight: 1.6 }}>
+      <h1 className="sx-ContinueWithAventaId-11">{step.title}</h1>
+      <p className="sx-ContinueWithAventaId-5">
         {step.detail}
       </p>
 
       {step.step === 'stop' ? (
-        <div style={{ marginTop: '22px' }}>
+        <div className="sx-ContinueWithAventaId-12">
           {/* A refusal here is about a fact the telco holds, so there is nothing
               to retry. The way on is the ordinary form. */}
           <Btn onClick={onRegisterInstead}>Create an account instead</Btn>
@@ -205,20 +198,14 @@ function Outcome({ begun, busy, onProceed, onRegisterInstead }: {
       ) : (
         <>
           {step.step !== 'enter' && (
-            <div style={{
-              background: 'var(--surface)', border: '1px solid var(--border)',
-              borderRadius: 'var(--radius-md)', padding: '18px', marginTop: '20px',
-            }}>
-              <h2 style={{ fontSize: 'var(--text-sm)', fontWeight: 700, marginBottom: '10px' }}>
+            <div className="sx-ContinueWithAventaId-13">
+              <h2 className="sx-ContinueWithAventaId-14">
                 What Aventa is telling the marketplace
               </h2>
               {rows.map(r => (
-                <div key={r.label} style={{
-                  display: 'flex', justifyContent: 'space-between', gap: '16px',
-                  padding: '7px 0', borderBottom: '1px solid var(--border-light)',
-                }}>
-                  <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)' }}>{r.label}</span>
-                  <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600, textAlign: 'right' }}>
+                <div key={r.label} className="sx-ContinueWithAventaId-15">
+                  <span className="sx-ContinueWithAventaId-16">{r.label}</span>
+                  <span className="sx-ContinueWithAventaId-17">
                     {r.value}
                     {/* Which of these the telco actually verified, rather than
                         letting a plan name sit beside a checked address and
@@ -229,7 +216,7 @@ function Outcome({ begun, busy, onProceed, onRegisterInstead }: {
                   </span>
                 </div>
               ))}
-              <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '10px' }}>
+              <p className="sx-ContinueWithAventaId-18">
                 <ShieldCheck size={11} style={{ verticalAlign: '-1px', color: 'var(--success)' }} /> verified by Aventa
                 on {begun.assertion.kyc_verified_on}. The rest is held by Aventa but not verified.
               </p>
@@ -237,21 +224,21 @@ function Outcome({ begun, busy, onProceed, onRegisterInstead }: {
           )}
 
           {step.step === 'open' && (
-            <div style={{ marginTop: '16px' }}>
-              <h3 style={{ fontSize: 'var(--text-sm)', fontWeight: 700, marginBottom: '6px' }}>
+            <div className="sx-ContinueWithAventaId-19">
+              <h3 className="sx-ContinueWithAventaId-20">
                 What you will still be asked for
               </h3>
               {/* "Nothing to fill in" followed by a payment form at checkout is
                   a promise that was not quite true. */}
               {stillNeeded().map(s => (
-                <div key={s} style={{ display: 'flex', gap: '7px', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', padding: '2px 0' }}>
+                <div key={s} className="sx-ContinueWithAventaId-21">
                   <Info size={14} style={{ marginTop: 2, flexShrink: 0, color: 'var(--text-tertiary)' }} /> {s}
                 </div>
               ))}
             </div>
           )}
 
-          <div style={{ marginTop: '22px' }}>
+          <div className="sx-ContinueWithAventaId-12">
             <Btn disabled={busy} onClick={onProceed}>{busy ? 'Working…' : step.action}</Btn>
           </div>
         </>
@@ -268,10 +255,10 @@ function Confirm({ begun, busy, password, onPassword, onConfirm }: {
 }) {
   return (
     <>
-      <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>
+      <h1 className="sx-ContinueWithAventaId-11">
         Sign in once to link them
       </h1>
-      <p style={{ fontSize: 'var(--text-md)', color: 'var(--text-secondary)', marginTop: '10px', lineHeight: 1.6 }}>
+      <p className="sx-ContinueWithAventaId-5">
         This proves the marketplace account on <strong>{begun.assertion.email}</strong> is yours. After this,
         either your Aventa ID or your password will sign you in.
       </p>
@@ -285,10 +272,7 @@ function Confirm({ begun, busy, password, onPassword, onConfirm }: {
         This is asked once and never again.
       </Callout>
 
-      <div style={{
-        background: 'var(--surface)', border: '1px solid var(--border)',
-        borderRadius: 'var(--radius-md)', padding: '20px', marginTop: '18px',
-      }}>
+      <div className="sx-ContinueWithAventaId-22">
         <FormField label="Marketplace password for this account" required>
           <TextInput type="password" value={password} autoFocus
             onChange={e => onPassword(e.target.value)}
