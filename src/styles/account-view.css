@@ -194,3 +194,39 @@
 /* The notification on/off switch is a 44×24 pill drawn by its own size; the
    floor would square it off (it meets the 24px AA minimum on its own). */
 .acct-page button:not(.np-switch) { min-height: 44px; }
+
+/* ---------- Card lists (StockWatchCard, AddressBookCard, MyNumberCard, MyReviewsCard, PrivacyCard, WalletCard) ---------- */
+.av-head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.av-head__icon { display: inline-flex; flex-shrink: 0; color: var(--brand-accent-dark); }
+.av-head__title { margin: 0; font-size: var(--text-lg); font-weight: 700; color: var(--text); }
+.av-lede { margin: 0 0 20px; font-size: var(--text-sm); color: var(--text-secondary); }
+.av-list { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.av-item {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; min-width: 0;
+  padding: 12px; border-radius: var(--radius); border: 1px solid var(--border-light); background: var(--bg-card);
+}
+.av-item--muted { background: var(--bg-alt); }
+.av-item__main { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+.av-item__title { font-size: var(--text-sm); font-weight: 600; color: var(--text); }
+.av-item__sub { font-size: var(--text-xs); color: var(--text-secondary); }
+.av-item__aside { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0; }
+.av-item__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.av-form { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 12px; min-width: 0; }
+.av-form__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.av-hint { margin: 0; font-size: var(--text-xs); line-height: 1.5; color: var(--text-secondary); }
+.av-error { font-size: var(--text-xs); color: var(--danger); }
+.av-mono { font-family: var(--font-mono); font-size: var(--text-xs); }
+.av-callout {
+  display: flex; flex-direction: column; gap: 8px; padding: 12px;
+  border-radius: var(--radius); border: 1px solid var(--warning-border); background: var(--warning-bg); color: var(--warning);
+}
+.av-callout--success { border-color: var(--success-border); background: var(--success-bg); color: var(--success); }
+.av-callout__title { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); font-weight: 600; }
+.av-callout p { margin: 0; font-size: var(--text-xs); line-height: 1.5; }
+.av-item--selected { border-color: var(--brand-accent-dark); }
+.av-item__head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.av-item__sub--note { font-style: italic; color: var(--text-tertiary); }
+.av-item__sub--tertiary { color: var(--text-tertiary); }
+.av-danger-btn { color: var(--danger); }
+.av-danger-btn:disabled { opacity: 0.4; }
+.av-self-start { align-self: flex-start; }

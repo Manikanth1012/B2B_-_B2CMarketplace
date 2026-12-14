@@ -6,6 +6,9 @@ import {
   orderWatches, watchState, watchStateLabel, isOpen, WATCH_CAVEAT, type Watch,
 } from '../lib/stockWatch'
 import { formatDateOnly } from '../lib/subscriptions'
+import { StatusBadge } from './ui/StatusBadge'
+import { Btn } from './ui/Btn'
+import { ConfirmDialog } from './ui/ConfirmDialog'
 
 /* "Waiting for stock" — what the shopper has asked to be told about, and on which
    channel. The prototype's table, with its three states kept distinct. */
@@ -20,6 +23,7 @@ export function StockWatchCard({ showToast, onAddToCart, onChanged }: {
 }) {
   const [watches, setWatches] = useState<Watch[]>([])
   const [products, setProducts] = useState<Record<string, Product>>({})
+  const [cancellingId, setCancellingId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     const { data } = await supabase.from('stock_watch').select('*')
@@ -45,71 +49,68 @@ export function StockWatchCard({ showToast, onAddToCart, onChanged }: {
   if (watches.length === 0) return <></>
 
   const open = watches.filter(isOpen).length
+  const cancelling = watches.find(w => w.id === cancellingId) ?? null
+  const nameOf = (w: Watch) => products[w.product_id]?.name ?? w.product_id
 
   return (
     <div className="av-panel">
-      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
-        <span style={{ color: 'var(--brand-accent-dark)' }}><Bell size={18} /></span>
-        <h2 style={{ fontWeight: 700, fontSize: 'var(--text-lg)' }}>Waiting for stock</h2>
+      <div className="av-head">
+        <span className="av-head__icon"><Bell size={18} aria-hidden="true" /></span>
+        <h2 className="av-head__title">Waiting for stock</h2>
       </div>
-      <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginBottom: '20px' }}>
+      <p className="av-lede">
         {open} waiting · {WATCH_CAVEAT.toLowerCase()}
       </p>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+      <div className="av-list">
         {orderWatches(watches).map(w => {
           const product = products[w.product_id]
           const state = watchState(w, product)
           return (
-            <div key={w.id} style={{
-              display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '12px',
-              padding: '12px', borderRadius: 'var(--radius)',
-              border: '1px solid var(--border-light)',
-              background: state === 'told' ? 'var(--bg-alt)' : 'white',
-            }}>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>
+            <div key={w.id} className={`av-item${state === 'told' ? ' av-item--muted' : ''}`}>
+              <div className="av-item__main">
+                <div className="av-item__title">
                   {product?.name ?? w.product_id}
                 </div>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                <div className="av-item__sub">
                   {product?.seller}
                 </div>
                 {/* The channel is part of what was promised, so it is shown. */}
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
+                <div className="av-item__sub">
                   {w.channel} · {w.to_address} · asked {formatDateOnly(w.since)}
                 </div>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px', flexShrink: 0 }}>
-                <span style={{
-                  padding: '2px 10px', borderRadius: '999px', fontSize: 'var(--text-xs)', fontWeight: 700,
-                  background: state === 'back' ? '#DCFCE7' : state === 'waiting' ? '#FEF3C7' : 'var(--border-light)',
-                  color: state === 'back' ? '#15803D' : state === 'waiting' ? '#92400E' : 'var(--text-tertiary)',
-                }}>
+              <div className="av-item__aside">
+                <StatusBadge tone={state === 'back' ? 'success' : state === 'waiting' ? 'warning' : 'neutral'}>
                   {watchStateLabel(state, w.notified_at ? formatDateOnly(w.notified_at) : null)}
-                </span>
+                </StatusBadge>
 
                 {/* Back in stock and not yet told: the thing they asked for is
                     buyable now, so offer it rather than making them go and find it. */}
                 {state === 'back' && product && onAddToCart && (
-                  <button onClick={() => onAddToCart(product)} className="btn btn-primary btn-sm">
+                  <Btn size="sm" onClick={() => onAddToCart(product)}>
                     Add to basket
-                  </button>
+                  </Btn>
                 )}
                 {isOpen(w) && (
-                  <button
-                    onClick={() => cancel(w)}
-                    className="btn btn-secondary btn-sm"
-                    style={{ display: 'flex', alignItems: 'center', gap: '4px' }}
-                  >
-                    <X size={12} /> Cancel
-                  </button>
+                  <Btn size="sm" variant="secondary" onClick={() => setCancellingId(w.id)}>
+                    <X size={12} aria-hidden="true" /> Cancel
+                  </Btn>
                 )}
               </div>
             </div>
           )
         })}
       </div>
+
+      <ConfirmDialog
+        open={cancelling !== null} onClose={() => setCancellingId(null)} danger
+        onConfirm={() => { if (cancelling) void cancel(cancelling) }}
+        title="Cancel this alert?"
+        message={cancelling ? `Cancel the alert for ${nameOf(cancelling)}? Nothing will be sent when it is back in stock.` : ''}
+        confirmLabel="Cancel alert"
+      />
     </div>
   )
 }
