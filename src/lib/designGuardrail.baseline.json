@@ -1,8 +1,8 @@
 {
   "total": {
-    "fontSize": 57,
-    "hex": 27,
-    "radius": 16
+    "fontSize": 32,
+    "hex": 18,
+    "radius": 10
   },
   "files": {
     "components/BillDocument.tsx": {
@@ -10,43 +10,13 @@
       "hex": 1,
       "radius": 3
     },
-    "components/Checkout.tsx": {
-      "fontSize": 3,
-      "hex": 0,
-      "radius": 0
-    },
     "components/ClearanceStamp.tsx": {
       "fontSize": 0,
       "hex": 0,
       "radius": 2
     },
-    "components/CompareTray.tsx": {
-      "fontSize": 1,
-      "hex": 0,
-      "radius": 0
-    },
     "components/EvidenceLink.tsx": {
       "fontSize": 2,
-      "hex": 0,
-      "radius": 0
-    },
-    "components/Header.tsx": {
-      "fontSize": 1,
-      "hex": 0,
-      "radius": 0
-    },
-    "components/KnowledgeBase.tsx": {
-      "fontSize": 1,
-      "hex": 0,
-      "radius": 0
-    },
-    "components/LoginScreen.tsx": {
-      "fontSize": 1,
-      "hex": 4,
-      "radius": 0
-    },
-    "components/MarketPicker.tsx": {
-      "fontSize": 5,
       "hex": 0,
       "radius": 0
     },
@@ -55,20 +25,10 @@
       "hex": 0,
       "radius": 0
     },
-    "components/PaymentGateway.tsx": {
-      "fontSize": 6,
-      "hex": 1,
-      "radius": 1
-    },
     "components/PriceBookEditor.tsx": {
       "fontSize": 5,
       "hex": 0,
       "radius": 0
-    },
-    "components/ProductDetail.tsx": {
-      "fontSize": 0,
-      "hex": 4,
-      "radius": 2
     },
     "components/operator/ApplicationsQueue.tsx": {
       "fontSize": 5,
@@ -109,26 +69,6 @@
       "fontSize": 2,
       "hex": 0,
       "radius": 0
-    },
-    "components/public/ApplyToSell.tsx": {
-      "fontSize": 6,
-      "hex": 0,
-      "radius": 0
-    },
-    "components/public/CategoryShowcase.tsx": {
-      "fontSize": 0,
-      "hex": 0,
-      "radius": 1
-    },
-    "components/public/ContinueWithAventaId.tsx": {
-      "fontSize": 1,
-      "hex": 0,
-      "radius": 0
-    },
-    "components/public/RegisterShopper.tsx": {
-      "fontSize": 0,
-      "hex": 0,
-      "radius": 2
     },
     "components/ui/AventaWordmark.tsx": {
       "fontSize": 0,
