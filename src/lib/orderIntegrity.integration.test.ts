@@ -17,6 +17,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import { signIn, signOut } from './authRepo'
 
 const SHOPPER = { email: 'priya.raman@example.com', password: 'demo1234' }
@@ -35,7 +36,7 @@ const skipUnlessApplied = (ctx: { skip: () => void }) => {
 }
 
 async function readBack() {
-  const o = await supabase.from('orders').select('*').eq('order_ref', REF).maybeSingle()
+  const o = await supabase.from(await piiSource('orders')).select('*').eq('order_ref', REF).maybeSingle()
   const l = o.data
     ? await supabase.from('order_items').select('*').eq('order_id', (o.data as Row).id).order('id')
     : { data: [], error: null }

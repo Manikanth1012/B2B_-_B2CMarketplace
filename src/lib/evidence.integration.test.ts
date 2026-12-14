@@ -13,6 +13,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import { signIn, signOut } from './authRepo'
 import { canOpen } from './evidence'
 import type { Viewer } from './evidence'
@@ -38,7 +39,7 @@ let steps: Step[] = []
 beforeAll(async () => {
   await signIn(OPERATOR.email, OPERATOR.password)
   const [d, e, s] = await Promise.all([
-    supabase.from('onboarding_documents').select('id,partner_id,name,path'),
+    piiSource('onboarding_documents').then(src => supabase.from(src).select('id,partner_id,name,path')),
     supabase.from('partner_category_evidence').select('id,partner_id,document,path,submitted_at'),
     supabase.from('enterprise_onboarding').select('id,account_id,documents,document_paths'),
   ])

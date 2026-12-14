@@ -12,6 +12,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import { signIn, signOut } from './authRepo'
 import {
   loadAdmin, inviteMember, changeRole, changeStatus, saveRole, deleteRole,
@@ -162,17 +163,24 @@ describe('what the account is not allowed to do to itself', () => {
 describe('a full round trip: invite, move, suspend, remove', () => {
   let book: AdminBook
   const email = 'integration.test@smartbuild.in'
+  /* The email is not filterable on the base table (spec 25): find the ids
+     through the protected view, then delete by id. */
+  const removeInvited = async () => {
+    const { data } = await supabase.from(await piiSource('enterprise_users')).select('id').eq('email', email)
+    const ids = ((data ?? []) as { id: string }[]).map(r => r.id)
+    if (ids.length) await supabase.from('enterprise_users').delete().in('id', ids)
+  }
 
   beforeAll(async () => {
     await signIn(ENTERPRISE.email, ENTERPRISE.password)
     book = await loadAdmin()
     /* Clear anything a previous failed run left behind. */
-    await supabase.from('enterprise_users').delete().eq('email', email)
+    await removeInvited()
     book = await loadAdmin()
   })
 
   afterAll(async () => {
-    await supabase.from('enterprise_users').delete().eq('email', email)
+    await removeInvited()
     await signOut()
   })
 

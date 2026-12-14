@@ -12,6 +12,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import { signIn, signOut } from './authRepo'
 import {
   loadFields, loadMarkets, startApplication, resumeApplication, saveAnswer, submitApplication,
@@ -50,7 +51,7 @@ afterAll(async () => {
     await supabase.from('applications').delete().eq('id', ref)
   }
 
-  const { data } = await supabase.from('applications')
+  const { data } = await supabase.from(await piiSource('applications'))
     .select('id, company').like('email', '%@integration.test')
   const strays = ((data ?? []) as { id: string; company: string }[])
     .map(r => `${r.id} ${r.company}`)
@@ -717,12 +718,13 @@ describe('the desk accepts an application', () => {
     if (!res.ok) return
     partnerId = res.value.partner_id
 
+    const [partnersSrc, contactsSrc] = await Promise.all([piiSource('partners'), piiSource('partner_contacts')])
     const [p, gates, tasks, markets, contacts, events] = await Promise.all([
-      supabase.from('partners').select('*').eq('id', partnerId).maybeSingle(),
+      supabase.from(partnersSrc).select('*').eq('id', partnerId).maybeSingle(),
       supabase.from('onboarding_gates').select('*').eq('partner_id', partnerId).order('gate_order'),
       supabase.from('onboarding_tasks').select('*').eq('partner_id', partnerId),
       supabase.from('partner_markets').select('*').eq('partner_id', partnerId),
-      supabase.from('partner_contacts').select('*').eq('partner_id', partnerId),
+      supabase.from(contactsSrc).select('*').eq('partner_id', partnerId),
       supabase.from('partner_lifecycle_events').select('*').eq('partner_id', partnerId),
     ])
 
@@ -761,7 +763,7 @@ describe('the desk accepts an application', () => {
        change exists to prevent — and it is what the demo partners show as the
        finished version. */
     const kinds = await loadDocumentKinds()
-    const { data } = await supabase.from('onboarding_documents')
+    const { data } = await supabase.from(await piiSource('onboarding_documents'))
       .select('id, gate_id, name, kind, size, path').eq('partner_id', partnerId)
     const rows = (data ?? []) as { gate_id: string; name: string; kind: string; size: string; path: string }[]
 
@@ -833,7 +835,7 @@ describe('the operator sees what came in', () => {
   afterAll(async () => { await signOut() })
 
   it('can read applications, which is who the desk is', async () => {
-    const { data, error } = await supabase.from('applications').select('id, state, email')
+    const { data, error } = await supabase.from(await piiSource('applications')).select('id, state, email')
     expect(error).toBeNull()
     /* Not asserting a count: applications are made and removed by the suite
        above, so the claim is reachability, not population. */

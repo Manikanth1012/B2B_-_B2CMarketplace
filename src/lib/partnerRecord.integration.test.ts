@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import { signIn, signOut } from './authRepo'
 import { GATES, SLA_DAYS, deriveTaskState, buildJourney, journeyProgress } from './onboarding'
 import type { GateRow, TaskRow, JourneyStep, Submission, GateDocument } from './onboarding'
@@ -82,7 +83,7 @@ describe('what was submitted at each gate', () => {
   it('has a submission for every gate reached and none for a gate that was not', async () => {
     const [subs, docs] = await Promise.all([
       supabase.from('onboarding_submissions').select('*'),
-      supabase.from('onboarding_documents').select('*'),
+      piiSource('onboarding_documents').then(src => supabase.from(src).select('*')),
     ])
     const submissions = (subs.data ?? []) as Submission[]
     const documents = (docs.data ?? []) as GateDocument[]

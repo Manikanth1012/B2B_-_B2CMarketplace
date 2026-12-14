@@ -8,6 +8,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import { signIn, signOut } from './authRepo'
 import { loadMyDetails, loadPartnerSettlement } from './partnerDetailsRepo'
 import { taxPosition, goLiveRows, contactGaps, securityGaps } from './partnerDetails'
@@ -31,7 +32,7 @@ describe('what the marketplace holds about every seller', () => {
     await signIn(OPERATOR.email, OPERATOR.password)
     const [p, b, g] = await Promise.all([
       supabase.from('partners').select('id,name,country,joined'),
-      supabase.from('partner_bank').select('*'),
+      piiSource('partner_bank').then(src => supabase.from(src).select('*')),
       supabase.from('onboarding_gates').select('partner_id,gate_name,status'),
     ])
     const gs = (g.data ?? []) as { partner_id: string; gate_name: string; status: string }[]

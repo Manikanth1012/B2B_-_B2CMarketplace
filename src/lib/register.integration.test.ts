@@ -10,6 +10,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import { signIn, signOut } from './authRepo'
 import { registerShopper, emailTaken } from './registerRepo'
 import { validateSignUp } from './register'
@@ -80,7 +81,7 @@ describe('a shopper registers', () => {
 
     /* The profile is theirs, in their own market, with their own details — not
        the seeded defaults, which are Priya Raman's down to her wallet. */
-    const { data } = await supabase.from('consumer_profile')
+    const { data } = await supabase.from(await piiSource('consumer_profile'))
       .select('name, customer_id, city, market, currency, wallet, msisdn').maybeSingle()
     const p = data as {
       name: string; customer_id: string; city: string; market: string
@@ -212,7 +213,7 @@ describe('a shopper registers', () => {
     /* Every other test in the repo is built around her row, and registration
        must not have moved it — the defaults on that table are hers. */
     await signIn(OPERATOR.email, OPERATOR.password)
-    const { data } = await supabase.from('consumer_profile')
+    const { data } = await supabase.from(await piiSource('consumer_profile'))
       .select('id, name, market, currency').eq('id', 'me').maybeSingle()
     const p = data as { name: string; market: string; currency: string } | null
     expect(p?.name).toBe('Priya Raman')

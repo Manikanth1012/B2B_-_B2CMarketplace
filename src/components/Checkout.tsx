@@ -266,7 +266,9 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
         buyer_name: name,
         buyer_email: email,
         shipping_address: { address, city, country },
-      }).select().single()
+        /* The id only: the buyer's name, email and address are not readable
+           back from the base table (spec 25). */
+      }).select('id').single()
 
       if (orderErr || !order) {
         await undoAll()
