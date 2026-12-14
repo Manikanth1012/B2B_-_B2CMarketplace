@@ -9,6 +9,8 @@
    built so a screen cannot offer a choice the database will then refuse. */
 
 import { round2 } from './money'
+import { checkPlaceholders } from './placeholders'
+import type { Placeholder } from './placeholders'
 
 export type KindId = 'inapp' | 'email' | 'push' | 'sms' | 'whatsapp'
 export type Persona = 'operator' | 'partner' | 'enterprise' | 'consumer'
@@ -475,7 +477,25 @@ export function placeholdersIn(text: string): string[] {
   return [...new Set(found.map((f) => f.slice(1, -1)))]
 }
 
-export function validateTemplate(t: { subject: string; body: string; kind_id: KindId }, kinds: Kind[]): Check {
+/** The catalogue as the screens had it before the migration: today's keys and
+    samples, provided by every event. */
+export function fallbackCatalogue(): Placeholder[] {
+  return PLACEHOLDERS.map((key) => ({
+    key, label: key, description: '', source: 'event' as const, fixed_value: null, format: 'text' as const,
+    sample: SAMPLE[key] ?? key, events: [], personal: 'none' as const, retired_at: null, updated_by: null, updated_at: null,
+  }))
+}
+
+/** Keys the event does not provide: warnings, because some senders pass extra fields. */
+export function templateWarnings(
+  t: { subject: string; body: string }, catalogue: readonly Placeholder[], eventId: string | null | undefined, eventLabel?: string,
+): string[] {
+  return checkPlaceholders(`${t.subject} ${t.body}`, catalogue, eventId, eventLabel).warnings
+}
+
+export function validateTemplate(
+  t: { subject: string; body: string; kind_id: KindId }, kinds: Kind[], catalogue: readonly Placeholder[] = fallbackCatalogue(),
+): Check {
   if (!t.subject.trim()) return { ok: false, reason: 'A message with no subject is one nobody opens' }
   if (!t.body.trim()) return { ok: false, reason: 'Write what it says' }
   const kind = kinds.find((k) => k.id === t.kind_id)
@@ -486,7 +506,10 @@ export function validateTemplate(t: { subject: string; body: string; kind_id: Ki
       reason: `${kind.label} cuts off at ${kind.max_chars} characters and this is ${t.body.length}. It would arrive half-written.`,
     }
   }
-  const unknown = placeholdersIn(t.subject + ' ' + t.body).filter((p) => !PLACEHOLDERS.includes(p as never))
+  const unknown = placeholdersIn(t.subject + ' ' + t.body).filter((k) => {
+    const p = catalogue.find((x) => x.key === k)
+    return !p || p.retired_at !== null
+  })
   if (unknown.length) {
     return { ok: false, reason: `Nothing fills in ${unknown.map((u) => `{${u}}`).join(', ')} — it would be sent as written` }
   }
