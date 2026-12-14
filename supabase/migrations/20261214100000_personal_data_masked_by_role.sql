@@ -1195,6 +1195,378 @@ grant execute on function public.open_pii_grant(uuid) to authenticated;
 grant execute on function public.tag_pii_column(text, text, text, text, text, text) to authenticated;
 grant execute on function public.untag_pii_column(text, text, text) to authenticated;
 
+/* ===================================================== 10. self-check === */
+
+do $$
+<<chk>>
+declare
+  v_n     integer;
+  v_s     text;
+  v_t     record;
+  v_rule  record;
+  v_brule record;
+  v_cp    record;
+  v_pb    record;
+  v_res   jsonb;
+  v_grant uuid;
+  v_val   text;
+  v_exp   text;
+  v_bexp  text;
+  v_op1   uuid := 'd2500000-0000-4000-8000-000000000001';
+  v_op2   uuid := 'd2500000-0000-4000-8000-000000000002';
+begin
+  if not public.is_scheduler() then
+    raise exception 'This session (%) is not one the schedule runs as, so the checks below would be refused.', session_user;
+  end if;
+
+  /* ---- the masking rules ---- */
+  if public.pii_mask('email', 'partial_email', 'asha.rao@gmail.com') <> 'a•••@gmail.com'
+     or public.pii_mask('phone', 'partial_phone', '+91 98450 12312') <> '•••• ••12'
+     or public.pii_mask('name', 'initials', 'Asha  Sharma') <> 'A. S.'
+     or public.pii_mask('bank', 'last4', 'GB29 NWBK 6016 1331 9268 19') <> '•••• 6819'
+     or public.pii_mask('address', 'city_only', '12 MG Road, Bengaluru, India') <> 'Bengaluru, India'
+     or public.pii_mask('gov_id', 'redact', 'ABCDE1234F') <> '[hidden]'
+     or public.pii_mask('free_text', 'unknown-rule', 'anything') <> '[hidden]'
+     or public.pii_mask('free_text', 'hash', 'Asha') <> public.pii_mask('free_text', 'hash', ' asha ')
+     or public.pii_mask('free_text', 'hash', 'Asha') = public.pii_mask('free_text', 'hash', 'Ravi')
+     or public.pii_mask('name', 'redact', null) is not null then
+    raise exception 'a masking rule does not produce what the spec says';
+  end if;
+  if public.pii_mask_json('address', 'city_only', '{"address":"1 Road","city":"Pune","country":"IN"}'::jsonb)
+       <> '{"city":"Pune","country":"IN"}'::jsonb then
+    raise exception 'city_only keeps more of an address than its city and country';
+  end if;
+
+  /* ---- the shape ---- */
+  if not exists (select 1 from public.operator_capabilities c where c.id = 'pii.view_pi' and not c.scopable)
+     or not exists (select 1 from public.operator_capabilities c where c.id = 'pii.view_pii' and not c.scopable)
+     or not exists (select 1 from public.operator_audit_categories a where a.id = 'Data protection') then
+    raise exception 'the pii capabilities or the Data protection audit category are missing';
+  end if;
+
+  for v_t in
+    select pc.table_name, pc.column_name from public.pii_columns pc
+     where to_regclass('public.' || quote_ident(pc.table_name)) is not null
+  loop
+    if has_column_privilege('authenticated', 'public.' || quote_ident(v_t.table_name), v_t.column_name, 'select')
+       or has_column_privilege('anon', 'public.' || quote_ident(v_t.table_name), v_t.column_name, 'select') then
+      raise exception '%.% is tagged and still readable through the API', v_t.table_name, v_t.column_name;
+    end if;
+  end loop;
+
+  for v_t in
+    select pt.table_name, pt.pk_column from public.pii_tables pt
+     where to_regclass('public.' || quote_ident(pt.table_name)) is not null
+  loop
+    if to_regclass('public.' || quote_ident(v_t.table_name || '_protected')) is null then
+      raise exception '% has no protected view', v_t.table_name;
+    end if;
+    if not has_table_privilege('authenticated', 'public.' || quote_ident(v_t.table_name || '_protected'), 'select')
+       or has_table_privilege('anon', 'public.' || quote_ident(v_t.table_name || '_protected'), 'select') then
+      raise exception 'the grants on %_protected are wrong', v_t.table_name;
+    end if;
+    if not has_column_privilege('authenticated', 'public.' || quote_ident(v_t.table_name), v_t.pk_column, 'select') then
+      raise exception '%.% is no longer readable, so writes and the row check fail', v_t.table_name, v_t.pk_column;
+    end if;
+    if not exists (select 1 from pg_class c where c.oid = to_regclass('public.' || quote_ident(v_t.table_name || '_protected'))
+                     and 'security_barrier=true' = any (coalesce(c.reloptions, '{}'))) then
+      raise exception '%_protected is not a security barrier view', v_t.table_name;
+    end if;
+  end loop;
+
+  select string_agg(x.v, ', ') into v_s from (
+    select v from unnest(array['market_consistency', 'notification_recipient', 'number_holder',
+                               'customer_network_status', 'renewal_watch']) v
+     where to_regclass('public.' || v) is not null
+       and pg_get_viewdef(to_regclass('public.' || v)) !~ '_protected') x;
+  if v_s is not null then
+    raise exception 'these views still read tagged columns from the base tables: %', v_s;
+  end if;
+
+  select string_agg(p.proname, ', ') into v_s
+    from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
+   where ns.nspname = 'public' and p.proname <> 'pii_build_view'
+     and p.prosrc ~ ('\m(' || (select string_agg(pt.table_name, '|') from public.pii_tables pt) || ')_protected\M');
+  if v_s is not null then
+    raise exception 'these functions read the masked views, so a job or document they write could carry masked values: %', v_s;
+  end if;
+
+  select string_agg(x.proname || ' x' || x.n, ', ') into v_s from (
+    select p.proname, count(*) as n
+      from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
+     where ns.nspname = 'public'
+       and p.proname in ('operator_can', 'current_operator_role_id', 'pii_mask', 'pii_mask_json', 'pii_reveal',
+                         'pii_build_view', 'pii_audit', 'request_pii_unmask', 'approve_pii_unmask',
+                         'refuse_pii_unmask', 'revoke_pii_unmask', 'open_pii_grant', 'tag_pii_column', 'untag_pii_column')
+     group by p.proname having count(*) > 1) x;
+  if v_s is not null then
+    raise exception 'these functions have more than one signature: %', v_s;
+  end if;
+
+  if has_function_privilege('anon', 'public.request_pii_unmask(text,text,text,text,integer,text,text)', 'execute')
+     or has_function_privilege('anon', 'public.approve_pii_unmask(uuid,text)', 'execute')
+     or has_function_privilege('anon', 'public.tag_pii_column(text,text,text,text,text,text)', 'execute')
+     or has_function_privilege('authenticated', 'public.pii_build_view(text)', 'execute')
+     or has_function_privilege('authenticated', 'public.pii_audit(text,text,text,text,text)', 'execute') then
+    raise exception 'an anonymous caller can ask for or approve an unmask, or a client can rebuild a view or write the audit';
+  end if;
+  if has_table_privilege('authenticated', 'public.pii_unmask_grants', 'insert')
+     or has_table_privilege('authenticated', 'public.pii_unmask_grants', 'update')
+     or has_table_privilege('authenticated', 'public.pii_access_log', 'insert')
+     or has_table_privilege('authenticated', 'public.pii_columns', 'insert')
+     or has_table_privilege('authenticated', 'public.pii_tables', 'update') then
+    raise exception 'a client can write grants, the access log or the catalogue directly';
+  end if;
+
+  /* ---- the seed (the operator may have changed it since; notices only) ---- */
+  for v_t in
+    select r.name, coalesce(r.capabilities ->> 'pii.view_pi', 'none') as pi,
+           coalesce(r.capabilities ->> 'pii.view_pii', 'none') as pii
+      from public.operator_roles r
+     where lower(r.name) in ('operator admin', 'compliance officer', 'support agent', 'finance auditor', 'read-only analyst')
+  loop
+    raise notice 'PII SELF-CHECK: % holds pii.view_pi %, pii.view_pii %.', v_t.name, v_t.pi, v_t.pii;
+  end loop;
+  select count(*) into v_n
+    from public.operator_users ou join public.operator_roles r on r.id = ou.role_id
+   where lower(ou.email) = 'anika.sharma@aventa.com'
+     and coalesce(r.capabilities ->> 'pii.view_pi', 'none') <> 'none'
+     and coalesce(r.capabilities ->> 'pii.view_pii', 'none') <> 'none';
+  if v_n = 0 then
+    raise notice 'PII SELF-CHECK: the demo operator''s role does not see PI and PII, so the demo will show masked values.';
+  end if;
+  select count(*) into v_n from public.pii_columns;
+  raise notice 'PII SELF-CHECK: % columns tagged across % tables.', v_n,
+    (select count(distinct pc.table_name) from public.pii_columns pc);
+
+  /* ---- rolled back, all of it ---- */
+  begin
+    perform set_config('request.jwt.claims', null, true);
+    perform set_config('aventa.pii_caps', '', true);
+
+    insert into public.operator_roles (id, name, description, is_builtin, assigned_count, audit_categories, capabilities, sort_order) values
+      ('role-zz-pii-analyst', 'ZZ self-check analyst', 'Self-check', false, 0, '{}',
+       '{"dashboard":"read","pii.view_pi":"none","pii.view_pii":"none"}'::jsonb, 9991),
+      ('role-zz-pii-support', 'ZZ self-check support', 'Self-check', false, 0, '{}',
+       '{"support":"full","pii.view_pi":"full","pii.view_pii":"none"}'::jsonb, 9992),
+      ('role-zz-pii-officer', 'ZZ self-check officer', 'Self-check', false, 0, '{}',
+       '{"compliance":"full","pii.view_pi":"full","pii.view_pii":"full"}'::jsonb, 9993);
+
+    insert into auth.users (instance_id, id, aud, role, email, encrypted_password,
+                            email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data,
+                            confirmation_token, recovery_token, email_change, email_change_token_new)
+    values
+      ('00000000-0000-0000-0000-000000000000', v_op1, 'authenticated', 'authenticated', 'pii-check-1@selfcheck.invalid', '',
+       now(), now(), now(), '{"persona":"operator","provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, '', '', '', ''),
+      ('00000000-0000-0000-0000-000000000000', v_op2, 'authenticated', 'authenticated', 'pii-check-2@selfcheck.invalid', '',
+       now(), now(), now(), '{"persona":"operator","provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, '', '', '', '');
+    insert into public.profiles (id, persona) values (v_op1, 'operator'), (v_op2, 'operator');
+    insert into public.operator_users (id, name, email, role_id, role_name, status, mfa_enabled, sort_order) values
+      ('ou-zz-pii-1', 'ZZ Self-check One', 'pii-check-1@selfcheck.invalid', 'role-zz-pii-analyst', 'ZZ self-check analyst', 'active', false, 9991),
+      ('ou-zz-pii-2', 'ZZ Self-check Two', 'pii-check-2@selfcheck.invalid', 'role-zz-pii-officer', 'ZZ self-check officer', 'active', false, 9992);
+
+    select cp.id, cp.user_id, cp.email into v_cp
+      from public.consumer_profile cp
+     where cp.user_id is not null and cp.email is not null
+       and exists (select 1 from public.profiles p where p.id = cp.user_id and p.persona = 'consumer')
+     order by cp.id limit 1;
+    select pc.kind, pc.rule into v_rule from public.pii_columns pc
+     where pc.table_name = 'consumer_profile' and pc.column_name = 'email';
+    select pb.partner_id, pb.account into v_pb
+      from public.partner_bank pb
+     where length(regexp_replace(coalesce(pb.account, ''), '[^A-Za-z0-9]', '', 'g')) > 4
+     order by pb.partner_id limit 1;
+    select pc.kind, pc.rule, pc.class into v_brule from public.pii_columns pc
+     where pc.table_name = 'partner_bank' and pc.column_name = 'account';
+
+    /* 1: an analyst-role operator gets masked values, and cannot go round the
+          view to the base column. */
+    if v_cp.id is null or v_rule.rule is null then
+      raise notice 'PII SELF-CHECK: no shopper with an email (or consumer_profile.email untagged), so the analyst and shopper checks did not run.';
+    else
+      v_exp := public.pii_mask(v_rule.kind, v_rule.rule, v_cp.email);
+      perform set_config('aventa.pii_caps', '', true);
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op1, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      select p.email into v_val from public.consumer_profile_protected p where p.id = v_cp.id;
+      if v_val is distinct from v_exp then
+        reset role;
+        raise exception 'an analyst-role operator did not get the masked email for %', v_cp.id;
+      end if;
+      begin
+        select p.email into v_val from public.consumer_profile p where p.id = v_cp.id;
+        reset role;
+        raise exception 'an operator read consumer_profile.email from the base table';
+      exception when insufficient_privilege then
+        reset role;
+      end;
+      reset role;
+
+      /* A pi grant for one field is active at once, for the requester. */
+      perform set_config('aventa.pii_caps', '', true);
+      set local role authenticated;
+      v_res := public.request_pii_unmask('shopper', v_cp.user_id::text, 'field',
+                                         'Customer asked us to confirm their email', 15, 'consumer_profile', 'email');
+      if v_res ->> 'status' <> 'active' then
+        reset role;
+        raise exception 'a pi grant did not start at once (%)', v_res;
+      end if;
+      select p.email into v_val from public.consumer_profile_protected p where p.id = v_cp.id;
+      reset role;
+      if v_val is distinct from v_cp.email then
+        raise exception 'an active pi grant did not unmask the field for its requester';
+      end if;
+
+      /* 4: a shopper sees their own data unmasked and nobody else's row. */
+      perform set_config('aventa.pii_caps', '', true);
+      perform set_config('request.jwt.claims', json_build_object('sub', v_cp.user_id, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      select p.email into v_val from public.consumer_profile_protected p where p.user_id = v_cp.user_id limit 1;
+      select count(*) into v_n from public.consumer_profile_protected p where p.user_id is distinct from v_cp.user_id;
+      if v_val is distinct from v_cp.email or v_n <> 0 then
+        reset role;
+        raise exception 'a shopper did not see their own email unmasked, or saw % rows of other people', v_n;
+      end if;
+      if exists (select 1 from public.my_personal_data d where d.user_id is distinct from v_cp.user_id) then
+        reset role;
+        raise exception 'my_personal_data shows a shopper somebody else''s row';
+      end if;
+      begin
+        perform public.request_pii_unmask('shopper', v_cp.user_id::text, 'record', 'I would like to see this', 15);
+        reset role;
+        raise exception 'a shopper asked to unmask data';
+      exception when insufficient_privilege then
+        reset role;
+      end;
+      reset role;
+      perform set_config('request.jwt.claims', null, true);
+    end if;
+
+    /* 2 and 3: a support-role operator sees pi but not pii; a pii grant waits
+          for a second operator, then unmasks for its requester only, until it
+          expires. */
+    update public.operator_users set role_id = 'role-zz-pii-support', role_name = 'ZZ self-check support'
+     where id = 'ou-zz-pii-1';
+    if v_pb.partner_id is null or v_brule.rule is null or v_brule.class <> 'pii' then
+      raise notice 'PII SELF-CHECK: no seller bank account (or partner_bank.account not pii), so the grant checks did not run.';
+    else
+      v_bexp := public.pii_mask(v_brule.kind, v_brule.rule, v_pb.account);
+      perform set_config('aventa.pii_caps', '', true);
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op1, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      if v_cp.id is not null then
+        select p.email into v_val from public.consumer_profile_protected p where p.id = v_cp.id;
+        if v_val is distinct from v_cp.email then
+          reset role;
+          raise exception 'a support-role operator did not see a shopper''s email';
+        end if;
+      end if;
+      select b.account into v_val from public.partner_bank_protected b where b.partner_id = v_pb.partner_id;
+      if v_val is distinct from v_bexp then
+        reset role;
+        raise exception 'a support-role operator saw a seller''s bank account unmasked';
+      end if;
+      begin
+        perform public.request_pii_unmask('seller', v_pb.partner_id, 'field', 'short', 15, 'partner_bank', 'account');
+        reset role;
+        raise exception 'a reason under 10 characters was accepted';
+      exception when sqlstate '22023' then
+        null;
+      end;
+      v_res := public.request_pii_unmask('seller', v_pb.partner_id, 'field',
+                                         'Payout bounced, checking the account on file', 15, 'partner_bank', 'account');
+      v_grant := (v_res ->> 'id')::uuid;
+      if v_res ->> 'status' <> 'pending' then
+        reset role;
+        raise exception 'a pii grant did not wait for approval (%)', v_res;
+      end if;
+      select b.account into v_val from public.partner_bank_protected b where b.partner_id = v_pb.partner_id;
+      if v_val is distinct from v_bexp then
+        reset role;
+        raise exception 'a pii value was shown before the grant was approved';
+      end if;
+      begin
+        perform public.approve_pii_unmask(v_grant, null);
+        reset role;
+        raise exception 'an operator approved their own pii request';
+      exception when insufficient_privilege then
+        null;
+      end;
+      reset role;
+
+      perform set_config('aventa.pii_caps', '', true);
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op2, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      v_res := public.approve_pii_unmask(v_grant, 'Checked with the payout desk');
+      reset role;
+      if v_res ->> 'status' <> 'active' then
+        raise exception 'a second operator''s approval did not activate the grant (%)', v_res;
+      end if;
+
+      perform set_config('aventa.pii_caps', '', true);
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op1, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      select b.account into v_val from public.partner_bank_protected b where b.partner_id = v_pb.partner_id;
+      select b.account into v_val from public.partner_bank_protected b where b.partner_id = v_pb.partner_id;
+      reset role;
+      if v_val is distinct from v_pb.account then
+        raise exception 'an approved pii grant did not unmask the field for its requester';
+      end if;
+      select count(*) into v_n from public.pii_access_log l
+       where l.grant_id = v_grant and l.viewer = v_op1 and l.table_name = 'partner_bank' and l.column_name = 'account';
+      if v_n <> 1 then
+        raise exception 'two reads under one grant were logged % times, not once', v_n;
+      end if;
+
+      /* Somebody else, without the grant or the capability, still sees it masked. */
+      update public.operator_users set role_id = 'role-zz-pii-analyst', role_name = 'ZZ self-check analyst'
+       where id = 'ou-zz-pii-2';
+      perform set_config('aventa.pii_caps', '', true);
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op2, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      select b.account into v_val from public.partner_bank_protected b where b.partner_id = v_pb.partner_id;
+      reset role;
+      if v_val is distinct from v_bexp then
+        raise exception 'a grant unmasked the value for somebody other than its requester';
+      end if;
+
+      /* And once it has expired, the requester is masked again. */
+      update public.pii_unmask_grants
+         set starts_at = now() - interval '20 minutes', expires_at = now() - interval '5 minutes'
+       where id = v_grant;
+      perform set_config('aventa.pii_caps', '', true);
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op1, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      select b.account into v_val from public.partner_bank_protected b where b.partner_id = v_pb.partner_id;
+      reset role;
+      if v_val is distinct from v_bexp then
+        raise exception 'an expired grant still unmasked the value';
+      end if;
+      perform set_config('request.jwt.claims', null, true);
+    end if;
+
+    /* 5: invoices, statements and jobs read the base tables as definer or
+          scheduler, so they keep real values. */
+    perform set_config('aventa.pii_caps', '', true);
+    perform set_config('request.jwt.claims', null, true);
+    if not public.pii_reveal('pii', 'seller', 'any', 'partner_bank', 'account') then
+      raise exception 'the scheduler is masked, so a nightly job or a statutory document would print masked values';
+    end if;
+    select count(*) into v_n
+      from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
+     where ns.nspname = 'public' and p.proname = 'bill_account_orders' and not p.prosecdef;
+    if v_n > 0 then
+      raise exception 'bill_account_orders is not security definer, so invoicing would hit the narrowed grants';
+    end if;
+
+    raise exception using errcode = 'ZZ999', message = 'rolling the personal data check back';
+  exception when sqlstate 'ZZ999' then
+    null;
+  end;
+  perform set_config('request.jwt.claims', null, true);
+  perform set_config('aventa.pii_caps', '', true);
+end $$;
+
 notify pgrst, 'reload schema';
 
 commit;
