@@ -90,7 +90,7 @@ at the end, so a failure leaves nothing half-applied. Each has a structural test
 (`*.migration.test.ts`) that runs without a database.
 
 Since `20261112600000` the database looks after itself every night. pg_cron runs
-`public.run_nightly()` at 00:30 UTC, with eleven jobs (since `20261127400000`), each
+`public.run_nightly()` at 00:30 UTC, with twelve jobs (since `20261214300000`, which adds `tax-rules`), each
 run separately so one failure does not stop the rest. `reminders` runs first, so no other job has moved a date it reads:
 
 | Job | What it does |
@@ -103,6 +103,7 @@ run separately so one failure does not stop the rest. `reminders` runs first, so
 | payments | A payment nobody answered for 15 minutes expires, and the unpaid orders behind it go (`expire_stale_payments`) |
 | bundle selections | Deletes a priced bundle whose hold ended more than 7 days ago and that no basket, requisition, order or subscription uses |
 | baskets | Checks every basket line against stock again and flags it where it no longer fits; clears baskets untouched for their market's clear-after days (Basket rules, 90 unless changed) |
+| tax-rules | Applies every e-invoicing rule change whose effective date has come (`tax_regime_promote_due`), before `invoices`, so that night's bills are issued under that day's rules |
 | invoices | On the 1st, invoices each business account for last month's delivered orders, one line per order line carrying its requisition (`bill_account_orders`), then for last month's subscriptions (`bill_account_subscriptions`), then marks open invoices past their due date overdue (`mark_overdue_invoices`); all three run as `run_invoicing`. Since `20261128100000` a subscription a month's invoice missed is billed as a "Part month" line on the next invoice, or a supplementary `-S2` invoice if that month had none (at most one month of catch-up) |
 | risk | Refreshes every shopper's and business's account risk score (`refresh_account_risk`) |
 | settlements | Closes statements left open after their period, settles every missed month oldest first, then runs today |

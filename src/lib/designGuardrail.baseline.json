@@ -1,8 +1,8 @@
 {
   "total": {
     "fontSize": 32,
-    "hex": 18,
-    "radius": 10
+    "hex": 17,
+    "radius": 8
   },
   "files": {
     "components/BillDocument.tsx": {
@@ -44,11 +44,6 @@
       "fontSize": 0,
       "hex": 1,
       "radius": 0
-    },
-    "components/operator/OperatorClearance.tsx": {
-      "fontSize": 0,
-      "hex": 1,
-      "radius": 2
     },
     "components/operator/OperatorComTab.tsx": {
       "fontSize": 0,
