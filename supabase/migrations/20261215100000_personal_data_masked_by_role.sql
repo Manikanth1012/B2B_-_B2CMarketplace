@@ -3,6 +3,7 @@
  * with a reason.
  *
  * docs/superpowers/specs/2026-12-14-gdpr-pii-masking-design.md
+ * Applies after 20261214200000 (spec 26, notification placeholders).
  *
  *   1. Capabilities `pii.view_pi` and `pii.view_pii`, the roles that hold them,
  *      the `Data protection` audit category, and `operator_can(capability)` —
@@ -373,7 +374,7 @@ create table if not exists public.pii_columns (
   kind        text not null check (kind in ('name', 'email', 'phone', 'address', 'gov_id', 'bank', 'document', 'free_text')),
   rule        text not null check (rule in ('partial_email', 'partial_phone', 'initials', 'city_only', 'last4', 'redact', 'hash')),
   note        text,
-  tagged_by   text not null default 'Seeded by 20261214100000',
+  tagged_by   text not null default 'Seeded by 20261215100000',
   tagged_at   timestamptz not null default now(),
   primary key (table_name, column_name)
 );

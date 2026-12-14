@@ -53,7 +53,7 @@ export function OperatorDataProtection() {
 
       {snap && !snap.available && (
         <Callout tone="info" title="Masking is not switched on yet">
-          This database does not tag or mask personal data yet (migration 20261214100000 is not applied), so every
+          This database does not tag or mask personal data yet (migration 20261215100000 is not applied), so every
           screen shows personal data as it always has.
         </Callout>
       )}

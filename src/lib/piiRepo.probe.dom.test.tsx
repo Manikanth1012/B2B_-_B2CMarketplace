@@ -1,4 +1,4 @@
-/* Spec 25, graceful degradation: before 20261214100000 there is no pii_mask,
+/* Spec 25, graceful degradation: before 20261215100000 there is no pii_mask,
    so every screen reads the base table exactly as before; after it, the
    protected view. The question is asked once per session. */
 import { beforeEach, describe, expect, it, vi } from 'vitest'

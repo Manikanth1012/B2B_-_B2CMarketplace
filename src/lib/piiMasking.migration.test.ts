@@ -1,10 +1,10 @@
-// 20261214100000, checked without a database: personal data tagged, masked
+// 20261215100000, checked without a database: personal data tagged, masked
 // in the database by role, unmasked with a reason (spec 25).
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 
 const dir = new URL('../../supabase/migrations/', import.meta.url)
-const raw = readFileSync(new URL('20261214100000_personal_data_masked_by_role.sql', dir), 'utf8').replace(/\r\n/g, '\n')
+const raw = readFileSync(new URL('20261215100000_personal_data_masked_by_role.sql', dir), 'utf8').replace(/\r\n/g, '\n')
 const sql = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/--[^\n]*/g, '').toLowerCase()
 
 function fn(name: string): string {
@@ -106,6 +106,23 @@ describe('personal data migration', () => {
       expect(sql.slice(at, sql.indexOf(';', at))).toContain('_protected')
     }
     expect(sql).toContain('alter view public.my_personal_data set (security_invoker = off, security_barrier = true);')
+  })
+
+  it('guards roles and operator rows: Roles/Access in full, pii.view_pii for pii, never your own row, one row per email', () => {
+    const gr = fn('guard_operator_role_write')
+    expect(gr).toContain("operator_capability_level('roles') <> 'full'")
+    expect(gr).toContain("keys.k like 'pii.%'")
+    expect(gr).toContain("public.operator_can('pii.view_pii')")
+    const gu = fn('guard_operator_user_write')
+    expect(gu).toContain("operator_capability_level('access') <> 'full'")
+    expect(gu).toContain('lower(old.email) = v_me')
+    expect(gu).toContain('lower(new.email) = v_me')
+    expect(sql).toContain('create trigger z_guard_operator_role_write before insert or update or delete on public.operator_roles')
+    expect(sql).toContain('create trigger z_guard_operator_user_write before insert or update or delete on public.operator_users')
+    expect(fn('current_operator_role_id')).toContain('case when count(*) = 1 then max(ou.role_id) end')
+    expect(sql).toContain("raise exception 'an analyst gave their own role pii.view_pii'")
+    expect(sql).toContain("raise exception 'an analyst pointed their own operator row at another role'")
+    expect(sql).toContain("raise exception 'an analyst added a second operator row for themselves'")
   })
 
   it('has a help article for the screen', () => {

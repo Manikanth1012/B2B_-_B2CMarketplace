@@ -2,7 +2,7 @@
  * Personal data: the classes, kinds and masking rules (spec 25).
  *
  * The database masks; this module mirrors its rules (`pii_mask` in
- * 20261214100000) so the Data protection screen can show a masked example,
+ * 20261215100000) so the Data protection screen can show a masked example,
  * and so a screen can tell a masked value from a real one and offer "Show".
  * It never masks anything on the way to the screen: what the database sends
  * is what is shown.

@@ -2,7 +2,7 @@
  * Personal data in the database (spec 25): where to read tagged tables from,
  * and the Data protection screen's reads and writes.
  *
- * After 20261214100000 the API can no longer read a tagged column from its
+ * After 20261215100000 the API can no longer read a tagged column from its
  * base table; every reader goes through `<table>_protected`, which returns
  * the same rows (the caller's own RLS decides) with personal data masked for
  * an operator whose role may not see it. Before that migration the views do
@@ -169,7 +169,7 @@ export type Done<T = undefined> = { ok: true; value: T } | { ok: false; reason: 
 const fail = (error: Wire): { ok: false; reason: string } => ({
   ok: false,
   reason: isMissingObject(error)
-    ? 'Masking is not switched on in this database yet (migration 20261214100000).'
+    ? 'Masking is not switched on in this database yet (migration 20261215100000).'
     : (error?.message ?? 'That did not go through.'),
 })
 
