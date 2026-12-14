@@ -220,6 +220,635 @@ revoke all on function public.pii_mask_json(text, text, jsonb) from public;
 grant execute on function public.pii_mask(text, text, text) to anon, authenticated;
 grant execute on function public.pii_mask_json(text, text, jsonb) to anon, authenticated;
 
+/* ==================================================== 3. the catalogue === */
+
+/* Which tables hold personal data and whose it is. Written by migrations
+   only: the subject expressions are SQL over the row (alias `t`) and are
+   compiled into the protected view, so no client may write them. */
+create table if not exists public.pii_tables (
+  table_name       text primary key,
+  area             text not null,
+  label            text not null,
+  pk_column        text not null,
+  subject_kind_sql text not null,
+  subject_id_sql   text not null,
+  subject_kinds    text[] not null,
+  sort_order       integer not null default 0
+);
+
+create table if not exists public.pii_columns (
+  table_name  text not null references public.pii_tables(table_name) on delete cascade,
+  column_name text not null,
+  class       text not null check (class in ('pi', 'pii')),
+  kind        text not null check (kind in ('name', 'email', 'phone', 'address', 'gov_id', 'bank', 'document', 'free_text')),
+  rule        text not null check (rule in ('partial_email', 'partial_phone', 'initials', 'city_only', 'last4', 'redact', 'hash')),
+  note        text,
+  tagged_by   text not null default 'Seeded by 20261214100000',
+  tagged_at   timestamptz not null default now(),
+  primary key (table_name, column_name)
+);
+
+comment on table public.pii_columns is
+  'Personal data, tagged: pi identifies a person in context, pii is sensitive or regulated. Each tagged column is masked by its rule in <table>_protected unless the reader may see it. Edited on Governance › Data protection; every change in operator_audit_log.';
+
+alter table public.pii_tables enable row level security;
+alter table public.pii_columns enable row level security;
+
+drop policy if exists operator_read_pii_tables on public.pii_tables;
+create policy operator_read_pii_tables on public.pii_tables for select to authenticated
+  using (public.current_persona() = 'operator');
+drop policy if exists operator_read_pii_columns on public.pii_columns;
+create policy operator_read_pii_columns on public.pii_columns for select to authenticated
+  using (public.current_persona() = 'operator');
+
+revoke all on public.pii_tables from public, anon, authenticated;
+revoke all on public.pii_columns from public, anon, authenticated;
+grant select on public.pii_tables to authenticated;
+grant select on public.pii_columns to authenticated;
+
+insert into public.pii_tables (table_name, area, label, pk_column, subject_kind_sql, subject_id_sql, subject_kinds, sort_order) values
+  ('consumer_profile',         'Shoppers',           'Shopper profile',        'id',         '''shopper''', 't.user_id::text', '{shopper}', 1),
+  ('consumer_addresses',       'Shoppers',           'Address book',           'id',         '''shopper''', 't.user_id::text', '{shopper}', 2),
+  ('consumer_household',       'Shoppers',           'Household members',      'id',         '''shopper''', 't.user_id::text', '{shopper}', 3),
+  ('consumer_payment_methods', 'Shoppers',           'Payment methods',        'id',         '''shopper''', 't.user_id::text', '{shopper}', 4),
+  ('consumer_documents',       'Shoppers',           'Shopper documents',      'id',         '''shopper''', 't.user_id::text', '{shopper}', 5),
+  ('orders',                   'Orders',             'Orders',                 'id',
+     'case when t.account_id is not null then ''business'' else ''shopper'' end',
+     'coalesce(t.account_id, t.user_id::text)', '{business,shopper}', 10),
+  ('support_tickets',          'Tickets',            'Support tickets',        'id',
+     'case when t.account_id is not null then ''business'' when t.partner_id is not null then ''seller'' else ''shopper'' end',
+     'coalesce(t.account_id, t.partner_id, t.user_id::text)', '{business,seller,shopper}', 20),
+  ('enterprise_users',         'Business buyers',    'Business users',         'id',         '''business''', 't.account_id', '{business}', 30),
+  ('enterprise_billing',       'Business buyers',    'Billing and bank',       'account_id', '''business''', 't.account_id', '{business}', 31),
+  ('partners',                 'Sellers',            'Seller records',         'id',         '''seller''',   't.id',         '{seller}', 40),
+  ('partner_users',            'Sellers',            'Seller users',           'id',         '''seller''',   't.partner_id', '{seller}', 41),
+  ('partner_bank',             'Sellers',            'Seller bank and tax',    'partner_id', '''seller''',   't.partner_id', '{seller}', 42),
+  ('partner_contacts',         'Sellers',            'Seller contacts',        'id',         '''seller''',   't.partner_id', '{seller}', 43),
+  ('onboarding_documents',     'Sellers',            'Onboarding documents',   'id',         '''seller''',   't.partner_id', '{seller}', 44),
+  ('applications',             'Applications',       'Applications',           'id',         '''application''', 't.id',             '{application}', 50),
+  ('application_documents',    'Applications',       'Application documents',  'id',         '''application''', 't.application_id', '{application}', 51),
+  ('telco_identities',         'Network identities', 'Telco identities',       'subject',    '''telco''',    't.subject',    '{telco}', 60)
+on conflict (table_name) do update set area = excluded.area, label = excluded.label,
+  pk_column = excluded.pk_column, subject_kind_sql = excluded.subject_kind_sql,
+  subject_id_sql = excluded.subject_id_sql, subject_kinds = excluded.subject_kinds,
+  sort_order = excluded.sort_order;
+
+/* The curated tags. Only columns that exist here are tagged; a tag the
+   operator has since changed or removed on the screen is not re-imposed by a
+   re-run unless the row is missing. */
+insert into public.pii_columns (table_name, column_name, class, kind, rule, note)
+select v.t, v.c, v.cls, v.k, v.r, v.n
+  from (values
+    ('consumer_profile',         'name',             'pi',  'name',      'initials',      'Shopper''s name'),
+    ('consumer_profile',         'email',            'pi',  'email',     'partial_email', 'Shopper''s sign-in and contact email'),
+    ('consumer_profile',         'msisdn',           'pi',  'phone',     'partial_phone', 'Shopper''s mobile number'),
+    ('consumer_profile',         'dob',              'pii', 'free_text', 'redact',        'Date of birth'),
+    ('consumer_addresses',       'line1',            'pi',  'address',   'redact',        'Street address'),
+    ('consumer_addresses',       'pin',              'pi',  'address',   'redact',        'Postcode'),
+    ('consumer_addresses',       'phone',            'pi',  'phone',     'partial_phone', 'Delivery phone'),
+    ('consumer_household',       'name',             'pi',  'name',      'initials',      'Household member''s name'),
+    ('consumer_household',       'email',            'pi',  'email',     'partial_email', 'Household member''s email'),
+    ('consumer_payment_methods', 'holder',           'pi',  'name',      'initials',      'Card or account holder'),
+    ('consumer_documents',       'path',             'pii', 'document',  'redact',        'Where the shopper''s document is stored'),
+    ('orders',                   'buyer_name',       'pi',  'name',      'initials',      'Buyer''s name'),
+    ('orders',                   'buyer_email',      'pi',  'email',     'partial_email', 'Buyer''s email'),
+    ('orders',                   'shipping_address', 'pi',  'address',   'city_only',     'Delivery address'),
+    ('support_tickets',          'opened_by',        'pi',  'name',      'initials',      'Who raised the ticket'),
+    ('enterprise_users',         'name',             'pi',  'name',      'initials',      'Business user''s name'),
+    ('enterprise_users',         'email',            'pi',  'email',     'partial_email', 'Business user''s email'),
+    ('enterprise_users',         'phone',            'pi',  'phone',     'partial_phone', 'Business user''s phone'),
+    ('enterprise_billing',       'holder',           'pi',  'name',      'initials',      'Bank account holder'),
+    ('enterprise_billing',       'account_number',   'pii', 'bank',      'last4',         'Bank account number'),
+    ('enterprise_billing',       'mandate_signed_by','pi',  'name',      'initials',      'Who signed the debit mandate'),
+    ('enterprise_billing',       'billing_contact',  'pi',  'email',     'partial_email', 'Billing contact'),
+    ('partners',                 'contact',          'pi',  'name',      'initials',      'Seller''s contact person'),
+    ('partners',                 'email',            'pi',  'email',     'partial_email', 'Seller''s contact email'),
+    ('partner_users',            'name',             'pi',  'name',      'initials',      'Seller user''s name'),
+    ('partner_users',            'email',            'pi',  'email',     'partial_email', 'Seller user''s email'),
+    ('partner_bank',             'holder',           'pi',  'name',      'initials',      'Bank account holder'),
+    ('partner_bank',             'account',          'pii', 'bank',      'last4',         'Bank account number'),
+    ('partner_bank',             'iban',             'pii', 'bank',      'last4',         'IBAN'),
+    ('partner_bank',             'tax_id',           'pii', 'gov_id',    'last4',         'Tax registration number'),
+    ('partner_bank',             'pending_holder',   'pi',  'name',      'initials',      'Requested new account holder'),
+    ('partner_bank',             'pending_account',  'pii', 'bank',      'last4',         'Requested new account number'),
+    ('partner_contacts',         'value',            'pi',  'free_text', 'redact',        'Contact email or phone'),
+    ('onboarding_documents',     'path',             'pii', 'document',  'redact',        'Where the onboarding document is stored'),
+    ('applications',             'contact_name',     'pi',  'name',      'initials',      'Applicant''s name'),
+    ('applications',             'email',            'pi',  'email',     'partial_email', 'Applicant''s email'),
+    ('applications',             'phone',            'pi',  'phone',     'partial_phone', 'Applicant''s phone'),
+    ('application_documents',    'path',             'pii', 'document',  'redact',        'Where the application document is stored'),
+    ('telco_identities',         'name',             'pi',  'name',      'initials',      'Subscriber''s name'),
+    ('telco_identities',         'email',            'pi',  'email',     'partial_email', 'Subscriber''s email'),
+    ('telco_identities',         'msisdn',           'pi',  'phone',     'partial_phone', 'Subscriber''s number'),
+    ('telco_identities',         'line1',            'pi',  'address',   'redact',        'Subscriber''s street address'),
+    ('telco_identities',         'pin',              'pi',  'address',   'redact',        'Subscriber''s postcode'),
+    ('telco_identities',         'dob',              'pii', 'free_text', 'redact',        'Date of birth'),
+    ('telco_identities',         'kyc_id_masked',    'pii', 'gov_id',    'last4',         'Identity document number')
+  ) as v(t, c, cls, k, r, n)
+  join information_schema.columns ic
+    on ic.table_schema = 'public' and ic.table_name = v.t and ic.column_name = v.c
+on conflict (table_name, column_name) do nothing;
+
+/* ============================================ 4. grants and the access log === */
+
+create table if not exists public.pii_unmask_grants (
+  id                uuid primary key default gen_random_uuid(),
+  requested_by      uuid not null,
+  requested_by_name text not null,
+  subject_kind      text not null check (subject_kind in ('shopper', 'business', 'seller', 'application', 'telco')),
+  subject_id        text not null,
+  scope             text not null check (scope in ('field', 'record')),
+  table_name        text,
+  column_name       text,
+  class             text not null check (class in ('pi', 'pii')),
+  reason            text not null check (char_length(btrim(reason)) >= 10),
+  minutes           integer not null check (minutes in (15, 60, 1440)),
+  status            text not null default 'pending' check (status in ('pending', 'active', 'refused', 'revoked')),
+  requested_at      timestamptz not null default now(),
+  decided_by        uuid,
+  decided_by_name   text,
+  decided_at        timestamptz,
+  decision_note     text,
+  starts_at         timestamptz,
+  expires_at        timestamptz,
+  revoked_by_name   text,
+  revoked_at        timestamptz,
+  check (scope = 'record' or (table_name is not null and column_name is not null)),
+  check (status <> 'active' or (starts_at is not null and expires_at is not null))
+);
+
+create index if not exists pii_unmask_grants_lookup
+  on public.pii_unmask_grants (requested_by, subject_kind, subject_id, status);
+
+comment on table public.pii_unmask_grants is
+  'A reasoned, time-limited permission for one operator to see one subject''s masked data: one field or the whole record, 15 minutes to a day. pii grants wait for a second operator holding pii.view_pii.';
+
+create table if not exists public.pii_access_log (
+  id           bigint generated always as identity primary key,
+  viewer       uuid not null,
+  viewer_name  text not null,
+  subject_kind text not null,
+  subject_id   text not null,
+  table_name   text not null,
+  column_name  text not null,
+  grant_id     uuid references public.pii_unmask_grants(id) on delete set null,
+  read_at      timestamptz not null default now(),
+  unique (grant_id, viewer, subject_kind, subject_id, table_name, column_name)
+);
+
+comment on table public.pii_access_log is
+  'Each unmasked pii value read under a grant: who, whose, which column, when, under which grant. Logged once per viewer, subject, column and grant.';
+
+alter table public.pii_unmask_grants enable row level security;
+alter table public.pii_access_log enable row level security;
+
+drop policy if exists operator_read_pii_unmask_grants on public.pii_unmask_grants;
+create policy operator_read_pii_unmask_grants on public.pii_unmask_grants for select to authenticated
+  using (public.current_persona() = 'operator');
+drop policy if exists operator_read_pii_access_log on public.pii_access_log;
+create policy operator_read_pii_access_log on public.pii_access_log for select to authenticated
+  using (public.current_persona() = 'operator');
+
+revoke all on public.pii_unmask_grants from public, anon, authenticated;
+revoke all on public.pii_access_log from public, anon, authenticated;
+grant select on public.pii_unmask_grants to authenticated;
+grant select on public.pii_access_log to authenticated;
+
+/* ============================================== 5. who sees it unmasked === */
+
+create or replace function public.pii_reveal(p_class text, p_subject_kind text, p_subject_id text,
+                                             p_table text, p_column text)
+returns boolean language plpgsql volatile security definer set search_path = public as $$
+<<rv>>
+declare
+  v_uid     uuid := auth.uid();
+  v_claims  text := nullif(current_setting('request.jwt.claims', true), '');
+  v_cache   text;
+  v_persona text;
+  v_pi      boolean;
+  v_pii     boolean;
+  v_grant   uuid;
+begin
+  /* The service role, and the schedule (pg_cron, the SQL editor). */
+  if v_claims is not null and (v_claims::jsonb ->> 'role') = 'service_role' then
+    return true;
+  end if;
+  if v_uid is null then
+    return public.is_scheduler();
+  end if;
+
+  /* Once per transaction per user: who they are and what their role holds. */
+  v_cache := current_setting('aventa.pii_caps', true);
+  if v_cache is not null and split_part(v_cache, '|', 1) = v_uid::text then
+    v_persona := split_part(v_cache, '|', 2);
+    v_pi := split_part(v_cache, '|', 3) = 'true';
+    v_pii := split_part(v_cache, '|', 4) = 'true';
+  else
+    v_persona := coalesce(public.current_persona(), '');
+    v_pi := public.operator_can('pii.view_pi');
+    v_pii := public.operator_can('pii.view_pii');
+    perform set_config('aventa.pii_caps',
+      v_uid::text || '|' || v_persona || '|' || v_pi::text || '|' || v_pii::text, true);
+  end if;
+
+  if v_persona = '' then
+    return false;
+  end if;
+  /* A shopper, business user or seller reads only what their RLS already
+     scopes to them: their own rows, their account's, the orders they supply. */
+  if v_persona <> 'operator' then
+    return true;
+  end if;
+  if p_class = 'pi' and v_pi then
+    return true;
+  end if;
+  if p_class = 'pii' and v_pii then
+    return true;
+  end if;
+  if p_subject_id is null or p_subject_kind is null then
+    return false;
+  end if;
+
+  select g.id into v_grant
+    from public.pii_unmask_grants g
+   where g.requested_by = v_uid
+     and g.subject_kind = p_subject_kind
+     and g.subject_id = p_subject_id
+     and g.status = 'active'
+     and g.expires_at > now()
+     and (g.scope = 'record' or (g.table_name = p_table and g.column_name = p_column))
+     and (p_class = 'pi' or g.class = 'pii')
+   order by g.expires_at desc
+   limit 1;
+  if v_grant is null then
+    return false;
+  end if;
+  if p_class <> 'pii' then
+    return true;
+  end if;
+
+  /* A pii value under a grant is shown only once its read is on the log.
+     A read-only request (a GET) cannot write the log, so it sees the value
+     only after open_pii_grant, or an earlier read, has logged it. */
+  if exists (select 1 from public.pii_access_log l
+              where l.grant_id = v_grant and l.viewer = v_uid
+                and l.subject_kind = p_subject_kind and l.subject_id = p_subject_id
+                and l.table_name = p_table and l.column_name = p_column) then
+    return true;
+  end if;
+  if coalesce(current_setting('transaction_read_only', true), 'off') = 'on' then
+    return false;
+  end if;
+  insert into public.pii_access_log (viewer, viewer_name, subject_kind, subject_id, table_name, column_name, grant_id)
+  values (v_uid, public.risk_operator_name(), p_subject_kind, p_subject_id, p_table, p_column, v_grant)
+  on conflict do nothing;
+  return true;
+end $$;
+
+comment on function public.pii_reveal(text, text, text, text, text) is
+  'Whether the caller sees a tagged value unmasked: the schedule or service role; any non-operator persona (RLS already scopes their rows); an operator holding pii.view_pi / pii.view_pii; an operator with an active grant (pii reads under a grant are logged).';
+
+revoke all on function public.pii_reveal(text, text, text, text, text) from public, anon;
+grant execute on function public.pii_reveal(text, text, text, text, text) to authenticated;
+
+/* ============================================= 6. the protected views === */
+
+/* Builds `<table>_protected` and narrows the base table's API grants. Rows:
+   exactly those the caller could select from the base table (an invoker
+   check per row, under their own RLS). Columns: every column, in table order;
+   tagged ones through pii_reveal and the column's rule. Re-runnable: a new
+   column on the table is appended, a tag or untag on a text or jsonb column
+   keeps the view's shape. */
+create or replace function public.pii_build_view(p_table text)
+returns void language plpgsql security definer set search_path = public as $build$
+<<bv>>
+declare
+  v_t      record;
+  v_c      record;
+  v_rel    regclass;
+  v_pktype text;
+  v_select text := '';
+  v_open   text := '';
+  v_tagged text := '';
+  v_view   text := p_table || '_protected';
+  v_fn     text := 'pii_visible_' || p_table;
+begin
+  select * into v_t from public.pii_tables pt where pt.table_name = p_table;
+  if not found then
+    raise exception 'pii_build_view: % is not in pii_tables', p_table;
+  end if;
+  v_rel := to_regclass('public.' || quote_ident(p_table));
+  if v_rel is null then
+    raise notice 'PII: table % does not exist here, so it has no protected view.', p_table;
+    return;
+  end if;
+
+  select format_type(a.atttypid, a.atttypmod) into v_pktype
+    from pg_attribute a
+   where a.attrelid = v_rel and a.attname = v_t.pk_column and a.attnum > 0 and not a.attisdropped;
+  if v_pktype is null then
+    raise exception 'pii_build_view: % has no column %', p_table, v_t.pk_column;
+  end if;
+
+  /* The row check, as the caller: their RLS on the base table decides. */
+  execute format($f$create or replace function public.%I(p_key %s) returns boolean
+    language plpgsql stable set search_path = public as $b$
+    <<vis>>
+    begin
+      return exists (select 1 from public.%I x where x.%I = p_key);
+    end $b$ $f$, v_fn, v_pktype, p_table, v_t.pk_column);
+  execute format('revoke all on function public.%I(%s) from public, anon', v_fn, v_pktype);
+  execute format('grant execute on function public.%I(%s) to authenticated', v_fn, v_pktype);
+
+  for v_c in
+    select a.attname::text as col, format_type(a.atttypid, a.atttypmod) as typ,
+           pc.class, pc.kind, pc.rule
+      from pg_attribute a
+      left join public.pii_columns pc on pc.table_name = p_table and pc.column_name = a.attname::text
+     where a.attrelid = v_rel and a.attnum > 0 and not a.attisdropped
+     order by a.attnum
+  loop
+    if v_select <> '' then
+      v_select := v_select || ', ';
+    end if;
+    if v_c.class is null then
+      v_select := v_select || format('t.%I', v_c.col);
+      if v_open <> '' then
+        v_open := v_open || ', ';
+      end if;
+      v_open := v_open || quote_ident(v_c.col);
+    else
+      if v_c.col = v_t.pk_column then
+        raise exception 'pii_build_view: %.% is the key and cannot be tagged', p_table, v_c.col;
+      end if;
+      if v_tagged <> '' then
+        v_tagged := v_tagged || ', ';
+      end if;
+      v_tagged := v_tagged || quote_ident(v_c.col);
+      if v_c.typ = 'jsonb' then
+        v_select := v_select || format(
+          'case when public.pii_reveal(%L, %s, %s, %L, %L) then t.%I else public.pii_mask_json(%L, %L, t.%I) end as %I',
+          v_c.class, v_t.subject_kind_sql, v_t.subject_id_sql, p_table, v_c.col,
+          v_c.col, v_c.kind, v_c.rule, v_c.col, v_c.col);
+      else
+        v_select := v_select || format(
+          'case when public.pii_reveal(%L, %s, %s, %L, %L) then t.%I::text else public.pii_mask(%L, %L, t.%I::text) end as %I',
+          v_c.class, v_t.subject_kind_sql, v_t.subject_id_sql, p_table, v_c.col,
+          v_c.col, v_c.kind, v_c.rule, v_c.col, v_c.col);
+      end if;
+    end if;
+  end loop;
+
+  execute format('create or replace view public.%I with (security_barrier = true) as select %s from public.%I t where public.%I(t.%I)',
+                 v_view, v_select, p_table, v_fn, v_t.pk_column);
+  execute format('comment on view public.%I is %L', v_view,
+    'Every column of ' || p_table || ', personal data masked unless the reader may see it (pii_reveal). Rows: what the reader may select from ' || p_table || '. Built by pii_build_view.');
+  execute format('revoke all on public.%I from public, anon, authenticated', v_view);
+  execute format('grant select on public.%I to authenticated', v_view);
+
+  /* The base table: tagged columns are no longer readable through the API.
+     Untagged ones stay granted, so writes, filters, joins and narrow reads
+     work as before. */
+  execute format('revoke select on table public.%I from anon, authenticated', p_table);
+  if v_tagged <> '' then
+    execute format('revoke select (%s) on table public.%I from anon, authenticated', v_tagged, p_table);
+  end if;
+  if v_open <> '' then
+    execute format('grant select (%s) on table public.%I to anon, authenticated', v_open, p_table);
+  end if;
+end $build$;
+
+comment on function public.pii_build_view(text) is
+  'Builds <table>_protected from pii_tables and pii_columns and narrows the base table''s column grants. Call it after adding a column to a tagged table, or the new column is not readable through the API.';
+
+revoke all on function public.pii_build_view(text) from public, anon, authenticated;
+
+do $$
+<<build>>
+declare
+  v_t record;
+begin
+  for v_t in select pt.table_name from public.pii_tables pt order by pt.sort_order loop
+    perform public.pii_build_view(v_t.table_name);
+  end loop;
+end $$;
+
+/* ================================ 7. views that read tagged columns === */
+
+/* Security-invoker views read their sources with the caller's grants, so the
+   ones that name a tagged column read the protected view instead: same rows,
+   masked for an operator who may not see them. Definitions copied from their
+   latest migrations with only the source changed. */
+
+/* 20260806290000 + 20260806300000 (security_invoker). */
+create or replace view market_consistency
+with (security_invoker = on) as
+with mc as (select market_code, currency from market_currencies)
+
+  select 'listing priced into a market its seller cannot sell in' as finding,
+         p.id as subject,
+         p.seller || ' is not approved anywhere trading ' || pp.currency as detail
+    from products p
+    join product_prices pp on pp.product_id = p.id
+   where p.partner_id is not null
+     and not exists (
+       select 1 from partner_markets pm join mc on mc.market_code = pm.market_code
+        where pm.partner_id = p.partner_id and pm.state = 'approved' and mc.currency = pp.currency)
+
+union all
+  select 'listed in a market it has no price for',
+         pmk.product_id,
+         'listed in ' || pmk.market_code || ' with no price in any currency that market trades'
+    from product_markets pmk
+   where not exists (
+     select 1 from product_prices pp join mc on mc.currency = pp.currency
+      where pp.product_id = pmk.product_id and mc.market_code = pmk.market_code)
+
+union all
+  select 'settled in a currency no market it is linked to trades',
+         s.id,
+         s.partner_name || ' settled in ' || s.currency
+    from settlement_statements s
+   where s.partner_id is not null
+     and not exists (
+       select 1 from partner_markets pm join mc on mc.market_code = pm.market_code
+        where pm.partner_id = s.partner_id and mc.currency = s.currency)
+
+union all
+  select 'converted on payout with no rate recorded',
+         s.id,
+         s.currency || ' to ' || s.payout_currency || ' and no fx_rate or fx_as_of'
+    from settlement_statements s
+   where s.payout_currency is not null and s.payout_currency <> s.currency
+     and (s.fx_rate is null or s.fx_as_of is null)
+
+union all
+  select 'consumer order in a currency their market does not trade',
+         o.order_ref,
+         o.buyer_name || ' in ' || o.market || ' paid ' || o.currency
+    from public.orders_protected o
+   where o.market is not null and o.currency is not null
+     and not exists (select 1 from mc where mc.market_code = o.market and mc.currency = o.currency)
+
+union all
+  select 'enterprise invoice in a currency their market does not take',
+         i.id,
+         a.company || ' in ' || i.market || ' billed ' || i.currency
+    from enterprise_invoices i
+    join enterprise_accounts a on a.id = i.account_id
+   where not exists (select 1 from mc where mc.market_code = i.market and mc.currency = i.currency)
+
+union all
+  select 'loyalty movement in a currency its member does not hold',
+         l.id,
+         m.name || ' holds ' || m.currency || ', movement in ' || l.currency
+    from loyalty_ledger l join loyalty_members m on m.id = l.member
+   where l.currency <> m.currency
+
+union all
+  select 'live listing behind a seller that is not live',
+         p.id,
+         pt.name || ' is ' || pt.status
+    from products p join partners pt on pt.id = p.partner_id
+   where p.status = 'live' and pt.status <> 'live'
+
+union all
+  select 'market approval outliving the seller''s own standing',
+         pm.partner_id,
+         pt.name || ' is ' || pt.status || ' but ' || pm.market_code || ' is ' || pm.state
+    from partner_markets pm join partners pt on pt.id = pm.partner_id
+   where pt.status <> 'live' and pm.state = 'approved'
+
+union all
+  select 'approved to sell with nowhere to be paid',
+         pt.id,
+         pt.name || ' has approved markets and no bank account'
+    from partners pt
+   where pt.status = 'live'
+     and exists (select 1 from partner_markets pm where pm.partner_id = pt.id and pm.state = 'approved')
+     and not exists (select 1 from partner_bank b where b.partner_id = pt.id);
+
+/* 20260807100000. */
+create or replace view public.notification_recipient
+with (security_invoker = on) as
+  select 'user'::text                     as scope,
+         cp.user_id::text                 as key,
+         cp.name                          as name,
+         'consumer'::text                 as persona,
+         cp.customer_id                   as ref,
+         coalesce(cp.city, cp.market, '') as detail
+    from public.consumer_profile_protected cp
+   where cp.user_id is not null
+
+  union all
+
+  select 'user',
+         eu.user_id::text,
+         eu.name,
+         'enterprise',
+         coalesce(eu.user_ref, eu.account_id),
+         coalesce(eu.title || ' · ', '') || coalesce(ea.company, eu.account_id)
+    from public.enterprise_users_protected eu
+    left join public.enterprise_accounts ea on ea.id = eu.account_id
+   where eu.user_id is not null
+
+  union all
+
+  select 'partner',
+         p.id,
+         p.name,
+         'partner',
+         p.id,
+         coalesce(p.tier, '') || case when p.country is not null then ' · ' || p.country else '' end
+    from public.partners p
+
+  union all
+
+  select 'user',
+         ou.id,
+         ou.name,
+         'operator',
+         ou.id,
+         coalesce(ou.role_name, '')
+    from public.operator_users ou;
+
+/* 20260807170000. */
+create or replace view public.number_holder
+with (security_invoker = on) as
+  select n.*,
+         coalesce(
+           n.holder_name,
+           (select cp.name from public.consumer_profile_protected cp where cp.user_id = n.user_id),
+           (select eu.name from public.enterprise_users_protected eu where eu.user_id = n.user_id),
+           (select ea.company from public.enterprise_accounts ea where ea.id = n.account_id)
+         ) as holder,
+         (select p.name from public.stock_unit su join public.products p on p.id = su.product_id
+           where su.serial = n.stock_serial) as device,
+         (select su.order_ref from public.stock_unit su where su.serial = n.stock_serial) as device_order
+    from public.number_resource n;
+
+/* 20260807230000. */
+create or replace view public.customer_network_status
+with (security_invoker = on) as
+  select cp.user_id, cp.name, cp.customer_id, cp.market,
+         il.subject,
+         (il.subject is not null) as on_network,
+         t.customer_since as network_since,
+         case when t.customer_since is null then null
+              else (current_date - t.customer_since) end as days_on_network,
+         t.kyc_level, t.kyc_id_kind,
+         (select count(*) from public.number_resource n
+           where n.user_id = cp.user_id and n.purpose = 'retail'
+             and n.state in ('assigned','suspended')) as personal_lines
+    from public.consumer_profile_protected cp
+    left join public.identity_links il on il.user_id = cp.user_id
+    left join public.telco_identities t on t.subject = il.subject
+   where cp.user_id is not null;
+
+/* 20260810240000. */
+create or replace view public.renewal_watch
+with (security_invoker = on) as
+  select s.ref,
+         s.product_id,
+         s.product_name,
+         p.partner_id                       as vendor_id,
+         coalesce(pt.name, s.seller)        as vendor,
+         s.cycle,
+         s.price,
+         s.currency,
+         s.user_id,
+         cp.name                            as customer,
+         s.next_renewal                     as due,
+         (current_date - s.next_renewal)    as days_late,
+         case
+           when current_date - s.next_renewal >= 30 then 'escalate'
+           when current_date - s.next_renewal >= 7  then 'chase'
+           else 'watch'
+         end                                as band
+    from public.subscriptions s
+    join public.products p on p.id = s.product_id
+    left join public.partners pt on pt.id = p.partner_id
+    left join public.consumer_profile_protected cp on cp.user_id = s.user_id
+    left join public.subscription_charge c
+           on c.subscription_id = s.id and c.period_start = s.next_renewal
+   where s.status = 'active'
+     and s.auto_renew
+     and s.next_renewal is not null
+     and s.next_renewal <= current_date
+     and p.partner_id is not null
+     and c.id is null
+     and (s.ends_at is null or s.ends_at > s.next_renewal);
+
+/* `my_personal_data` is the caller's own row (`where cp.user_id = auth.uid()`)
+   and keeps `dob` a date, so it reads as its owner rather than through the
+   protected view, whose dob is text. Nobody else's row can come back. */
+alter view public.my_personal_data set (security_invoker = off, security_barrier = true);
+
+/* A trigger that names the shopper in its refusal read consumer_profile.name
+   with the caller's grants. */
+alter function public.guard_personal_line() security definer;
+alter function public.guard_personal_line() set search_path = public;
+
 notify pgrst, 'reload schema';
 
 commit;
