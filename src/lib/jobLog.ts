@@ -64,10 +64,10 @@ export function nights(rows: JobLogRow[]): Night[] {
     })
 }
 
-/** The eleven jobs run_nightly runs, in order, by the names the log carries. */
+/** The twelve jobs run_nightly runs, in order, by the names the log carries. */
 export const JOB_NAMES = [
   'reminders', 'agreements', 'enterprise subscriptions', 'subscriptions', 'documents', 'payments',
-  'bundle selections', 'baskets', 'invoices', 'risk', 'settlements',
+  'bundle selections', 'baskets', 'tax-rules', 'invoices', 'risk', 'settlements',
 ] as const
 
 export interface JobFilters {
@@ -217,6 +217,11 @@ export function summarise(job: string, result: unknown): string {
       if (n === null) return 'Done'
       if (n === 0) return 'No accounts to score'
       return `${plural(n, 'account')} scored, ${count(o, 'review') ?? 0} to review, ${count(o, 'high') ?? 0} high`
+    }
+    case 'tax-rules': {
+      /* 20261214300000: {applied} = e-invoicing rule changes whose date came. */
+      const n = count(o, 'applied')
+      return n === null ? 'Done' : n === 0 ? 'No rule changes due' : `${plural(n, 'rule change')} applied`
     }
     case 'reminders':
       /* run_reminders (20261127400000): {sent, already_sent, skipped, deferred,

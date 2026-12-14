@@ -10,7 +10,7 @@ import { loadClearanceBook, clearDocument } from '../../lib/einvoiceRepo'
 import type { ClearanceBook, ClearanceDoc } from '../../lib/einvoiceRepo'
 import { loadAuthorityBook, NO_AUTHORITIES } from '../../lib/taxAuthorityRepo'
 import type { AuthorityBook } from '../../lib/taxAuthorityRepo'
-import { CONNECTION_STATUS_TEXT, connectionTone, recentCounts, marketsWithoutRegime } from '../../lib/taxAuthority'
+import { CONNECTION_STATUS_TEXT, connectionTone, recentCounts, marketsWithoutRegime, heldByPause } from '../../lib/taxAuthority'
 import type { AuthorityConnection } from '../../lib/taxAuthority'
 import {
   regimeFor, regimeLine, outstanding, coverage, canIssue, faceOfDocument,
@@ -90,7 +90,10 @@ export function OperatorClearance() {
   const { fmtIn } = useMarket()
 
   const reload = useCallback(async () => {
-    const [b, a] = await Promise.all([loadClearanceBook(), loadAuthorityBook().catch(() => NO_AUTHORITIES)])
+    /* The authority book first: it applies any rule change whose date has come,
+       and the regimes the cards show must be read after that. */
+    const a = await loadAuthorityBook().catch(() => NO_AUTHORITIES)
+    const b = await loadClearanceBook()
     setBook(b); setAuth(a)
   }, [])
   useEffect(() => { void reload() }, [reload])
@@ -182,9 +185,9 @@ export function OperatorClearance() {
                     <Td kind="text">{q.regime?.scheme ?? q.record.market}</Td>
                     <Td kind="text">{d?.doc?.party ?? '—'}</Td>
                     <Td kind="num">{d?.doc ? fmtIn(d.doc.total, d.doc.currency) : '—'}</Td>
-                    <Td kind="status"><StatusPill status={STATUS_TONE[q.record.status]} label={q.record.failure_code === 'PAUSED' ? 'Held by a pause' : STATUS_LABEL[q.record.status]} /></Td>
+                    <Td kind="status"><StatusPill status={STATUS_TONE[q.record.status]} label={heldByPause(q.record) ? 'Held by a pause' : STATUS_LABEL[q.record.status]} /></Td>
                     <Td kind="text" clamp={3}>
-                      {q.record.failure_code === 'PAUSED'
+                      {heldByPause(q.record)
                         ? q.record.failure_reason ?? 'Submissions are paused.'
                         : gate.ok ? 'The obligation is outstanding but the document has been issued.' : gate.reason}
                     </Td>

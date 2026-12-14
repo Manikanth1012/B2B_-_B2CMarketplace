@@ -111,6 +111,52 @@ describe('tax authorities migration', () => {
     expect(chk).toContain("set_config('request.jwt.claims'")
   })
 
+  it('keeps only the changed rules in a scheduled change and merges them on promotion', () => {
+    const save = fn('save_tax_regime')
+    expect(save).toContain('jsonb_object_agg(n.key, n.value)')
+    expect(save).toContain('values (v_market, v_eff, v_diff, v_actor)')
+    const promote = fn('tax_regime_promote_due')
+    expect(promote).toContain('v_merged := v_prior || rev.rules')
+    /* The regime's own start date is not moved by a change. */
+    expect(promote).not.toMatch(/effective_from\s*=\s*rev/)
+    expect(promote).toContain("'tax regime change took effect'")
+  })
+
+  it('audits discarding and replacing a scheduled change', () => {
+    const save = fn('save_tax_regime')
+    expect(save).toContain("'scheduled tax regime change discarded'")
+    expect(save).toContain("'scheduled tax regime change replaced'")
+  })
+
+  it('resolves held rows when the document is not required, and counts only what it settled', () => {
+    const at = sql.indexOf('create or replace function public.clear_einvoice(')
+    const clear = sql.slice(at, sql.indexOf('revoke all on function public.clear_einvoice', at))
+    expect(clear.match(/status = 'not-required', failure_code = null, failure_reason = null/g)?.length).toBe(2)
+    const resume = fn('resume_tax_authority')
+    expect(resume).toContain("in ('cleared', 'not-required')")
+    expect(resume).toContain("'held', v_held")
+  })
+
+  it('narrows clear_einvoice to the operator and the schedule', () => {
+    const at = sql.indexOf('create or replace function public.clear_einvoice(')
+    const clear = sql.slice(at, sql.indexOf('grant execute on function public.clear_einvoice', at))
+    expect(clear).toContain('public.tax_authority_writer()')
+    expect(clear).toContain("errcode = '42501'")
+    expect(clear).toContain('revoke all on function public.clear_einvoice(text,text,text,text,timestamptz) from public, anon;')
+  })
+
+  it('adds the tax-rules job before invoices, and the help says twelve', () => {
+    const nightly = fn('run_nightly').replace(/\s+/g, ' ')
+    expect(nightly).toContain("'baskets', 'tax-rules', 'invoices'")
+    expect(nightly).toContain("when 'tax-rules' then jsonb_build_object('applied', public.tax_regime_promote_due())")
+    expect(sql).toContain("'runs twelve jobs, one after the other'")
+  })
+
+  it('shows pending rules only to the operator, and labels the guard', () => {
+    expect(fn('tax_regime_at')).toContain('if public.tax_authority_writer() then')
+    expect(sql).toContain('<<ge>>')
+  })
+
   it('keeps to the house style', () => {
     expect(sql).not.toMatch(/for\s+\w+\.\w+\s+in\b/)
     expect(sql).not.toMatch(/\bif\s+case\b/)

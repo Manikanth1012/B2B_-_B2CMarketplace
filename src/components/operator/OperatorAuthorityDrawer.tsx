@@ -6,7 +6,9 @@ import { StatusBadge } from '../ui/StatusBadge'
 import {
   Btn, FormField, TextInput, TextArea, Select, FieldRow, Table, Td, EmptyState, ConfirmDialog, toast, fmtDateTime, StatusPill,
 } from './shared'
-import { saveRegime, saveConnection, testConnection, pauseAuthority, resumeAuthority } from '../../lib/taxAuthorityRepo'
+import {
+  saveRegime, saveConnection, testConnection, pauseAuthority, resumeAuthority, discardScheduledChange,
+} from '../../lib/taxAuthorityRepo'
 import type { RegimeForm, ConnectionForm } from '../../lib/taxAuthorityRepo'
 import {
   CONNECTION_STATUS_TEXT, connectionTone, canGoLive, effectiveDateError, rulesChanged, latestClearances,
@@ -43,6 +45,19 @@ const formOfConn = (c: AuthorityConnection | null): ConnectionForm => ({
   endpoint: c?.endpoint ?? '', auth_method: c?.auth_method ?? 'api_key',
 })
 
+const RULE_LABEL: Record<string, string> = {
+  clearance: 'when clearance happens', covers_b2b: 'covers business invoices', covers_b2c: 'covers consumer bills',
+  returns_irn: 'returns an IRN', returns_qr: 'returns a QR code', returns_control_unit: 'returns a control unit number',
+  cancel_hours: 'cancellation window (hours)',
+}
+
+/* Every rule a scheduled change alters, and what it becomes. */
+function describeRules(rules: Partial<Regime>): string {
+  const parts = Object.entries(rules).map(([k, v]) =>
+    `${RULE_LABEL[k] ?? k} ${typeof v === 'boolean' ? (v ? 'on' : 'off') : `becomes ${String(v)}`}`)
+  return parts.length > 0 ? parts.join('; ') : 'no rule changes'
+}
+
 /* The rules, with the date they take effect from. */
 function RulesTab({ regime, pending, onChanged }: { regime: Regime; pending: RegimeRevision | null; onChanged: () => Promise<void> }) {
   const [form, setForm] = useState<RegimeForm>(formOfRegime(regime))
@@ -53,12 +68,21 @@ function RulesTab({ regime, pending, onChanged }: { regime: Regime; pending: Reg
   const set = <K extends keyof RegimeForm>(k: K, v: RegimeForm[K]) => setForm(f => ({ ...f, [k]: v }))
   const described = form.authority !== regime.authority || form.scheme !== regime.scheme || form.note !== (regime.note ?? '')
 
-  const save = async (extra: { discard_pending?: boolean } = {}) => {
+  const save = async () => {
     setBusy(true)
-    const r = await saveRegime({ ...form, ...(changed ? { effective_from: eff } : {}) }, extra)
+    const r = await saveRegime({ ...form, ...(changed ? { effective_from: eff } : {}) })
     setBusy(false)
     if (!r.ok) { toast(r.reason, 'error'); return }
     toast(r.scheduled_for ? `Saved. The new rules apply from ${r.scheduled_for}.` : 'Saved')
+    await onChanged()
+  }
+
+  const discard = async () => {
+    setBusy(true)
+    const r = await discardScheduledChange(regime.market)
+    setBusy(false)
+    if (!r.ok) { toast(r.reason, 'error'); return }
+    toast('The scheduled change is discarded.')
     await onChanged()
   }
 
@@ -66,8 +90,8 @@ function RulesTab({ regime, pending, onChanged }: { regime: Regime; pending: Reg
     <div>
       {pending && (
         <p className="c-sub">
-          A change is scheduled from {pending.effective_from}: {String(pending.rules.clearance ?? regime.clearance)}.{' '}
-          <Btn size="sm" variant="tertiary" onClick={() => void save({ discard_pending: true })}>Discard scheduled change</Btn>
+          A change is scheduled from {pending.effective_from}: {describeRules(pending.rules)}.{' '}
+          <Btn size="sm" variant="tertiary" onClick={() => void discard()}>Discard scheduled change</Btn>
         </p>
       )}
       <FieldRow className="c-field-row--form">
@@ -156,7 +180,8 @@ function ConnectionTab({ regime, conn, onChanged }: { regime: Regime; conn: Auth
     const r = await resumeAuthority(regime.market)
     setBusy(null)
     if (!r.ok) { toast(r.reason, 'error'); return }
-    toast(r.sent > 0 ? `Resumed. ${r.sent} queued document${r.sent === 1 ? ' was' : 's were'} sent.` : 'Resumed')
+    const held = r.held > 0 ? ` ${r.held} still held.` : ''
+    toast(r.sent > 0 ? `Resumed. ${r.sent} queued document${r.sent === 1 ? ' was' : 's were'} settled.${held}` : `Resumed.${held}`)
     await onChanged()
   }
 
@@ -230,7 +255,9 @@ function ConnectionTab({ regime, conn, onChanged }: { regime: Regime; conn: Auth
   )
 }
 
-/* The last 20, with their status and IRN or control unit number. */
+/* The last 20, with their status and IRN or control unit number. The operator
+   console has no view of a single consumer bill or enterprise invoice to link
+   to, so a document id is plain text until one exists: pass `onOpen` then. */
 function RecentTab({ records, onOpen }: { records: ClearanceRecord[]; onOpen?: (r: ClearanceRecord) => void }) {
   if (records.length === 0) return <EmptyState message="Nothing has gone to this authority yet." />
   return (
@@ -267,7 +294,10 @@ export function AuthorityDrawer({ regime, conn, pending, records, onClose, onCha
       <Tabs ariaLabel="Authority views" panelIdPrefix="authority-panel-" value={tab} onChange={setTab}
         tabs={[{ id: 'rules', label: 'Rules' }, { id: 'connection', label: 'Connection' }, { id: 'recent', label: 'Recent clearances' }]} />
       <div role="tabpanel" id={`authority-panel-${tab}`} aria-labelledby={`authority-panel-${tab}-tab`}>
-        {tab === 'rules' && <RulesTab regime={regime} pending={pending} onChanged={onChanged} />}
+        {tab === 'rules' && (
+          <RulesTab key={`${JSON.stringify(regime)}|${pending?.id ?? ''}|${pending?.effective_from ?? ''}`}
+            regime={regime} pending={pending} onChanged={onChanged} />
+        )}
         {tab === 'connection' && <ConnectionTab regime={regime} conn={conn} onChanged={onChanged} />}
         {tab === 'recent' && <RecentTab records={latestClearances(records as ClearanceRecord[], regime.market)} onOpen={onOpenDocument} />}
       </div>

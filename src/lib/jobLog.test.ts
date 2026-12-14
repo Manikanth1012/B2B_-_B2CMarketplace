@@ -142,11 +142,16 @@ describe('filterNights', () => {
   ]
   const all = { from: '', to: '', job: 'all', status: 'all' as const }
 
-  it('lists the eleven jobs run_nightly runs, reminders first', () => {
-    expect(JOB_NAMES).toHaveLength(11)
+  it('lists the twelve jobs run_nightly runs, reminders first, tax-rules before invoices', () => {
+    expect(JOB_NAMES).toHaveLength(12)
     expect(JOB_NAMES[0]).toBe('reminders')
     expect(JOB_NAMES[1]).toBe('agreements')
-    expect(JOB_NAMES[10]).toBe('settlements')
+    expect(JOB_NAMES.indexOf('tax-rules')).toBe(JOB_NAMES.indexOf('invoices') - 1)
+    expect(JOB_NAMES[11]).toBe('settlements')
+  })
+  it('tax-rules', () => {
+    expect(summarise('tax-rules', { applied: 2 })).toBe('2 rule changes applied')
+    expect(summarise('tax-rules', { applied: 0 })).toBe('No rule changes due')
   })
   it('reminders', () => {
     expect(summarise('reminders', { sent: 3, already_sent: 1, skipped: 2 })).toBe('3 reminders sent, 1 already sent, 2 skipped')

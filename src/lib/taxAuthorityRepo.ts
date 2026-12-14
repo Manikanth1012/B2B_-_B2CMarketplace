@@ -96,8 +96,16 @@ export async function pauseAuthority(market: string, reason: string): Promise<Ou
   return error ? { ok: false, reason: friendly(error.message) } : { ok: true }
 }
 
-export async function resumeAuthority(market: string): Promise<Outcome<{ sent: number }>> {
+/** Sent: cleared or recorded as not required. Held: still waiting after the resume. */
+export async function resumeAuthority(market: string): Promise<Outcome<{ sent: number; held: number }>> {
   const { data, error } = await supabase.rpc('resume_tax_authority', { p_market: market }) as Res
   if (error) return { ok: false, reason: friendly(error.message) }
-  return { ok: true, sent: Number(((data ?? {}) as { sent?: number }).sent ?? 0) }
+  const r = (data ?? {}) as { sent?: number; held?: number }
+  return { ok: true, sent: Number(r.sent ?? 0), held: Number(r.held ?? 0) }
+}
+
+/** Drops the scheduled change and nothing else: no form values travel with it. */
+export async function discardScheduledChange(market: string): Promise<Outcome> {
+  const { error } = await supabase.rpc('save_tax_regime', { p: { market, discard_pending: true } }) as Res
+  return error ? { ok: false, reason: friendly(error.message) } : { ok: true }
 }
