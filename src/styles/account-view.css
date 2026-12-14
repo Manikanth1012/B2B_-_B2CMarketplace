@@ -267,3 +267,30 @@
 .av-section--spaced { margin-bottom: 16px; }
 .av-hint--spaced { margin-bottom: 12px; }
 .av-bullets { margin: 0; padding-left: 18px; font-size: var(--text-xs); color: var(--text-secondary); line-height: 1.6; }
+
+/* ---------- Wallet (WalletCard, also on the enterprise wallet) ---------- */
+.wl-pad { padding: 16px 20px; }
+.wl-stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.wl-sub { margin-bottom: 8px; font-size: var(--text-sm); font-weight: 700; color: var(--text); }
+.wl-balance { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; }
+.wl-balance__icon { display: inline-flex; color: var(--text-secondary); }
+.wl-balance__value { font-size: var(--text-3xl, 30px); font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.wl-balance__note { font-size: var(--text-xs); color: var(--text-secondary); }
+.wl-pots { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.wl-pot { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.wl-pot__head { display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); }
+.wl-pot__icon { display: inline-flex; color: var(--brand-navy); }
+.wl-pot__icon--credit { color: var(--success); }
+.wl-pot__text { margin: 3px 0 0; font-size: var(--text-xs); color: var(--text-secondary); }
+.wl-pot__text--credit { color: var(--success); }
+.wl-in { color: var(--success); font-weight: 700; }
+.wl-out { color: var(--text-secondary); font-weight: 700; }
+.av-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.av-loading-block { display: flex; justify-content: center; padding: 30px; }
+.wl-offer {
+  display: block; width: 100%; text-align: left; cursor: pointer; padding: 12px 14px; font: inherit;
+  border-radius: var(--radius-md); background: var(--bg-card); border: 1px solid var(--border-strong); color: var(--text);
+}
+.wl-offer:hover { background: var(--bg-alt); }
+.wl-offer--on { background: var(--bg-alt); border-color: var(--brand-navy); }
+.wl-offer__head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: var(--text-sm); }
