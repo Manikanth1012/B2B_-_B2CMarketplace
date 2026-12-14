@@ -701,7 +701,7 @@ begin
 
   /* ---- the same wording, before and after, on the seeded step templates ---- */
   if exists (select 1 from public.notification_placeholders p
-              where p.key = 'marketplace' and p.retired_at is null and p.source = 'fixed' and p.fixed_value = 'Aventa') then
+              where p.key = 'marketplace' and p.retired_at is null and p.source = 'fixed' and p.fixed_value = 'Aventa' and cardinality(p.events) = 0) then
     v_f_old := jsonb_build_object('recipient', 'Rae', 'anchor_date', '04 Dec 2026', 'due', '04 Dec 2026',
                                   'days_left', 'in 7 days', 'marketplace', 'Aventa', 'link', '');
     v_f_new := v_f_old - 'marketplace';
