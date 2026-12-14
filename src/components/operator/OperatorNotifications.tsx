@@ -17,16 +17,19 @@ import { Callout } from '../OnboardingJourney'
 import { MIGRATION_NOTICE, NO_SCHEDULE, ScheduleSection, scheduleBlock } from './RuleSchedule'
 import type { ScheduleState } from './RuleSchedule'
 import { loadSteps } from '../../lib/remindersRepo'
+import { PlaceholdersTab, liveWording } from './NotificationPlaceholders'
 import {
-  loadConfiguration, saveRule, setRuleEnabled, deleteRule, saveTemplate,
+  loadConfiguration, saveRule, setRuleEnabled, deleteRule, saveTemplate, loadPlaceholders,
   saveIntegration, setGatewaySecret, testGateway, saveRate,
 } from '../../lib/notificationRepo'
-import type { NotificationBook } from '../../lib/notificationRepo'
+import type { NotificationBook, PlaceholderBook } from '../../lib/notificationRepo'
+import { pickable, sampleMap } from '../../lib/placeholders'
+import type { Placeholder } from '../../lib/placeholders'
 import {
   KIND_ORDER, PERSONA_LABEL, STATE_LABEL, orderKinds, availableEvents, validateRule,
-  ruleChangeImpact, missingTemplates, remaining, preview, SAMPLE, validateTemplate,
+  ruleChangeImpact, missingTemplates, remaining, preview, validateTemplate, fallbackCatalogue, templateWarnings,
   filterLog, deliverySummary, byKind, notDelivered, silentRules, costByGateway,
-  explain, money, when, effective, placeholdersIn, PLACEHOLDERS,
+  explain, money, when, effective, placeholdersIn,
   ownerKey, nameRecipient, recipientLine, scopeLine,
   spendLine, configGaps, liveButBroken, failoverChain, quote,
 } from '../../lib/notifications'
@@ -49,11 +52,12 @@ import type {
 
 const ACTOR = 'Marketplace comms desk'
 
-type Tab = 'rules' | 'wording' | 'channels' | 'recipients' | 'history'
+type Tab = 'rules' | 'wording' | 'placeholders' | 'channels' | 'recipients' | 'history'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'rules', label: 'Rules' },
   { id: 'wording', label: 'Wording' },
+  { id: 'placeholders', label: 'Placeholders' },
   { id: 'channels', label: 'Channels' },
   { id: 'recipients', label: 'Who chose what' },
   { id: 'history', label: 'History' },
@@ -77,10 +81,16 @@ export function OperatorNotifications() {
     setSchedule(r.ok ? { steps: r.value, missing: false, error: null }
       : { steps: [], missing: r.missing, error: r.missing ? null : r.error })
   }, [])
+  /* Spec 26: the placeholder catalogue; today's fixed keys until the migration is applied. */
+  const [catalogue, setCatalogue] = useState<PlaceholderBook>(
+    { placeholders: fallbackCatalogue(), missing: false, error: null })
+  const [addingPlaceholder, setAddingPlaceholder] = useState(false)
+  const reloadCatalogue = useCallback(async () => { setCatalogue(await loadPlaceholders()) }, [])
   const reload = useCallback(async () => {
     setBook(await loadConfiguration())
     await reloadSchedule()
-  }, [reloadSchedule])
+    await reloadCatalogue()
+  }, [reloadSchedule, reloadCatalogue])
   useEffect(() => { void reload() }, [reload])
 
   if (!book) return <div style={{ textAlign: 'center', padding: '40px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
@@ -117,7 +127,9 @@ export function OperatorNotifications() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       <PageHeader title="Notifications"
         description="What the platform says, to whom, on which channel, and what it actually said."
-        actions={tab === 'rules' ? <Btn onClick={startNew}><Plus size={14} /> New rule</Btn> : undefined} />
+        actions={tab === 'rules' ? <Btn onClick={startNew}><Plus size={14} /> New rule</Btn>
+          : tab === 'placeholders' && !catalogue.missing && !catalogue.error
+            ? <Btn onClick={() => setAddingPlaceholder(true)}><Plus size={14} /> Add placeholder</Btn> : undefined} />
 
       {book.loadError && <Callout tone="danger" title="Some of this did not load">{book.loadError}</Callout>}
 
@@ -160,9 +172,13 @@ export function OperatorNotifications() {
           <RulesTab book={book} persona={persona} onPersona={setPersona}
                     onEdit={r => setEditing({ rule: { ...r }, isNew: false })}
                     onReload={reload} silent={silent}
-                    schedule={schedule} onSchedule={reloadSchedule} />
+                    schedule={schedule} onSchedule={reloadSchedule} catalogue={catalogue.placeholders} currency={home} />
         )}
         {tab === 'wording' && <WordingTab book={book} onEdit={setWording} />}
+        {tab === 'placeholders' && (
+          <PlaceholdersTab cat={catalogue} events={book.events} wording={liveWording(book.rules, book.templates, schedule.steps)}
+            currency={home} adding={addingPlaceholder} onAddClose={() => setAddingPlaceholder(false)} onReload={reloadCatalogue} />
+        )}
         {tab === 'channels' && <ChannelsTab book={book} onReload={reload} />}
         {tab === 'recipients' && <RecipientsTab book={book} />}
         {tab === 'history' && <HistoryTab book={book} />}
@@ -174,7 +190,7 @@ export function OperatorNotifications() {
                    onSaved={async () => { setEditing(null); await reload() }} />
       )}
       {wording && (
-        <WordingModal book={book} template={wording}
+        <WordingModal book={book} template={wording} catalogue={catalogue.placeholders}
                       onClose={() => setWording(null)}
                       onSaved={async () => { setWording(null); await reload() }} />
       )}
@@ -184,7 +200,9 @@ export function OperatorNotifications() {
 
 /* ----------------------------------------------------------------- rules --- */
 
-function RulesTab({ book, persona, onPersona, onEdit, onReload, silent, schedule, onSchedule }: {
+function RulesTab({ book, persona, onPersona, onEdit, onReload, silent, schedule, onSchedule, catalogue, currency }: {
+  catalogue: readonly Placeholder[]
+  currency: string
   schedule: ScheduleState
   onSchedule: () => Promise<void>
   book: NotificationBook
@@ -296,7 +314,7 @@ function RulesTab({ book, persona, onPersona, onEdit, onReload, silent, schedule
       )}
       {!schedule.missing && !schedule.error && datedRules.map(r => (
         <ScheduleSection key={r.id} rule={r} event={events.get(r.event_id)!} kinds={book.kinds}
-          steps={schedule.steps.filter(s => s.rule_id === r.id)} onChanged={onSchedule} />
+          steps={schedule.steps.filter(s => s.rule_id === r.id)} onChanged={onSchedule} catalogue={catalogue} currency={currency} />
       ))}
 
       {silent.length > 0 && (
@@ -531,8 +549,8 @@ function WordingTab({ book, onEdit }: { book: NotificationBook; onEdit: (t: Temp
   )
 }
 
-function WordingModal({ book, template, onClose, onSaved }: {
-  book: NotificationBook; template: Template; onClose: () => void; onSaved: () => Promise<void>
+function WordingModal({ book, template, catalogue, onClose, onSaved }: {
+  book: NotificationBook; template: Template; catalogue: readonly Placeholder[]; onClose: () => void; onSaved: () => Promise<void>
 }) {
   const [form, setForm] = useState<Template>(template)
   const [busy, setBusy] = useState(false)
@@ -541,12 +559,16 @@ function WordingModal({ book, template, onClose, onSaved }: {
   const kind = book.kinds.find(k => k.id === form.kind_id)
   const rule = book.rules.find(r => r.id === form.rule_id)
   const left = remaining(form.body, kind)
-  const check = validateTemplate(form, book.kinds)
+  const check = validateTemplate(form, book.kinds, catalogue, template)
   const used = placeholdersIn(form.subject + ' ' + form.body)
+  const event = book.events.find(e => e.id === rule?.event_id)
+  const warnings = templateWarnings(form, catalogue, rule?.event_id, event?.label)
+  const { book: moneyBook } = useMarket()
+  const samples = sampleMap(catalogue, moneyBook.currencies.find(c => c.is_reporting)?.code ?? 'USD')
 
   const submit = async () => {
     setBusy(true)
-    const res = await saveTemplate({ template: form, kinds: book.kinds, by: ACTOR })
+    const res = await saveTemplate({ template: form, kinds: book.kinds, by: ACTOR, catalogue, saved: template })
     setBusy(false)
     toast(res.ok ? res.note ?? 'Saved' : res.reason, res.ok ? 'success' : 'error')
     if (res.ok) await onSaved()
@@ -574,18 +596,26 @@ function WordingModal({ book, template, onClose, onSaved }: {
 
       <FormField label="Placeholders" hint="Click to insert. Anything else is sent as written.">
         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-          {PLACEHOLDERS.map(p => (
-            <button key={p} type="button" onClick={() => setForm(f => ({ ...f, body: `${f.body}{${p}}` }))}
+          {pickable(catalogue, rule?.event_id).map(p => (
+            <button key={p.key} type="button" title={p.description || p.label}
+                    onClick={() => setForm(f => ({ ...f, body: `${f.body}{${p.key}}` }))}
                     style={{
                       padding: '2px 8px', borderRadius: 'var(--radius-full)', cursor: 'pointer',
                       border: '1px solid var(--border)',
-                      background: used.includes(p) ? 'var(--info-bg)' : 'var(--surface)',
-                      color: used.includes(p) ? 'var(--info)' : 'var(--text-tertiary)',
+                      background: used.includes(p.key) ? 'var(--info-bg)' : 'var(--surface)',
+                      color: used.includes(p.key) ? 'var(--info)' : 'var(--text-tertiary)',
                       fontSize: 'var(--text-xs)', fontWeight: 600,
-                    }}>{`{${p}}`}</button>
+                    }}>{`{${p.key}}`}</button>
           ))}
         </div>
       </FormField>
+
+      {warnings.length > 0 && <Callout tone="warning" title="Check these placeholders">{warnings.join('. ')}.</Callout>}
+      {used.some(k => catalogue.find(p => p.key === k && p.personal !== 'none')) && (
+        <Callout tone="info" title="Contains personal data">
+          {used.filter(k => catalogue.find(p => p.key === k && p.personal !== 'none')).map(k => `{${k}}`).join(', ')} carries personal data about the person it is sent to.
+        </Callout>
+      )}
 
       {showPreview && (
         <div style={{
@@ -596,10 +626,10 @@ function WordingModal({ book, template, onClose, onSaved }: {
             AS IT ARRIVES
           </div>
           <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text)' }}>
-            {preview(form.subject, SAMPLE)}
+            {preview(form.subject, samples)}
           </div>
           <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', whiteSpace: 'pre-wrap', marginTop: '6px', lineHeight: 1.5 }}>
-            {preview(form.body, SAMPLE)}
+            {preview(form.body, samples)}
           </div>
         </div>
       )}

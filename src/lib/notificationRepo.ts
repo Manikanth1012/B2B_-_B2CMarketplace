@@ -7,6 +7,10 @@
    API directly. */
 
 import { supabase } from './supabase'
+import { isMissing } from './basketRepo'
+import { fallbackCatalogue } from './notifications'
+import { toPayload } from './placeholders'
+import type { Placeholder, PlaceholderDraft } from './placeholders'
 import { validatePreference, validateRule, validateTemplate, validateRate, orderKinds } from './notifications'
 import type {
   Kind, NotificationEvent, Rule, Template, Preference, LogEntry, Gateway,
@@ -272,9 +276,13 @@ export async function deleteRule(rule: Rule, preferences: Preference[]): Promise
 /* ------------------------------------------------------------- templates -- */
 
 export async function saveTemplate(
-  { template, kinds, by }: { template: Template; kinds: Kind[]; by: string },
+  { template, kinds, by, catalogue, saved }: {
+    template: Template; kinds: Kind[]; by: string; catalogue?: readonly Placeholder[]
+    /** The wording as last saved, so a retired key it already held does not block saving. */
+    saved?: { subject: string; body: string } | null
+  },
 ): Promise<Result> {
-  const check = validateTemplate(template, kinds)
+  const check = validateTemplate(template, kinds, catalogue, saved)
   if (!check.ok) return check
   const { error } = await supabase.from('notification_templates').update({
     subject: template.subject.trim(),
@@ -284,6 +292,46 @@ export async function saveTemplate(
   }).eq('id', template.id)
   if (error) return { ok: false, reason: friendly(error.message) }
   return { ok: true, note: 'Saved. This is what goes out from now on.' }
+}
+
+/* ---------------------------------------------------------- placeholders -- */
+
+export interface PlaceholderBook {
+  placeholders: Placeholder[]
+  /** True before migration 20261214200000: the screens use today's fixed list. */
+  missing: boolean
+  error: string | null
+}
+
+/** The catalogue, or today's fixed list when the migration is not applied yet. */
+export async function loadPlaceholders(): Promise<PlaceholderBook> {
+  try {
+    const { data, error } = await supabase.from('notification_placeholders').select('*').order('key')
+    if (error) {
+      return isMissing(error)
+        ? { placeholders: fallbackCatalogue(), missing: true, error: null }
+        : { placeholders: fallbackCatalogue(), missing: false, error: error.message }
+    }
+    return { placeholders: (data ?? []) as Placeholder[], missing: false, error: null }
+  } catch (e) {
+    return { placeholders: fallbackCatalogue(), missing: false, error: e instanceof Error ? e.message : 'The request failed.' }
+  }
+}
+
+export async function savePlaceholder(draft: PlaceholderDraft): Promise<Result> {
+  const { error } = await supabase.rpc('save_notification_placeholder', { p: toPayload(draft) })
+  if (error) {
+    return { ok: false, reason: isMissing(error) ? 'Placeholders are not set up yet. Apply the placeholder migration first.' : friendly(error.message) }
+  }
+  return { ok: true, note: `{${draft.key.trim()}} saved.` }
+}
+
+export async function retirePlaceholder(key: string, note: string): Promise<Result> {
+  const { error } = await supabase.rpc('retire_notification_placeholder', { p_key: key, p_note: note })
+  if (error) {
+    return { ok: false, reason: isMissing(error) ? 'Placeholders are not set up yet. Apply the placeholder migration first.' : friendly(error.message) }
+  }
+  return { ok: true, note: `{${key}} retired.` }
 }
 
 /* -------------------------------------------------------------- gateways -- */
