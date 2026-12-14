@@ -11,17 +11,20 @@ vi.mock('../lib/supabase', () => ({
   supabase: {
     from: (table: string) => ({
       select: () => ({
+        order: () => Promise.resolve({ data: hoisted.rows[table] ?? [] }),
         then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: hoisted.rows[table] ?? [] }).then(ok),
         in: () => Promise.resolve({ data: hoisted.rows[table === 'products' ? 'products' : table] ?? [] }),
       }),
       delete: () => ({ eq: (_c: string, id: string) => { hoisted.deletes.push({ table, id }); return Promise.resolve({ error: null }) } }),
-      update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+      update: () => ({ eq: () => Promise.resolve({ error: null }), neq: () => Promise.resolve({ error: null }) }),
+      insert: () => Promise.resolve({ error: null }),
     }),
   },
 }))
 
 import { AddressBookCard } from './AddressBookCard'
 import { StockWatchCard } from './StockWatchCard'
+import { PaymentsModal } from './AccountView'
 
 const realGetClientRects = HTMLElement.prototype.getClientRects
 beforeAll(() => { HTMLElement.prototype.getClientRects = function () { return [{ width: 1, height: 1 }] as unknown as DOMRectList } })
@@ -75,5 +78,31 @@ describe('StockWatchCard cancel', () => {
     const dialog = await screen.findByRole('dialog')
     await user.click(within(dialog).getByRole('button', { name: 'Cancel alert' }))
     await waitFor(() => expect(hoisted.deletes).toEqual([{ table: 'stock_watch', id: 'W1' }]))
+  })
+})
+
+describe('AccountView payment method remove', () => {
+  const setup = async () => {
+    hoisted.rows.consumer_payment_methods = [
+      { id: 'PM1', kind: 'Visa', detail: '•••• 4242', holder: 'Priya Raman', expires: '12/2030', is_primary: true, status: 'active', added: '01 Jan 2026' },
+    ]
+    render(<PaymentsModal onClose={() => {}} showToast={() => {}} />)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: /Remove Visa/ }))
+    return user
+  }
+  it('asks first, naming the card; Cancel removes nothing', async () => {
+    const user = await setup()
+    const dialogs = await screen.findAllByRole('dialog')
+    const confirm = dialogs[dialogs.length - 1]
+    expect(within(confirm).getByText(/Remove Visa •••• 4242/)).toBeTruthy()
+    await user.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+    expect(hoisted.deletes).toEqual([])
+  })
+  it('Confirm removes it', async () => {
+    const user = await setup()
+    const dialogs = await screen.findAllByRole('dialog')
+    await user.click(within(dialogs[dialogs.length - 1]).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(hoisted.deletes).toEqual([{ table: 'consumer_payment_methods', id: 'PM1' }]))
   })
 })

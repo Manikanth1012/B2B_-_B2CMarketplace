@@ -658,7 +658,7 @@ function MfaModal({ profile, onClose, showToast }: { profile: ConsumerProfile; o
   )
 }
 
-function PaymentsModal({ onClose, showToast }: { onClose: () => void; showToast: (m: string) => void }) {
+export function PaymentsModal({ onClose, showToast }: { onClose: () => void; showToast: (m: string) => void }) {
   const [payments, setPayments] = useState<ConsumerPaymentMethod[]>([])
   const [removingId, setRemovingId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
