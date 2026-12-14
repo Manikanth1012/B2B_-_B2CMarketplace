@@ -5,6 +5,7 @@ import {
 import { Pager, usePaging } from '../Pager'
 import { SectionCard, Table, Td, StatusPill, Btn, EmptyState, fmtInt, PageHeader, FilterBar, RowActions } from './shared'
 import { Tabs } from '../ui/Tabs'
+import { MaskedValue } from './MaskedValue'
 import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
 import { StatusBadge } from '../ui/StatusBadge'
@@ -283,7 +284,11 @@ export function OperatorAccounts({ onNavigate }: { onNavigate?: (v: OperatorView
                     <Td>
                       <div style={{ fontWeight: 600 }}><span className="c-td__clamp" style={{ WebkitLineClamp: 2 }} title={s.name}>{s.name}</span></div>
                       {s.email && (
-                        <div style={{ color: 'var(--slate-600)' }}>{s.email}</div>
+                        <div style={{ color: 'var(--slate-600)' }}>
+                          <MaskedValue value={s.email} cls="pi"
+                            subject={{ kind: 'shopper', id: s.user_id, label: s.name }}
+                            field={{ table: 'consumer_profile', column: 'email', label: 'the email' }} />
+                        </div>
                       )}
                     </Td>
                     <Td clamp>{shopperLine(s)}</Td>

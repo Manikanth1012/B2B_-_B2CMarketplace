@@ -21,6 +21,14 @@ export interface MaskedSubject {
   label?: string
 }
 
+/** Whose an order or a ticket is: the business account when it has one, else
+    the seller, else the shopper — the same rule as `pii_tables` in the database. */
+export function subjectOf(r: { account_id?: string | null; partner_id?: string | null; user_id?: string | null }, label?: string): MaskedSubject {
+  if (r.account_id) return { kind: 'business', id: r.account_id, label }
+  if (r.partner_id) return { kind: 'seller', id: r.partner_id, label }
+  return { kind: 'shopper', id: r.user_id ?? null, label }
+}
+
 export function MaskedValue({ value, subject, field, cls, initials, onRevealed, children }: {
   value: unknown
   subject: MaskedSubject
@@ -37,6 +45,8 @@ export function MaskedValue({ value, subject, field, cls, initials, onRevealed, 
 }) {
   const [open, setOpen] = useState(false)
   const [waiting, setWaiting] = useState(false)
+  /* Granted where the screen has no way to read again: said, and shown on the next load. */
+  const [granted, setGranted] = useState(false)
   const masked = isMasked(value, { initials })
   const shown = children ?? (value == null ? '' : typeof value === 'string' ? value : JSON.stringify(value))
 
@@ -45,9 +55,9 @@ export function MaskedValue({ value, subject, field, cls, initials, onRevealed, 
   return (
     <span className="c-masked">
       <span className="c-masked__value">{shown}</span>
-      {waiting
-        ? <StatusBadge tone="warning">Waiting for approval</StatusBadge>
-        : (
+      {waiting && <StatusBadge tone="warning">Waiting for approval</StatusBadge>}
+      {granted && <StatusBadge tone="success">Shown when the screen next loads</StatusBadge>}
+      {!waiting && !granted && (
           <button type="button" className="c-masked__show" onClick={() => setOpen(true)}
             aria-label={`Show ${field?.label ?? 'this value'}${subject.label ? ` for ${subject.label}` : ''}`}>
             Show
@@ -59,7 +69,8 @@ export function MaskedValue({ value, subject, field, cls, initials, onRevealed, 
           onDone={status => {
             setOpen(false)
             if (status === 'pending') setWaiting(true)
-            else onRevealed?.()
+            else if (onRevealed) onRevealed()
+            else setGranted(true)
           }} />
       )}
     </span>

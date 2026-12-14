@@ -1,0 +1,114 @@
+// 20261214100000, checked without a database: personal data tagged, masked
+// in the database by role, unmasked with a reason (spec 25).
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+
+const dir = new URL('../../supabase/migrations/', import.meta.url)
+const raw = readFileSync(new URL('20261214100000_personal_data_masked_by_role.sql', dir), 'utf8').replace(/\r\n/g, '\n')
+const sql = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/--[^\n]*/g, '').toLowerCase()
+
+function fn(name: string): string {
+  const at = sql.indexOf(`create or replace function public.${name}(`)
+  expect(at, `${name} is not defined here`).toBeGreaterThanOrEqual(0)
+  const end = sql.indexOf('\nend $', at)
+  return sql.slice(at, end > 0 ? end : undefined)
+}
+
+describe('personal data migration', () => {
+  it('is one transaction, self-check rolled back, schema reloaded last', () => {
+    expect(sql.trimStart().startsWith('begin;')).toBe(true)
+    expect(sql.trimEnd().endsWith('commit;')).toBe(true)
+    expect(sql.match(/^begin;/gm)?.length).toBe(1)
+    expect(sql).toContain("errcode = 'zz999', message = 'rolling the personal data check back'")
+    expect(sql.lastIndexOf("notify pgrst, 'reload schema';")).toBeGreaterThan(sql.lastIndexOf('<<chk>>'))
+    expect(sql.indexOf('if not public.is_scheduler() then')).toBeGreaterThan(sql.indexOf('<<chk>>'))
+  })
+
+  it('never label-qualifies a loop variable', () => {
+    expect(sql).not.toMatch(/\bfor\s+[a-z_]+\.[a-z_]+\s+in\b/)
+  })
+
+  it('adds the two capabilities as all-or-nothing, the audit category, and seeds roles by name without undoing edits', () => {
+    expect(sql).toMatch(/\('pii\.view_pi',[\s\S]*?false, 75\)/)
+    expect(sql).toMatch(/\('pii\.view_pii',[\s\S]*?false, 76\)/)
+    expect(sql).toContain("('data protection', 'data protection',")
+    expect(sql).toContain("where not (r.capabilities ? 'pii.view_pi')")
+    expect(sql).toContain("where not (r.capabilities ? 'pii.view_pii')")
+    expect(sql).toContain("in ('operator admin', 'compliance officer', 'support agent', 'finance auditor')")
+    expect(sql).toContain("in ('operator admin', 'compliance officer')")
+  })
+
+  it('resolves the operator role by email, for the operator persona only', () => {
+    const role = fn('current_operator_role_id')
+    expect(role).toContain('join auth.users au on lower(au.email) = lower(ou.email)')
+    expect(role).toContain("public.current_persona(), '') = 'operator'")
+    expect(fn('operator_can')).toContain("'none') <> 'none'")
+  })
+
+  it('masks with the fixed set of rules and redacts anything else', () => {
+    const mask = fn('pii_mask')
+    for (const r of ['partial_email', 'partial_phone', 'initials', 'city_only', 'last4', 'hash']) {
+      expect(mask).toContain(`p_rule = '${r}'`)
+    }
+    expect(mask.trimEnd().endsWith("return '[hidden]';")).toBe(true)
+  })
+
+  it('tags the personal columns, curated, with class, kind and rule', () => {
+    for (const [t, c, cls] of [
+      ['consumer_profile', 'email', 'pi'], ['consumer_profile', 'dob', 'pii'], ['orders', 'buyer_name', 'pi'],
+      ['orders', 'shipping_address', 'pi'], ['partner_bank', 'iban', 'pii'], ['partner_bank', 'tax_id', 'pii'],
+      ['enterprise_billing', 'account_number', 'pii'], ['applications', 'email', 'pi'],
+      ['application_documents', 'path', 'pii'], ['support_tickets', 'opened_by', 'pi'],
+    ]) {
+      expect(sql).toMatch(new RegExp(`\\('${t}',\\s+'${c}',\\s+'${cls}'`))
+    }
+    expect(sql).toContain('join information_schema.columns ic')
+  })
+
+  it('builds a security-barrier view whose rows are the caller\'s own RLS, and narrows the base grants', () => {
+    const build = sql.slice(sql.indexOf('create or replace function public.pii_build_view('), sql.indexOf('end $build$;'))
+    expect(build).toContain('with (security_barrier = true)')
+    expect(build).toContain('return exists (select 1 from public.%i x where x.%i = p_key);')
+    expect(build).not.toMatch(/\$b\$\s*\n\s*language plpgsql stable security definer/)
+    expect(build).toContain("revoke select on table public.%i from anon, authenticated")
+    expect(build).toContain("grant select (%s) on table public.%i to anon, authenticated")
+    expect(build).toContain("grant select on public.%i to authenticated")
+  })
+
+  it('reveals for the schedule, subjects, the capability or a grant, and logs pii reads under a grant once', () => {
+    const rv = fn('pii_reveal')
+    expect(rv).toContain('return public.is_scheduler();')
+    expect(rv).toContain("'service_role'")
+    expect(rv).toContain("if v_persona <> 'operator' then")
+    expect(rv).toContain("p_class = 'pii' and v_pii")
+    expect(rv).toContain("current_setting('transaction_read_only', true)")
+    expect(rv).toContain('on conflict do nothing')
+    expect(sql).toContain('unique (grant_id, viewer, subject_kind, subject_id, table_name, column_name)')
+  })
+
+  it('refuses non-operators and keeps dual control on pii', () => {
+    for (const f of ['request_pii_unmask', 'approve_pii_unmask', 'refuse_pii_unmask', 'revoke_pii_unmask', 'open_pii_grant']) {
+      expect(fn(f)).toContain("errcode = '42501'")
+    }
+    const ap = fn('approve_pii_unmask')
+    expect(ap).toContain("public.operator_can('pii.view_pii')")
+    expect(ap).toContain('v_row.requested_by = v_uid')
+    expect(sql).toContain('check (char_length(btrim(reason)) >= 10)')
+    expect(sql).toContain('check (minutes in (15, 60, 1440))')
+    expect(fn('request_pii_unmask')).toContain("'pending'")
+  })
+
+  it('audits under data protection and re-points the invoker views at the protected ones', () => {
+    expect(fn('pii_audit')).toContain("'data protection'")
+    for (const v of ['market_consistency', 'notification_recipient', 'number_holder', 'customer_network_status', 'renewal_watch']) {
+      const at = sql.indexOf(`view ${v === 'market_consistency' ? v : `public.${v}`}\nwith (security_invoker = on)`)
+      expect(at, v).toBeGreaterThan(0)
+      expect(sql.slice(at, sql.indexOf(';', at))).toContain('_protected')
+    }
+    expect(sql).toContain('alter view public.my_personal_data set (security_invoker = off, security_barrier = true);')
+  })
+
+  it('has a help article for the screen', () => {
+    expect(sql).toContain("'op-dataprotection'")
+  })
+})

@@ -42,6 +42,9 @@ export function protectedViewsReady(): Promise<boolean> {
       if (error && !isMissingObject(error)) probe = null
       return false
     } catch {
+      /* A failed request is asked again; a client with no rpc (a test double)
+         throws before the first await, and stays answered. */
+      probe = null
       return false
     }
   })()
