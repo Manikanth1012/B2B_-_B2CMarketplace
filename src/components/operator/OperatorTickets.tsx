@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
+import { piiSource } from '../../lib/piiRepo'
 import { CONTENT_FEEDBACK_CATEGORY } from '../../lib/kbRepo'
 import type { OperatorTicket } from '../../types'
 import { SectionCard, Table, Td, StatusPill, PriorityPill, EmptyState, fmtDateTime, Btn, Modal, FormField, TextInput, TextArea, Select, toast, ConfirmDialog, FilterBar, PageHeader } from './shared'
@@ -52,10 +53,12 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
   const [now, setNow] = useState(() => new Date())
 
   useEffect(() => {
-    supabase.from('support_tickets').select('*').order('sort_order').then(({ data }) => {
-      if (data) setTickets(data as OperatorTicket[])
-      setLoading(false)
-    })
+    void piiSource('support_tickets')
+      .then(src => supabase.from(src).select('*').order('sort_order'))
+      .then(({ data }) => {
+        if (data) setTickets(data as OperatorTicket[])
+        setLoading(false)
+      })
     void loadSlaBook().then(setSlaBook).catch(() => setSlaBook(NO_SLA))
   }, [])
 
@@ -131,7 +134,7 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
   const breachedCount = service.filter(t => t.breached).length
 
   const refresh = async () => {
-    const { data } = await supabase.from('support_tickets').select('*').order('sort_order')
+    const { data } = await supabase.from(await piiSource('support_tickets')).select('*').order('sort_order')
     if (data) setTickets(data as OperatorTicket[])
     if (slaBook.available) setSlaBook(await loadSlaBook())
   }

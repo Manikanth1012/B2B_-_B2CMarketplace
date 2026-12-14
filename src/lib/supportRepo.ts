@@ -6,6 +6,7 @@
    numbers it is measured on is not a measurement. */
 
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import { validateTicket, validateReply, validateResolution, priorityFor } from './support'
 import type { Ticket, Sla, Category, Check, TicketMessage } from './support'
 
@@ -30,8 +31,9 @@ const EMPTY: SupportBook = { tickets: [], sla: [], categories: [] }
 /** Everything one persona can see. RLS does the scoping — an account's select
     returns that account's tickets whatever is asked for. */
 export async function loadSupport(): Promise<SupportBook> {
+  const ticketsSrc = await piiSource('support_tickets')
   const [t, s, c] = await Promise.all([
-    supabase.from('support_tickets').select('*').order('opened_at', { ascending: false }),
+    supabase.from(ticketsSrc).select('*').order('opened_at', { ascending: false }),
     supabase.from('support_sla').select('*').order('sort_order'),
     supabase.from('support_categories').select('*').order('sort_order'),
   ])

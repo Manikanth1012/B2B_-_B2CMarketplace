@@ -7,6 +7,7 @@
  */
 
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import type { Terms } from './settlementCycle'
 import type { Rule, Certificate } from './withholding'
 
@@ -225,9 +226,10 @@ export async function loadWithholdingPositions(): Promise<{
   }[]
   loadError?: string
 }> {
+  const bankSrc = await piiSource('partner_bank')
   const [r, b] = await Promise.all([
     supabase.from('withholding_rule').select('*').order('sort_order'),
-    supabase.from('partner_bank')
+    supabase.from(bankSrc)
       .select('partner_id, tax_residence, treaty_on_file, treaty_expires, tax_id, tax_label'),
   ])
   const { data: partners } = await supabase.from('partners').select('id, name, market')

@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import { nextRenewalFrom } from '../lib/subscriptions'
 import { supabase } from '../lib/supabase'
+import { piiSource } from '../lib/piiRepo'
 import type { CartItem } from '../types'
 import { orderedAddresses, defaultAddress, formatAddress, type Address } from '../lib/addresses'
 import { basketMoney, bySeller } from '../lib/basket'
@@ -105,7 +106,7 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
   useEffect(() => { void loadPaymentCatalogue().then(setCatalogue) }, [])
 
   useEffect(() => {
-    supabase.from('consumer_addresses').select('*').then(({ data }) => {
+    void piiSource('consumer_addresses').then(src => supabase.from(src).select('*')).then(({ data }) => {
       const rows = (data ?? []) as Address[]
       setAddresses(rows)
       const preferred = defaultAddress(rows)

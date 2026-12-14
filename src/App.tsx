@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, lazy, startTransition } from 'react'
 import type { View, OperatorView, PartnerView, EnterpriseView, Persona, Session, Surface, PublicPage } from './types/view'
 import { supabase } from './lib/supabase'
+import { piiSource } from './lib/piiRepo'
 import { activeLines, basketCount } from './lib/basket'
 import { bundleIdsOf, priceCartBundles, type BundleInfo } from './lib/bundleLines'
 import { loadBundleInfo } from './lib/bundleBasketRepo'
@@ -299,7 +300,8 @@ function AppInner() {
     if (s.persona === 'consumer') {
       void loadCart()
       void loadWatches()
-      void supabase.from('consumer_profile').select('*').maybeSingle()
+      void piiSource('consumer_profile')
+        .then(src => supabase.from(src).select('*').maybeSingle())
         .then(({ data }) => setConsumerProfile((data as ConsumerProfile) ?? null))
     }
 

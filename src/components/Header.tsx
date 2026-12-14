@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { Search, ShoppingCart, Menu, X, ChevronDown, User, Bell, Shield, LogOut, Star, BookOpen, Wallet as WalletIcon } from 'lucide-react'
 import type { Category } from '../types'
 import { supabase } from '../lib/supabase'
+import { piiSource } from '../lib/piiRepo'
 import { MarketPicker } from './MarketPicker'
 import { categoriesFor } from '../lib/storefront'
 import { ContextualHelp } from './ContextualHelp'
@@ -46,7 +47,7 @@ export function Header({ cartCount, onCartClick, onNavigate, onSignOut, currentV
        redundant for her and wrong for everybody else. A registered shopper got
        no row at all and the avatar read "MA", for "My account". */
     void Promise.all([
-      supabase.from('consumer_profile').select('name').maybeSingle(),
+      piiSource('consumer_profile').then(src => supabase.from(src).select('name').maybeSingle()),
       /* RLS narrows this to their own membership, the same way it narrows the
          profile — no id filter, because the demo customer's id is not
          everybody's. */

@@ -7,6 +7,7 @@
  * locked; nothing was joined up. This is the join.
  */
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import type { Account, Step, CreditFile, Shopper, WaitingApplication } from './accounts'
 
 const num = (v: unknown) => Number(v ?? 0)
@@ -27,16 +28,17 @@ export interface AccountBook {
 }
 
 export async function loadAccountBook(): Promise<AccountBook> {
+  const [profiles, applications] = await Promise.all([piiSource('consumer_profile'), piiSource('applications')])
   const [acc, steps, credit, shoppers, members, apps] = await Promise.all([
     supabase.from('enterprise_accounts')
       .select('id, company, legal_name, market, segment, industry, status, terms, currency, sites, staff')
       .order('company'),
     supabase.from('enterprise_onboarding').select('*').order('sort_order'),
     supabase.from('credit_assessment').select('*').is('partner_id', null),
-    supabase.from('consumer_profile')
+    supabase.from(profiles)
       .select('id, user_id, name, email, market, currency, since'),
     supabase.from('loyalty_members').select('user_id, tier, balance, joined').eq('kind', 'consumer'),
-    supabase.from('applications').select('id, state, kind_of, company, contact_name, email, country').eq('kind_of', 'business'),
+    supabase.from(applications).select('id, state, kind_of, company, contact_name, email, country').eq('kind_of', 'business'),
   ])
 
   const failed = [acc.error, steps.error].find(Boolean)

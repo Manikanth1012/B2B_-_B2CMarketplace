@@ -12,6 +12,7 @@
    them in, which is the whole point: the applicant has no account yet. */
 
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import type {
   Application, ApplicationKind, Answers, Check, Credentials, DeskApplication,
   DocumentKind, FieldSpec, StartDraft, UploadedDocument,
@@ -362,12 +363,13 @@ export async function loadDeskApplications(): Promise<{
   documents: Record<string, UploadedDocument[]>
   loadError?: string
 }> {
+  const [appsSrc, docsSrc] = await Promise.all([piiSource('applications'), piiSource('application_documents')])
   const [apps, rows, docs] = await Promise.all([
-    supabase.from('applications')
+    supabase.from(appsSrc)
       .select('id, email, phone, company, contact_name, country, kind, kind_of, state, reached, started, last_saved, submitted_on, partner_id, account_id')
       .order('started', { ascending: false }),
     supabase.from('application_answers').select('application_id, field_id, value'),
-    supabase.from('application_documents')
+    supabase.from(docsSrc)
       .select('id, application_id, kind_id, name, mime, bytes, path, uploaded_at'),
   ])
 

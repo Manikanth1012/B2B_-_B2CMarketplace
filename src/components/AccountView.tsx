@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useId, Children, cloneElement, isValidElement } from 'react'
 import { User, Bell, History, Users, RotateCcw, Check, Plus, CircleAlert as AlertCircle, Info, Shield, Wallet, Star, Phone, Mail, MapPin, CreditCard, Clock, ChevronRight, Lock, Trash2, FileText, LifeBuoy, MessageSquare, Send, Download, Globe, Eye, FolderOpen, KeyRound, ShieldCheck, Cake } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { piiSource } from '../lib/piiRepo'
 import { changePassword, currentEmail, SignInError } from '../lib/authRepo'
 import { myLink } from '../lib/ssoRepo'
 import { securityOptions } from '../lib/sso'
@@ -105,14 +106,17 @@ export function AccountView({ initialTab, onWatchesChanged }: {
   const [toast, setToast] = useState('')
 
   const loadData = useCallback(async () => {
+    const [profileSrc, householdSrc, ticketsSrc] = await Promise.all([
+      piiSource('consumer_profile'), piiSource('consumer_household'), piiSource('support_tickets'),
+    ])
     const [pRes, aRes, hRes, bRes, tRes, refunds] = await Promise.all([
       /* RLS scopes this to the signed-in shopper. Filtering on the demo row's
          id meant a registered customer opened an empty account screen. */
-      supabase.from('consumer_profile').select('*').maybeSingle(),
+      supabase.from(profileSrc).select('*').maybeSingle(),
       supabase.from('consumer_audit_log').select('*').order('when_date', { ascending: false }),
-      supabase.from('consumer_household').select('*').order('joined'),
+      supabase.from(householdSrc).select('*').order('joined'),
       supabase.from('consumer_bills').select('*').order('id', { ascending: false }),
-      supabase.from('support_tickets').select('*').order('opened_at', { ascending: false }),
+      supabase.from(ticketsSrc).select('*').order('opened_at', { ascending: false }),
       loadMyRefunds(),
     ])
     if (pRes.data) setProfile(pRes.data as ConsumerProfile)
@@ -227,7 +231,7 @@ function ProfileTab({ profile, showToast, onWatchesChanged }: {
   const [timeZone, setTimeZone] = useState(prefs.timeZone)
 
   const loadCards = useCallback(async () => {
-    const { data } = await supabase.from('consumer_payment_methods').select('*')
+    const { data } = await supabase.from(await piiSource('consumer_payment_methods')).select('*')
     if (data) setCards(data as ConsumerPaymentMethod[])
   }, [])
 
@@ -421,7 +425,7 @@ function SecurityTab({ profile, showToast }: { profile: ConsumerProfile; showToa
   const [link, setLink] = useState<Awaited<ReturnType<typeof myLink>>>(null)
 
   const loadCards = useCallback(async () => {
-    const { data } = await supabase.from('consumer_payment_methods').select('*')
+    const { data } = await supabase.from(await piiSource('consumer_payment_methods')).select('*')
     if (data) setCards(data as ConsumerPaymentMethod[])
   }, [])
   useEffect(() => { loadCards() }, [loadCards])
@@ -688,7 +692,7 @@ function PaymentsModal({ onClose, showToast }: { onClose: () => void; showToast:
   const [newExp, setNewExp] = useState('')
 
   const load = useCallback(async () => {
-    const { data } = await supabase.from('consumer_payment_methods').select('*').order('added')
+    const { data } = await supabase.from(await piiSource('consumer_payment_methods')).select('*').order('added')
     if (data) setPayments(data as ConsumerPaymentMethod[])
     setLoading(false)
   }, [])
@@ -1355,8 +1359,9 @@ function AskForRefund({ policy, thresholds, onClose, onDone, showToast }: {
 
   useEffect(() => {
     void (async () => {
+      const ordersSrc = await piiSource('orders')
       const [oRes, iRes, pRes, existing] = await Promise.all([
-        supabase.from('orders').select('id,order_ref,buyer_name,placed_date,total,currency'),
+        supabase.from(ordersSrc).select('id,order_ref,buyer_name,placed_date,total,currency'),
         supabase.from('order_items').select('order_id,product_id,product_name,price,quantity'),
         supabase.from('products').select('id,category_id,partner_id,seller'),
         supabase.from('refunds').select('order_ref,product_id'),
@@ -2182,7 +2187,8 @@ function WalletTab() {
   const [cards, setCards] = useState<ConsumerPaymentMethod[]>([])
 
   useEffect(() => {
-    supabase.from('consumer_payment_methods').select('*').order('is_primary', { ascending: false })
+    void piiSource('consumer_payment_methods')
+      .then(src => supabase.from(src).select('*').order('is_primary', { ascending: false }))
       .then(({ data }) => { if (data) setCards(data as ConsumerPaymentMethod[]) })
   }, [])
 

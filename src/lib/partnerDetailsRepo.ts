@@ -5,6 +5,7 @@
    file is the only place that writes any of it. */
 
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import { currentEmail } from './authRepo'
 import {
   validateContact, canRemoveContact, validateBankChange, validateProfile,
@@ -54,11 +55,14 @@ export interface MyDetails {
 }
 
 export async function loadMyDetails(partnerId: string): Promise<MyDetails> {
+  const [usersSrc, contactsSrc, bankSrc] = await Promise.all([
+    piiSource('partner_users'), piiSource('partner_contacts'), piiSource('partner_bank'),
+  ])
   const [email, users, contacts, bankRes, gl] = await Promise.all([
     currentEmail(),
-    supabase.from('partner_users').select('*').eq('partner_id', partnerId).order('sort_order'),
-    supabase.from('partner_contacts').select('*').eq('partner_id', partnerId).order('sort_order'),
-    supabase.from('partner_bank').select('*').eq('partner_id', partnerId).maybeSingle(),
+    supabase.from(usersSrc).select('*').eq('partner_id', partnerId).order('sort_order'),
+    supabase.from(contactsSrc).select('*').eq('partner_id', partnerId).order('sort_order'),
+    supabase.from(bankSrc).select('*').eq('partner_id', partnerId).maybeSingle(),
     supabase.from('partner_golive').select('*').eq('partner_id', partnerId),
   ])
 
@@ -148,9 +152,10 @@ export async function restoreColleague(who: PartnerUser): Promise<Result> {
 }
 
 export async function loadPartnerSettlement(partnerId: string): Promise<PartnerSettlement> {
+  const [bankSrc, contactsSrc] = await Promise.all([piiSource('partner_bank'), piiSource('partner_contacts')])
   const [bankRes, contacts, gl] = await Promise.all([
-    supabase.from('partner_bank').select('*').eq('partner_id', partnerId).maybeSingle(),
-    supabase.from('partner_contacts').select('*').eq('partner_id', partnerId).order('sort_order'),
+    supabase.from(bankSrc).select('*').eq('partner_id', partnerId).maybeSingle(),
+    supabase.from(contactsSrc).select('*').eq('partner_id', partnerId).order('sort_order'),
     supabase.from('partner_golive').select('*').eq('partner_id', partnerId),
   ])
   const errors: string[] = []

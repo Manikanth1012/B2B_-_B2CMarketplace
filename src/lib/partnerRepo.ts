@@ -4,6 +4,7 @@
    read path and the one write path they sit on. */
 
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import { canMove } from './partnerLifecycle'
 import type { PartnerStatus, LifecycleEvent, Transition } from './partnerLifecycle'
 import type { PartnerCategory, CommissionPlan, ListingRow } from './partnerCommerce'
@@ -101,8 +102,9 @@ export interface DirectorySnapshot {
 /* One round trip per table rather than per partner. The alternative — a query
    inside a map over fifteen sellers — is sixty requests to render one screen. */
 export async function loadPartnerDirectory(): Promise<DirectorySnapshot> {
+  const partnersSrc = await piiSource('partners')
   const [partnerRes, catRes, planRes, pcRes, prodRes, gateRes, tierRes] = await Promise.all([
-    supabase.from('partners').select('*').order('id'),
+    supabase.from(partnersSrc).select('*').order('id'),
     supabase.from('categories').select('*').order('sort_order'),
     supabase.from('commission_plans').select('*').order('sort_order'),
     supabase.from('partner_categories').select('*'),
@@ -174,8 +176,14 @@ export interface PartnerDetail {
 export interface MatrixRow { category_id: string; rule_id: string; level: string }
 
 export async function loadPartnerDetail(partnerId: string): Promise<PartnerDetail> {
+  /* Through the protected view the plan is read on its own: the view is not
+     a table PostgREST can embed from by foreign key. */
+  const [partnersSrc, docsSrc] = await Promise.all([piiSource('partners'), piiSource('onboarding_documents')])
+  const viaView = partnersSrc !== 'partners'
   const [pRes, prodRes, pcRes, histRes, evRes, ruleRes, docRes, stmtRes, matrixRes] = await Promise.all([
-    supabase.from('partners').select('*, plan:commission_plans(*)').eq('id', partnerId).maybeSingle(),
+    viaView
+      ? supabase.from(partnersSrc).select('*').eq('id', partnerId).maybeSingle()
+      : supabase.from('partners').select('*, plan:commission_plans(*)').eq('id', partnerId).maybeSingle(),
     /* The lifecycle columns come back with the row rather than on opening one:
        My Listings tells a seller "goes live in 6 days" in the table itself, and
        a second read per row to say that would be a read per row. */
@@ -186,7 +194,7 @@ export async function loadPartnerDetail(partnerId: string): Promise<PartnerDetai
     supabase.from('partner_lifecycle_events').select('*').eq('partner_id', partnerId),
     supabase.from('partner_category_evidence').select('*').eq('partner_id', partnerId),
     supabase.from('policy_rules').select('*').order('sort_order'),
-    supabase.from('onboarding_documents').select('*').eq('partner_id', partnerId).order('sort_order'),
+    supabase.from(docsSrc).select('*').eq('partner_id', partnerId).order('sort_order'),
     supabase.from('settlement_statements').select('*').eq('partner_id', partnerId).order('sort_order', { ascending: false }),
     supabase.from('category_policy_rules').select('*'),
   ])
@@ -199,11 +207,17 @@ export async function loadPartnerDetail(partnerId: string): Promise<PartnerDetai
   note('documents', docRes.error); note('statements', stmtRes.error)
   note('policy matrix', matrixRes.error)
 
-  const raw = pRes.data as (PartnerRecord & { plan: CommissionPlan | null }) | null
+  const raw = pRes.data as (PartnerRecord & { plan?: CommissionPlan | null }) | null
+  let plan: CommissionPlan | null = raw?.plan ?? null
+  if (viaView && raw?.plan_id) {
+    const planRes = await supabase.from('commission_plans').select('*').eq('id', raw.plan_id).maybeSingle()
+    note('plan', planRes.error)
+    plan = (planRes.data as CommissionPlan | null) ?? null
+  }
 
   return {
     partner: raw ? { ...raw } : null,
-    plan: raw?.plan ?? null,
+    plan,
     approvals: (pcRes.data ?? []) as PartnerCategory[],
     listings: (prodRes.data ?? []) as ListingRow[],
     history: (histRes.data ?? []) as LifecycleEvent[],
@@ -374,7 +388,7 @@ export async function movePartner(
      "no such row" both come back as `error: null, data: []`. A state change has
      to check what it actually changed. */
   const { data: updated, error: upErr } = await supabase
-    .from('partners').update({ status: to }).eq('id', partnerId).select()
+    .from('partners').update({ status: to }).eq('id', partnerId).select('id')
   if (upErr) return { ok: false, reason: `Could not change the status: ${upErr.message}` }
   if (!updated || updated.length === 0) {
     return { ok: false, reason: 'No row was updated. Check that the partner exists and that write access is permitted.' }

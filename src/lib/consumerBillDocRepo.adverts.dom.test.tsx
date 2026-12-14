@@ -60,7 +60,8 @@ describe('a customer bill', () => {
   it('asks pick_bill_advert with its market, issue date and overdue flag, and prints the answer', async () => {
     const b = bill()
     const book = await loadBillBook([b])
-    expect(db.calls).toEqual([{
+    /* `pii_mask` is the one-off probe for the protected views (spec 25). */
+    expect(db.calls.filter(c => c.name !== 'pii_mask')).toEqual([{
       name: 'pick_bill_advert', p_market: 'IN', p_audience: 'consumer', p_on: '2026-11-01', p_kind: 'bill', p_overdue: false,
     }])
     expect(factsFor(b, book).advert).toMatchObject({ title: 'Placed banner', image_url: 'https://example.invalid/2.png' })

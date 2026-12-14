@@ -10,6 +10,7 @@
  * request so the console can say something true instead.
  */
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import { canOpen, fileNameFor, LINK_SECONDS } from './evidence'
 import type { Viewer } from './evidence'
 
@@ -56,7 +57,7 @@ export async function loadConsumerDocuments(): Promise<{
   documents: ConsumerDocument[]; loadError: string | null
 }> {
   const { data, error } = await supabase
-    .from('consumer_documents').select('*').order('sort_order')
+    .from(await piiSource('consumer_documents')).select('*').order('sort_order')
   return {
     documents: (data ?? []) as ConsumerDocument[],
     loadError: error ? error.message : null,
