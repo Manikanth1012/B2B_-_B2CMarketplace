@@ -52,7 +52,11 @@ export function PublicProductModal({ product, onClose, onAddToBasket, onNotifyMe
   return (
     <div
       onClick={onClose}
-      className="sx-PublicProductModal-1"
+      style={{
+        position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.45)',
+        display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
+        padding: '32px 16px', overflowY: 'auto',
+      }}
     >
       <div
         ref={panel}
@@ -61,12 +65,20 @@ export function PublicProductModal({ product, onClose, onAddToBasket, onNotifyMe
         aria-label={product.name}
         tabIndex={-1}
         onClick={e => e.stopPropagation()}
-        className="sx-PublicProductModal-2"
+        style={{
+          background: 'var(--surface)', borderRadius: 'var(--radius-lg)', boxShadow: 'var(--shadow-lg)',
+          width: 'min(920px, 100%)', padding: '24px', position: 'relative', outline: 'none',
+        }}
       >
         <button
           onClick={onClose}
           aria-label="Close"
-          className="sx-PublicProductModal-3"
+          style={{
+            position: 'absolute', top: '14px', right: '14px', zIndex: 1,
+            background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '50%',
+            width: '32px', height: '32px', display: 'flex', alignItems: 'center',
+            justifyContent: 'center', cursor: 'pointer', color: 'var(--text-secondary)',
+          }}
         >
           <X size={18} />
         </button>

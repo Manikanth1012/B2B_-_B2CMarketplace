@@ -226,9 +226,13 @@ export function ApplyToSell({ kindOf = 'seller', startAt = 'start', onLeave, onS
     setAnswers(a => ({ ...a, [field.id]: value }))
 
   return (
-    <div className="sx-ApplyToSell-1">
-      <div className="container sx-ApplyToSell-2" >
-        <button onClick={onLeave} className="sx-ApplyToSell-3">
+    <div style={{ background: 'var(--bg-alt)', minHeight: '70vh' }}>
+      <div className="container" style={{ paddingTop: '32px', paddingBottom: '56px', maxWidth: '900px' }}>
+        <button onClick={onLeave} style={{
+          background: 'none', border: 'none', padding: 0, cursor: 'pointer', marginBottom: '18px',
+          display: 'inline-flex', alignItems: 'center', gap: '6px',
+          fontSize: 'var(--text-sm)', color: 'var(--text-secondary)',
+        }}>
           <ArrowLeft size={15} /> {copy.back}
         </button>
 
@@ -253,11 +257,11 @@ export function ApplyToSell({ kindOf = 'seller', startAt = 'start', onLeave, onS
 
         {stage === 'form' && creds && (
           <>
-            <header className="sx-ApplyToSell-4">
-              <h1 className="sx-ApplyToSell-5">
+            <header style={{ marginBottom: '20px' }}>
+              <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>
                 {app?.company ?? draft.company}
               </h1>
-              <p className="sx-ApplyToSell-6">
+              <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
                 {creds.reference} · {done.answered} of {done.required} answered · saved as you go
               </p>
             </header>
@@ -322,15 +326,18 @@ function StartForm({ copy, draft, markets, busy, onChange, onBegin, onResume, on
   const set = (over: Partial<StartDraft>) => onChange({ ...draft, ...over })
   return (
     <>
-      <h1 className="sx-ApplyToSell-7">
+      <h1 style={{ fontSize: 'var(--text-3xl)', fontWeight: 800, color: 'var(--text)' }}>
         {copy.title}
       </h1>
-      <p className="sx-ApplyToSell-8">
+      <p style={{ fontSize: 'var(--text-md)', color: 'var(--text-secondary)', marginTop: '10px', lineHeight: 1.6 }}>
         {copy.blurb}
       </p>
 
-      <div className="sx-ApplyToSell-9">
-        <div className="sx-ApplyToSell-10">
+      <div style={{
+        background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)',
+        padding: '22px', marginTop: '22px',
+      }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '4px 18px' }}>
           <FormField label="Registered company name" required>
             <TextInput value={draft.company} onChange={e => set({ company: e.target.value })}
                        placeholder="As it appears on the certificate of incorporation" />
@@ -360,7 +367,7 @@ function StartForm({ copy, draft, markets, busy, onChange, onBegin, onResume, on
           </FormField>
         </div>
 
-        <div className="sx-ApplyToSell-11">
+        <div style={{ marginTop: '14px' }}>
           <Callout tone="info" title="You are not creating an account">
             There is no password. You will be given a reference and an access code, and those
             two things plus your email are what bring you back to a half-finished application.
@@ -368,7 +375,7 @@ function StartForm({ copy, draft, markets, busy, onChange, onBegin, onResume, on
           </Callout>
         </div>
 
-        <div className="sx-ApplyToSell-12">
+        <div style={{ display: 'flex', gap: '10px', marginTop: '18px', flexWrap: 'wrap' }}>
           <Btn variant="primary" onClick={onBegin} disabled={busy}>
             {busy ? 'Starting…' : 'Start the application'}
           </Btn>
@@ -382,9 +389,12 @@ function StartForm({ copy, draft, markets, busy, onChange, onBegin, onResume, on
 
       <GateExplainer kindOf={draft.kind_of} />
 
-      <p className="sx-ApplyToSell-13">
+      <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '20px' }}>
         Already selling here?{' '}
-        <button onClick={onSignIn} className="sx-ApplyToSell-14">Sign in to your seller console</button>.
+        <button onClick={onSignIn} style={{
+          background: 'none', border: 'none', padding: 0, cursor: 'pointer',
+          color: 'var(--brand-accent-dark)', fontWeight: 700, fontSize: 'var(--text-sm)',
+        }}>Sign in to your seller console</button>.
       </p>
     </>
   )
@@ -403,27 +413,36 @@ function GateExplainer({ kindOf }: { kindOf: ApplicationKind }) {
     ? GATES.map((g, i) => ({ n: i + 1, name: g.name, owner: g.owner, days: `${g.targetDays}d`, what: g.what }))
     : BUSINESS_STEPS
   return (
-    <div className="sx-ApplyToSell-15">
-      <h2 className="sx-ApplyToSell-16">
+    <div style={{ marginTop: '28px' }}>
+      <h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 800, color: 'var(--text)' }}>
         What you will be asked for
       </h2>
       {kindOf === 'seller' && (
-        <p className="sx-ApplyToSell-17">
+        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '6px' }}>
           Seven gates, {SLA_DAYS} working days end to end.
         </p>
       )}
-      <ol className="sx-ApplyToSell-18">
+      <ol style={{ listStyle: 'none', margin: '14px 0 0', padding: 0, display: 'grid', gap: '8px' }}>
         {steps.map((g, i) => (
-          <li key={g.name} className="sx-ApplyToSell-19">
-            <span className="sx-ApplyToSell-20">{i + 1}</span>
+          <li key={g.name} style={{
+            background: 'var(--surface)', border: '1px solid var(--border)',
+            borderRadius: 'var(--radius-md)', padding: '12px 14px',
+            display: 'flex', gap: '12px', alignItems: 'flex-start',
+          }}>
+            <span style={{
+              width: '24px', height: '24px', borderRadius: '50%', flexShrink: 0,
+              background: 'var(--bg-alt)', color: 'var(--text-secondary)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              fontSize: 'var(--text-xs)', fontWeight: 800,
+            }}>{i + 1}</span>
             <span>
-              <span className="sx-ApplyToSell-21">
+              <span style={{ display: 'block', fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text)' }}>
                 {g.name}
-                <span className="sx-ApplyToSell-22">
+                <span style={{ fontWeight: 400, color: 'var(--text-tertiary)' }}>
                   {' · '}{g.owner}{g.days === '0d' ? ' · same day' : ` · ${g.days}`}
                 </span>
               </span>
-              <span className="sx-ApplyToSell-23">
+              <span style={{ display: 'block', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', marginTop: '2px', lineHeight: 1.5 }}>
                 {g.what}
               </span>
             </span>
@@ -445,13 +464,16 @@ function ResumeForm({ form, busy, onChange, onResume, onBack }: {
 }) {
   return (
     <>
-      <h1 className="sx-ApplyToSell-7">
+      <h1 style={{ fontSize: 'var(--text-3xl)', fontWeight: 800, color: 'var(--text)' }}>
         Pick up where you left off
       </h1>
-      <p className="sx-ApplyToSell-24">
+      <p style={{ fontSize: 'var(--text-md)', color: 'var(--text-secondary)', marginTop: '10px' }}>
         The reference and access code you were given when you started.
       </p>
-      <div className="sx-ApplyToSell-25">
+      <div style={{
+        background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)',
+        padding: '22px', marginTop: '20px', maxWidth: '520px',
+      }}>
         <FormField label="Reference" required hint="Looks like APP-2026-0007">
           <TextInput value={form.reference} autoCapitalize="characters"
                      onChange={e => onChange({ ...form, reference: e.target.value })} />
@@ -460,13 +482,13 @@ function ResumeForm({ form, busy, onChange, onResume, onBack }: {
           <TextInput value={form.code} autoCapitalize="characters"
                      onChange={e => onChange({ ...form, code: e.target.value })} />
         </FormField>
-        <div className="sx-ApplyToSell-26">
+        <div style={{ display: 'flex', gap: '10px', marginTop: '12px' }}>
           <Btn variant="primary" onClick={onResume} disabled={busy}>
             {busy ? 'Looking…' : 'Continue'}
           </Btn>
           <Btn variant="secondary" onClick={onBack}>Start a new application instead</Btn>
         </div>
-        <p className="sx-ApplyToSell-27">
+        <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '14px', lineHeight: 1.5 }}>
           Lost the code? There is no self-service reset — the onboarding desk withdraws the
           application and you start again, which is deliberate: an access code that could be
           reset from an email address alone would be no protection at all.
@@ -494,19 +516,22 @@ function Issued({ creds, email, onContinue }: {
   }
   return (
     <>
-      <h1 className="sx-ApplyToSell-7">
+      <h1 style={{ fontSize: 'var(--text-3xl)', fontWeight: 800, color: 'var(--text)' }}>
         Write these down
       </h1>
-      <p className="sx-ApplyToSell-8">
+      <p style={{ fontSize: 'var(--text-md)', color: 'var(--text-secondary)', marginTop: '10px', lineHeight: 1.6 }}>
         These two things and the email address you gave are how you get back into this
         application. They are shown once.
       </p>
 
-      <div className="sx-ApplyToSell-28">
+      <div style={{
+        background: 'var(--surface)', border: '2px solid var(--brand-navy)', borderRadius: 'var(--radius-md)',
+        padding: '22px', marginTop: '20px',
+      }}>
         <Field label="Reference" value={creds.reference} />
         <Field label="Access code" value={creds.access_code} />
         <Field label="Email" value={email} />
-        <div className="sx-ApplyToSell-12">
+        <div style={{ display: 'flex', gap: '10px', marginTop: '18px', flexWrap: 'wrap' }}>
           <Btn variant="secondary" onClick={copy}><Copy size={14} /> Copy</Btn>
           <Btn variant="primary" onClick={onContinue}>
             Start answering <ChevronRight size={14} />
@@ -514,7 +539,7 @@ function Issued({ creds, email, onContinue }: {
         </div>
       </div>
 
-      <div className="sx-ApplyToSell-29">
+      <div style={{ marginTop: '16px' }}>
         <Callout tone="warning" title="In a live marketplace these would be emailed and texted to you">
           This prototype has no mail sender, so they are on screen instead. The code is stored
           in the clear and never expires, which is fine for a demonstration and is not what you
@@ -527,11 +552,11 @@ function Issued({ creds, email, onContinue }: {
 
 function Field({ label, value }: { label: string; value: string }) {
   return (
-    <div className="sx-ApplyToSell-30">
-      <div className="sx-ApplyToSell-31">
+    <div style={{ marginBottom: '12px' }}>
+      <div style={{ fontSize: 'var(--text-xs)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-tertiary)', fontWeight: 700 }}>
         {label}
       </div>
-      <div className="sx-ApplyToSell-32">
+      <div style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--text)', fontFamily: 'ui-monospace, monospace', letterSpacing: '0.04em', wordBreak: 'break-all' }}>
         {value}
       </div>
     </div>
@@ -555,27 +580,34 @@ function GateRail({ steps, at, onGo }: {
   onGo: (i: number) => void
 }) {
   return (
-    <ol className="sx-ApplyToSell-33">
+    <ol style={{ listStyle: 'none', margin: '0 0 18px', padding: 0, display: 'flex', flexWrap: 'wrap', gap: '2px' }}>
       {steps.map((s, i) => {
         const label = stepName(s)
         const active = i === at
         return (
-          <li key={s.gate_id} className="sx-ApplyToSell-34">
+          <li key={s.gate_id} style={{ flex: '1 1 118px', minWidth: '118px' }}>
             {/* Every gate is reachable, not just the next one. An applicant who
                 needs a number from finance can jump there and come back —
                 locking the steps would make them abandon instead. */}
             <button
               onClick={() => onGo(i)}
               aria-current={active ? 'step' : undefined}
-              className="sx-ApplyToSell-35" style={{ background: active ? 'var(--surface)' : s.done ? 'var(--success-bg)' : 'var(--bg-alt)', border: `1px solid ${active ? 'var(--brand-navy)' : s.done ? 'var(--success)' : 'var(--border)'}`, boxShadow: active ? 'var(--shadow-md)' : 'none' }}
+              style={{
+                width: '100%', height: '100%', textAlign: 'left', cursor: 'pointer',
+                padding: '10px 11px', borderRadius: 'var(--radius-md)',
+                background: active ? 'var(--surface)' : s.done ? 'var(--success-bg)' : 'var(--bg-alt)',
+                border: `1px solid ${active ? 'var(--brand-navy)' : s.done ? 'var(--success)' : 'var(--border)'}`,
+                boxShadow: active ? 'var(--shadow-md)' : 'none',
+                display: 'flex', flexDirection: 'column', gap: '4px',
+              }}
             >
-              <span className="sx-ApplyToSell-36" style={{ color: s.done ? 'var(--success)' : 'var(--text-tertiary)' }}>
-                {s.done ? <Check size={13} /> : <span className="sx-ApplyToSell-37">{i + 1}</span>}
-                <span className="sx-ApplyToSell-38">
+              <span style={{ display: 'flex', alignItems: 'center', gap: '5px', color: s.done ? 'var(--success)' : 'var(--text-tertiary)' }}>
+                {s.done ? <Check size={13} /> : <span style={{ fontSize: 'var(--text-xs)', fontWeight: 800 }}>{i + 1}</span>}
+                <span style={{ fontSize: 'var(--text-xs)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                   {s.done ? 'Done' : `${s.answered}/${s.required}`}
                 </span>
               </span>
-              <span className="sx-ApplyToSell-39">
+              <span style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text)', lineHeight: 1.3 }}>
                 {label}
               </span>
             </button>
@@ -625,17 +657,20 @@ function StepCard({
   const last = index === total - 1
 
   return (
-    <div className="sx-ApplyToSell-40">
-      <h2 className="sx-ApplyToSell-41">
+    <div style={{
+      background: 'var(--surface)', border: '1px solid var(--border)',
+      borderRadius: 'var(--radius-md)', padding: '22px',
+    }}>
+      <h2 style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--text)' }}>
         {index + 1}. {name}
       </h2>
       {what && (
-        <p className="sx-ApplyToSell-42">
-          {what} <span className="sx-ApplyToSell-43">Assessed by {owner}.</span>
+        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', marginTop: '4px', lineHeight: 1.5 }}>
+          {what} <span style={{ color: 'var(--text-tertiary)' }}>Assessed by {owner}.</span>
         </p>
       )}
 
-      <div className="sx-ApplyToSell-29">
+      <div style={{ marginTop: '16px' }}>
         {step.fields.map(f => (
           <Question key={f.id} field={f} value={answers[f.id] ?? ''}
                     saving={saving.has(f.id)}
@@ -644,11 +679,15 @@ function StepCard({
       </div>
 
       {step.documents.length > 0 && (
-        <div className="sx-ApplyToSell-44">
-          <div className="sx-ApplyToSell-45">
+        <div style={{ marginTop: '10px' }}>
+          <div style={{
+            fontSize: 'var(--text-xs)', fontWeight: 800, textTransform: 'uppercase',
+            letterSpacing: '0.06em', color: 'var(--text-tertiary)',
+            borderTop: '1px solid var(--border-light)', paddingTop: '14px', marginBottom: '4px',
+          }}>
             Documents this gate reads
           </div>
-          <p className="sx-ApplyToSell-46">
+          <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', margin: '0 0 10px', lineHeight: 1.5 }}>
             {/* Each document says its own types and size once they come from a
                 requirement version (spec 21); the old list shares one rule. */}
             {step.documents.some(d => usesDefaultRules(d.kind)) ? `${docTypesLabel()}, up to ${sizeOf(DOC_MAX_BYTES)} each. ` : ''}
@@ -664,14 +703,17 @@ function StepCard({
       )}
 
       {last && !blocked.ok && (
-        <div className="sx-ApplyToSell-47">
+        <div style={{ marginTop: '8px' }}>
           <Callout tone="warning" title="Not ready for the desk yet">
             {blocked.reason}
           </Callout>
         </div>
       )}
 
-      <div className="sx-ApplyToSell-48">
+      <div style={{
+        display: 'flex', gap: '10px', marginTop: '20px', paddingTop: '16px',
+        borderTop: '1px solid var(--border-light)', flexWrap: 'wrap', alignItems: 'center',
+      }}>
         <Btn variant="secondary" onClick={onBack} disabled={index === 0}>
           <ChevronLeft size={14} /> Back
         </Btn>
@@ -682,11 +724,14 @@ function StepCard({
         ) : (
           <Btn variant="primary" onClick={onNext}>Next <ChevronRight size={14} /></Btn>
         )}
-        <span className="sx-ApplyToSell-49" />
+        <span style={{ flex: 1 }} />
         {/* Not a save button — everything is already saved. It is a way out
             that tells them what they need to come back with, which is the
             question somebody leaving actually has. */}
-        <button onClick={onLeaveForNow} className="sx-ApplyToSell-50">
+        <button onClick={onLeaveForNow} style={{
+          background: 'none', border: 'none', padding: 0, cursor: 'pointer',
+          fontSize: 'var(--text-sm)', color: 'var(--text-secondary)',
+        }}>
           Finish later — {creds.reference}
         </button>
       </div>
@@ -706,9 +751,13 @@ function Question({ field, value, saving, onSet, onSave }: {
      single spinner somewhere else does not tell you which answer is still in
      the air. */
   return (
-    <div className="sx-ApplyToSell-51">
+    <div style={{ position: 'relative' }}>
       {saving && (
-        <span className="sx-ApplyToSell-52">
+        <span style={{
+          position: 'absolute', right: 0, top: '2px', display: 'inline-flex',
+          alignItems: 'center', gap: '4px',
+          fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)',
+        }}>
           <Loader size={11} /> saving
         </span>
       )}
@@ -720,7 +769,7 @@ function Question({ field, value, saving, onSet, onSave }: {
           /* Yes and no, both explicit. A single checkbox cannot tell "no" from
              "not answered yet", and on a sanctions declaration that difference
              is the whole question. */
-          <div className="sx-ApplyToSell-53">
+          <div style={{ display: 'flex', gap: '8px' }}>
             {['Yes', 'No'].map(opt => (
               <button key={opt} onClick={() => { onSet(opt); onSave(opt) }}
                       aria-pressed={value === opt}
@@ -728,7 +777,7 @@ function Question({ field, value, saving, onSet, onSave }: {
             ))}
           </div>
         ) : field.kind === 'multichoice' ? (
-          <div className="sx-ApplyToSell-54">
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             {optionsOf(field).map(opt => {
               const on = splitMulti(value).includes(opt)
               return (
@@ -771,45 +820,53 @@ function DocumentRow({ kind, file, busy, onUpload, onRemove }: {
   onRemove: () => void | Promise<void>
 }) {
   return (
-    <div className="sx-ApplyToSell-55">
-      <span className="sx-ApplyToSell-56" style={{ color: file ? 'var(--success)' : 'var(--text-tertiary)' }}>
+    <div style={{
+      display: 'flex', gap: '12px', alignItems: 'flex-start', flexWrap: 'wrap',
+      padding: '11px 0', borderBottom: '1px solid var(--border-light)',
+    }}>
+      <span style={{ width: '18px', flexShrink: 0, marginTop: '2px', color: file ? 'var(--success)' : 'var(--text-tertiary)' }}>
         {file ? <Check size={16} /> : <Paperclip size={15} />}
       </span>
 
-      <span className="sx-ApplyToSell-57">
-        <span className="sx-ApplyToSell-21">
+      <span style={{ flex: '1 1 240px', minWidth: 0 }}>
+        <span style={{ display: 'block', fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text)' }}>
           {kind.label}
           {kind.condition ? (
-            <span className="sx-ApplyToSell-22"> · conditional: {kind.condition}</span>
+            <span style={{ fontWeight: 400, color: 'var(--text-tertiary)' }}> · conditional: {kind.condition}</span>
           ) : !kind.required ? (
-            <span className="sx-ApplyToSell-22"> · only if it applies</span>
+            <span style={{ fontWeight: 400, color: 'var(--text-tertiary)' }}> · only if it applies</span>
           ) : null}
         </span>
         {kind.note && (
-          <span className="sx-ApplyToSell-58">
+          <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px', lineHeight: 1.45 }}>
             {kind.note}
           </span>
         )}
         {!usesDefaultRules(kind) && (
-          <span className="sx-ApplyToSell-59">
+          <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>
             {docTypesLabel(kind)}, up to {sizeOf(maxBytesOf(kind))}
           </span>
         )}
         {file && (
-          <span className="sx-ApplyToSell-60">
+          <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--success)', marginTop: '3px' }}>
             {file.name} · {sizeOf(file.bytes)}
           </span>
         )}
       </span>
 
-      <span className="sx-ApplyToSell-61">
-        {busy && <span className="sx-ApplyToSell-62">working…</span>}
-        <label className="sx-ApplyToSell-63" style={{ cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.5 : 1 }}>
+      <span style={{ display: 'flex', gap: '8px', alignItems: 'center', flexShrink: 0 }}>
+        {busy && <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>working…</span>}
+        <label style={{
+          padding: '5px 12px', borderRadius: 'var(--radius)', cursor: busy ? 'default' : 'pointer',
+          border: '1px solid var(--border)', background: 'var(--surface)',
+          fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text)',
+          opacity: busy ? 0.5 : 1,
+        }}>
           {file ? 'Replace' : 'Upload'}
           <input
             type="file" accept={acceptOf(kind)} disabled={busy}
             aria-label={`${file ? 'Replace' : 'Upload'} ${kind.label}`}
-            className="sx-ApplyToSell-64"
+            style={{ display: 'none' }}
             onChange={e => {
               const f = e.target.files?.[0]
               /* Cleared so choosing the same file twice fires again — after a
@@ -840,10 +897,10 @@ function Finished({ creds, submitted, onCarryOn }: {
 }) {
   return (
     <>
-      <h1 className="sx-ApplyToSell-7">
+      <h1 style={{ fontSize: 'var(--text-3xl)', fontWeight: 800, color: 'var(--text)' }}>
         {submitted ? 'It is with the onboarding desk' : 'Saved — carry on whenever you like'}
       </h1>
-      <p className="sx-ApplyToSell-8">
+      <p style={{ fontSize: 'var(--text-md)', color: 'var(--text-secondary)', marginTop: '10px', lineHeight: 1.6 }}>
         {submitted
           ? `Reference ${creds.reference}. The desk works to ${SLA_DAYS} working days end to end, and will come back to you on the email and number you gave. KYC starts with a phone call.`
           : `Reference ${creds.reference}. Everything you have answered is saved, documents included. Nothing expires.`}
@@ -854,20 +911,23 @@ function Finished({ creds, submitted, onCarryOn }: {
           the page, returning through Apply to sell, and typing in the two things
           you were looking at. */}
       {!submitted && onCarryOn && (
-        <div className="sx-ApplyToSell-66">
+        <div style={{ marginTop: '18px' }}>
           <Btn variant="primary" onClick={onCarryOn}>
             Carry on with this application <ChevronRight size={14} />
           </Btn>
         </div>
       )}
 
-      <div className="sx-ApplyToSell-67">
+      <div style={{
+        background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)',
+        padding: '20px', marginTop: '20px', maxWidth: '520px',
+      }}>
         <Field label="Reference" value={creds.reference} />
         <Field label="Access code" value={creds.access_code} />
       </div>
 
       {!submitted && (
-        <p className="sx-ApplyToSell-68">
+        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '14px', lineHeight: 1.5, maxWidth: '520px' }}>
           Coming back another day: the partner page has <strong>Continue an application</strong>{' '}
           next to Apply to sell. You will need those two things and nothing else.
         </p>

@@ -93,35 +93,42 @@ export function PaymentGateway({ attempt, method, savedLabel, merchant, money, o
   const touched = Object.keys(values).filter(k => k !== '__saved').length > 0
 
   return (
-    <div className="sx-PaymentGateway-1">
-      <div className="sx-PaymentGateway-2">
-        <div className="sx-PaymentGateway-3">
-          <div className="sx-PaymentGateway-4">
+    <div style={{
+      position: 'fixed', inset: 0, zIndex: 500, background: 'var(--ink-900)',
+      display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
+      padding: '32px 16px', overflowY: 'auto',
+    }}>
+      <div style={{ width: 'min(440px, 100%)', background: 'var(--surface)', borderRadius: 'var(--radius-xl)', overflow: 'hidden' }}>
+        <div style={{ padding: '16px 20px', background: 'var(--brand-navy-dark)', color: 'var(--surface)' }}>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
             <ShieldCheck size={16} />
-            <strong className="sx-PaymentGateway-5">{attempt.provider}</strong>
+            <strong style={{ fontSize: 'var(--text-sm)' }}>{attempt.provider}</strong>
           </div>
-          <div className="sx-PaymentGateway-6">
+          <div style={{ fontSize: 'var(--text-xs)', opacity: 0.75, marginTop: '2px' }}>
             Secure payment page · {attempt.reference}
           </div>
         </div>
 
-        <div className="sx-PaymentGateway-7">
-          <div className="sx-PaymentGateway-8">
+        <div style={{ padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div style={{
+            display: 'flex', justifyContent: 'space-between', alignItems: 'baseline',
+            paddingBottom: '12px', borderBottom: '1px solid var(--border)',
+          }}>
             <div>
-              <div className="sx-PaymentGateway-9">
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
                 Paying
               </div>
-              <div className="sx-PaymentGateway-10">{merchant}</div>
+              <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700 }}>{merchant}</div>
               {attempt.order_ref && (
-                <div className="sx-PaymentGateway-11">Order {attempt.order_ref}</div>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>Order {attempt.order_ref}</div>
               )}
             </div>
-            <div className="sx-PaymentGateway-12">{money(attempt.amount)}</div>
+            <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800 }}>{money(attempt.amount)}</div>
           </div>
 
           {step === 'details' ? (
             <>
-              <div className="sx-PaymentGateway-13">
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
                 {method.label} · {method.asks_for}
               </div>
 
@@ -141,12 +148,12 @@ export function PaymentGateway({ attempt, method, savedLabel, merchant, money, o
               ))}
 
               {!detailsCheck.ok && touched && (
-                <div className="sx-PaymentGateway-14">{detailsCheck.reason}</div>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--danger)' }}>{detailsCheck.reason}</div>
               )}
 
               <Btn disabled={!detailsCheck.ok || busy} onClick={() => setStep('confirm')}>Continue</Btn>
 
-              <div className="sx-PaymentGateway-15">
+              <div style={{ display: 'flex', gap: '8px' }}>
                 <Btn variant="secondary" size="sm" disabled={busy} style={{ flex: 1 }}
                      onClick={() => void finish('cancelled')}>
                   Cancel and go back
@@ -156,8 +163,8 @@ export function PaymentGateway({ attempt, method, savedLabel, merchant, money, o
           ) : (
             <>
               <div>
-                <div className="sx-PaymentGateway-16">{confirm.title}</div>
-                <div className="sx-PaymentGateway-17">
+                <div style={{ fontSize: 'var(--text-base)', fontWeight: 700, marginBottom: '4px' }}>{confirm.title}</div>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
                   {confirm.blurb}
                 </div>
               </div>
@@ -165,11 +172,15 @@ export function PaymentGateway({ attempt, method, savedLabel, merchant, money, o
               {/* What the provider knows about this payment and would show back:
                   the card it is against, the balance it leaves, the bill it
                   lands on. This is the part a customer reads before deciding. */}
-              <div className="sx-PaymentGateway-18">
+              <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
                 {confirm.facts.map((f, i) => (
-                  <div key={f.label} className="sx-PaymentGateway-19" style={{ borderTop: i === 0 ? 'none' : '1px solid var(--border-light)' }}>
-                    <span className="sx-PaymentGateway-20">{f.label}</span>
-                    <span className="sx-PaymentGateway-21">{f.value}</span>
+                  <div key={f.label} style={{
+                    display: 'flex', justifyContent: 'space-between', gap: '12px',
+                    padding: '8px 12px', fontSize: 'var(--text-xs)',
+                    borderTop: i === 0 ? 'none' : '1px solid var(--border-light)',
+                  }}>
+                    <span style={{ color: 'var(--text-tertiary)' }}>{f.label}</span>
+                    <span style={{ fontWeight: 600, textAlign: 'right' }}>{f.value}</span>
                   </div>
                 ))}
               </div>
@@ -178,11 +189,15 @@ export function PaymentGateway({ attempt, method, savedLabel, merchant, money, o
                   one place the flow admits mid-way that it is a stand-in, and
                   it beats a code field nobody can fill. */}
               {confirm.shown && (
-                <div className="sx-PaymentGateway-22">
+                <div style={{
+                  display: 'flex', gap: '9px', alignItems: 'center',
+                  padding: '9px 12px', borderRadius: 'var(--radius-md)',
+                  background: 'var(--warning-bg)', border: '1px dashed var(--warning)',
+                }}>
                   <Smartphone size={15} style={{ color: 'var(--warning)', flexShrink: 0 }} />
-                  <div className="sx-PaymentGateway-13">
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
                     Nothing is really sent, so here it is:{' '}
-                    <strong className="sx-PaymentGateway-23">
+                    <strong style={{ letterSpacing: '0.14em', fontSize: 'var(--text-sm)', color: 'var(--text)' }}>
                       {confirm.shown}
                     </strong>
                   </div>
@@ -198,14 +213,14 @@ export function PaymentGateway({ attempt, method, savedLabel, merchant, money, o
               ))}
 
               {!confirmCheck.ok && Object.keys(answer).length > 0 && (
-                <div className="sx-PaymentGateway-14">{confirmCheck.reason}</div>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--danger)' }}>{confirmCheck.reason}</div>
               )}
 
               <Btn disabled={!confirmCheck.ok || busy} onClick={() => void finish('succeeded')}>
                 {busy ? 'Talking to your bank…' : confirm.action}
               </Btn>
 
-              <div className="sx-PaymentGateway-15">
+              <div style={{ display: 'flex', gap: '8px' }}>
                 <Btn variant="secondary" size="sm" disabled={busy} style={{ flex: 1 }}
                      onClick={() => { setStep('details'); setAnswer({}) }}>
                   <ArrowLeft size={13} /> Back
@@ -220,7 +235,7 @@ export function PaymentGateway({ attempt, method, savedLabel, merchant, money, o
             </>
           )}
 
-          <div className="sx-PaymentGateway-24">
+          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', lineHeight: 1.5, borderTop: '1px solid var(--border-light)', paddingTop: '10px' }}>
             This stands in for {attempt.provider}’s hosted page so the handoff can be walked end to end.
             Nothing typed here leaves your browser, and nothing is charged. {attempt.order_ref
               ? 'The order is placed only when a payment succeeds, which is the whole point of the trip.'

@@ -16,9 +16,9 @@ export function PromoStrip({ slides, onNavigate }: {
 
   return (
     <section
-      className="container home-band sx-PromoStrip-1"
+      className="container home-band"
       aria-label="Marketplace offers"
-      
+      style={{ paddingBlock: '8px' }}
     >
       <div className="promo-row">
       {slides.map(({ banner, image }) => (
@@ -31,29 +31,45 @@ export function PromoStrip({ slides, onNavigate }: {
             src={image}
             alt=""
             loading="lazy"
-            className="sx-PromoStrip-2"
+            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
           />
 
           {/* The artwork behind this is arbitrary — the operator writes the copy, not
               the picture — so the text needs a floor it can rely on rather than a
               tint that happens to work on today's image. Opaque enough at the left
               that white stays past 4.5:1 even over the palest banner. */}
-          <div className="sx-PromoStrip-3" />
+          <div style={{
+            position: 'absolute', inset: 0,
+            background: 'linear-gradient(90deg, rgba(6,15,28,0.92) 0%, rgba(6,15,28,0.78) 38%, rgba(6,15,28,0.35) 62%, rgba(6,15,28,0) 82%)',
+          }} />
 
-          <div className="sx-PromoStrip-4">
-            <div className="sx-PromoStrip-5">
+          <div style={{
+            position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
+            justifyContent: 'center', gap: '6px', padding: '0 clamp(16px, 4%, 32px)',
+            maxWidth: '68%',
+          }}>
+            <div style={{
+              fontSize: 'clamp(0.95rem, 1.5vw, var(--text-xl))', fontWeight: 800,
+              color: 'var(--surface)', lineHeight: 1.2, letterSpacing: '-0.01em',
+            }}>
               {banner.title}
             </div>
 
             {banner.subtitle && (
-              <div className="sx-PromoStrip-6">
+              <div style={{
+                fontSize: 'clamp(0.75rem, 1.05vw, var(--text-sm))',
+                color: 'rgba(255,255,255,0.86)', lineHeight: 1.35,
+              }}>
                 {banner.subtitle}
               </div>
             )}
 
             {/* Rendered as text, not a nested <button> — the whole tile is already the
                 control, and a button inside a button is invalid and unreachable. */}
-            <span className="sx-PromoStrip-7">
+            <span style={{
+              display: 'inline-flex', alignItems: 'center', gap: '6px', marginTop: '6px',
+              fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--accent-on-dark)',
+            }}>
               {banner.cta} <ArrowRight size={14} />
             </span>
           </div>

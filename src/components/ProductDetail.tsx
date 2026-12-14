@@ -102,25 +102,25 @@ export function ProductDetail({ product, onAddToCart, onNavigate, compact = fals
         {/* Breadcrumb. Plain text where there is nowhere to navigate to — a
             crumb that looks like a link and does nothing is worse than one that
             does not look like a link. */}
-        <div className="sx-ProductDetail-1">
+        <div style={{ display: 'flex', gap: '8px', fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginBottom: '24px' }}>
           {onNavigate ? (
             <>
-              <button onClick={() => onNavigate('home')} className="sx-ProductDetail-2">Home</button>
+              <button onClick={() => onNavigate('home')} style={{ color: 'inherit' }}>Home</button>
               <span>/</span>
-              <button onClick={() => onNavigate('category', { category: product.category_id })} className="sx-ProductDetail-3">
+              <button onClick={() => onNavigate('category', { category: product.category_id })} style={{ color: 'inherit', textTransform: 'capitalize' }}>
                 {product.category_id}
               </button>
             </>
           ) : (
-            <span className="sx-ProductDetail-4">{product.category_id}</span>
+            <span style={{ textTransform: 'capitalize' }}>{product.category_id}</span>
           )}
           <span>/</span>
-          <span className="sx-ProductDetail-5">{product.name}</span>
+          <span style={{ color: 'var(--text-secondary)' }}>{product.name}</span>
         </div>
 
         <div className={`pd${compact ? ' pd--compact' : ''}`}>
           <div className="pd__gallery">
-            <div className="pd__media sx-ProductDetail-6" >
+            <div className="pd__media" style={{ position: 'relative' }}>
               <img src={active.url} alt={active.alt || product.name} />
               {product.badge && (
                 <span
@@ -135,7 +135,7 @@ export function ProductDetail({ product, onAddToCart, onNavigate, compact = fals
                 each one is a real button: it changes the picture above, says
                 which is showing, and can be reached with a keyboard. */}
             {shots.length > 1 && (
-              <div className="sx-ProductDetail-7" role="group" aria-label={`${product.name} photographs`}>
+              <div style={{ display: 'flex', gap: '12px', marginTop: '16px' }} role="group" aria-label={`${product.name} photographs`}>
                 {shots.map((shot, i) => (
                   <button
                     key={shot.url}
@@ -143,12 +143,21 @@ export function ProductDetail({ product, onAddToCart, onNavigate, compact = fals
                     onClick={() => setShown(i)}
                     aria-label={shot.alt || `${product.name} photograph ${i + 1}`}
                     aria-current={i === shown}
-                    className="sx-ProductDetail-8" style={{ border: i === shown ? '2px solid var(--brand-accent-dark)' : '1px solid var(--border)' }}
+                    style={{
+                      width: '72px',
+                      height: '72px',
+                      padding: 0,
+                      borderRadius: 'var(--radius)',
+                      border: i === shown ? '2px solid var(--brand-accent-dark)' : '1px solid var(--border)',
+                      cursor: 'pointer',
+                      overflow: 'hidden',
+                      background: 'none',
+                    }}
                   >
                     <img
                       src={shot.url}
                       alt=""
-                      className="sx-ProductDetail-9"
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                     />
                   </button>
                 ))}
@@ -159,17 +168,17 @@ export function ProductDetail({ product, onAddToCart, onNavigate, compact = fals
           {/* The buying decision: held in view beside the page on a desktop. */}
           <aside className="pd__buy" aria-label="Buy this product">
             <div>
-              <div className="sx-ProductDetail-10">
+              <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', marginBottom: '8px' }}>
                 {product.seller}
               </div>
-              <h1 className="sx-ProductDetail-11">
+              <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, lineHeight: 1.2, color: 'var(--text)' }}>
                 {product.name}
               </h1>
             </div>
 
             {product.rating && product.reviews > 0 && (
-              <div className="sx-ProductDetail-12">
-                <div className="sx-ProductDetail-13">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ display: 'flex' }}>
                   {[1, 2, 3, 4, 5].map((n) => (
                     <Star
                       key={n}
@@ -179,21 +188,29 @@ export function ProductDetail({ product, onAddToCart, onNavigate, compact = fals
                     />
                   ))}
                 </div>
-                <span className="sx-ProductDetail-14">
+                <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
                   {product.rating.toFixed(1)} · {product.reviews} reviews
                 </span>
               </div>
             )}
 
             {/* Price */}
-            <div className="sx-ProductDetail-15">
+            <div style={{
+              display: 'flex',
+              alignItems: 'baseline',
+              flexWrap: 'wrap',
+              gap: '4px 12px',
+              padding: '16px 0',
+              borderTop: '1px solid var(--border)',
+              borderBottom: '1px solid var(--border)',
+            }}>
               <span className="pd__price">{price(product.price)}</span>
               {product.unit && (
-                <span className="sx-ProductDetail-16">{product.unit}</span>
+                <span style={{ fontSize: 'var(--text-lg)', color: 'var(--text-secondary)' }}>{product.unit}</span>
               )}
               {hasDiscount && (
                 <>
-                  <span className="sx-ProductDetail-17">
+                  <span style={{ fontSize: 'var(--text-lg)', color: 'var(--text-secondary)', textDecoration: 'line-through' }}>
                     {price(product.was_price!)}
                   </span>
                   <StatusBadge tone="danger" icon={null}>
@@ -201,7 +218,7 @@ export function ProductDetail({ product, onAddToCart, onNavigate, compact = fals
                   </StatusBadge>
                 </>
               )}
-              <span className="sx-ProductDetail-14">
+              <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
                 {product.model === 'monthly' ? '/month' : product.model === 'annual' ? '/year' : 'one-time'}
               </span>
             </div>
@@ -210,43 +227,57 @@ export function ProductDetail({ product, onAddToCart, onNavigate, compact = fals
             <div>
               <StatusBadge tone={stockTone(product.stock)}>{stockLabel(product.stock)}</StatusBadge>
               {product.stock === 'in' && (
-                <span className="sx-ProductDetail-18">Ready to ship</span>
+                <span style={{ marginLeft: '8px', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>Ready to ship</span>
               )}
               {product.stock === 'low' && (
-                <span className="sx-ProductDetail-18">Order soon</span>
+                <span style={{ marginLeft: '8px', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>Order soon</span>
               )}
               {product.stock === 'out' && (
-                <div className="sx-ProductDetail-19">
+                <div style={{ marginTop: '8px', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
                   {onNotifyMe
-                    ? <button type="button" className="sx-ProductDetail-20" onClick={() => onNotifyMe(product)}>Notify me when available</button>
+                    ? <button type="button" style={{ minHeight: "44px", padding: "0 4px", background: "none", border: 0, color: "var(--brand-navy)", fontSize: "inherit", fontWeight: 600, textDecoration: "underline", cursor: "pointer" }} onClick={() => onNotifyMe(product)}>Notify me when available</button>
                     : 'Notify me when available'}
                 </div>
               )}
             </div>
 
             {/* Fulfilment */}
-            <div className="sx-ProductDetail-21">
-              <span className="sx-ProductDetail-22">{fulfilInfo.icon}</span>
-              <span className="sx-ProductDetail-23">{fulfilInfo.label}</span>
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '12px 16px',
+              background: 'var(--bg-alt)',
+              borderRadius: 'var(--radius)',
+            }}>
+              <span style={{ color: 'var(--text-secondary)', display: 'flex' }}>{fulfilInfo.icon}</span>
+              <span style={{ fontSize: 'var(--text-sm)', fontWeight: 500 }}>{fulfilInfo.label}</span>
             </div>
 
             {/* Quantity + Add to cart */}
             {!outOfStock && (
               <>
-                <div className="sx-ProductDetail-24">
+                <div style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  alignSelf: 'flex-start',
+                  border: '1px solid var(--border)',
+                  borderRadius: 'var(--radius)',
+                  overflow: 'hidden',
+                }}>
                   <button
                     onClick={() => setQuantity(Math.max(1, quantity - 1))}
-                    className="sx-ProductDetail-25"
+                    style={{ padding: '12px', display: 'flex', alignItems: 'center' }}
                     aria-label="Decrease quantity"
                   >
                     <Minus size={16} />
                   </button>
-                  <span className="sx-ProductDetail-26">
+                  <span style={{ padding: '0 16px', fontWeight: 600, minWidth: '32px', textAlign: 'center' }}>
                     {quantity}
                   </span>
                   <button
                     onClick={() => setQuantity(quantity + 1)}
-                    className="sx-ProductDetail-25"
+                    style={{ padding: '12px', display: 'flex', alignItems: 'center' }}
                     aria-label="Increase quantity"
                   >
                     <Plus size={16} />
@@ -254,8 +285,8 @@ export function ProductDetail({ product, onAddToCart, onNavigate, compact = fals
                 </div>
                 <button
                   onClick={() => onAddToCart(product, quantity)}
-                  className="btn btn-cyan btn-lg sx-ProductDetail-27"
-                  
+                  className="btn btn-cyan btn-lg"
+                  style={{ width: '100%' }}
                 >
                   Add to Cart — {price(product.price * quantity)}
                 </button>
@@ -263,13 +294,20 @@ export function ProductDetail({ product, onAddToCart, onNavigate, compact = fals
             )}
 
             {/* Trust badges */}
-            <div className="sx-ProductDetail-28">
+            <div style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr 1fr',
+              gap: '12px',
+              padding: '16px',
+              background: 'var(--bg-alt)',
+              borderRadius: 'var(--radius)',
+            }}>
               {[
                 { icon: <Shield size={16} />, label: 'Secure checkout' },
                 { icon: <Truck size={16} />, label: 'Free delivery' },
                 { icon: <Check size={16} />, label: '30-day returns' },
               ].map((item) => (
-                <div key={item.label} className="sx-ProductDetail-29">
+                <div key={item.label} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
                   {item.icon}
                   {item.label}
                 </div>
@@ -282,11 +320,11 @@ export function ProductDetail({ product, onAddToCart, onNavigate, compact = fals
 
             <div className="pd__section">
               <h2>Overview</h2>
-              <p className="sx-ProductDetail-30">
+              <p style={{ fontSize: 'var(--text-base)', lineHeight: 1.7, color: 'var(--text-secondary)', maxWidth: '720px' }}>
                 {product.description}
               </p>
               {product.tags.length > 0 && (
-                <div className="sx-ProductDetail-31">
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '12px' }}>
                   {product.tags.map((tag) => (
                     <span key={tag} className="pill">{tag}</span>
                   ))}
@@ -300,7 +338,7 @@ export function ProductDetail({ product, onAddToCart, onNavigate, compact = fals
                   <summary>Specifications</summary>
                   <dl>
                     {specEntries.map(([k, v]) => (
-                      <div key={k} className="sx-ProductDetail-32">
+                      <div key={k} style={{ display: 'contents' }}>
                         <dt>{k}</dt>
                         <dd>{v}</dd>
                       </div>
@@ -313,10 +351,10 @@ export function ProductDetail({ product, onAddToCart, onNavigate, compact = fals
             <div className="pd__section">
               <h2>Seller</h2>
               <div className="pd-acc">
-                <dl className="sx-ProductDetail-33">
+                <dl style={{ paddingTop: '16px' }}>
                   <dt>Seller</dt><dd>{product.seller}</dd>
-                  <dt>Category</dt><dd className="sx-ProductDetail-4">{product.sub_category || product.category_id}</dd>
-                  <dt>Pricing model</dt><dd className="sx-ProductDetail-4">{product.model}</dd>
+                  <dt>Category</dt><dd style={{ textTransform: 'capitalize' }}>{product.sub_category || product.category_id}</dd>
+                  <dt>Pricing model</dt><dd style={{ textTransform: 'capitalize' }}>{product.model}</dd>
                   <dt>Fulfilment</dt><dd>{fulfilInfo.label}</dd>
                   {product.listed && (<><dt>Listed since</dt><dd>{product.listed}</dd></>)}
                 </dl>
@@ -325,56 +363,56 @@ export function ProductDetail({ product, onAddToCart, onNavigate, compact = fals
 
             <div className="pd__section">
               <h2>Reviews ({product.reviews})</h2>
-              <div className="sx-ProductDetail-34">
+              <div style={{ maxWidth: '760px' }}>
                 {/* The catalogue's all-time figure, kept as-is. The bars beside it used
                     to be invented — 65% for the modal star, 20% below it, 5% for the
                     rest, computed from nothing. They now come from published reviews,
                     and say so, because two numbers that disagree are better than one
                     that is made up. */}
                 {product.rating !== null && product.reviews > 0 && (
-                  <div className="sx-ProductDetail-35">
-                    <div className="sx-ProductDetail-36">
-                      <div className="sx-ProductDetail-37">
+                  <div style={{ display: 'flex', gap: '32px', marginBottom: '28px', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <div style={{ textAlign: 'center' }}>
+                      <div style={{ fontSize: 'var(--text-5xl)', fontWeight: 800, color: 'var(--text)' }}>
                         {product.rating.toFixed(1)}
                       </div>
-                      <div className="sx-ProductDetail-38">
+                      <div style={{ display: 'flex', justifyContent: 'center', margin: '8px 0' }}>
                         {[1, 2, 3, 4, 5].map((n) => (
                           <Star key={n} size={20} fill={n <= Math.round(product.rating!) ? 'var(--star)' : 'none'} color={n <= Math.round(product.rating!) ? 'var(--star)' : 'var(--gray-300)'} />
                         ))}
                       </div>
-                      <div className="sx-ProductDetail-39">
+                      <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)' }}>
                         {product.reviews.toLocaleString()} all-time
                       </div>
                     </div>
 
-                    <div className="sx-ProductDetail-40">
+                    <div style={{ flex: 1, minWidth: '220px' }}>
                       {agg.count > 0 ? (
                         <>
-                          <div className="sx-ProductDetail-41">
+                          <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, marginBottom: '8px' }}>
                             {agg.average} from {agg.count} review{agg.count === 1 ? '' : 's'} on the marketplace
                           </div>
                           {[5, 4, 3, 2, 1].map((star) => {
                             const c = agg.distribution[star - 1]
                             const pct = agg.count > 0 ? Math.round((c / agg.count) * 100) : 0
                             return (
-                              <div key={star} className="sx-ProductDetail-42">
-                                <span className="sx-ProductDetail-43">{star}★</span>
-                                <div className="sx-ProductDetail-44">
-                                  <div className="sx-ProductDetail-45" style={{ width: `${pct}%` }} />
+                              <div key={star} style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                                <span style={{ fontSize: 'var(--text-xs)', width: '20px' }}>{star}★</span>
+                                <div style={{ flex: 1, height: '6px', background: 'var(--gray-100)', borderRadius: 'var(--radius-sm)', overflow: 'hidden' }}>
+                                  <div style={{ width: `${pct}%`, height: '100%', background: 'var(--brand-gold)' }} />
                                 </div>
-                                <span className="sx-ProductDetail-46">{c}</span>
+                                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', width: '28px', textAlign: 'right' }}>{c}</span>
                               </div>
                             )
                           })}
                           {/* Counted, not converted to a percentage: "2 of 3 backed by an
                               order" and "200 of 300" are different facts about a product,
                               and 67% hides which one you are reading. */}
-                          <div className="sx-ProductDetail-47">
+                          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '8px' }}>
                             {backing.verified} of {backing.published} backed by an order on file
                           </div>
                         </>
                       ) : (
-                        <p className="sx-ProductDetail-48">
+                        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', margin: 0 }}>
                           No reviews written on the marketplace yet.
                         </p>
                       )}
@@ -383,32 +421,37 @@ export function ProductDetail({ product, onAddToCart, onNavigate, compact = fals
                 )}
 
                 {reviews.length === 0 ? (
-                  <p className="sx-ProductDetail-49">No reviews yet. Buy this and you can be the first.</p>
+                  <p style={{ color: 'var(--text-tertiary)' }}>No reviews yet. Buy this and you can be the first.</p>
                 ) : (
-                  <div className="sx-ProductDetail-50">
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                     {reviews.map(r => (
-                      <div key={r.id} className="sx-ProductDetail-51">
-                        <div className="sx-ProductDetail-52">
-                          <span className="sx-ProductDetail-53">{stars(r.rating)}</span>
-                          <span className="sx-ProductDetail-54">{r.title}</span>
+                      <div key={r.id} style={{ borderTop: '1px solid var(--border-light)', paddingTop: '16px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                          <span style={{ color: 'var(--star)', letterSpacing: '1px' }}>{stars(r.rating)}</span>
+                          <span style={{ fontSize: 'var(--text-sm)', fontWeight: 700 }}>{r.title}</span>
                           {/* Badged when the order is on file, silent otherwise. There is no
                               "unverified" badge on purpose — it reads as an accusation against
                               someone who may simply have bought the thing before this
                               marketplace existed. */}
                           {PROVENANCE_BADGE[provenanceOf(r)] && (
-                            <span className="sx-ProductDetail-55">
+                            <span style={{
+                              fontSize: 'var(--text-xs)', fontWeight: 600, padding: '2px 8px',
+                              borderRadius: 'var(--radius-lg)', background: 'var(--success-bg)',
+                              color: 'var(--success)',
+                              border: '1px solid var(--success-border)',
+                            }}>
                               {PROVENANCE_BADGE[provenanceOf(r)]}
                             </span>
                           )}
-                          <span className="sx-ProductDetail-56">
+                          <span style={{ marginLeft: 'auto', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
                             {r.author} · {r.submitted}
                           </span>
                         </div>
-                        <p className="sx-ProductDetail-57">{r.body}</p>
+                        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', margin: '8px 0 0', lineHeight: 1.6 }}>{r.body}</p>
                         {r.reply_text && (
-                          <div className="sx-ProductDetail-58">
-                            <div className="sx-ProductDetail-59">{r.reply_by} replied</div>
-                            <p className="sx-ProductDetail-60">{r.reply_text}</p>
+                          <div style={{ marginTop: '10px', marginLeft: '12px', paddingLeft: '12px', borderLeft: '3px solid var(--brand-accent-dark)' }}>
+                            <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700 }}>{r.reply_by} replied</div>
+                            <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', margin: '3px 0 0', lineHeight: 1.55 }}>{r.reply_text}</p>
                           </div>
                         )}
                       </div>
@@ -425,7 +468,7 @@ export function ProductDetail({ product, onAddToCart, onNavigate, compact = fals
           Not in the modal, which has its own footing. */}
       {!compact && !outOfStock && (
         <div className="pd__bar">
-          <span className="pd__price sx-ProductDetail-61" >{price(product.price * quantity)}</span>
+          <span className="pd__price" style={{ fontSize: 'var(--text-xl)' }}>{price(product.price * quantity)}</span>
           <button onClick={() => onAddToCart(product, quantity)} className="btn btn-cyan btn-lg">
             Add to Cart
           </button>

@@ -197,3 +197,12 @@
 .lg__or-line { flex: 1; height: 1px; background: var(--border); }
 .lg__new { margin-top: var(--space-3); color: var(--text-secondary); font-size: var(--text-sm); text-align: center; }
 .lg__foot { margin-top: var(--space-8); color: var(--on-dark-faint); font-size: var(--text-xs); }
+
+/* ---------- Focus rings on the dark chrome ----------
+   A keyboard user needs a ring, not only a background change, on every control in the navy header,
+   footer, public shell, audience hero and sign-in. The white account menu inside the header keeps a dark ring. */
+.hd-util :focus-visible, .hd :focus-visible, .ft :focus-visible, .ps-foot :focus-visible, .aud-hero :focus-visible, .lg :focus-visible {
+  outline: 2px solid var(--accent-on-dark); outline-offset: 2px;
+}
+.hd__menu :focus-visible, .lg__panel :focus-visible { outline-color: var(--focus-color-light, var(--indigo-600)); outline-offset: -2px; }
+.lg__panel :focus-visible { outline-offset: 2px; }

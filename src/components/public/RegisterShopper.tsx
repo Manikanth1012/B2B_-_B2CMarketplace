@@ -71,16 +71,20 @@ export function RegisterShopper({ onLeave, onSignIn, onSso, onRegistered }: {
   }
 
   return (
-    <div className="sx-RegisterShopper-1">
-      <div className="container sx-RegisterShopper-2" >
-        <button onClick={onLeave} className="sx-RegisterShopper-3">
+    <div style={{ background: 'var(--bg-alt)', minHeight: '70vh' }}>
+      <div className="container" style={{ paddingTop: '32px', paddingBottom: '56px', maxWidth: '720px' }}>
+        <button onClick={onLeave} style={{
+          background: 'none', border: 'none', padding: 0, cursor: 'pointer', marginBottom: '18px',
+          display: 'inline-flex', alignItems: 'center', gap: '6px',
+          fontSize: 'var(--text-sm)', color: 'var(--text-secondary)',
+        }}>
           <ArrowLeft size={15} /> Back to retail
         </button>
 
-        <h1 className="sx-RegisterShopper-4">
+        <h1 style={{ fontSize: 'var(--text-3xl)', fontWeight: 800, color: 'var(--text)' }}>
           Create your account
         </h1>
-        <p className="sx-RegisterShopper-5">
+        <p style={{ fontSize: 'var(--text-md)', color: 'var(--text-secondary)', marginTop: '10px', lineHeight: 1.6 }}>
           One account for plans, devices, entertainment and home — one basket, one bill and one
           support queue. It takes a minute and you can shop straight afterwards.
         </p>
@@ -89,26 +93,37 @@ export function RegisterShopper({ onLeave, onSignIn, onSso, onRegistered }: {
             has an Aventa account has answered all of this once and had it
             verified; finding that out after typing it again is finding out too
             late. The form stays for everybody else, which is most people. */}
-        <div className="sx-RegisterShopper-6">
+        <div style={{
+          background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)',
+          padding: '16px 18px', marginTop: '20px',
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          gap: '16px', flexWrap: 'wrap',
+        }}>
           <div>
-            <div className="sx-RegisterShopper-7">
+            <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text)' }}>
               Already an Aventa customer?
             </div>
-            <div className="sx-RegisterShopper-8">
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>
               Your details and verified identity come across. Nothing to fill in.
             </div>
           </div>
           <button onClick={onSso} className="btn btn-secondary">Continue with Aventa ID</button>
         </div>
 
-        <div className="sx-RegisterShopper-9">
-          <div className="sx-RegisterShopper-10" />
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: '12px',
+          margin: '20px 0 4px', color: 'var(--text-tertiary)', fontSize: 'var(--text-xs)',
+        }}>
+          <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
           or fill this in
-          <div className="sx-RegisterShopper-10" />
+          <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
         </div>
 
-        <div className="sx-RegisterShopper-11">
-          <div className="sx-RegisterShopper-12">
+        <div style={{
+          background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)',
+          padding: '22px', marginTop: '22px',
+        }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '4px 18px' }}>
             <FormField label="Your name" required>
               <TextInput value={draft.name} onChange={e => set({ name: e.target.value })}
                          placeholder="As it should appear on your bill" />
@@ -128,9 +143,12 @@ export function RegisterShopper({ onLeave, onSignIn, onSso, onRegistered }: {
           </div>
 
           {taken && (
-            <div className="sx-RegisterShopper-13">
+            <div style={{ marginTop: '4px', marginBottom: '12px' }}>
               <Callout tone="warning" title="That address already has an account">
-                <button onClick={onSignIn} className="sx-RegisterShopper-14">Sign in instead</button>, or use the password reset on that screen if you
+                <button onClick={onSignIn} style={{
+                  background: 'none', border: 'none', padding: 0, cursor: 'pointer',
+                  color: 'var(--brand-accent-dark)', fontWeight: 700, fontSize: 'var(--text-sm)',
+                }}>Sign in instead</button>, or use the password reset on that screen if you
                 cannot get in.
               </Callout>
             </div>
@@ -138,7 +156,7 @@ export function RegisterShopper({ onLeave, onSignIn, onSso, onRegistered }: {
 
           <FormField label="Password" required
                      hint={`At least ${MIN_PASSWORD} characters. Three ordinary words beat one clever one.`}>
-            <div className="sx-RegisterShopper-15">
+            <div style={{ position: 'relative' }}>
               <TextInput
                 type={show ? 'text' : 'password'}
                 value={draft.password}
@@ -148,7 +166,11 @@ export function RegisterShopper({ onLeave, onSignIn, onSso, onRegistered }: {
               <button
                 type="button" onClick={() => setShow(v => !v)}
                 aria-label={show ? 'Hide password' : 'Show password'}
-                className="sx-RegisterShopper-16">
+                style={{
+                  position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)',
+                  background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-tertiary)',
+                  display: 'flex', alignItems: 'center',
+                }}>
                 {show ? <EyeOff size={15} /> : <Eye size={15} />}
               </button>
             </div>
@@ -157,11 +179,11 @@ export function RegisterShopper({ onLeave, onSignIn, onSso, onRegistered }: {
           {/* Only once there is something to judge. A meter that says "too weak"
               at the first keystroke is telling somebody off for typing. */}
           {draft.password.length > 0 && (
-            <div className="sx-RegisterShopper-17">
-              <div className="sx-RegisterShopper-18">
-                <div className="sx-RegisterShopper-19" style={{ width: BAND[strength].fill, background: BAND[strength].colour }} />
+            <div style={{ marginTop: '-6px', marginBottom: '14px' }}>
+              <div style={{ height: '4px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-alt)', overflow: 'hidden' }}>
+                <div style={{ height: '100%', width: BAND[strength].fill, background: BAND[strength].colour, borderRadius: 'var(--radius-sm)' }} />
               </div>
-              <div className="sx-RegisterShopper-20" style={{ color: BAND[strength].colour }}>
+              <div style={{ fontSize: 'var(--text-xs)', color: BAND[strength].colour, fontWeight: 700, marginTop: '4px' }}>
                 {BAND[strength].label}
               </div>
             </div>
@@ -176,26 +198,26 @@ export function RegisterShopper({ onLeave, onSignIn, onSso, onRegistered }: {
           </FormField>
 
           {note && (
-            <div className="sx-RegisterShopper-21">
+            <div style={{ marginTop: '-4px', marginBottom: '14px' }}>
               <Callout tone="info" title="What that means">{note}</Callout>
             </div>
           )}
 
-          <div className="sx-RegisterShopper-22">
+          <div style={{ display: 'flex', gap: '10px', marginTop: '16px', flexWrap: 'wrap', alignItems: 'center' }}>
             <Btn variant="primary" onClick={submit} disabled={busy}>
               <UserPlus size={14} /> {busy ? 'Creating your account…' : 'Create account and start shopping'}
             </Btn>
             {!check.ok && draft.name !== '' && (
-              <span className="sx-RegisterShopper-23">
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', flex: 1, minWidth: '200px' }}>
                 {check.reason}
               </span>
             )}
           </div>
         </div>
 
-        <div className="sx-RegisterShopper-24">
+        <div style={{ marginTop: '18px' }}>
           <Callout tone="info" title="What you get straight away">
-            <ul className="sx-RegisterShopper-25">
+            <ul style={{ margin: '4px 0 0 16px' }}>
               <li>A basket that survives signing out, and one bill across everything you buy.</li>
               <li>Reward points from your first order — you start at Bronze and earn up from there.</li>
               <li>One support queue, whoever the seller is.</li>
@@ -203,9 +225,12 @@ export function RegisterShopper({ onLeave, onSignIn, onSso, onRegistered }: {
           </Callout>
         </div>
 
-        <p className="sx-RegisterShopper-26">
+        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginTop: '18px' }}>
           Already have an account?{' '}
-          <button onClick={onSignIn} className="sx-RegisterShopper-14">Sign in</button>.
+          <button onClick={onSignIn} style={{
+            background: 'none', border: 'none', padding: 0, cursor: 'pointer',
+            color: 'var(--brand-accent-dark)', fontWeight: 700, fontSize: 'var(--text-sm)',
+          }}>Sign in</button>.
         </p>
       </div>
     </div>
