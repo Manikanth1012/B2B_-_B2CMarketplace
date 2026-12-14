@@ -33,20 +33,13 @@ function FooterGroup({ heading, items, page, onNavigate }: {
       <h2 className="site-footer__heading">
         {heading}
       </h2>
-      <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      <ul className="ps-list">
         {items.map(n => (
           <li key={n.id}>
             <button
               onClick={() => onNavigate(n.id)}
               aria-current={page === n.id ? 'page' : undefined}
-              style={{
-                background: 'none', border: 'none', padding: 0, cursor: 'pointer',
-                fontSize: 'var(--text-sm)', textAlign: 'left',
-                color: page === n.id ? 'var(--surface)' : 'rgba(255,255,255,0.75)',
-                fontWeight: page === n.id ? 700 : 400,
-              }}
-              onMouseEnter={e => { e.currentTarget.style.color = 'white' }}
-              onMouseLeave={e => { e.currentTarget.style.color = page === n.id ? 'var(--surface)' : 'rgba(255,255,255,0.75)' }}
+              className="ps-link"
             >
               {n.label}
             </button>
@@ -100,11 +93,11 @@ export function PublicShell({ page, onNavigate, onDemoSignIn, onSearch, children
   }, [menuOpen])
 
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--bg-alt)' }}>
+    <div className="ps">
       <header className="site-header">
         <div className="container site-header__bar">
           <button className="site-header__brand" onClick={() => go('landing')} aria-label="Aventa marketplace — home">
-            <img className="site-header__6d" src="/assets/brand/6d-logo-white.png" alt="" style={{ height: '30px' }} />
+            <img src="/assets/brand/6d-logo-white.png" alt="" className="site-header__6d ps-logo" />
             <span className="site-header__divider" aria-hidden />
             <AventaWordmark size={26} />
           </button>
@@ -145,41 +138,41 @@ export function PublicShell({ page, onNavigate, onDemoSignIn, onSearch, children
         </div>
       </header>
 
-      <main style={{ flex: 1 }}>{children}</main>
+      <main className="ps__main">{children}</main>
 
       {/* The site menu repeats here so someone who has read to the bottom of a long
           page can move on without scrolling back up. Sign-in is deliberately not
           among them — it lives in the header, and one way in is enough. */}
       <footer className="site-footer">
-        <div className="container" style={{ paddingTop: '48px', paddingBottom: '32px', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '32px' }}>
-          <div style={{ minWidth: '220px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-              <img src="/assets/brand/6d-logo-white.png" alt="" style={{ height: '26px', opacity: 0.9 }} />
+        <div className="container ps-foot">
+          <div className="ps-foot__brand">
+            <div className="ps-foot__logos">
+              <img src="/assets/brand/6d-logo-white.png" alt="" className="ps-foot__logo" />
               <span className="site-header__divider" aria-hidden />
               <AventaWordmark size={22} />
             </div>
-            <p style={{ fontSize: 'var(--text-sm)', margin: '14px 0 0', maxWidth: '300px', lineHeight: 1.6 }}>
+            <p className="ps-foot__blurb">
               One connected marketplace — devices, connectivity, security and IoT from verified
               partners, one checkout, one settlement cycle.
             </p>
           </div>
 
-          <nav aria-label="Site menu" style={{ display: 'flex', gap: '48px', flexWrap: 'wrap' }}>
+          <nav aria-label="Site menu" className="ps-foot__nav">
             <FooterGroup heading="Marketplace" items={FOOTER_MENU} page={page} onNavigate={go} />
             <div>
               <h2 className="site-footer__heading">Regions</h2>
-              <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <ul className="ps-list">
                 {/* Read from the markets table, not typed. */}
                 {regions.map(r => (
-                  <li key={r.code} style={{ fontSize: 'var(--text-sm)' }}>{r.name}</li>
+                  <li key={r.code} className="ps-foot__region">{r.name}</li>
                 ))}
               </ul>
             </div>
           </nav>
         </div>
 
-        <div className="container" style={{ paddingBottom: '28px' }}>
-          <span style={{ fontSize: 'var(--text-sm)', color: 'rgba(255,255,255,0.6)' }}>
+        <div className="container ps-foot__base">
+          <span className="ps-foot__copy">
             © 2026 6D Technologies · Aventa{regions.length > 0 && ` · ${marketProse(regions, { conjunction: '', separator: ' · ' })}`}
           </span>
         </div>

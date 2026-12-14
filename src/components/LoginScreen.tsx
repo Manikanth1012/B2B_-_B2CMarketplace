@@ -5,6 +5,8 @@ import { signIn, requestPasswordReset, SignInError } from '../lib/authRepo'
 import { looksLikeEmail, RESET_SENT_MESSAGE } from '../lib/password'
 import { useMarket } from '../lib/MarketContext'
 import { shoppersFor, shopperForMarket } from '../lib/demoShoppers'
+import { Btn } from './ui/Btn'
+import { TextInput } from './operator/shared'
 
 interface LoginScreenProps {
   onLogin: (session: Session) => void
@@ -194,89 +196,56 @@ export function LoginScreen(
   const audience: Persona = selected ?? 'consumer'
 
   return (
-    <div style={{
-      minHeight: '100vh',
-      background: 'linear-gradient(160deg, var(--brand-navy-dark) 0%, var(--brand-navy) 50%, var(--brand-navy-light) 100%)',
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: 'var(--space-6)',
-    }}>
-      <div style={{ marginBottom: 'var(--space-8)', textAlign: 'center' }}>
-        <img src="/assets/brand/6d-logo-white.png" alt="6D Marketplace" style={{ height: '40px', margin: '0 auto' }} />
-        <p style={{ color: 'rgba(255,255,255,0.5)', fontSize: 'var(--text-sm)', marginTop: 'var(--space-2)', letterSpacing: '0.05em' }}>
+    <div className="lg">
+      <div className="lg__brand">
+        <img src="/assets/brand/6d-logo-white.png" alt="6D Marketplace" className="lg__logo" />
+        <p className="lg__tag">
           TELECOM MARKETPLACE PLATFORM
         </p>
       </div>
 
-      <div style={{ width: '100%', maxWidth: 440 }}>
+      <div className="lg__col">
         {notice && (
           <div
             /* Announced, because arriving here is the consequence of a click the
                visitor made somewhere else. */
             role="status"
-            style={{
-              marginBottom: 'var(--space-6)', padding: 'var(--space-4)',
-              borderRadius: 'var(--radius)', background: 'rgba(0, 198, 181, 0.16)',
-              border: '1px solid rgba(0, 198, 181, 0.4)', color: 'var(--surface)',
-              fontSize: 'var(--text-sm)', textAlign: 'center', lineHeight: 1.5,
-            }}
+            className="lg__notice"
           >
             {notice}
           </div>
         )}
         {demo && !selected ? (
           <>
-            <div style={{ textAlign: 'center', marginBottom: 'var(--space-8)' }}>
-              <h1 style={{ color: 'var(--surface)', fontSize: 'var(--text-3xl)', fontWeight: 800, marginBottom: 'var(--space-2)' }}>
+            <div className="lg__welcome">
+              <h1 className="lg__welcome-title">
                 Welcome back
               </h1>
-              <p style={{ color: 'rgba(255,255,255,0.6)', fontSize: 'var(--text-base)' }}>
+              <p className="lg__welcome-sub">
                 Choose how you'd like to sign in
               </p>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+            <div className="lg__cards">
               {personaCards.map((p) => {
                 const meta = PERSONA_META[p]
                 return (
                   <button
                     key={p}
                     onClick={() => pickPersona(p)}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: 'var(--space-4)',
-                      padding: 'var(--space-5) var(--space-6)',
-                      /* A floor so a description that wraps to two lines does not
-                         make its card taller than the rest. Four choice cards in a
-                         stack should read as one list, not a ragged column. */
-                      minHeight: '104px',
-                      borderRadius: 'var(--radius-lg)',
-                      background: 'rgba(255,255,255,0.08)',
-                      border: '1px solid rgba(255,255,255,0.12)',
-                      cursor: 'pointer',
-                      transition: 'all 200ms ease',
-                      textAlign: 'left',
-                      width: '100%',
-                    }}
-                    onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.12)'; e.currentTarget.style.borderColor = 'rgba(0,201,201,0.4)'; e.currentTarget.style.transform = 'translateY(-2px)' }}
-                    onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.08)'; e.currentTarget.style.borderColor = 'rgba(255,255,255,0.12)'; e.currentTarget.style.transform = 'translateY(0)' }}
+                    className="lg__card"
                   >
-                    <div style={{
-                      width: 48, height: 48, borderRadius: 'var(--radius-md)',
-                      background: meta.accentBg, color: meta.accentFg,
-                      display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      flexShrink: 0,
-                    }}>
+                    {/* The persona's own accent is data, so it stays a value. */}
+                    <div className="lg__card-icon" style={{ background: meta.accentBg, color: meta.accentFg }}>
                       {meta.icon}
                     </div>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ color: 'var(--surface)', fontSize: 'var(--text-base)', fontWeight: 700 }}>{meta.label}</div>
-                      <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: 'var(--text-sm)', marginTop: '2px' }}>
+                    <div className="lg__card-text">
+                      <div className="lg__card-label">{meta.label}</div>
+                      <div className="lg__card-sub">
                         {meta.sub}
                       </div>
                     </div>
-                    <ArrowRight size={20} style={{ color: 'rgba(255,255,255,0.4)' }} />
+                    <span className="lg__card-go"><ArrowRight size={20} aria-hidden="true" /></span>
                   </button>
                 )
               })}
@@ -284,12 +253,7 @@ export function LoginScreen(
           </>
         ) : (
           <>
-            <div style={{
-              background: 'var(--surface)',
-              borderRadius: 'var(--radius-xl)',
-              padding: 'var(--space-8)',
-              boxShadow: 'var(--shadow-xl)',
-            }}>
+            <div className="lg__panel">
               {/* In demo mode this goes back to the four cards. In real mode
                   there are no cards to go back to, so it leaves the sign-in
                   screen entirely — otherwise a visitor who only wanted to look
@@ -297,26 +261,21 @@ export function LoginScreen(
               {(demo || onBack) && (
                 <button
                   onClick={() => (demo ? setSelected(null) : onBack?.())}
-                  style={{ color: 'var(--text-tertiary)', fontSize: 'var(--text-sm)', marginBottom: 'var(--space-4)', display: 'flex', alignItems: 'center', gap: '4px' }}
+                  className="lg__back"
                 >
                   {demo ? '← Back to persona selection' : '← Back to the marketplace'}
                 </button>
               )}
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', marginBottom: 'var(--space-6)' }}>
-                <div style={{
-                  width: 40, height: 40, borderRadius: 'var(--radius)',
-                  background: PERSONA_META[audience].accentBg,
-                  color: PERSONA_META[audience].accentColor,
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                }}>
+              <div className="lg__who">
+                <div className="lg__who-icon" style={{ background: PERSONA_META[audience].accentBg, color: PERSONA_META[audience].accentColor }}>
                   {PERSONA_META[audience].icon}
                 </div>
                 <div>
-                  <h2 style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--text)' }}>
+                  <h2 className="lg__who-title">
                     {demo ? `${PERSONA_META[audience].label} Sign-In` : REAL_HEADING[audience]}
                   </h2>
-                  <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)' }}>
+                  <p className="lg__who-sub">
                     {/* The demo screen names the person whose password is in the
                         box. The real one has no idea who is about to sign in and
                         does not pretend to. */}
@@ -335,76 +294,59 @@ export function LoginScreen(
                   because no Kenyan screen could be opened. Demo mode only; the
                   real sign-in has no business prefilling anybody. */}
               {demo && cardShoppers.length > 1 && (
-                <div style={{ display: 'flex', gap: '8px', marginBottom: 'var(--space-5)' }}>
+                <div className="lg__shoppers">
                   {cardShoppers.map((c, i) => (
                     <button
                       key={c.email}
                       type="button"
                       onClick={() => { setShopper(i); setEmail(c.email); setPassword(c.password); setError('') }}
-                      style={{
-                        flex: 1, textAlign: 'left', cursor: 'pointer',
-                        padding: '9px 11px', borderRadius: 'var(--radius)',
-                        border: `1px solid ${i === activeShopper ? 'var(--brand-accent)' : 'var(--border)'}`,
-                        background: i === activeShopper ? 'var(--bg-alt)' : 'var(--surface)',
-                      }}
+                      className={`lg__shopper${i === activeShopper ? ' lg__shopper--on' : ''}`}
                     >
-                      <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text)' }}>{c.where}</div>
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '1px' }}>{c.money}</div>
+                      <div className="lg__shopper-where">{c.where}</div>
+                      <div className="lg__shopper-money">{c.money}</div>
                     </button>
                   ))}
                 </div>
               )}
 
               <form onSubmit={handleSubmit}>
-                <div style={{ marginBottom: 'var(--space-4)' }}>
-                  <label style={{ display: 'block', fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 'var(--space-2)' }}>
+                <div className="lg__field">
+                  <label htmlFor="login-email" className="c-field__label">
                     Email address
                   </label>
-                  <div style={{ position: 'relative' }}>
-                    <Mail size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)' }} />
-                    <input
+                  <div className="lg__control">
+                    <span className="lg__control-icon lg__control-icon--left"><Mail size={18} aria-hidden="true" /></span>
+                    <TextInput
+                      id="login-email"
                       type="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="you@example.com"
                       required
-                      style={{
-                        width: '100%', padding: '12px 12px 12px 42px',
-                        borderRadius: 'var(--radius)', border: '1px solid var(--border)',
-                        fontSize: 'var(--text-sm)', outline: 'none', color: 'var(--text)',
-                        transition: 'border-color 150ms ease',
-                      }}
-                      onFocus={(e) => e.target.style.borderColor = 'var(--brand-accent)'}
-                      onBlur={(e) => e.target.style.borderColor = 'var(--border)'}
+                      className="lg__input"
                     />
                   </div>
                 </div>
 
-                <div style={{ marginBottom: 'var(--space-5)' }}>
-                  <label style={{ display: 'block', fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 'var(--space-2)' }}>
+                <div className="lg__field lg__field--roomy">
+                  <label htmlFor="login-password" className="c-field__label">
                     Password
                   </label>
-                  <div style={{ position: 'relative' }}>
-                    <Lock size={18} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)' }} />
-                    <input
+                  <div className="lg__control">
+                    <span className="lg__control-icon lg__control-icon--left"><Lock size={18} aria-hidden="true" /></span>
+                    <TextInput
+                      id="login-password"
                       type={showPassword ? 'text' : 'password'}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Enter your password"
                       required
-                      style={{
-                        width: '100%', padding: '12px 42px 12px 42px',
-                        borderRadius: 'var(--radius)', border: '1px solid var(--border)',
-                        fontSize: 'var(--text-sm)', outline: 'none', color: 'var(--text)',
-                        transition: 'border-color 150ms ease',
-                      }}
-                      onFocus={(e) => e.target.style.borderColor = 'var(--brand-accent)'}
-                      onBlur={(e) => e.target.style.borderColor = 'var(--border)'}
+                      className="lg__input lg__input--both"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)', padding: 0, display: 'flex' }}
+                      className="lg__control-icon lg__control-icon--right lg__eye"
                     >
                       {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                     </button>
@@ -412,18 +354,14 @@ export function LoginScreen(
                 </div>
 
                 {error && (
-                  <div style={{
-                    padding: '10px 14px', borderRadius: 'var(--radius)',
-                    background: 'var(--danger-bg)', color: 'var(--danger)',
-                    fontSize: 'var(--text-sm)', marginBottom: 'var(--space-4)',
-                  }}>
+                  <div className="lg__error">
                     {error}
                   </div>
                 )}
 
                 {/* Reset lives with the password field, which is where somebody
                     realises they have forgotten it. */}
-                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 'calc(-1 * var(--space-3))', marginBottom: 'var(--space-4)' }}>
+                <div className="lg__forgot">
                   <button
                     type="button"
                     onClick={async () => {
@@ -436,48 +374,28 @@ export function LoginScreen(
                          account — saying otherwise tells a stranger who is registered. */
                       setResetNotice(RESET_SENT_MESSAGE)
                     }}
-                    style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.65)', fontSize: 'var(--text-xs)', cursor: 'pointer', padding: 0, textDecoration: 'underline' }}
+                    className="lg__link"
                   >
                     {resetting ? 'Sending…' : 'Forgot password?'}
                   </button>
                 </div>
 
                 {resetNotice && (
-                  <div role="status" style={{ marginBottom: 'var(--space-4)', padding: 'var(--space-3)', borderRadius: 'var(--radius)', background: 'rgba(0, 198, 181, 0.16)', border: '1px solid rgba(0, 198, 181, 0.4)', color: 'var(--surface)', fontSize: 'var(--text-xs)', lineHeight: 1.5 }}>
+                  <div role="status" className="lg__reset-notice">
                     {resetNotice}
                   </div>
                 )}
 
-                <button
-                  type="submit"
-                  disabled={loading}
-                  style={{
-                    width: '100%', padding: '14px',
-                    borderRadius: 'var(--radius)',
-                    background: 'var(--brand-accent-dark)', color: 'var(--surface)',
-                    fontSize: 'var(--text-base)', fontWeight: 700,
-                    border: 'none', cursor: loading ? 'not-allowed' : 'pointer',
-                    opacity: loading ? 0.7 : 1,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
-                    transition: 'all 150ms ease',
-                  }}
-                  onMouseEnter={(e) => { if (!loading) e.currentTarget.style.background = 'var(--brand-accent-dark)' }}
-                  onMouseLeave={(e) => { if (!loading) e.currentTarget.style.background = 'var(--brand-accent-dark)' }}
-                >
+                <Btn type="submit" disabled={loading} className="lg__submit">
                   {loading ? (
                     <><Loader2 size={20} className="spin" /> Signing in…</>
                   ) : (
                     <>Sign In <ArrowRight size={18} /></>
                   )}
-                </button>
+                </Btn>
               </form>
 
-              <div style={{
-                marginTop: 'var(--space-5)', padding: 'var(--space-3) var(--space-4)',
-                borderRadius: 'var(--radius)', background: 'var(--bg-alt)',
-                fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)',
-                textAlign: 'center', lineHeight: 1.6,
-              }}>
+              <div className="lg__hint">
                 {demo
                   ? 'Demo credentials are pre-filled — just click Sign In'
                   : /* Which console opens is the account's business, not this
@@ -491,36 +409,25 @@ export function LoginScreen(
                   into the boxes above and would otherwise be stuck looking at
                   them. */}
               {!demo && onSso && audience === 'consumer' && (
-                <div style={{ marginTop: 'var(--space-4)' }}>
-                  <div style={{
-                    display: 'flex', alignItems: 'center', gap: '12px',
-                    color: 'var(--text-tertiary)', fontSize: 'var(--text-xs)', marginBottom: 'var(--space-3)',
-                  }}>
-                    <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+                <div className="lg__sso">
+                  <div className="lg__or">
+                    <div className="lg__or-line" />
                     or
-                    <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+                    <div className="lg__or-line" />
                   </div>
-                  <button type="button" onClick={onSso} className="btn btn-secondary"
-                    style={{ width: '100%' }}>
+                  <Btn type="button" variant="secondary" onClick={onSso} className="lg__block">
                     Continue with Aventa ID
-                  </button>
+                  </Btn>
                 </div>
               )}
 
               {!demo && onNewAccount && (
-                <div style={{
-                  marginTop: 'var(--space-3)', fontSize: 'var(--text-sm)',
-                  color: 'var(--text-tertiary)', textAlign: 'center',
-                }}>
+                <div className="lg__new">
                   {NEW_ACCOUNT[audience].lead}{' '}
                   <button
                     type="button"
                     onClick={onNewAccount}
-                    style={{
-                      background: 'none', border: 'none', padding: 0, cursor: 'pointer',
-                      font: 'inherit', color: 'var(--brand-accent-dark)', fontWeight: 700,
-                      textDecoration: 'underline',
-                    }}
+                    className="lg__link lg__link--strong"
                   >{NEW_ACCOUNT[audience].cta}</button>
                 </div>
               )}
@@ -529,7 +436,7 @@ export function LoginScreen(
         )}
       </div>
 
-      <p style={{ color: 'rgba(255,255,255,0.3)', fontSize: 'var(--text-xs)', marginTop: 'var(--space-8)' }}>
+      <p className="lg__foot">
         © 2026 6D Marketplace. All rights reserved.
       </p>
     </div>

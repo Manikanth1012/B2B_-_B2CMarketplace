@@ -141,17 +141,17 @@ export function AudiencePage({ page, onSignIn, onApply, onResumeApplication, onR
 
   return (
     <>
-      <section style={{ background: 'var(--brand-navy)', color: 'var(--surface)' }}>
-        <div className="container" style={{ paddingTop: '56px', paddingBottom: '56px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '40px', alignItems: 'center' }}>
+      <section className="aud-hero">
+        <div className="container aud-hero__grid">
           <div>
-            <h1 style={{ fontSize: 'var(--text-4xl)', fontWeight: 800, lineHeight: 1.15 }}>{c.title}</h1>
-            <p style={{ fontSize: 'var(--text-lg)', color: 'rgba(255,255,255,0.75)', marginTop: '16px' }}>{c.blurb}</p>
-            <ul style={{ listStyle: 'none', margin: '24px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <h1 className="aud-hero__title">{c.title}</h1>
+            <p className="aud-hero__blurb">{c.blurb}</p>
+            <ul className="aud-hero__points">
               {c.points.map(p => (
-                <li key={p} style={{ fontSize: 'var(--text-sm)', color: 'rgba(255,255,255,0.85)' }}>— {p}</li>
+                <li key={p}>— {p}</li>
               ))}
             </ul>
-            <div style={{ display: 'flex', gap: '12px', marginTop: '32px', flexWrap: 'wrap' }}>
+            <div className="aud-hero__actions">
               {/* Retail has one action, and it is registering.
                   "Start shopping" did not shop — it called `onSignIn`, which is
                   the same thing the Sign in link beside it did, so the hero
@@ -169,13 +169,7 @@ export function AudiencePage({ page, onSignIn, onApply, onResumeApplication, onR
                     described something else. */}
                 <button
                   onClick={() => onSignIn('consumer')}
-                  style={{
-                    background: 'none', border: 'none', padding: 0, cursor: 'pointer',
-                    color: 'rgba(255,255,255,0.75)', fontSize: 'var(--text-sm)',
-                    textDecoration: 'underline', textUnderlineOffset: '3px', alignSelf: 'center',
-                  }}
-                  onMouseEnter={e => { e.currentTarget.style.color = 'white' }}
-                  onMouseLeave={e => { e.currentTarget.style.color = 'rgba(255,255,255,0.75)' }}
+                  className="aud-hero__link"
                 >
                   Sign in
                 </button>
@@ -185,18 +179,12 @@ export function AudiencePage({ page, onSignIn, onApply, onResumeApplication, onR
               )}
               {page === 'enterprise' && (
                 <>
-                <button className="btn btn-secondary btn-lg" style={{ background: 'rgba(255,255,255,0.1)', color: 'var(--surface)', borderColor: 'rgba(255,255,255,0.2)' }} onClick={onApplyBusiness}>
+                <button className="btn btn-secondary btn-lg aud-hero__ghost" onClick={onApplyBusiness}>
                   Apply for an account
                 </button>
                 <button
                   onClick={onResumeBusiness}
-                  style={{
-                    background: 'none', border: 'none', padding: 0, cursor: 'pointer',
-                    color: 'rgba(255,255,255,0.75)', fontSize: 'var(--text-sm)',
-                    textDecoration: 'underline', textUnderlineOffset: '3px', alignSelf: 'center',
-                  }}
-                  onMouseEnter={e => { e.currentTarget.style.color = 'white' }}
-                  onMouseLeave={e => { e.currentTarget.style.color = 'rgba(255,255,255,0.75)' }}
+                  className="aud-hero__link"
                 >
                   Continue an application
                 </button>
@@ -204,18 +192,12 @@ export function AudiencePage({ page, onSignIn, onApply, onResumeApplication, onR
               )}
               {page === 'partner' && (
                 <>
-                <button className="btn btn-secondary btn-lg" style={{ background: 'rgba(255,255,255,0.1)', color: 'var(--surface)', borderColor: 'rgba(255,255,255,0.2)' }} onClick={onApply}>
+                <button className="btn btn-secondary btn-lg aud-hero__ghost" onClick={onApply}>
                   Apply to sell
                 </button>
                 <button
                   onClick={onResumeApplication}
-                  style={{
-                    background: 'none', border: 'none', padding: 0, cursor: 'pointer',
-                    color: 'rgba(255,255,255,0.75)', fontSize: 'var(--text-sm)',
-                    textDecoration: 'underline', textUnderlineOffset: '3px', alignSelf: 'center',
-                  }}
-                  onMouseEnter={e => { e.currentTarget.style.color = 'white' }}
-                  onMouseLeave={e => { e.currentTarget.style.color = 'rgba(255,255,255,0.75)' }}
+                  className="aud-hero__link"
                 >
                   Continue an application
                 </button>
@@ -223,7 +205,7 @@ export function AudiencePage({ page, onSignIn, onApply, onResumeApplication, onR
               )}
             </div>
           </div>
-          <img src={c.banner} alt="" style={{ width: '100%', borderRadius: 'var(--radius-lg)' }} />
+          <img src={c.banner} alt="" className="aud-hero__img" />
         </div>
       </section>
 
@@ -263,7 +245,7 @@ export function AudiencePage({ page, onSignIn, onApply, onResumeApplication, onR
           counts={countByCategory(catalogue)}
         />
       ) : (
-        <section style={{ paddingTop: '40px', paddingBottom: '40px' }}>
+        <section className="aud-body">
           <ListingLayout
             headingLevel="h2"
             title={c.rail.title}
@@ -285,8 +267,8 @@ export function AudiencePage({ page, onSignIn, onApply, onResumeApplication, onR
             onClear={clearFilters}
           >
             {!loaded ? (
-              <div style={{ textAlign: 'center', padding: '64px' }}>
-                <div className="spinner" style={{ margin: '0 auto' }} />
+              <div className="aud-loading">
+                <div className="spinner" />
               </div>
             ) : catalogue.length === 0 ? (
               /* The loaders return nothing on any error, so a wholly empty
