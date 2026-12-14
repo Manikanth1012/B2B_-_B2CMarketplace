@@ -25,30 +25,18 @@ export function CompareTray({ picks, onRemove, onClear, onOpen }: TrayProps) {
   if (picks.length === 0) return null
 
   return (
-    <div style={{
-      position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 60,
-      background: 'var(--surface)', borderTop: '1px solid var(--border)',
-      boxShadow: '0 -4px 16px rgba(0,0,0,0.08)', padding: '12px 20px',
-    }}>
-      <div style={{
-        maxWidth: '1280px', margin: '0 auto', display: 'flex', gap: '14px',
-        alignItems: 'center', flexWrap: 'wrap',
-      }}>
+    <div className="sx-CompareTray-1">
+      <div className="sx-CompareTray-2">
         <Scale size={18} style={{ color: 'var(--brand-navy)', flexShrink: 0 }} />
 
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', flex: 1, minWidth: '220px' }}>
+        <div className="sx-CompareTray-3">
           {picks.map(p => (
-            <span key={p.id} style={{
-              display: 'inline-flex', alignItems: 'center', gap: '6px',
-              padding: '4px 8px 4px 10px', borderRadius: 'var(--radius-full)',
-              background: 'var(--bg-alt)', border: '1px solid var(--border)',
-              fontSize: 'var(--text-xs)', maxWidth: '260px',
-            }}>
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <span key={p.id} className="sx-CompareTray-4">
+              <span className="sx-CompareTray-5">
                 {p.name}
               </span>
               <button onClick={() => onRemove(p.id)} aria-label={`Remove ${p.name} from the comparison`}
-                      style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex' }}>
+                      className="sx-CompareTray-6">
                 <X size={13} style={{ color: 'var(--text-tertiary)' }} />
               </button>
             </span>
@@ -56,24 +44,15 @@ export function CompareTray({ picks, onRemove, onClear, onOpen }: TrayProps) {
         </div>
 
         {/* Said here rather than only when the fourth pick is refused. */}
-        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+        <span className="sx-CompareTray-7">
           {capHint(picks.length)}
         </span>
 
-        <button onClick={onClear} style={{
-          background: 'none', border: 'none', cursor: 'pointer',
-          fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', textDecoration: 'underline',
-        }}>Clear</button>
+        <button onClick={onClear} className="sx-CompareTray-8">Clear</button>
 
         <button onClick={onOpen} disabled={!canCompare(picks.map(p => p.id))}
                 title={canCompare(picks.map(p => p.id)) ? undefined : 'Pick at least two'}
-                style={{
-                  padding: '8px 18px', borderRadius: 'var(--radius)', border: 'none',
-                  fontSize: 'var(--text-sm)', fontWeight: 700,
-                  background: canCompare(picks.map(p => p.id)) ? 'var(--brand-navy)' : 'var(--gray-100)',
-                  color: canCompare(picks.map(p => p.id)) ? 'var(--surface)' : 'var(--text-tertiary)',
-                  cursor: canCompare(picks.map(p => p.id)) ? 'pointer' : 'not-allowed',
-                }}>
+                className="sx-CompareTray-9" style={{ background: canCompare(picks.map(p => p.id)) ? 'var(--brand-navy)' : 'var(--gray-100)', color: canCompare(picks.map(p => p.id)) ? 'var(--surface)' : 'var(--text-tertiary)', cursor: canCompare(picks.map(p => p.id)) ? 'pointer' : 'not-allowed' }}>
           Compare {picks.length}
         </button>
       </div>
@@ -110,71 +89,52 @@ export function CompareTable({
   return (
     <div
       onClick={onClose}
-      style={{
-        position: 'fixed', inset: 0, zIndex: 80, background: 'rgba(15,23,42,0.55)',
-        display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
-        padding: '32px 16px', overflowY: 'auto',
-      }}>
-      <div onClick={e => e.stopPropagation()} style={{
-        background: 'var(--surface)', borderRadius: 'var(--radius-md)', width: '100%',
-        maxWidth: '1080px', overflow: 'hidden',
-      }}>
-        <div style={{
-          padding: '16px 20px', borderBottom: '1px solid var(--border)',
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px',
-        }}>
+      className="sx-CompareTray-10">
+      <div onClick={e => e.stopPropagation()} className="sx-CompareTray-11">
+        <div className="sx-CompareTray-12">
           <div>
-            <h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 800, color: 'var(--text)' }}>
+            <h2 className="sx-CompareTray-13">
               Comparing {picks.length}
             </h2>
-            <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>
+            <p className="sx-CompareTray-14">
               {highlightNote(all)}
             </p>
           </div>
-          <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+          <div className="sx-CompareTray-15">
             {same > 0 && (
-              <label style={{
-                display: 'flex', gap: '6px', alignItems: 'center',
-                fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', cursor: 'pointer',
-              }}>
+              <label className="sx-CompareTray-16">
                 <input type="checkbox" checked={onlyDiffer} onChange={e => setOnlyDiffer(e.target.checked)} />
                 Only what differs ({same} the same)
               </label>
             )}
             <button onClick={onClose} aria-label="Close the comparison"
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex' }}>
+                    className="sx-CompareTray-17">
               <X size={20} style={{ color: 'var(--text-tertiary)' }} />
             </button>
           </div>
         </div>
 
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <div className="sx-CompareTray-18">
+          <table className="sx-CompareTray-19">
             <thead>
               <tr>
-                <th style={{ ...th, width: '160px' }} />
+                <th className="sx-CompareTray-20" style={{ ...th }} />
                 {picks.map(p => (
-                  <th key={p.id} style={{ ...th, textAlign: 'left', minWidth: '200px' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                      <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
-                        <span style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text)', flex: 1 }}>
+                  <th key={p.id} className="sx-CompareTray-21" style={{ ...th }}>
+                    <div className="sx-CompareTray-22">
+                      <div className="sx-CompareTray-23">
+                        <span className="sx-CompareTray-24">
                           {p.name}
                         </span>
                         <button onClick={() => onRemove(p.id)} aria-label={`Remove ${p.name}`}
-                                style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex' }}>
+                                className="sx-CompareTray-6">
                           <X size={14} style={{ color: 'var(--text-tertiary)' }} />
                         </button>
                       </div>
                       <button
                         onClick={() => onAction(p)}
                         disabled={canAct ? !canAct(p) : false}
-                        style={{
-                          padding: '7px 12px', borderRadius: 'var(--radius)', border: 'none',
-                          fontSize: 'var(--text-xs)', fontWeight: 700,
-                          background: canAct && !canAct(p) ? 'var(--gray-100)' : 'var(--brand-navy)',
-                          color: canAct && !canAct(p) ? 'var(--text-tertiary)' : 'var(--surface)',
-                          cursor: canAct && !canAct(p) ? 'not-allowed' : 'pointer',
-                        }}>
+                        className="sx-CompareTray-25" style={{ background: canAct && !canAct(p) ? 'var(--gray-100)' : 'var(--brand-navy)', color: canAct && !canAct(p) ? 'var(--text-tertiary)' : 'var(--surface)', cursor: canAct && !canAct(p) ? 'not-allowed' : 'pointer' }}>
                         {canAct && !canAct(p) ? 'Unavailable' : actionLabel}
                       </button>
                     </div>
@@ -185,10 +145,10 @@ export function CompareTable({
             <tbody>
               {rows.map((row, ri) => (
                 <tr key={row.label} style={{ background: ri % 2 ? 'var(--bg-alt)' : 'var(--surface)' }}>
-                  <td style={{ ...td, fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  <td className="sx-CompareTray-26" style={{ ...td }}>
                     {row.label}
                     {row.note && (
-                      <div style={{ fontSize: 'var(--text-xs)', fontWeight: 400, color: 'var(--text-tertiary)', marginTop: '2px' }}>
+                      <div className="sx-CompareTray-27">
                         {row.note}
                       </div>
                     )}
@@ -202,7 +162,7 @@ export function CompareTable({
                         fontWeight: wins ? 700 : 400,
                         background: wins ? 'var(--success-bg)' : undefined,
                       }}>
-                        <span style={{ display: 'inline-flex', gap: '6px', alignItems: 'center' }}>
+                        <span className="sx-CompareTray-28">
                           {wins && <Check size={13} style={{ color: 'var(--success)' }} />}
                           {/* Never a zero standing in for a blank. */}
                           {cell.text ?? 'Not stated'}

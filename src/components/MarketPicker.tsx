@@ -42,19 +42,14 @@ export function MarketPicker({ tone = 'dark' }: { tone?: 'dark' | 'light' }) {
   }
 
   return (
-    <div ref={box} style={{ position: 'relative' }}>
+    <div ref={box} className="sx-MarketPicker-1">
       <button
         onClick={() => setOpen(v => !v)}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={`Market: ${market.name}, paying in ${currency?.name ?? market.currency}`}
-        style={{
-          display: 'inline-flex', alignItems: 'center', gap: '6px',
-          background: 'none', border: 'none', cursor: 'pointer',
-          color: ink, fontSize: 'var(--text-xs)', padding: '0 2px',
-          /* WCAG 2.5.8: the text alone was a 14px-tall target. */
-          minHeight: '24px',
-        }}
+        className="sx-MarketPicker-2" style={{ color: ink, /* WCAG 2.5.8: the text alone was a 14px-tall target. */
+          minHeight: '24px' }}
       >
         <Globe size={13} />
         <span>{market.name}</span>
@@ -68,12 +63,7 @@ export function MarketPicker({ tone = 'dark' }: { tone?: 'dark' | 'light' }) {
       {open && (
         <div
           role="listbox"
-          style={{
-            position: 'absolute', top: '100%', left: 0, marginTop: '6px',
-            background: 'var(--surface)', borderRadius: 'var(--radius-md)',
-            boxShadow: 'var(--shadow-lg)', border: '1px solid var(--border)',
-            minWidth: '250px', zIndex: 300, overflow: 'hidden',
-          }}
+          className="sx-MarketPicker-3"
         >
           {/* Where the buyer is registered, once they are. A customer in India
               is billed under Indian GST by an Indian entity and does not become
@@ -81,10 +71,7 @@ export function MarketPicker({ tone = 'dark' }: { tone?: 'dark' | 'light' }) {
               refuses the order either way, so offering the switch would be
               offering something checkout rejects. */}
           {home && (
-            <div style={{
-              padding: '9px 13px', borderBottom: '1px solid var(--border)',
-              fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', lineHeight: 1.5,
-            }}>
+            <div className="sx-MarketPicker-4">
               You are registered in <strong>{market?.name}</strong>, so that is where you buy
               and whose tax you pay. Your account details are where this changes.
             </div>
@@ -100,23 +87,18 @@ export function MarketPicker({ tone = 'dark' }: { tone?: 'dark' | 'light' }) {
                 aria-selected={active}
                 onClick={() => { if (!home) { setMarket(m.code); setOpen(false) } }}
                 disabled={!!home}
-                style={{
-                  display: 'flex', alignItems: 'center', gap: '10px', width: '100%',
-                  padding: '10px 13px', background: active ? 'var(--bg-alt)' : 'var(--surface)',
-                  border: 'none', borderBottom: '1px solid var(--border-light)',
-                  cursor: home ? 'default' : 'pointer', textAlign: 'left',
-                }}
+                className="sx-MarketPicker-5" style={{ background: active ? 'var(--bg-alt)' : 'var(--surface)', cursor: home ? 'default' : 'pointer' }}
               >
-                <span style={{ width: 14, flexShrink: 0, color: 'var(--brand-navy)' }}>
+                <span className="sx-MarketPicker-6">
                   {active && <Check size={14} />}
                 </span>
-                <span style={{ flex: 1, minWidth: 0 }}>
-                  <span style={{ display: 'block', fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text)' }}>
+                <span className="sx-MarketPicker-7">
+                  <span className="sx-MarketPicker-8">
                     {m.name}
                   </span>
                   {/* The tax is named because it is charged, and because it is
                       not the same tax in each of these three places. */}
-                  <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                  <span className="sx-MarketPicker-9">
                     {currenciesOf(m.code, book.accepted).join(' · ') || m.currency} · {m.tax_label} {m.tax_rate}%
                   </span>
                 </span>
@@ -128,11 +110,11 @@ export function MarketPicker({ tone = 'dark' }: { tone?: 'dark' | 'light' }) {
               than a consequence of the first. The tax is not: it follows the
               market, so this changes what you pay in and never what rate. */}
           {choices.length > 1 && (
-            <div style={{ padding: '9px 13px', borderTop: '1px solid var(--border)' }}>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginBottom: '5px' }}>
+            <div className="sx-MarketPicker-10">
+              <div className="sx-MarketPicker-11">
                 {market.name} trades in
               </div>
-              <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+              <div className="sx-MarketPicker-12">
                 {choices.map(c => {
                   const cur = book.currencies.find(x => x.code === c)
                   const on = (currency?.code ?? market.currency) === c
@@ -140,13 +122,7 @@ export function MarketPicker({ tone = 'dark' }: { tone?: 'dark' | 'light' }) {
                     <button
                       key={c}
                       onClick={() => { setCurrency(c); setOpen(false) }}
-                      style={{
-                        padding: '4px 10px', borderRadius: 'var(--radius-full)',
-                        border: `1px solid ${on ? 'var(--brand-navy)' : 'var(--border)'}`,
-                        background: on ? 'var(--brand-navy)' : 'var(--surface)',
-                        color: on ? 'var(--surface)' : 'var(--text)',
-                        fontSize: 'var(--text-xs)', fontWeight: 700, cursor: 'pointer',
-                      }}
+                      className="sx-MarketPicker-13" style={{ border: `1px solid ${on ? 'var(--brand-navy)' : 'var(--border)'}`, background: on ? 'var(--brand-navy)' : 'var(--surface)', color: on ? 'var(--surface)' : 'var(--text)' }}
                     >
                       {cur?.symbol ?? c} {c}
                     </button>
@@ -156,10 +132,7 @@ export function MarketPicker({ tone = 'dark' }: { tone?: 'dark' | 'light' }) {
             </div>
           )}
 
-          <p style={{
-            margin: 0, padding: '9px 13px', fontSize: 'var(--text-xs)',
-            color: 'var(--text-tertiary)', background: 'var(--bg-alt)', lineHeight: 1.45,
-          }}>
+          <p className="sx-MarketPicker-14">
             Prices are set for each market, not converted at checkout.{' '}
             {home
               ? `${market?.name} charges ${market?.tax_label} at ${market?.tax_rate}% whichever currency you pay in.`

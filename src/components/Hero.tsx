@@ -55,7 +55,7 @@ export function Hero({ onNavigate }: HeroProps) {
       <BentoGrid cols={4}>
         <BentoCell span={2} rows={2}>
           <BentoCard variant="light" className="retail-hero">
-            <span className="pill" style={{ alignSelf: 'flex-start', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <span className="pill sx-Hero-1" >
               <Sparkles size={14} aria-hidden="true" />
               One marketplace for everything telecom
             </span>
@@ -69,7 +69,7 @@ export function Hero({ onNavigate }: HeroProps) {
               Top up the line you already have, stream entertainment, protect your business, and deploy
               IoT fleets. Powered by Aventa Telecom{markets && ` across ${markets}`}.
             </p>
-            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+            <div className="sx-Hero-2">
               <button onClick={() => onNavigate('category', { category: 'consumer' })} className="btn btn-cyan btn-lg">
                 Shop add-ons
               </button>
@@ -77,7 +77,7 @@ export function Hero({ onNavigate }: HeroProps) {
                 Browse Devices
               </button>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div className="sx-Hero-3">
               {quickLinks.map((q) => (
                 <button key={q.label} onClick={() => onNavigate('category', { category: q.cat })} className="btn btn-secondary btn-sm">
                   {q.label}

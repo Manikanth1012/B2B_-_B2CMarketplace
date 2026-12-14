@@ -53,44 +53,38 @@ export function NotifyMeModal({ product, profile, onClose, onWatched }: {
   return (
     <div
       onClick={onClose}
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 300, padding: '24px' }}
+      className="sx-NotifyMeModal-1"
     >
       <div
         onClick={e => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label={`Tell me when ${product.name} is back`}
-        style={{ background: 'var(--surface)', borderRadius: 'var(--radius-lg)', width: '100%', maxWidth: '440px', boxShadow: 'var(--shadow-lg)', overflow: 'hidden' }}
+        className="sx-NotifyMeModal-2"
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '20px 24px', borderBottom: '1px solid var(--border-light)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <div className="sx-NotifyMeModal-3">
+          <div className="sx-NotifyMeModal-4">
             <Bell size={18} style={{ color: 'var(--brand-accent-dark)' }} />
             <div>
-              <h2 style={{ fontSize: 'var(--text-base)', fontWeight: 700, margin: 0 }}>Tell me when it is back</h2>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{product.name}</div>
+              <h2 className="sx-NotifyMeModal-5">Tell me when it is back</h2>
+              <div className="sx-NotifyMeModal-6">{product.name}</div>
             </div>
           </div>
-          <button onClick={onClose} aria-label="Close" style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-tertiary)' }}>
+          <button onClick={onClose} aria-label="Close" className="sx-NotifyMeModal-7">
             <X size={20} />
           </button>
         </div>
 
-        <div style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div className="sx-NotifyMeModal-8">
           <div>
-            <label style={{ display: 'block', fontSize: 'var(--text-sm)', fontWeight: 600, marginBottom: '8px' }}>How should we tell you?</label>
-            <div style={{ display: 'flex', gap: '8px' }}>
+            <label className="sx-NotifyMeModal-9">How should we tell you?</label>
+            <div className="sx-NotifyMeModal-10">
               {CHANNELS.map(c => (
                 <button
                   key={c}
                   onClick={() => pickChannel(c)}
                   aria-pressed={channel === c}
-                  style={{
-                    padding: '8px 16px', borderRadius: 'var(--radius)', cursor: 'pointer',
-                    fontSize: 'var(--text-sm)', fontWeight: 600,
-                    border: `1px solid ${channel === c ? 'var(--brand-accent-dark)' : 'var(--border)'}`,
-                    background: channel === c ? 'var(--brand-accent-dark)' : 'var(--surface)',
-                    color: channel === c ? 'var(--surface)' : 'var(--text-secondary)',
-                  }}
+                  className="sx-NotifyMeModal-11" style={{ border: `1px solid ${channel === c ? 'var(--brand-accent-dark)' : 'var(--border)'}`, background: channel === c ? 'var(--brand-accent-dark)' : 'var(--surface)', color: channel === c ? 'var(--surface)' : 'var(--text-secondary)' }}
                 >
                   {c}
                 </button>
@@ -99,30 +93,26 @@ export function NotifyMeModal({ product, profile, onClose, onWatched }: {
           </div>
 
           <div>
-            <label htmlFor="watch-to" style={{ display: 'block', fontSize: 'var(--text-sm)', fontWeight: 600, marginBottom: '8px' }}>
+            <label htmlFor="watch-to" className="sx-NotifyMeModal-9">
               {channel === 'SMS' ? 'Mobile number' : 'Email address'}
             </label>
             <input
               id="watch-to"
               value={to}
               onChange={e => { setTo(e.target.value); setError(null) }}
-              style={{
-                width: '100%', padding: '10px 12px', borderRadius: 'var(--radius)',
-                border: `1px solid ${error ? 'var(--danger)' : 'var(--border)'}`,
-                fontSize: 'var(--text-sm)', fontFamily: 'inherit', color: 'var(--text)',
-              }}
+              className="sx-NotifyMeModal-12" style={{ border: `1px solid ${error ? 'var(--danger)' : 'var(--border)'}` }}
             />
           </div>
 
           {/* Said before the promise is made, not after. */}
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', background: 'var(--bg-alt)', padding: '10px 12px', borderRadius: 'var(--radius)', lineHeight: 1.5 }}>
+          <div className="sx-NotifyMeModal-13">
             {WATCH_CAVEAT} We will tell you once, and you can cancel it from your account at any time.
           </div>
 
-          {error && <div role="alert" style={{ fontSize: 'var(--text-sm)', color: 'var(--danger)' }}>{error}</div>}
+          {error && <div role="alert" className="sx-NotifyMeModal-14">{error}</div>}
         </div>
 
-        <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', padding: '16px 24px', borderTop: '1px solid var(--border-light)' }}>
+        <div className="sx-NotifyMeModal-15">
           <button onClick={onClose} className="btn btn-secondary btn-sm">Cancel</button>
           <button onClick={submit} disabled={saving} className="btn btn-primary btn-sm">
             {saving ? 'Setting up…' : 'Tell me when it is back'}

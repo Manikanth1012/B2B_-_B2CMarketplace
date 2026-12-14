@@ -48,14 +48,14 @@ export function KnowledgeBase({ persona, title, myRole = null, feedbackAs, previ
   useEffect(() => { load().then(() => setLoading(false)) }, [load])
 
   if (loading || !snap) {
-    return <div style={{ textAlign: 'center', padding: '40px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
+    return <div className="sx-KnowledgeBase-1"><div className="spinner sx-KnowledgeBase-2"  /></div>
   }
 
   if (snap.loadError) {
     return (
-      <div style={{ padding: '16px', borderRadius: 'var(--radius-md)', background: 'var(--danger-bg)', border: '1px solid var(--danger)', color: 'var(--danger)' }}>
+      <div className="sx-KnowledgeBase-3">
         <strong>The knowledge base could not be loaded.</strong>
-        <div style={{ fontSize: 'var(--text-sm)', marginTop: '4px' }}>{snap.loadError}</div>
+        <div className="sx-KnowledgeBase-4">{snap.loadError}</div>
       </div>
     )
   }
@@ -64,19 +64,19 @@ export function KnowledgeBase({ persona, title, myRole = null, feedbackAs, previ
   if (open) {
     const actionable = canAct(open, myRole)
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+      <div className="sx-KnowledgeBase-5">
         <Btn variant="secondary" size="sm" onClick={() => setOpen(null)}><ChevronLeft size={14} /> Back to {title}</Btn>
         <SectionCard title={open.title} subtitle={open.summary}>
-          <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
-            <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap', fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+          <div className="sx-KnowledgeBase-6">
+            <div className="sx-KnowledgeBase-7">
               <span className="pill">{kbKind(open.kind).label}</span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}><Clock size={12} /> {open.mins} min read</span>
+              <span className="sx-KnowledgeBase-8"><Clock size={12} /> {open.mins} min read</span>
               {open.updated && <span>Reviewed {open.updated}</span>}
               {open.tags.map(t => <span key={t} className="pill">{t}</span>)}
             </div>
 
             {!actionable && (
-              <div style={{ padding: '12px', borderRadius: 'var(--radius-md)', background: 'var(--warning-bg)', border: '1px solid var(--warning)', fontSize: 'var(--text-sm)', color: 'var(--text)' }}>
+              <div className="sx-KnowledgeBase-9">
                 <AlertTriangle size={14} style={{ verticalAlign: '-2px', marginRight: '6px' }} />
                 You can read this, but performing it needs one of: {open.roles.join(', ')}.
               </div>
@@ -87,8 +87,8 @@ export function KnowledgeBase({ persona, title, myRole = null, feedbackAs, previ
             <KbAssets assets={assetsFor(snap.assets, open.id)} />
 
             {feedbackAs && (
-              <div style={{ borderTop: '1px solid var(--border-light)', paddingTop: '14px' }}>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginBottom: '8px' }}>
+              <div className="sx-KnowledgeBase-10">
+                <div className="sx-KnowledgeBase-11">
                   Wrong, missing or unclear? Tell us — the articles that fail are the ones worth finding.
                 </div>
                 <Btn size="sm" variant="secondary" onClick={() => { setFbFor(open); setNote('') }}>This did not answer my question</Btn>
@@ -112,7 +112,7 @@ export function KnowledgeBase({ persona, title, myRole = null, feedbackAs, previ
           <FormField label={`About: ${fbFor?.title ?? ''}`} required>
             <TextArea value={note} onChange={e => setNote(e.target.value)} placeholder="What did you expect to find?" />
           </FormField>
-          <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+          <p className="sx-KnowledgeBase-12">
             This goes to the team that maintains these articles, not to support. You will get a reference, not a case to track.
           </p>
         </Modal>
@@ -139,41 +139,35 @@ export function KnowledgeBase({ persona, title, myRole = null, feedbackAs, previ
   const faqCount = faqs.length
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div className="sx-KnowledgeBase-5">
       <div>
-        <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>{title}</h1>
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', marginTop: '4px' }}>
+        <h1 className="sx-KnowledgeBase-13">{title}</h1>
+        <p className="sx-KnowledgeBase-14">
           {articles.length} articles · {faqCount} common {faqCount === 1 ? 'question' : 'questions'} ·
           {' '}what this console does and why the rules are the way they are
         </p>
       </div>
 
-      <div style={{ display: 'flex', gap: '4px', borderBottom: '1px solid var(--border)' }}>
+      <div className="sx-KnowledgeBase-15">
         {([['articles', `Articles (${articles.length})`], ['faqs', `FAQs (${faqCount})`]] as const).map(([id, label]) => (
-          <button key={id} onClick={() => setTab(id)} style={{
-            padding: '8px 14px', border: 'none', background: 'none', cursor: 'pointer',
-            fontSize: 'var(--text-sm)', fontWeight: tab === id ? 700 : 500,
-            color: tab === id ? 'var(--brand-navy)' : 'var(--text-tertiary)',
-            borderBottom: `2px solid ${tab === id ? 'var(--brand-navy)' : 'transparent'}`,
-            marginBottom: '-1px',
-          }}>{label}</button>
+          <button key={id} onClick={() => setTab(id)} className="sx-KnowledgeBase-16" style={{ fontWeight: tab === id ? 700 : 500, color: tab === id ? 'var(--brand-navy)' : 'var(--text-tertiary)', borderBottom: `2px solid ${tab === id ? 'var(--brand-navy)' : 'transparent'}` }}>{label}</button>
         ))}
       </div>
 
-      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-        <div style={{ flex: 1, minWidth: '220px' }}>
+      <div className="sx-KnowledgeBase-17">
+        <div className="sx-KnowledgeBase-18">
           <TextInput value={q} onChange={e => setQ(e.target.value)}
             placeholder={tab === 'faqs' ? 'Search the questions…' : 'Search articles…'} />
         </div>
         {tab === 'articles' && (
           <>
-            <div style={{ width: '180px' }}>
+            <div className="sx-KnowledgeBase-19">
               <Select value={kind} onChange={e => setKind(e.target.value)}>
                 <option value="">All kinds</option>
                 {KB_KINDS.map(k => <option key={k.id} value={k.id}>{k.label}</option>)}
               </Select>
             </div>
-            <div style={{ width: '180px' }}>
+            <div className="sx-KnowledgeBase-19">
               <Select value={tag} onChange={e => setTag(e.target.value)}>
                 <option value="">All topics</option>
                 {tags.map(t => <option key={t} value={t}>{t}</option>)}
@@ -185,37 +179,26 @@ export function KnowledgeBase({ persona, title, myRole = null, feedbackAs, previ
 
       {tab === 'faqs' && (
         questions.length === 0 ? <EmptyState message="No question matches that" /> : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div className="sx-KnowledgeBase-20">
             {questions.map(group => (
               <SectionCard key={group.topic} title={group.topic}
                 subtitle={`${group.faqs.length} ${group.faqs.length === 1 ? 'question' : 'questions'}`}>
-                <div style={{ padding: '4px 12px 12px' }}>
+                <div className="sx-KnowledgeBase-21">
                   {group.faqs.map(f => {
                     const article = f.article_id ? articles.find(a => a.id === f.article_id) : null
                     return (
-                      <details key={f.id} style={{
-                        borderBottom: '1px solid var(--border-light)', padding: '10px 0',
-                      }}>
-                        <summary style={{
-                          cursor: 'pointer', fontWeight: 600, fontSize: 'var(--text-sm)',
-                          color: 'var(--text)', listStyle: 'revert',
-                        }}>{f.question}</summary>
-                        <p style={{
-                          fontSize: 'var(--text-sm)', color: 'var(--text-secondary)',
-                          margin: '8px 0 0', lineHeight: 1.6, maxWidth: '72ch',
-                        }}>{f.answer}</p>
-                        <div style={{ display: 'flex', gap: '12px', alignItems: 'center', marginTop: '8px', flexWrap: 'wrap' }}>
+                      <details key={f.id} className="sx-KnowledgeBase-22">
+                        <summary className="sx-KnowledgeBase-23">{f.question}</summary>
+                        <p className="sx-KnowledgeBase-24">{f.answer}</p>
+                        <div className="sx-KnowledgeBase-25">
                           {/* The doorway case: the answer is really an article. */}
                           {article && (
-                            <button onClick={() => setOpen(article)} style={{
-                              border: 'none', background: 'none', padding: 0, cursor: 'pointer',
-                              fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--brand-navy)',
-                            }}>Read {article.title} →</button>
+                            <button onClick={() => setOpen(article)} className="sx-KnowledgeBase-26">Read {article.title} →</button>
                           )}
                           {/* Null, not zero, when nobody has voted — "0% helpful"
                               and "nobody has said" are different facts. */}
                           {helpfulness(f) !== null && (
-                            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                            <span className="sx-KnowledgeBase-27">
                               {helpfulness(f)}% of {f.asked.toLocaleString()} readers found this helpful
                             </span>
                           )}
@@ -234,29 +217,23 @@ export function KnowledgeBase({ persona, title, myRole = null, feedbackAs, previ
 
       <SectionCard title="Articles" subtitle={shown.length === articles.length ? undefined : `${shown.length} of ${articles.length} shown`}>
         {shown.length === 0 ? <EmptyState message="Nothing matches that search" /> : (
-          <div style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div className="sx-KnowledgeBase-28">
             {shown.map(a => (
-              <button key={a.id} onClick={() => setOpen(a)} style={{
-                textAlign: 'left', padding: '14px', borderRadius: 'var(--radius-md)',
-                border: '1px solid var(--border)', background: 'var(--surface)', cursor: 'pointer',
-              }}>
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '4px' }}>
+              <button key={a.id} onClick={() => setOpen(a)} className="sx-KnowledgeBase-29">
+                <div className="sx-KnowledgeBase-30">
                   <span className="pill">{kbKind(a.kind).label}</span>
-                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>{a.mins} min</span>
+                  <span className="sx-KnowledgeBase-12">{a.mins} min</span>
                   {/* Which articles carry a manual or a video, without opening
                       each one to find out. */}
                   {assetsFor(snap.assets, a.id).length > 0 && (
-                    <span style={{
-                      display: 'inline-flex', alignItems: 'center', gap: '4px',
-                      fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--brand-accent-dark)',
-                    }}>
+                    <span className="sx-KnowledgeBase-31">
                       <Paperclip size={11} />
                       {assetsFor(snap.assets, a.id).length} download{assetsFor(snap.assets, a.id).length === 1 ? '' : 's'}
                     </span>
                   )}
                 </div>
-                <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text)' }}>{a.title}</div>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: '2px' }}>{a.summary}</div>
+                <div className="sx-KnowledgeBase-32">{a.title}</div>
+                <div className="sx-KnowledgeBase-33">{a.summary}</div>
               </button>
             ))}
           </div>
