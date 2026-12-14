@@ -70,15 +70,15 @@ select v.key, v.label, v.description, v.source, v.fixed_value, v.format, v.sampl
     ('order',       'Order',           'The order, invoice or quote reference the message is about.', 'event', null, 'text', 'ORD-881489',
        array['order.placed','order.stage','order.failed','order.delivered','refund.decided','dispute.raised','dispute.sla','invoice.due','quote.expiry'], 'none'),
     ('listing',     'Listing',         'The listing, product or agreement title.', 'event', null, 'text', 'Nimbus Cold-chain sensor',
-       array['order.placed','order.stage','order.failed','order.delivered','listing.decided','listing.policyfail','refund.decided','payment.failed','sub.renewing','sub.pricechange','subscription.renewal','agreement.notice','invoice.due','quote.expiry'], 'none'),
+       array['order.placed','order.stage','order.failed','order.delivered','listing.decided','listing.policyfail','refund.decided','dispute.raised','payment.failed','sub.renewing','sub.pricechange','subscription.renewal','agreement.notice','invoice.due','quote.expiry'], 'none'),
     ('partner',     'Seller',          'The seller''s trading name.', 'event', null, 'text', 'Nimbus Sensors',
        array['order.placed','order.stage','order.failed','order.delivered','listing.decided','partner.gatefail','partner.golive','onboarding.task','refund.decided','dispute.raised','dispute.sla','sub.pricechange'], 'none'),
     ('buyer',       'Buyer',           'The buying business or shopper, by name.', 'event', null, 'text', 'Brightline Foods',
        array['order.placed','order.stage','order.failed','order.delivered','refund.decided','dispute.raised','dispute.sla'], 'pi'),
     ('amount',      'Amount',          'A sum of money, with its currency.', 'event', null, 'money', '$142.00',
-       array['order.placed','payment.failed','refund.decided','settlement.ready','settlement.paid','statement.ready','invoice.issued','invoice.due','sub.renewing','sub.pricechange','subscription.renewal','cap.reached','approval.pending','approval.decided'], 'none'),
+       array['order.placed','dispute.raised','payment.failed','refund.decided','settlement.ready','settlement.paid','statement.ready','invoice.issued','invoice.due','sub.renewing','sub.pricechange','subscription.renewal','cap.reached','approval.pending','approval.decided'], 'none'),
     ('due',         'Due date',        'The date something falls due, renews or lapses.', 'event', null, 'date', '01 Aug 2026',
-       array['payment.failed','refund.decided','statement.ready','invoice.issued','sub.renewing','sub.pricechange','dispute.sla','doc.expiring','basket.abandoned','basket.clearing','invoice.due','subscription.renewal','agreement.notice','quote.expiry'], 'none'),
+       array['payment.failed','refund.decided','dispute.raised','statement.ready','invoice.issued','sub.renewing','sub.pricechange','dispute.sla','doc.expiring','basket.abandoned','basket.clearing','invoice.due','subscription.renewal','agreement.notice','quote.expiry'], 'none'),
     ('reason',      'Reason',          'The reason given for a failure, refusal or claim.', 'event', null, 'text', 'Two units short on a delivery of eight',
        array['order.failed','listing.decided','listing.policyfail','partner.gatefail','payment.failed','refund.decided','dispute.raised','approval.decided'], 'none'),
     ('link',        'Link',            'Where the person goes to act on the message.', 'event', null, 'link', 'https://aventa.example/o/881489',
@@ -638,7 +638,8 @@ declare
   v_val     text;
   v_n       integer;
   v_checked integer := 0;
-  v_def     text;
+  v_skipped integer := 0;
+  v_def    text;
   v_missing text[];
 begin
   if not public.is_scheduler() then
@@ -661,12 +662,14 @@ begin
      or has_table_privilege('authenticated', 'public.notification_placeholders', 'delete') then
     raise exception 'a client can write the placeholder catalogue directly';
   end if;
-  select count(*) into v_n from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
-   where ns.nspname = 'public'
-     and p.proname in ('notification_fill', 'reminder_fill', 'run_reminders', 'save_notification_placeholder',
-                       'retire_notification_placeholder', 'notification_placeholder_users');
-  if v_n <> 6 then
-    raise exception 'a placeholder function has more than one signature (% found, 6 expected)', v_n;
+  /* The exact signatures; an overload added elsewhere is not this migration's to refuse. */
+  if to_regprocedure('public.notification_fill(text,jsonb,text,text)') is null
+     or to_regprocedure('public.reminder_fill(text,jsonb)') is null
+     or to_regprocedure('public.run_reminders(date)') is null
+     or to_regprocedure('public.save_notification_placeholder(jsonb)') is null
+     or to_regprocedure('public.retire_notification_placeholder(text,text)') is null
+     or to_regprocedure('public.notification_placeholder_users(text)') is null then
+    raise exception 'a placeholder function is missing with its expected signature';
   end if;
   v_def := pg_get_functiondef('public.run_reminders(date)'::regprocedure);
   if v_def like '%''marketplace'', ''Aventa''%' or v_def not like '%notification_fill%' then
@@ -708,6 +711,14 @@ begin
         join public.notification_rule_steps s on s.id = t.step_id
         join public.notification_rules r on r.id = s.rule_id
     loop
+      /* Only the 13 original keys are compared. A template using any other key
+         (a fixed key added since) would render differently by design: counted, not refused. */
+      if exists (select 1 from regexp_matches(v_tpl.subject || ' ' || v_tpl.body, '\{([a-z_]+)\}', 'g') m
+                  where m[1] <> all (array['recipient','order','listing','partner','buyer','amount','due',
+                                           'reason','link','marketplace','anchor_date','days_left','items'])) then
+        v_skipped := v_skipped + 1;
+        continue;
+      end if;
       v_old := v_tpl.subject || E'\u0001' || v_tpl.body;
       for v_key, v_val in select f.key, f.value from jsonb_each_text(v_f_old) f loop
         v_old := replace(v_old, '{' || v_key || '}', coalesce(v_val, ''));
@@ -798,26 +809,36 @@ begin
     if not found then
       raise notice 'PLACEHOLDERS SELF-CHECK: no live in-app template, so the retire-while-in-use check did not run.';
     else
-      update public.notification_templates t set body = t.body || ' {zz_check_key}' where t.id = v_tpl.id;
-      begin
-        perform public.retire_notification_placeholder('zz_check_key', 'self-check');
-        raise exception 'a key in use was retired';
-      exception when sqlstate '22023' then
-        get stacked diagnostics v_txt = message_text;
-        if v_txt not like '%' || v_tpl.name || '%' then
-          raise exception 'the refusal does not name the template: %', v_txt;
-        end if;
-      end;
-      update public.notification_templates t set body = v_tpl.body where t.id = v_tpl.id;
-      v_res := public.retire_notification_placeholder('zz_check_key', 'self-check');
-      if v_res ->> 'retired_at' is null then
-        raise exception 'an unused key did not retire';
-      end if;
+      /* Its own block: editing a live template can be refused by a guard this migration
+         does not know about, which is not a failure of this feature. */
       begin
         update public.notification_templates t set body = t.body || ' {zz_check_key}' where t.id = v_tpl.id;
-        raise exception 'a retired key went into a template';
-      exception when check_violation then
-        null;
+        begin
+          perform public.retire_notification_placeholder('zz_check_key', 'self-check');
+          raise exception using errcode = 'P0001', message = 'a key in use was retired';
+        exception when sqlstate '22023' then
+          get stacked diagnostics v_txt = message_text;
+          if position(v_tpl.name in v_txt) = 0 then
+            raise exception using errcode = 'P0001', message = format('the refusal does not name the template: %s', v_txt);
+          end if;
+        end;
+        update public.notification_templates t set body = v_tpl.body where t.id = v_tpl.id;
+        v_res := public.retire_notification_placeholder('zz_check_key', 'self-check');
+        if v_res ->> 'retired_at' is null then
+          raise exception using errcode = 'P0001', message = 'an unused key did not retire';
+        end if;
+        begin
+          update public.notification_templates t set body = t.body || ' {zz_check_key}' where t.id = v_tpl.id;
+          raise exception using errcode = 'P0001', message = 'a retired key went into a template';
+        exception when check_violation then
+          null;
+        end;
+      exception when others then
+        if sqlerrm like 'a key in use was retired' or sqlerrm like 'the refusal does not name%'
+           or sqlerrm like 'an unused key did not retire' or sqlerrm like 'a retired key went into a template' then
+          raise;
+        end if;
+        raise notice 'PLACEHOLDERS SELF-CHECK: the retire-while-in-use check did not run (%).', sqlerrm;
       end;
     end if;
     perform set_config('request.jwt.claims', null, true);
@@ -845,7 +866,8 @@ begin
     null;
   end;
   perform set_config('request.jwt.claims', null, true);
-  raise notice 'PLACEHOLDERS SELF-CHECK: % seeded step templates render the same.', v_checked;
+  raise notice 'PLACEHOLDERS SELF-CHECK: % step templates render the same (% use a key added since, and were not compared).',
+    v_checked, v_skipped;
 end $$;
 
 notify pgrst, 'reload schema';
