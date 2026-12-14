@@ -425,6 +425,9 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
                           display: 'flex', alignItems: 'flex-start', gap: '10px', textAlign: 'left',
                           padding: '12px 14px', borderRadius: 'var(--radius)', cursor: 'pointer',
                           border: `1px solid ${chosen === a.id ? 'var(--brand-accent-dark)' : 'var(--border)'}`,
+                          /* Selection shows as an inset 2px ring, so it survives forced-colours mode and does not move the layout. */
+                          boxShadow: chosen === a.id ? 'inset 0 0 0 1px var(--brand-accent-dark)' : 'none',
+                          outline: chosen === a.id ? '2px solid transparent' : undefined, /* shows in forced-colours mode */
                           background: chosen === a.id ? 'var(--bg-alt)' : 'var(--surface)',
                         }}
                       >

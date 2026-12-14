@@ -37,6 +37,16 @@
   --accent-on-dark-2: #FADBC5;    /* 6D peach, gradient end for large type on dark */
   --indigo-tint-on-dark: rgba(244,165,126,0.14);
   --indigo-line-on-dark: rgba(244,165,126,0.35);
+  /* White at set strengths, for text, fills and hairlines on the navy chrome (header, footer, login). */
+  --on-dark-text: rgba(255,255,255,0.85);
+  --on-dark-muted: rgba(255,255,255,0.7);
+  --on-dark-faint: rgba(255,255,255,0.5);
+  --on-dark-fill: rgba(255,255,255,0.08);
+  --on-dark-fill-2: rgba(255,255,255,0.12);
+  --on-dark-fill-3: rgba(255,255,255,0.16);
+  --on-dark-line: rgba(255,255,255,0.12);
+  --on-dark-hairline: rgba(255,255,255,0.08);
+  --scrim: rgba(0,0,0,0.5);
 
   /* ---- v1 palette names, re-pointed ---- */
   --brand-navy: #081F52;

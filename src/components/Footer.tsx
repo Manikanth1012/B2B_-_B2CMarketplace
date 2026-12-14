@@ -32,21 +32,17 @@ export function Footer({ onNavigate }: FooterProps) {
   useEffect(() => { void loadCategories().then(c => setShelves(categoriesFor(c, 'consumer'))) }, [])
 
   return (
-    <footer style={{ background: 'var(--brand-navy-dark)', color: 'rgba(255,255,255,0.7)', marginTop: '64px' }}>
-      <div className="container" style={{ paddingTop: '48px', paddingBottom: '48px' }}>
+    <footer className="ft">
+      <div className="container ft__inner">
         {/* Three link columns now rather than five, so the track list is
             written to match. `auto-fit` rather than a fixed count: at 900px the
             five-column version squeezed each heading onto two lines, and a
             column list that only fits one layout is the reason it did. */}
-        <div className="site-footer__grid" style={{
-          display: 'grid',
-          gridTemplateColumns: 'minmax(240px, 2fr) repeat(auto-fit, minmax(150px, 1fr))',
-          gap: '32px',
-        }}>
+        <div className="site-footer__grid ft__grid">
           {/* Brand */}
           <div>
-            <img src="/assets/brand/6d-logo-white.png" alt="6D Marketplace" style={{ height: '32px', marginBottom: '16px' }} />
-            <p style={{ fontSize: 'var(--text-sm)', lineHeight: 1.6, maxWidth: '280px' }}>
+            <img src="/assets/brand/6d-logo-white.png" alt="6D Marketplace" className="ft__logo" />
+            <p className="ft__blurb">
               A unified telecom marketplace bringing together devices, add-ons, security, IoT and
               digital content{markets && ` across ${markets}`}.
             </p>
@@ -93,17 +89,9 @@ export function Footer({ onNavigate }: FooterProps) {
           ]} />
         </div>
 
-        <div style={{
-          marginTop: '40px',
-          paddingTop: '24px',
-          borderTop: '1px solid rgba(255,255,255,0.08)',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          fontSize: 'var(--text-xs)',
-        }}>
+        <div className="ft__base">
           <span>© 2026 Aventa Telecom · Powered by 6D Technologies. All rights reserved.</span>
-          <div style={{ display: 'flex', gap: '16px' }}>
+          <div className="ft__markets">
             <span>India</span>
             <span>UAE</span>
             <span>Kenya</span>
@@ -117,21 +105,10 @@ export function Footer({ onNavigate }: FooterProps) {
 function FooterCol({ title, links }: { title: string; links: { label: string; onClick: () => void }[] }) {
   return (
     <div>
-      <h4 style={{ color: 'var(--surface)', fontWeight: 600, fontSize: 'var(--text-sm)', marginBottom: '16px' }}>{title}</h4>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      <h4 className="ft__title">{title}</h4>
+      <div className="ft__links">
         {links.map((link) => (
-          <button
-            key={link.label}
-            onClick={link.onClick}
-            style={{
-              fontSize: 'var(--text-sm)',
-              color: 'rgba(255,255,255,0.6)',
-              textAlign: 'left',
-              transition: 'color 150ms ease',
-            }}
-            onMouseEnter={(e) => e.currentTarget.style.color = 'white'}
-            onMouseLeave={(e) => e.currentTarget.style.color = 'rgba(255,255,255,0.6)'}
-          >
+          <button key={link.label} onClick={link.onClick} className="ft__link">
             {link.label}
           </button>
         ))}

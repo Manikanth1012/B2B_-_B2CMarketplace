@@ -85,112 +85,68 @@ export function Header({ cartCount, onCartClick, onNavigate, onSignOut, currentV
   return (
     <>
       {/* Top utility bar */}
-      <div style={{
-        background: 'var(--brand-navy-dark)',
-        color: 'rgba(255,255,255,0.7)',
-        fontSize: 'var(--text-xs)',
-        padding: '6px 0',
-      }}>
-        <div className="container" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div className="hd-util">
+        <div className="container hd-util__row">
           <MarketPicker />
-          <div style={{ display: 'flex', gap: '20px' }}>
-            <button onClick={() => onNavigate('account', { tab: 'support' })} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,0.7)', cursor: 'pointer', fontSize: 'var(--text-xs)', padding: 0 }} className="hide-mobile">Help & Support</button>
+          <div className="hd-util__right">
+            <button onClick={() => onNavigate('account', { tab: 'support' })} className="hide-mobile hd-util__link">Help & Support</button>
             <span>EN</span>
           </div>
         </div>
       </div>
 
       {/* Main header */}
-      <header style={{
-        background: 'var(--brand-navy)',
-        color: 'var(--surface)',
-        position: 'sticky',
-        top: 0,
-        zIndex: 100,
-        boxShadow: scrolled ? 'var(--shadow-lg)' : 'none',
-        transition: 'box-shadow 200ms ease',
-      }}>
-        <div className="container" style={{ display: 'flex', alignItems: 'center', gap: '24px', height: 'var(--header-height)' }}>
+      <header className={`hd${scrolled ? ' hd--scrolled' : ''}`}>
+        <div className="container hd__row">
           {/* Logo */}
-          <button onClick={() => onNavigate('home')} style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
+          <button onClick={() => onNavigate('home')} className="hd__logo">
             <img className="consumer-header__logo" src="/assets/brand/6d-logo-white.png" alt="6D Marketplace" />
           </button>
 
           {/* Search */}
-          <form onSubmit={handleSearch} className="hide-mobile" style={{ flex: 1, maxWidth: '520px' }}>
-            <div style={{ position: 'relative' }}>
+          <form onSubmit={handleSearch} className="hide-mobile hd__search">
+            <div className="hd__search-box">
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search for add-ons, devices, services..."
-                style={{
-                  width: '100%',
-                  padding: '10px 16px 10px 44px',
-                  borderRadius: 'var(--radius-full)',
-                  border: 'none',
-                  background: 'rgba(255,255,255,0.1)',
-                  color: 'var(--surface)',
-                  fontSize: 'var(--text-sm)',
-                  outline: 'none',
-                  transition: 'background 200ms ease',
-                }}
-                onFocus={(e) => e.target.style.background = 'rgba(255,255,255,0.15)'}
-                onBlur={(e) => e.target.style.background = 'rgba(255,255,255,0.1)'}
+                className="hd__input hd__input--pill"
               />
-              <Search style={{
-                position: 'absolute',
-                left: '14px',
-                top: '50%',
-                transform: 'translateY(-50%)',
-                width: 18,
-                height: 18,
-                opacity: 0.6,
-              }} />
+              <span className="hd__search-icon"><Search size={18} aria-hidden="true" /></span>
             </div>
           </form>
 
           {/* Actions */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+          <div className="hd__actions">
             <HeaderNavBtn label="My Orders" onClick={() => onNavigate('orders')} />
             <HeaderNavBtn label="Subscriptions" onClick={() => onNavigate('subscriptions')} />
             <HeaderNavBtn label="Rewards" onClick={() => onNavigate('rewards')} />
             {currentView && <ContextualHelp persona="consumer" view={currentView} onOpenCatalogue={() => onNavigate('kb')} onDark />}
             {/* Account avatar */}
-            <div style={{ position: 'relative' }} onClick={(e) => e.stopPropagation()}>
+            <div className="hd__acct" onClick={(e) => e.stopPropagation()}>
               <button
                 onClick={() => setAcctOpen(!acctOpen)}
-                style={{
-                  display: 'flex', alignItems: 'center', gap: '8px',
-                  padding: '4px 8px 4px 4px', borderRadius: 'var(--radius-full)',
-                  background: acctOpen ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.08)',
-                  border: 'none', color: 'var(--surface)', cursor: 'pointer',
-                  transition: 'background 150ms ease',
-                }}
+                className={`hd__acct-btn${acctOpen ? ' hd__acct-btn--open' : ''}`}
               >
                 <div className="sf-avatar">
                   {(me?.name ?? 'My account').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase()}
                 </div>
-                <ChevronDown size={14} style={{ opacity: 0.6 }} />
+                <span className="hd__chev"><ChevronDown size={14} aria-hidden="true" /></span>
               </button>
               {acctOpen && (
-                <div style={{
-                  position: 'absolute', top: '100%', right: 0, marginTop: '8px',
-                  background: 'var(--surface)', borderRadius: 'var(--radius-lg)',
-                  boxShadow: 'var(--shadow-lg)', border: '1px solid var(--border)',
-                  minWidth: '240px', zIndex: 200, overflow: 'hidden',
-                }}>
-                  <div style={{ padding: '16px', borderBottom: '1px solid var(--border-light)' }}>
-                    <div style={{ fontWeight: 800, fontSize: 'var(--text-sm)', color: 'var(--text)' }}>
+                <div className="hd__menu">
+                  <div className="hd__menu-head">
+                    <div className="hd__menu-name">
                       {me?.name ?? 'My account'}
                     </div>
                     {me && (
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>
+                      <div className="hd__menu-sub">
                         {me.tier} member · {me.points.toLocaleString('en-US')} pts
                       </div>
                     )}
                   </div>
-                  <div style={{ padding: '4px' }}>
+                  <div className="hd__menu-group">
                     {/* Every one of these used to call onNavigate('account') with no
                         tab, so all four landed on My details and three of them looked
                         broken. Each now names the tab it means. */}
@@ -210,7 +166,7 @@ export function Header({ cartCount, onCartClick, onNavigate, onSignOut, currentV
                         tab found by accident. */}
                     <AcctItem icon={<BookOpen size={16} />} label="How things work" onClick={() => { onNavigate('kb'); setAcctOpen(false) }} />
                   </div>
-                  <div style={{ padding: '4px', borderTop: '1px solid var(--border-light)' }}>
+                  <div className="hd__menu-group hd__menu-group--last">
                     {onSignOut && <AcctItem icon={<LogOut size={16} />} label="Sign out" onClick={() => { onSignOut(); setAcctOpen(false) }} />}
                   </div>
                 </div>
@@ -218,21 +174,12 @@ export function Header({ cartCount, onCartClick, onNavigate, onSignOut, currentV
             </div>
             <button
               onClick={onCartClick}
-              style={{
-                position: 'relative',
-                padding: '8px',
-                borderRadius: 'var(--radius)',
-                color: 'var(--surface)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
-                transition: 'background 150ms ease',
-              }}
+              className="hd__cart"
               /* The badge is a visual-only count — folding it into the label is the
                  only way a screen reader hears how much is in the basket. */
               aria-label={cartCount === 1 ? 'Shopping cart, 1 item' : `Shopping cart, ${cartCount} items`}
             >
-              <ShoppingCart size={22} />
+              <ShoppingCart size={22} aria-hidden="true" />
               {cartCount > 0 && (
                 <span className="sf-count-badge" aria-hidden="true">
                   {cartCount}
@@ -241,56 +188,28 @@ export function Header({ cartCount, onCartClick, onNavigate, onSignOut, currentV
             </button>
             <button
               onClick={() => setMobileOpen(!mobileOpen)}
-              className="show-mobile"
-              style={{ color: 'var(--surface)', padding: '8px' }}
+              className="show-mobile hd__burger"
               aria-label="Menu"
             >
-              {mobileOpen ? <X size={22} /> : <Menu size={22} />}
+              {mobileOpen ? <X size={22} aria-hidden="true" /> : <Menu size={22} aria-hidden="true" />}
             </button>
           </div>
         </div>
 
         {/* Category nav bar */}
-        <nav className="hide-mobile" style={{
-          borderTop: '1px solid rgba(255,255,255,0.08)',
-          background: 'var(--brand-navy-light)',
-        }}>
-          <div className="container" style={{ display: 'flex', gap: '4px', height: 'var(--nav-height)', alignItems: 'center' }}>
-            <button
-              onClick={() => onNavigate('home')}
-              style={{
-                padding: '8px 14px',
-                borderRadius: 'var(--radius)',
-                color: 'rgba(255,255,255,0.85)',
-                fontSize: 'var(--text-sm)',
-                fontWeight: 500,
-                transition: 'all 150ms ease',
-              }}
-              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.1)'; e.currentTarget.style.color = 'white' }}
-              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'rgba(255,255,255,0.85)' }}
-            >
+        <nav className="hide-mobile hd__nav">
+          <div className="container hd__nav-row">
+            <button onClick={() => onNavigate('home')} className="hd__navbtn">
               All Products
             </button>
             {categories.map((cat) => (
               <button
                 key={cat.id}
                 onClick={() => onNavigate('category', { category: cat.id })}
-                style={{
-                  padding: '8px 14px',
-                  borderRadius: 'var(--radius)',
-                  color: 'rgba(255,255,255,0.85)',
-                  fontSize: 'var(--text-sm)',
-                  fontWeight: 500,
-                  transition: 'all 150ms ease',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                }}
-                onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.1)'; e.currentTarget.style.color = 'white' }}
-                onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'rgba(255,255,255,0.85)' }}
+                className="hd__navbtn hd__navbtn--cat"
               >
                 {cat.name}
-                <ChevronDown size={14} style={{ opacity: 0.5 }} />
+                <span className="hd__chev hd__chev--dim"><ChevronDown size={14} aria-hidden="true" /></span>
               </button>
             ))}
           </div>
@@ -298,35 +217,27 @@ export function Header({ cartCount, onCartClick, onNavigate, onSignOut, currentV
 
         {/* Mobile menu */}
         {mobileOpen && (
-          <div className="show-mobile" style={{ background: 'var(--brand-navy)', padding: '16px', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-            <form onSubmit={handleSearch} style={{ marginBottom: '16px' }}>
+          <div className="show-mobile hd__mobile">
+            <form onSubmit={handleSearch} className="hd__mobile-search">
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search..."
-                style={{
-                  width: '100%',
-                  padding: '10px 16px',
-                  borderRadius: 'var(--radius)',
-                  border: 'none',
-                  background: 'rgba(255,255,255,0.1)',
-                  color: 'var(--surface)',
-                  fontSize: 'var(--text-sm)',
-                }}
+                className="hd__input"
               />
             </form>
-            <button onClick={() => { onNavigate('home'); setMobileOpen(false) }} style={mobileLinkStyle}>All Products</button>
+            <button onClick={() => { onNavigate('home'); setMobileOpen(false) }} className="hd__mlink">All Products</button>
             {categories.map((cat) => (
-              <button key={cat.id} onClick={() => { onNavigate('category', { category: cat.id }); setMobileOpen(false) }} style={mobileLinkStyle}>
+              <button key={cat.id} onClick={() => { onNavigate('category', { category: cat.id }); setMobileOpen(false) }} className="hd__mlink">
                 {cat.name}
               </button>
             ))}
-            <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', marginTop: '8px', paddingTop: '8px' }}>
-              <button onClick={() => { onNavigate('orders'); setMobileOpen(false) }} style={mobileLinkStyle}>My Orders</button>
-              <button onClick={() => { onNavigate('subscriptions'); setMobileOpen(false) }} style={mobileLinkStyle}>Subscriptions</button>
-              <button onClick={() => { onNavigate('rewards'); setMobileOpen(false) }} style={mobileLinkStyle}>Rewards</button>
-              <button onClick={() => { onNavigate('account'); setMobileOpen(false) }} style={mobileLinkStyle}>My Account</button>
+            <div className="hd__mobile-group">
+              <button onClick={() => { onNavigate('orders'); setMobileOpen(false) }} className="hd__mlink">My Orders</button>
+              <button onClick={() => { onNavigate('subscriptions'); setMobileOpen(false) }} className="hd__mlink">Subscriptions</button>
+              <button onClick={() => { onNavigate('rewards'); setMobileOpen(false) }} className="hd__mlink">Rewards</button>
+              <button onClick={() => { onNavigate('account'); setMobileOpen(false) }} className="hd__mlink">My Account</button>
             </div>
           </div>
         )}
@@ -335,38 +246,12 @@ export function Header({ cartCount, onCartClick, onNavigate, onSignOut, currentV
   )
 }
 
-const mobileLinkStyle: React.CSSProperties = {
-  display: 'block',
-  width: '100%',
-  textAlign: 'left',
-  padding: '10px 12px',
-  color: 'rgba(255,255,255,0.85)',
-  fontSize: 'var(--text-sm)',
-  fontWeight: 500,
-  borderRadius: 'var(--radius)',
-}
-
 /* Nav buttons sit on the dark navy header, so they cannot use .btn-ghost —
-   that class is built for light surfaces and its :hover sets a light background
-   with dark text. Forcing white text inline (as this did) wins over the class,
-   so hovering produced white-on-light. Tint the background instead, matching
-   the account button above. */
+   that class is built for light surfaces. Hover and keyboard focus are CSS
+   (.hd__navbtn, .hd__nav-link), tinting the background on the dark chrome. */
 function HeaderNavBtn({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <button
-      onClick={onClick}
-      className="hide-mobile"
-      style={{
-        padding: 'var(--space-2) var(--space-3)',
-        borderRadius: 'var(--radius)',
-        border: 'none', background: 'transparent',
-        color: 'rgba(255,255,255,0.85)',
-        fontSize: 'var(--text-sm)', fontWeight: 500,
-        cursor: 'pointer', transition: 'background 150ms ease, color 150ms ease',
-      }}
-      onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.12)'; e.currentTarget.style.color = 'white' }}
-      onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'rgba(255,255,255,0.85)' }}
-    >
+    <button onClick={onClick} className="hide-mobile hd__nav-link">
       {label}
     </button>
   )
@@ -374,19 +259,8 @@ function HeaderNavBtn({ label, onClick }: { label: string; onClick: () => void }
 
 function AcctItem({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) {
   return (
-    <button
-      onClick={onClick}
-      style={{
-        display: 'flex', alignItems: 'center', gap: '10px', width: '100%',
-        padding: '10px 12px', borderRadius: 'var(--radius)', border: 'none',
-        background: 'none', color: 'var(--text-secondary)',
-        fontSize: 'var(--text-sm)', fontWeight: 500, cursor: 'pointer',
-        textAlign: 'left', transition: 'background 150ms ease',
-      }}
-      onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-alt)' }}
-      onMouseLeave={(e) => { e.currentTarget.style.background = 'none' }}
-    >
-      <span style={{ color: 'var(--text-tertiary)' }}>{icon}</span>
+    <button onClick={onClick} className="hd__item">
+      <span className="hd__item-icon" aria-hidden="true">{icon}</span>
       {label}
     </button>
   )
