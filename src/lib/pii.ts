@@ -11,7 +11,55 @@
 export type PiiClass = 'pi' | 'pii'
 export type PiiKind = 'name' | 'email' | 'phone' | 'address' | 'gov_id' | 'bank' | 'document' | 'free_text'
 export type PiiRule = 'partial_email' | 'partial_phone' | 'initials' | 'city_only' | 'last4' | 'redact' | 'hash'
-export type SubjectKind = 'shopper' | 'business' | 'seller' | 'application' | 'telco'
+export type SubjectKind = 'shopper' | 'business' | 'seller' | 'application' | 'telco' | 'ticket'
+export type Visibility = 'full' | 'masked' | 'hidden'
+export const VISIBILITIES: Visibility[] = ['full', 'masked', 'hidden']
+export const VISIBILITY_LABEL: Record<Visibility, string> = { full: 'Full', masked: 'Masked', hidden: 'Hidden' }
+
+/**
+ * The tagged columns, per table: the same list the migration seeds into
+ * `pii_columns` (20261215100000). The guardrail test reads it to refuse a
+ * base-table read of any of them, so a column tagged in a migration is added
+ * here in the same change.
+ */
+export const PII_TAGGED: Record<string, readonly string[]> = {
+  consumer_profile: ['name', 'email', 'msisdn', 'dob'],
+  consumer_addresses: ['line1', 'pin', 'phone'],
+  consumer_household: ['name', 'email'],
+  consumer_payment_methods: ['holder'],
+  consumer_documents: ['path'],
+  orders: ['buyer_name', 'buyer_email', 'shipping_address'],
+  support_tickets: ['opened_by'],
+  enterprise_users: ['name', 'email', 'phone'],
+  enterprise_billing: ['holder', 'account_number', 'mandate_signed_by', 'billing_contact'],
+  partners: ['contact', 'email'],
+  partner_users: ['name', 'email'],
+  partner_bank: ['holder', 'account', 'iban', 'tax_id', 'pending_holder', 'pending_account'],
+  partner_contacts: ['value'],
+  onboarding_documents: ['path'],
+  applications: ['contact_name', 'email', 'phone'],
+  application_documents: ['path'],
+  telco_identities: ['name', 'email', 'msisdn', 'line1', 'pin', 'dob', 'kyc_id_masked'],
+}
+
+/** The defaults for an audience a field's grid does not name (pii_default_visibility). */
+export function defaultVisibility(audience: string, cls: PiiClass, kind: PiiKind): Visibility {
+  if (audience === 'business_colleague') return 'full'
+  if (audience === 'seller_counterparty') {
+    if (cls === 'pii') return 'hidden'
+    if (kind === 'email') return 'masked'
+    if (kind === 'name' || kind === 'phone' || kind === 'address') return 'full'
+  }
+  return 'masked'
+}
+
+/** What one role sees of one field: its grid entry, else its class capability. */
+export function roleVisibility(grid: Record<string, string> | null | undefined, roleId: string,
+  cls: PiiClass, sees: { pi: boolean; pii: boolean }): { value: Visibility; fromGrid: boolean } {
+  const v = grid?.[`role:${roleId}`]
+  if (v === 'full' || v === 'masked' || v === 'hidden') return { value: v, fromGrid: true }
+  return { value: (cls === 'pi' ? sees.pi : sees.pii) ? 'full' : 'masked', fromGrid: false }
+}
 export type UnmaskScope = 'field' | 'record'
 
 export const PII_CLASSES: PiiClass[] = ['pi', 'pii']
@@ -38,14 +86,40 @@ export const SAMPLE: Record<PiiKind, string> = {
   document: 'evidence/APP-1042/passport.pdf', free_text: 'Something personal',
 }
 
-/** md5 is what the database uses; the screen only needs a stable stand-in. */
-function shortHash(s: string): string {
-  let h = 2166136261
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i)
-    h = Math.imul(h, 16777619)
+/* MD5 of the UTF-8 bytes, as hex: the same digest Postgres's md5() gives, so
+   the `hash` example on the Columns tab is the value the database shows. */
+const MD5_S = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21]
+const MD5_K = Array.from({ length: 64 }, (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 2 ** 32) >>> 0)
+
+export function md5Hex(text: string): string {
+  const bytes = Array.from(new TextEncoder().encode(text))
+  const bitLen = bytes.length * 8
+  bytes.push(0x80)
+  while (bytes.length % 64 !== 56) bytes.push(0)
+  for (let i = 0; i < 8; i++) bytes.push(i < 4 ? (bitLen >>> (8 * i)) & 0xff : 0)
+  let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476
+  for (let chunk = 0; chunk < bytes.length; chunk += 64) {
+    const m = Array.from({ length: 16 }, (_, i) =>
+      bytes[chunk + i * 4] | (bytes[chunk + i * 4 + 1] << 8) | (bytes[chunk + i * 4 + 2] << 16) | (bytes[chunk + i * 4 + 3] << 24))
+    let a = a0, b = b0, c = c0, d = d0
+    for (let i = 0; i < 64; i++) {
+      let f: number, g: number
+      if (i < 16) { f = (b & c) | (~b & d); g = i }
+      else if (i < 32) { f = (d & b) | (~d & c); g = (5 * i + 1) % 16 }
+      else if (i < 48) { f = b ^ c ^ d; g = (3 * i + 5) % 16 }
+      else { f = c ^ (b | ~d); g = (7 * i) % 16 }
+      const s = MD5_S[(i >> 4) * 4 + (i % 4)]
+      const sum = (a + f + MD5_K[i] + m[g]) | 0
+      a = d; d = c; c = b
+      b = (b + ((sum << s) | (sum >>> (32 - s)))) | 0
+    }
+    a0 = (a0 + a) | 0; b0 = (b0 + b) | 0; c0 = (c0 + c) | 0; d0 = (d0 + d) | 0
   }
-  return (h >>> 0).toString(16).padStart(8, '0').slice(0, 8)
+  return [a0, b0, c0, d0].map(w => {
+    let out = ''
+    for (let i = 0; i < 4; i++) out += ((w >>> (8 * i)) & 0xff).toString(16).padStart(2, '0')
+    return out
+  }).join('')
 }
 
 /** The same rules as `pii_mask`. Anything not in the set redacts. */
@@ -75,7 +149,7 @@ export function maskValue(rule: string, value: string | null | undefined): strin
       return alnum.length <= 4 ? '••••' : `•••• ${alnum.slice(-4)}`
     }
     case 'hash':
-      return `#${shortHash(value.trim().toLowerCase())}`
+      return `#${md5Hex(value.trim().toLowerCase()).slice(0, 8)}`
     default:
       return '[hidden]'
   }
@@ -87,9 +161,12 @@ export function maskValue(rule: string, value: string | null | undefined): strin
  * digits. Initials ("A. S.") are recognised only when the caller says the
  * column is a masked name, because a real name can look like that.
  */
-export function isMasked(value: unknown, opts: { initials?: boolean } = {}): boolean {
+export function isMasked(value: unknown, opts: { initials?: boolean; cityOnly?: boolean } = {}): boolean {
   if (typeof value === 'object' && value !== null) {
     const v = value as Record<string, unknown>
+    /* `city_only` keeps an address's city and country and drops the rest, so
+       an address with nothing else in it is a masked one. */
+    if (opts.cityOnly && Object.keys(v).length > 0 && Object.keys(v).every(k => k === 'city' || k === 'country')) return true
     return Object.values(v).some(x => isMasked(x))
   }
   if (typeof value !== 'string') return false

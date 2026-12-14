@@ -1,5 +1,51 @@
 import { describe, expect, it } from 'vitest'
-import { grantState, isMasked, maskValue, needsApproval, unmaskProblem } from './pii'
+import { readFileSync } from 'node:fs'
+import {
+  PII_TAGGED, defaultVisibility, grantState, isMasked, maskValue, md5Hex, needsApproval, roleVisibility, unmaskProblem,
+} from './pii'
+
+describe('md5, as Postgres computes it', () => {
+  it('matches the RFC 1321 test vectors', () => {
+    expect(md5Hex('')).toBe('d41d8cd98f00b204e9800998ecf8427e')
+    expect(md5Hex('abc')).toBe('900150983cd24fb0d6963f7d28e17f72')
+    expect(md5Hex('message digest')).toBe('f96b697d7cb7938d525a2f31aaf161d0')
+    expect(md5Hex('12345678901234567890123456789012345678901234567890123456789012345678901234567890'))
+      .toBe('57edf4a22be3c955ac49da2e2107b67a')
+  })
+  it('is what the hash rule prints, on the trimmed lower-case value', () => {
+    expect(maskValue('hash', ' Asha ')).toBe(`#${md5Hex('asha').slice(0, 8)}`)
+  })
+})
+
+describe('who sees a field', () => {
+  it('defaults sellers to what fulfilment needs, and colleagues to full', () => {
+    expect(defaultVisibility('seller_counterparty', 'pi', 'name')).toBe('full')
+    expect(defaultVisibility('seller_counterparty', 'pi', 'address')).toBe('full')
+    expect(defaultVisibility('seller_counterparty', 'pi', 'email')).toBe('masked')
+    expect(defaultVisibility('seller_counterparty', 'pii', 'bank')).toBe('hidden')
+    expect(defaultVisibility('business_colleague', 'pii', 'bank')).toBe('full')
+  })
+  it('takes a role from the grid, else from its capability', () => {
+    expect(roleVisibility({ 'role:r1': 'hidden' }, 'r1', 'pi', { pi: true, pii: true })).toEqual({ value: 'hidden', fromGrid: true })
+    expect(roleVisibility({}, 'r1', 'pii', { pi: true, pii: false })).toEqual({ value: 'masked', fromGrid: false })
+    expect(roleVisibility(null, 'r1', 'pi', { pi: true, pii: false })).toEqual({ value: 'full', fromGrid: false })
+  })
+  it('reads an address cut down to city and country as masked', () => {
+    expect(isMasked({ city: 'Pune', country: 'IN' }, { cityOnly: true })).toBe(true)
+    expect(isMasked({ address: '1 Road', city: 'Pune', country: 'IN' }, { cityOnly: true })).toBe(false)
+  })
+})
+
+describe('the tagged-column list', () => {
+  it('is the list the migration seeds', () => {
+    const sql = readFileSync(new URL('../../supabase/migrations/20261215100000_personal_data_masked_by_role.sql', import.meta.url), 'utf8')
+    const seed = sql.slice(sql.indexOf('insert into public.pii_columns (table_name, column_name, class, kind, rule, note)'),
+      sql.indexOf(') as v(t, c, cls, k, r, n)'))
+    const pairs = [...seed.matchAll(/\('([a-z_]+)',\s*'([a-z_0-9]+)',\s*'pii?'/g)].map(m => `${m[1]}.${m[2]}`).sort()
+    const mine = Object.entries(PII_TAGGED).flatMap(([t, cs]) => cs.map(c => `${t}.${c}`)).sort()
+    expect(mine).toEqual(pairs)
+  })
+})
 
 describe('the masking rules (the same as pii_mask)', () => {
   it('keeps the first letter and the domain of an email', () => {
