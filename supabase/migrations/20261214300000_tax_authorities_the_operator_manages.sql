@@ -185,10 +185,15 @@ begin
     return r;
   end if;
 
-  select * into rev from public.tax_regime_revision v
-   where v.market = p_market and v.applied_at is null and v.effective_from <= p_on limit 1;
-  if found then
-    select * into r from jsonb_populate_record(r, rev.rules || jsonb_build_object('effective_from', rev.effective_from));
+  /* A due change not yet applied is laid over only for the operator and the
+     schedule; everybody else is told the rules in force. `rules` holds only
+     the keys that change, so the rest stay as they are. */
+  if public.tax_authority_writer() then
+    select * into rev from public.tax_regime_revision v
+     where v.market = p_market and v.applied_at is null and v.effective_from <= p_on limit 1;
+    if found then
+      select * into r from jsonb_populate_record(r, rev.rules);
+    end if;
   end if;
   return r;
 end $fn$;
@@ -202,9 +207,10 @@ create or replace function public.tax_regime_promote_due()
 returns integer language plpgsql security definer set search_path = public as $fn$
 <<pd>>
 declare
-  rev     record;
-  v_prior jsonb;
-  n       integer := 0;
+  rev      record;
+  v_prior  jsonb;
+  v_merged jsonb;
+  n        integer := 0;
 begin
   for rev in
     select v.id, v.market, v.effective_from, v.rules
@@ -212,19 +218,23 @@ begin
      where v.applied_at is null and v.effective_from <= current_date
      order by v.effective_from, v.id
   loop
-    select public.tax_regime_rules_of(t) || jsonb_build_object('effective_from', t.effective_from)
-      into v_prior from public.tax_regime t where t.market = rev.market;
+    /* Merged over the rules in force at this moment, so an edit made since the
+       change was scheduled survives. `tax_regime.effective_from` stays the day
+       the regime started; the date a change applied is on the revision. */
+    select public.tax_regime_rules_of(t) into v_prior from public.tax_regime t where t.market = rev.market;
+    v_merged := v_prior || rev.rules;
     update public.tax_regime t set
-      clearance = rev.rules ->> 'clearance',
-      covers_b2b = (rev.rules ->> 'covers_b2b')::boolean,
-      covers_b2c = (rev.rules ->> 'covers_b2c')::boolean,
-      returns_irn = (rev.rules ->> 'returns_irn')::boolean,
-      returns_qr = (rev.rules ->> 'returns_qr')::boolean,
-      returns_control_unit = (rev.rules ->> 'returns_control_unit')::boolean,
-      cancel_hours = (rev.rules ->> 'cancel_hours')::integer,
-      effective_from = rev.effective_from
+      clearance = v_merged ->> 'clearance',
+      covers_b2b = (v_merged ->> 'covers_b2b')::boolean,
+      covers_b2c = (v_merged ->> 'covers_b2c')::boolean,
+      returns_irn = (v_merged ->> 'returns_irn')::boolean,
+      returns_qr = (v_merged ->> 'returns_qr')::boolean,
+      returns_control_unit = (v_merged ->> 'returns_control_unit')::boolean,
+      cancel_hours = (v_merged ->> 'cancel_hours')::integer
      where t.market = rev.market;
     update public.tax_regime_revision v set applied_at = now(), prior_rules = v_prior where v.id = rev.id;
+    perform public.tax_authority_audit('Tax regime change took effect', 'tax_authority:' || rev.market,
+      v_prior::text, format('%s from %s', v_merged::text, rev.effective_from));
     n := n + 1;
   end loop;
   return n;
@@ -251,6 +261,7 @@ grant execute on function public.apply_due_tax_regime_changes() to authenticated
    document's own date, not today's. */
 create or replace function public.guard_einvoice_clearance()
 returns trigger language plpgsql as $$
+<<ge>>
 declare r public.tax_regime;
 begin
   r := public.tax_regime_at(new.market, coalesce(new.cleared_at, new.submitted_at, now())::date);
@@ -313,6 +324,11 @@ declare
   conn public.tax_authority_connection;
   row_id text;
 begin
+  /* Clearing is the operator's, or the schedule's. It was open to every
+     signed-in user and to PUBLIC; the grant below is narrowed to match. */
+  if not public.tax_authority_writer() then
+    raise exception using errcode = '42501', message = 'Only the marketplace operator clears a document with an authority.';
+  end if;
   perform public.tax_regime_promote_due();
   r := public.tax_regime_at(p_market, p_when::date);
   if r.market is null then
@@ -326,7 +342,9 @@ begin
   if (p_audience = 'b2b' and not r.covers_b2b) or (p_audience = 'b2c' and not r.covers_b2c) then
     insert into public.einvoice_clearance (id, doc_kind, doc_id, market, audience, status, submitted_at)
     values (format('EI-%s', p_doc), p_kind, p_doc, p_market, p_audience, 'not-required', p_when)
-    on conflict (doc_kind, doc_id) do nothing;
+    on conflict (doc_kind, doc_id) do update set
+      status = 'not-required', failure_code = null, failure_reason = null
+      where public.einvoice_clearance.status = 'pending' and public.einvoice_clearance.failure_code = 'PAUSED';
     return jsonb_build_object('ok', true, 'status', 'not-required',
       'why', format('%s does not cover %s documents.', r.scheme, upper(p_audience)));
   end if;
@@ -345,7 +363,9 @@ begin
   if r.gated_on_connection and (r.effective_from > p_when::date or conn.mode is distinct from 'live') then
     insert into public.einvoice_clearance (id, doc_kind, doc_id, market, audience, status, submitted_at)
     values (format('EI-%s', p_doc), p_kind, p_doc, p_market, p_audience, 'not-required', p_when)
-    on conflict (doc_kind, doc_id) do nothing;
+    on conflict (doc_kind, doc_id) do update set
+      status = 'not-required', failure_code = null, failure_reason = null
+      where public.einvoice_clearance.status = 'pending' and public.einvoice_clearance.failure_code = 'PAUSED';
     return jsonb_build_object('ok', true, 'status', 'not-required',
       'why', format('%s is not connected yet, so nothing is sent to it.', r.scheme));
   end if;
@@ -362,6 +382,8 @@ begin
         failure_code = 'PAUSED',
         failure_reason = coalesce(conn.pause_reason, 'Submissions to this authority are paused.')
        where x.id = existing.id;
+    elsif existing.status in ('not-required', 'cancelled') then
+      return jsonb_build_object('ok', true, 'status', existing.status);
     else
       return jsonb_build_object('ok', false,
         'why', format('Submissions to %s are paused: %s', r.scheme, coalesce(conn.pause_reason, 'no reason was given.')));
@@ -417,6 +439,7 @@ begin
     'cu_invoice_no', existing.cu_invoice_no, 'transmission_ref', existing.transmission_ref);
 end $$;
 
+revoke all on function public.clear_einvoice(text,text,text,text,timestamptz) from public, anon;
 grant execute on function public.clear_einvoice(text,text,text,text,timestamptz) to authenticated;
 
 /* ============================================== 5. the operator's functions === */
@@ -452,6 +475,9 @@ declare
   v_eff     date;
   v_old     jsonb;
   v_new     jsonb;
+  v_diff    jsonb;
+  v_gone_rules jsonb;
+  v_gone_date  date;
   v_applied boolean := false;
   v_sched   date;
   v_actor   text := public.requirement_actor();
@@ -526,30 +552,44 @@ begin
   update public.tax_regime t set authority = v_auth, scheme = v_scheme, note = v_note where t.market = v_market;
 
   if (p ->> 'discard_pending') = 'true' then
-    delete from public.tax_regime_revision v where v.market = v_market and v.applied_at is null;
+    delete from public.tax_regime_revision v where v.market = v_market and v.applied_at is null
+    returning v.rules, v.effective_from into v_gone_rules, v_gone_date;
+    if found then
+      perform public.tax_authority_audit('Scheduled tax regime change discarded', 'tax_authority:' || v_market,
+        format('%s from %s', v_gone_rules::text, v_gone_date), 'discarded', 'warning');
+    end if;
   end if;
 
   if v_new <> v_old then
+    /* Only the rules that change are kept, so a later edit to any other rule
+       is not undone when this one takes effect. */
+    select coalesce(jsonb_object_agg(n.key, n.value), '{}'::jsonb) into v_diff
+      from jsonb_each(v_new) n where v_old -> n.key is distinct from n.value;
     v_eff := coalesce(v_eff, current_date);
     if v_eff < current_date then
       raise exception using errcode = '22023', message = 'The effective date is today or later.';
     end if;
     if v_eff = current_date then
       insert into public.tax_regime_revision (market, effective_from, rules, prior_rules, applied_at, created_by)
-      values (v_market, v_eff, v_new, v_old || jsonb_build_object('effective_from', c.effective_from), now(), v_actor);
+      values (v_market, v_eff, v_diff, v_old, now(), v_actor);
       update public.tax_regime t set
         clearance = v_clear, covers_b2b = v_b2b, covers_b2c = v_b2c, returns_irn = v_irn, returns_qr = v_qr,
-        returns_control_unit = v_cu, cancel_hours = v_cancel, effective_from = v_eff
+        returns_control_unit = v_cu, cancel_hours = v_cancel
        where t.market = v_market;
       v_applied := true;
     else
-      delete from public.tax_regime_revision v where v.market = v_market and v.applied_at is null;
+      delete from public.tax_regime_revision v where v.market = v_market and v.applied_at is null
+      returning v.rules, v.effective_from into v_gone_rules, v_gone_date;
+      if found then
+        perform public.tax_authority_audit('Scheduled tax regime change replaced', 'tax_authority:' || v_market,
+          format('%s from %s', v_gone_rules::text, v_gone_date), format('%s from %s', v_diff::text, v_eff), 'warning');
+      end if;
       insert into public.tax_regime_revision (market, effective_from, rules, created_by)
-      values (v_market, v_eff, v_new, v_actor);
+      values (v_market, v_eff, v_diff, v_actor);
       v_sched := v_eff;
     end if;
     perform public.tax_authority_audit('Tax regime changed', 'tax_authority:' || v_market,
-      v_old::text, format('%s %s', v_new::text, case when v_applied then 'from today' else 'from ' || v_eff end));
+      v_old::text, format('%s %s', v_diff::text, case when v_applied then 'from today' else 'from ' || v_eff end));
   elsif v_auth is distinct from c.authority or v_scheme is distinct from c.scheme or v_note is distinct from c.note then
     perform public.tax_authority_audit('Tax regime described', 'tax_authority:' || v_market,
       format('%s (%s)', c.authority, c.scheme), format('%s (%s)', v_auth, v_scheme));
@@ -579,6 +619,7 @@ declare
   v_hint   text;
   v_change boolean;
   v_status text;
+  v_before text;
   v_actor  text := public.requirement_actor();
 begin
   if not public.tax_authority_writer() then
@@ -621,9 +662,15 @@ begin
     v_status := 'untested';
   elsif v_change then
     v_status := 'not_configured';
+  elsif c.status = 'failing' and v_mode = 'live' then
+    /* Saving what is already there does not clear a failing connection. */
+    v_status := 'failing';
   else
     v_status := public.tax_connection_status_for(v_url, v_mode, c.last_test_ok);
   end if;
+
+  v_before := format('%s, %s, %s, credential %s; %s', coalesce(c.endpoint, 'no endpoint'), c.auth_method, c.mode,
+                     coalesce(c.secret_hint, 'none loaded'), c.status);
 
   update public.tax_authority_connection x set
     endpoint = v_url, auth_method = v_auth,
@@ -636,7 +683,7 @@ begin
   returning * into c;
 
   perform public.tax_authority_audit('Tax authority connection changed', 'tax_authority:' || v_market,
-    null, format('%s, %s, %s, credential %s; %s', coalesce(v_url, 'no endpoint'), v_auth, v_mode,
+    v_before, format('%s, %s, %s, credential %s; %s', coalesce(v_url, 'no endpoint'), v_auth, v_mode,
                  coalesce(c.secret_hint, 'none loaded'), v_status));
   return to_jsonb(c);
 end $fn$;
@@ -755,7 +802,9 @@ declare
   c        public.tax_authority_connection;
   d        record;
   v_status text;
+  v_res    jsonb;
   v_sent   integer := 0;
+  v_held   integer := 0;
 begin
   if not public.tax_authority_writer() then
     raise exception using errcode = '42501', message = 'Only the marketplace operator resumes a tax authority.';
@@ -765,7 +814,7 @@ begin
     raise exception using errcode = '22023', message = format('%s has no authority yet.', coalesce(v_market, 'That market'));
   end if;
   if c.status <> 'paused' then
-    return jsonb_build_object('ok', true, 'market', v_market, 'changed', false, 'sent', 0);
+    return jsonb_build_object('ok', true, 'market', v_market, 'changed', false, 'sent', 0, 'held', 0);
   end if;
 
   v_status := public.tax_connection_status_for(c.endpoint, c.mode, c.last_test_ok);
@@ -780,13 +829,20 @@ begin
      where e.market = v_market and e.status = 'pending' and e.failure_code = 'PAUSED'
      order by e.submitted_at, e.id
   loop
-    perform public.clear_einvoice(d.doc_kind, d.doc_id, d.market, d.audience, d.submitted);
-    v_sent := v_sent + 1;
+    /* Counted only when the document was cleared or recorded as not required;
+       anything still held is reported on its own. */
+    v_res := public.clear_einvoice(d.doc_kind, d.doc_id, d.market, d.audience, d.submitted);
+    if (v_res ->> 'ok')::boolean is true and v_res ->> 'status' in ('cleared', 'not-required') then
+      v_sent := v_sent + 1;
+    else
+      v_held := v_held + 1;
+    end if;
   end loop;
 
   perform public.tax_authority_audit('Tax authority resumed', 'tax_authority:' || v_market,
-    'paused: ' || coalesce(c.pause_reason, ''), format('%s; %s queued document(s) sent', v_status, v_sent));
-  return jsonb_build_object('ok', true, 'market', v_market, 'changed', true, 'sent', v_sent);
+    'paused: ' || coalesce(c.pause_reason, ''),
+    format('%s; %s queued document(s) sent, %s still held', v_status, v_sent, v_held));
+  return jsonb_build_object('ok', true, 'market', v_market, 'changed', true, 'sent', v_sent, 'held', v_held);
 end $fn$;
 
 revoke all on function public.resume_tax_authority(text) from public, anon;
@@ -837,6 +893,69 @@ select t.market, 'sandbox', 'not_configured'
   from public.tax_regime t
  where not exists (select 1 from public.tax_authority_connection k where k.market = t.market);
 
+/* ============================================ 6b. the night's twelfth job === */
+
+/* `run_nightly`, copied from 20261127400000 (its latest definition). Changed
+   only: the `tax-rules` job, before `invoices`, so twelve. A change whose date
+   has come is applied before bills are issued, so every bill that night is
+   issued under that day's rules. The other eleven keep their order. */
+create or replace function public.run_nightly(p_as_of date default current_date)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  j    text;
+  res  jsonb;
+  err  text;
+  t0   timestamptz;
+  outs jsonb := '[]'::jsonb;
+begin
+  if public.current_persona() is distinct from 'operator' and not public.is_scheduler() then
+    raise exception 'Only the schedule, or the marketplace, runs the night.';
+  end if;
+
+  foreach j in array array['reminders', 'agreements', 'enterprise subscriptions', 'subscriptions', 'documents', 'payments', 'bundle selections', 'baskets', 'tax-rules', 'invoices', 'risk', 'settlements'] loop
+    t0 := clock_timestamp(); res := null; err := null;
+    begin
+      res := case j
+        when 'reminders'                then public.run_reminders(p_as_of)
+        when 'agreements'               then public.auto_renew_contracts(p_as_of, 'Nightly schedule')
+        when 'enterprise subscriptions' then public.renew_enterprise_subscriptions(p_as_of, 'Nightly schedule')
+        when 'subscriptions'            then public.renew_subscriptions(p_as_of, 'Nightly schedule')
+        when 'documents'                then public.lapse_expired_documents(p_as_of)
+        when 'payments'                 then jsonb_build_object('expired', public.expire_stale_payments())
+        when 'bundle selections'        then public.delete_unused_bundle_selections(p_as_of)
+        when 'baskets'                  then public.run_baskets_night(p_as_of)
+        when 'tax-rules'                then jsonb_build_object('applied', public.tax_regime_promote_due())
+        when 'invoices'                 then public.run_invoicing(p_as_of)
+        when 'risk'                     then public.refresh_account_risk(p_as_of)
+        when 'settlements'              then public.settle_to_date(p_as_of)
+      end;
+    exception when others then
+      err := format('%s (%s)', sqlerrm, sqlstate);
+    end;
+    insert into public.scheduled_job_log (job, ran_on, started_at, finished_at, ok, result, error)
+    values (j, p_as_of, t0, clock_timestamp(), err is null, res, err);
+    outs := outs || jsonb_build_object('job', j, 'ok', err is null, 'error', err);
+  end loop;
+
+  return jsonb_build_object('ran_on', p_as_of, 'jobs', outs);
+end $$;
+
+revoke all on function public.run_nightly(date) from public, anon, authenticated;
+
+/* The Scheduled jobs article: twelve jobs, and the new one before Invoices. */
+update kb_articles
+   set body = replace(replace(replace(body::text,
+                'runs eleven jobs, one after the other',
+                'runs twelve jobs, one after the other'),
+                '"The eleven jobs"',
+                '"The twelve jobs"'),
+                'Invoices: on the 1st',
+                'Tax rules, before Invoices: a change to an e-invoicing authority''s rules whose date has come is applied, so that night''s bills are issued under that day''s rules. Invoices: on the 1st')::jsonb,
+       updated = to_char(current_date, 'DD Mon YYYY')
+ where view = 'op-jobs'
+   and jsonb_typeof(body) = 'array'
+   and body::text not like '%Tax rules, before Invoices%';
+
 /* ======================================================= 7. self-check === */
 
 do $$
@@ -851,6 +970,7 @@ declare
   v_co     uuid;
   s1       text;
   v_secret text := 'selfcheck-credential';
+  v_start  date;
 begin
   if not public.is_scheduler() then
     raise exception 'This session (%) is not one the schedule runs as, so the checks below would be refused.', session_user;
@@ -871,6 +991,8 @@ begin
      or has_function_privilege('anon', 'public.pause_tax_authority(text,text)', 'execute')
      or has_function_privilege('anon', 'public.resume_tax_authority(text)', 'execute')
      or has_function_privilege('anon', 'public.record_tax_authority_call(text,boolean,text)', 'execute')
+     or has_function_privilege('anon', 'public.clear_einvoice(text,text,text,text,timestamptz)', 'execute')
+     or has_function_privilege('anon', 'public.apply_due_tax_regime_changes()', 'execute')
      or has_function_privilege('authenticated', 'public.tax_authority_writer()', 'execute')
      or has_function_privilege('authenticated', 'public.tax_authority_audit(text,text,text,text,text)', 'execute')
      or has_function_privilege('authenticated', 'public.tax_regime_promote_due()', 'execute') then
@@ -882,6 +1004,10 @@ begin
      or has_table_privilege('authenticated', 'public.tax_authority_connection', 'insert')
      or has_table_privilege('authenticated', 'public.tax_regime_revision', 'insert') then
     raise exception 'a client can write the tax authority tables directly';
+  end if;
+  if position('''tax-rules''' in pg_get_functiondef('public.run_nightly(date)'::regprocedure)) = 0
+     or position('''tax-rules'', ''invoices''' in pg_get_functiondef('public.run_nightly(date)'::regprocedure)) = 0 then
+    raise exception 'the night does not run tax-rules before invoices';
   end if;
   select string_agg(x.proname || ' x' || x.n, ', ') into s1 from (
     select p.proname, count(*) as n
@@ -1017,6 +1143,20 @@ begin
       raise exception 'resuming did not send what queued (%)', v_res;
     end if;
 
+    /* Paused with a document queued, then the connection leaves live before
+       the resume: nothing is left held for ever, and nothing is counted sent
+       that was not. */
+    perform public.pause_tax_authority('ZZ', 'Second pause');
+    perform public.clear_einvoice('enterprise_invoice', 'ZZ-DOC-4', 'ZZ', 'b2b');
+    update public.tax_authority_connection k set mode = 'sandbox' where k.market = 'ZZ';
+    v_res := public.resume_tax_authority('ZZ');
+    if exists (select 1 from public.einvoice_clearance e where e.market = 'ZZ' and e.failure_code = 'PAUSED')
+       or (select e.status from public.einvoice_clearance e where e.doc_id = 'ZZ-DOC-4') <> 'not-required'
+       or (v_res ->> 'sent')::integer <> 1 or (v_res ->> 'held')::integer <> 0 then
+      raise exception 'resuming after the connection left live left a document held (%)', v_res;
+    end if;
+    update public.tax_authority_connection k set mode = 'live', status = 'connected', last_test_ok = true where k.market = 'ZZ';
+
     /* 4: a regime change takes effect only from its date. */
     v_res := public.save_tax_regime(jsonb_build_object(
       'market', 'ZZ', 'clearance', 'at-issue', 'effective_from', (current_date + 10)::text));
@@ -1044,6 +1184,25 @@ begin
        or (public.tax_regime_at('ZZ', current_date)).cancel_hours <> 48 then
       raise exception 'a change from today did not apply from today only (%)', v_res;
     end if;
+    /* The change scheduled before the same-day edit keeps that edit when it
+       takes effect: only its own rule changes. */
+    if (public.tax_regime_at('ZZ', current_date + 10)).cancel_hours <> 48
+       or (public.tax_regime_at('ZZ', current_date + 10)).clearance <> 'at-issue' then
+      raise exception 'a scheduled change carries rules it was not asked to change';
+    end if;
+    select t.effective_from into v_start from public.tax_regime t where t.market = 'ZZ';
+    update public.tax_regime_revision v set effective_from = current_date where v.market = 'ZZ' and v.applied_at is null;
+    if public.tax_regime_promote_due() < 1
+       or (select t.clearance from public.tax_regime t where t.market = 'ZZ') <> 'at-issue'
+       or (select t.cancel_hours from public.tax_regime t where t.market = 'ZZ') <> 48
+       or (select t.effective_from from public.tax_regime t where t.market = 'ZZ') is distinct from v_start
+       or exists (select 1 from public.tax_regime_revision v where v.market = 'ZZ' and v.applied_at is null)
+       or not exists (select 1 from public.operator_audit_log a
+                       where a.action = 'Tax regime change took effect' and a.object = 'tax_authority:ZZ') then
+      raise exception 'a scheduled change did not take effect on its date as only itself';
+    end if;
+    perform public.save_tax_regime(jsonb_build_object(
+      'market', 'ZZ', 'clearance', 'after-issue', 'effective_from', (current_date + 20)::text));
     /* The document already issued is as it was. */
     if (select e.status from public.einvoice_clearance e where e.doc_id = 'ZZ-DOC-2') <> 'cleared'
        or public.clear_einvoice('enterprise_invoice', 'ZZ-DOC-2', 'ZZ', 'b2b') ->> 'already' is distinct from 'true' then
@@ -1052,6 +1211,11 @@ begin
     perform public.save_tax_regime(jsonb_build_object('market', 'ZZ', 'discard_pending', true));
     if exists (select 1 from public.tax_regime_revision v where v.market = 'ZZ' and v.applied_at is null) then
       raise exception 'a pending change was not discarded';
+    end if;
+    if not exists (select 1 from public.operator_audit_log a
+                    where a.action = 'Scheduled tax regime change discarded' and a.object = 'tax_authority:ZZ'
+                      and a.before_val like '%after-issue%') then
+      raise exception 'discarding a scheduled change was not audited with what it held';
     end if;
     if not exists (select 1 from public.operator_audit_log a where a.action = 'Tax regime changed' and a.object = 'tax_authority:ZZ')
        or not exists (select 1 from public.operator_audit_log a where a.action = 'Tax authority paused' and a.object = 'tax_authority:ZZ') then
@@ -1078,6 +1242,14 @@ begin
         perform public.save_tax_authority_connection('ZZ', 'https://authority.example.com', 'api_key', null, 'sandbox');
         reset role;
         raise exception 'a shopper changed a connection';
+      exception when insufficient_privilege then
+        reset role;
+      end;
+      set local role authenticated;
+      begin
+        perform public.clear_einvoice('enterprise_invoice', 'ZZ-DOC-9', 'ZZ', 'b2b');
+        reset role;
+        raise exception 'a shopper cleared a document with an authority';
       exception when insufficient_privilege then
         reset role;
       end;
