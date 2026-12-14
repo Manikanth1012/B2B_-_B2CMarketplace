@@ -58,47 +58,38 @@ export function AccountMenu({ initials, name, role, org, colour, items, onSignOu
   }, [open])
 
   return (
-    <div style={{ position: 'relative' }} ref={box}>
+    <div className="acm" ref={box}>
       <button
+        type="button"
         onClick={() => setOpen(o => !o)}
         aria-haspopup="menu"
         aria-expanded={open}
-        style={{
-          display: 'flex', alignItems: 'center', gap: '8px', padding: '4px 8px 4px 4px',
-          borderRadius: 'var(--radius-full)', background: 'var(--bg-alt)', border: 'none', cursor: 'pointer',
-        }}
+        className="acm__trigger"
       >
-        <div style={{
-          width: '32px', height: '32px', borderRadius: '50%', background: colour, color: 'white',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          fontWeight: 700, fontSize: 'var(--text-xs)', flexShrink: 0,
-        }}>{initials}</div>
-        <div className="hide-mobile" style={{ textAlign: 'left' }}>
-          <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--text)' }}>{name}</div>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{role}</div>
+        {/* The one colour that is data: the persona's own. */}
+        <div className="acm__avatar" style={{ background: colour }}>{initials}</div>
+        <div className="hide-mobile acm__who">
+          <div className="acm__name">{name}</div>
+          <div className="acm__role">{role}</div>
         </div>
-        <ChevronDown size={14} style={{ color: 'var(--text-tertiary)' }} />
+        <span className="acm__chev"><ChevronDown size={14} aria-hidden="true" /></span>
       </button>
 
       {open && (
-        <div role="menu" style={{
-          position: 'absolute', top: '100%', right: 0, marginTop: '8px', background: 'white',
-          borderRadius: 'var(--radius-lg)', boxShadow: 'var(--shadow-lg)', border: '1px solid var(--border)',
-          minWidth: '240px', zIndex: 200, overflow: 'hidden',
-        }}>
-          <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--border-light)' }}>
-            <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', color: 'var(--text)' }}>{name}</div>
-            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>
+        <div role="menu" className="acm__menu">
+          <div className="acm__head">
+            <div className="acm__head-name">{name}</div>
+            <div className="acm__role">
               {role}{org ? ` · ${org}` : ''}
             </div>
           </div>
-          <div style={{ padding: '4px' }}>
+          <div className="acm__group">
             {items.map(item => (
               <AcctRow key={item.label} icon={item.icon} label={item.label}
                        onClick={() => { setOpen(false); item.onClick() }} />
             ))}
           </div>
-          <div style={{ padding: '4px', borderTop: '1px solid var(--border-light)' }}>
+          <div className="acm__group acm__group--last">
             <AcctRow icon={signOutIcon} label="Sign out" onClick={() => { setOpen(false); onSignOut() }} />
           </div>
         </div>
@@ -111,20 +102,8 @@ export function AccountMenu({ initials, name, role, org, colour, items, onSignOu
    wears — recessive, so the label leads and the icon locates. */
 function AcctRow({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) {
   return (
-    <button
-      role="menuitem"
-      onClick={onClick}
-      style={{
-        display: 'flex', alignItems: 'center', gap: '10px', width: '100%',
-        padding: '10px 12px', borderRadius: 'var(--radius)', border: 'none',
-        background: 'none', color: 'var(--text-secondary)',
-        fontSize: 'var(--text-sm)', fontWeight: 500, cursor: 'pointer',
-        textAlign: 'left', transition: 'background 150ms ease',
-      }}
-      onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg-alt)' }}
-      onMouseLeave={(e) => { e.currentTarget.style.background = 'none' }}
-    >
-      <span style={{ color: 'var(--text-tertiary)', display: 'flex' }}>{icon}</span>
+    <button type="button" role="menuitem" onClick={onClick} className="acm__row">
+      <span className="acm__row-icon" aria-hidden="true">{icon}</span>
       {label}
     </button>
   )
