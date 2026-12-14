@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Btn } from './ui/Btn'
 import { X, Scale, Check } from 'lucide-react'
 import {
   COMPARE_CAP, capHint, canCompare, compareRows, differingOnly, sameCount, highlightNote,
@@ -48,13 +49,12 @@ export function CompareTray({ picks, onRemove, onClear, onOpen }: TrayProps) {
           {capHint(picks.length)}
         </span>
 
-        <button onClick={onClear} className="sx-CompareTray-8">Clear</button>
+        <Btn variant="secondary" size="sm" onClick={onClear}>Clear</Btn>
 
-        <button onClick={onOpen} disabled={!canCompare(picks.map(p => p.id))}
-                title={canCompare(picks.map(p => p.id)) ? undefined : 'Pick at least two'}
-                className="sx-CompareTray-9" style={{ background: canCompare(picks.map(p => p.id)) ? 'var(--brand-navy)' : 'var(--gray-100)', color: canCompare(picks.map(p => p.id)) ? 'var(--surface)' : 'var(--text-tertiary)', cursor: canCompare(picks.map(p => p.id)) ? 'pointer' : 'not-allowed' }}>
+        <Btn size="sm" onClick={onOpen} disabled={!canCompare(picks.map(p => p.id))}
+                title={canCompare(picks.map(p => p.id)) ? undefined : 'Pick at least two'}>
           Compare {picks.length}
-        </button>
+        </Btn>
       </div>
     </div>
   )
@@ -131,12 +131,12 @@ export function CompareTable({
                           <X size={14} style={{ color: 'var(--text-tertiary)' }} />
                         </button>
                       </div>
-                      <button
+                      <Btn
+                        size="sm"
                         onClick={() => onAction(p)}
-                        disabled={canAct ? !canAct(p) : false}
-                        className="sx-CompareTray-25" style={{ background: canAct && !canAct(p) ? 'var(--gray-100)' : 'var(--brand-navy)', color: canAct && !canAct(p) ? 'var(--text-tertiary)' : 'var(--surface)', cursor: canAct && !canAct(p) ? 'not-allowed' : 'pointer' }}>
+                        disabled={canAct ? !canAct(p) : false}>
                         {canAct && !canAct(p) ? 'Unavailable' : actionLabel}
-                      </button>
+                      </Btn>
                     </div>
                   </th>
                 ))}

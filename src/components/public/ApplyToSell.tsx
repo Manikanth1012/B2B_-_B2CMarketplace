@@ -724,7 +724,7 @@ function Question({ field, value, saving, onSet, onSave }: {
             {['Yes', 'No'].map(opt => (
               <button key={opt} onClick={() => { onSet(opt); onSave(opt) }}
                       aria-pressed={value === opt}
-                      style={chip(value === opt)}>{opt}</button>
+                      className="c-chip">{opt}</button>
             ))}
           </div>
         ) : field.kind === 'multichoice' ? (
@@ -734,7 +734,7 @@ function Question({ field, value, saving, onSet, onSave }: {
               return (
                 <button key={opt}
                         onClick={() => { const next = toggleMulti(value, opt); onSet(next); onSave(next) }}
-                        aria-pressed={on} style={chip(on)}>{opt}</button>
+                        aria-pressed={on} className="c-chip">{opt}</button>
               )
             })}
           </div>
@@ -820,24 +820,13 @@ function DocumentRow({ kind, file, busy, onUpload, onRemove }: {
           />
         </label>
         {file && (
-          <button onClick={() => void onRemove()} disabled={busy} title="Remove"
-            className="sx-ApplyToSell-65">
-            <Trash2 size={13} />
-          </button>
+          <Btn variant="tertiary" size="sm" icon onClick={() => void onRemove()} disabled={busy} title="Remove" aria-label="Remove">
+            <Trash2 size={13} aria-hidden="true" />
+          </Btn>
         )}
       </span>
     </div>
   )
-}
-
-function chip(on: boolean): React.CSSProperties {
-  return {
-    padding: '6px 14px', borderRadius: 'var(--radius-full)', cursor: 'pointer',
-    border: `1px solid ${on ? 'var(--brand-navy)' : 'var(--border)'}`,
-    background: on ? 'var(--brand-navy)' : 'var(--surface)',
-    color: on ? 'var(--surface)' : 'var(--text)',
-    fontSize: 'var(--text-sm)', fontWeight: 700,
-  }
 }
 
 /* --------------------------------------------------------------- the end -- */

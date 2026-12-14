@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
+import { Btn } from './ui/Btn'
 import { supabase } from '../lib/supabase'
 import type { Product, Category } from '../types'
 import { categoriesFor, pricedFor, cardAction } from '../lib/storefront'
@@ -149,12 +150,9 @@ export function ProductGrid({ categoryFilter, onNavigate, onAddToCart, onNotifyM
             wholesale connectivity, white-label storefronts and the partner API are bought through a
             partner or enterprise account, not from here.
           </p>
-          <button
-            onClick={() => onNavigate('home')}
-            className="sx-ProductGrid-5"
-          >
+          <Btn onClick={() => onNavigate('home')}>
             Back to the shop
-          </button>
+          </Btn>
         </div>
       </section>
     )

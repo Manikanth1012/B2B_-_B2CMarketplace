@@ -105,11 +105,12 @@ export function AddressBookCard({ showToast }: { showToast: (m: string) => void 
                 aria-label={`Remove ${a.label}`}
                 disabled={!canDelete(a, addresses)}
                 title={canDelete(a, addresses) ? undefined : 'Make another address the default first'}
+                aria-describedby={canDelete(a, addresses) ? undefined : `addr-why-${a.id}`}
                 className="av-danger-btn"
               >
                 <Trash2 size={13} aria-hidden="true" />
               </Btn>
-              {!canDelete(a, addresses) && <span className="av-hint av-hint--inline">Make another address the default first</span>}
+              {!canDelete(a, addresses) && <span id={`addr-why-${a.id}`} className="av-hint av-hint--inline">Make another address the default first</span>}
             </div>
           </div>
         ))}
