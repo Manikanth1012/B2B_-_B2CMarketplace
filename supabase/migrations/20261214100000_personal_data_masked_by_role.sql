@@ -1195,7 +1195,41 @@ grant execute on function public.open_pii_grant(uuid) to authenticated;
 grant execute on function public.tag_pii_column(text, text, text, text, text, text) to authenticated;
 grant execute on function public.untag_pii_column(text, text, text) to authenticated;
 
-/* ===================================================== 10. self-check === */
+/* ========================================================== 10. help === */
+
+/* The operator's Data protection screen (`op-dataprotection`), seeded the way
+   20261113600000 seeds `op-risk`: the next KB-O number, once. */
+do $$
+<<kb>>
+declare
+  v_op text;
+  n_op int;
+begin
+  if exists (select 1 from kb_articles where view = 'op-dataprotection') then
+    return;
+  end if;
+  select coalesce(max(substring(id from '^KB-O(\d+)$')::int), 0) + 1 into n_op
+    from kb_articles where id ~ '^KB-O\d+$';
+  v_op := 'KB-O' || lpad(n_op::text, 2, '0');
+  insert into kb_articles
+    (id, persona, kind, title, mins, updated, view, roles, tags, summary,
+     body, status, sort_order, personas, audience_note, audience_ids)
+  values (
+    v_op, 'operator', 'howto', 'Data protection', 4, to_char(current_date, 'DD Mon YYYY'), 'op-dataprotection',
+    array['OR-ADMIN', 'OR-SUPPORT'], array['personal data', 'pii', 'masking', 'privacy'],
+    'Which columns hold personal data, who sees them unmasked, and every request to see a masked value.',
+    jsonb_build_array(
+      jsonb_build_object('kind', 'prose', 'heading', 'PI and PII',
+        'text', 'Personal information (PI) identifies a person in context: names, contact emails and phones, addresses. Sensitive personal data (PII) is regulated: government and tax IDs, bank accounts, identity documents and dates of birth. Every column holding either is tagged, with the rule that masks it.'),
+      jsonb_build_object('kind', 'prose', 'heading', 'Who sees what',
+        'text', 'The database masks, not the screen. A role holding "See personal information" sees PI; "See sensitive personal data" sees PII. Everybody else gets the masked value, such as a•••@gmail.com or •••• 4821. Shoppers, business users and sellers always see their own data in full. Invoices, statements and the nightly jobs use the real values.'),
+      jsonb_build_object('kind', 'prose', 'heading', 'Asking to see a value',
+        'text', 'Where a value is masked, Show asks for a reason of at least ten characters, this field or the whole record, and 15 minutes, an hour or a day. PI is shown at once. PII, and a whole record, waits until a second operator who sees PII approves it on the Access tab. Every request, approval and refusal is in the audit trail under Data protection, and every PII value read under a request is logged once.')
+    ),
+    'published', n_op, array['operator'], '', array[]::text[]);
+end $$;
+
+/* ===================================================== 11. self-check === */
 
 do $$
 <<chk>>
@@ -1316,6 +1350,12 @@ begin
      or has_table_privilege('authenticated', 'public.pii_columns', 'insert')
      or has_table_privilege('authenticated', 'public.pii_tables', 'update') then
     raise exception 'a client can write grants, the access log or the catalogue directly';
+  end if;
+
+  select count(*) into v_n from kb_articles
+   where view = 'op-dataprotection' and 'operator' = any(personas) and status = 'published';
+  if v_n <> 1 then
+    raise exception 'the Data protection screen has % help articles, not 1', v_n;
   end if;
 
   /* ---- the seed (the operator may have changed it since; notices only) ---- */

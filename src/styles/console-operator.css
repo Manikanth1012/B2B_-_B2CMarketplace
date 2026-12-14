@@ -371,3 +371,25 @@
 @media (max-width: 720px) { .kb-title-grid { grid-template-columns: 1fr; } .kb-pair { flex-direction: column; } }
 .gov-card--note { border-color: var(--text-tertiary); }
 .gov-card__head--note { background: var(--bg-alt); }
+
+/* Spec 25: a masked value and its "Show". */
+.c-masked { display: inline-flex; align-items: center; gap: var(--space-1); flex-wrap: wrap; }
+.c-masked__value { color: var(--text-secondary); }
+.c-masked__show {
+  min-height: 28px; padding: 0 var(--space-1); border: 1px solid var(--border-light); border-radius: var(--radius);
+  background: var(--bg); color: var(--brand-navy); font-size: var(--text-xs); font-weight: 600; cursor: pointer;
+}
+.c-masked__show:hover { background: var(--bg-alt); }
+.c-masked__show:focus-visible { outline: 2px solid var(--brand-navy); outline-offset: 2px; }
+.c-masked__note { margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--text-secondary); }
+.c-masked__problem { margin: var(--space-2) 0 0; font-size: var(--text-sm); color: var(--danger); }
+
+/* Spec 25: Governance › Data protection. */
+.op-dp { display: flex; flex-direction: column; gap: 16px; }
+.op-dp__note { font-size: var(--text-sm); color: var(--text-secondary); margin: 0; }
+.op-dp__error { padding: 12px 14px; border-radius: var(--radius); background: var(--danger-bg); color: var(--danger); font-size: var(--text-sm); }
+.op-dp__area { margin-bottom: 24px; }
+.op-dp__h { font-size: var(--text-base); font-weight: 700; margin: 0 0 8px; }
+.op-dp__filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
+.op-dp__said { margin: 8px 0; font-size: var(--text-sm); font-weight: 600; color: var(--success); }
+.op-dp__refused { margin: 8px 0; font-size: var(--text-sm); font-weight: 600; color: var(--danger); }

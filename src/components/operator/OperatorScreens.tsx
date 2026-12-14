@@ -23,6 +23,7 @@ const OperatorJobs = lazy(() => import('./OperatorJobs').then(m => ({ default: m
 const OperatorRoles = lazy(() => import('./OperatorRoles').then(m => ({ default: m.OperatorRoles })))
 const OperatorAudit = lazy(() => import('./OperatorAudit').then(m => ({ default: m.OperatorAudit })))
 const OperatorRisk = lazy(() => import('./OperatorRisk').then(m => ({ default: m.OperatorRisk })))
+const OperatorDataProtection = lazy(() => import('./OperatorDataProtection').then(m => ({ default: m.OperatorDataProtection })))
 const OperatorShelves = lazy(() => import('./OperatorShelves').then(m => ({ default: m.OperatorShelves })))
 const OperatorNotes = lazy(() => import('./OperatorNotes').then(m => ({ default: m.OperatorNotes })))
 const OperatorOrders = lazy(() => import('./OperatorOrders').then(m => ({ default: m.OperatorOrders })))
@@ -100,6 +101,7 @@ export function OperatorScreens({ view, focus, onNavigate, onSetView }: {
       {view === 'op-feedback' && <OperatorContentFeedback />}
       {view === 'op-audit' && <OperatorAudit />}
       {view === 'op-risk' && <OperatorRisk />}
+      {view === 'op-dataprotection' && <OperatorDataProtection />}
       {view === 'op-kb' && <OperatorKnowledge />}
       {/* No feedbackAs: the operator is the queue. */}
     </>
