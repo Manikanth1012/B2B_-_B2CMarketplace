@@ -397,8 +397,8 @@ export function ProductDetail({ product, onAddToCart, onNavigate, compact = fals
                             return (
                               <div key={star} style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
                                 <span style={{ fontSize: 'var(--text-xs)', width: '20px' }}>{star}★</span>
-                                <div style={{ flex: 1, height: '6px', background: 'var(--gray-100)', borderRadius: '3px', overflow: 'hidden' }}>
-                                  <div style={{ width: `${pct}%`, height: '100%', background: '#F5A623' }} />
+                                <div style={{ flex: 1, height: '6px', background: 'var(--gray-100)', borderRadius: 'var(--radius-sm)', overflow: 'hidden' }}>
+                                  <div style={{ width: `${pct}%`, height: '100%', background: 'var(--brand-gold)' }} />
                                 </div>
                                 <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', width: '28px', textAlign: 'right' }}>{c}</span>
                               </div>
@@ -436,9 +436,9 @@ export function ProductDetail({ product, onAddToCart, onNavigate, compact = fals
                           {PROVENANCE_BADGE[provenanceOf(r)] && (
                             <span style={{
                               fontSize: 'var(--text-xs)', fontWeight: 600, padding: '2px 8px',
-                              borderRadius: '10px', background: 'var(--green-50, #ECFDF3)',
-                              color: 'var(--green-700, #067647)',
-                              border: '1px solid var(--green-200, #ABEFC6)',
+                              borderRadius: 'var(--radius-lg)', background: 'var(--success-bg)',
+                              color: 'var(--success)',
+                              border: '1px solid var(--success-border)',
                             }}>
                               {PROVENANCE_BADGE[provenanceOf(r)]}
                             </span>

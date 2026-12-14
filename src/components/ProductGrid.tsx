@@ -153,7 +153,7 @@ export function ProductGrid({ categoryFilter, onNavigate, onAddToCart, onNotifyM
             onClick={() => onNavigate('home')}
             style={{
               padding: '10px 18px', borderRadius: 'var(--radius)', background: 'var(--brand-navy)',
-              color: 'white', border: 'none', fontWeight: 600, cursor: 'pointer',
+              color: 'var(--surface)', border: 'none', fontWeight: 600, cursor: 'pointer',
             }}
           >
             Back to the shop

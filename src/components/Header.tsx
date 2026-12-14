@@ -103,7 +103,7 @@ export function Header({ cartCount, onCartClick, onNavigate, onSignOut, currentV
       {/* Main header */}
       <header style={{
         background: 'var(--brand-navy)',
-        color: 'white',
+        color: 'var(--surface)',
         position: 'sticky',
         top: 0,
         zIndex: 100,
@@ -130,7 +130,7 @@ export function Header({ cartCount, onCartClick, onNavigate, onSignOut, currentV
                   borderRadius: 'var(--radius-full)',
                   border: 'none',
                   background: 'rgba(255,255,255,0.1)',
-                  color: 'white',
+                  color: 'var(--surface)',
                   fontSize: 'var(--text-sm)',
                   outline: 'none',
                   transition: 'background 200ms ease',
@@ -164,16 +164,11 @@ export function Header({ cartCount, onCartClick, onNavigate, onSignOut, currentV
                   display: 'flex', alignItems: 'center', gap: '8px',
                   padding: '4px 8px 4px 4px', borderRadius: 'var(--radius-full)',
                   background: acctOpen ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.08)',
-                  border: 'none', color: 'white', cursor: 'pointer',
+                  border: 'none', color: 'var(--surface)', cursor: 'pointer',
                   transition: 'background 150ms ease',
                 }}
               >
-                <div style={{
-                  width: '32px', height: '32px', borderRadius: '50%',
-                  background: 'var(--brand-accent-dark)', color: 'white',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontWeight: 700, fontSize: 'var(--text-xs)',
-                }}>
+                <div className="sf-avatar">
                   {(me?.name ?? 'My account').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase()}
                 </div>
                 <ChevronDown size={14} style={{ opacity: 0.6 }} />
@@ -181,7 +176,7 @@ export function Header({ cartCount, onCartClick, onNavigate, onSignOut, currentV
               {acctOpen && (
                 <div style={{
                   position: 'absolute', top: '100%', right: 0, marginTop: '8px',
-                  background: 'white', borderRadius: 'var(--radius-lg)',
+                  background: 'var(--surface)', borderRadius: 'var(--radius-lg)',
                   boxShadow: 'var(--shadow-lg)', border: '1px solid var(--border)',
                   minWidth: '240px', zIndex: 200, overflow: 'hidden',
                 }}>
@@ -227,7 +222,7 @@ export function Header({ cartCount, onCartClick, onNavigate, onSignOut, currentV
                 position: 'relative',
                 padding: '8px',
                 borderRadius: 'var(--radius)',
-                color: 'white',
+                color: 'var(--surface)',
                 display: 'flex',
                 alignItems: 'center',
                 gap: '6px',
@@ -239,21 +234,7 @@ export function Header({ cartCount, onCartClick, onNavigate, onSignOut, currentV
             >
               <ShoppingCart size={22} />
               {cartCount > 0 && (
-                <span style={{
-                  position: 'absolute',
-                  top: '2px',
-                  right: '2px',
-                  background: 'var(--brand-accent-dark)',
-                  color: 'white',
-                  fontSize: '10px',
-                  fontWeight: 700,
-                  width: '18px',
-                  height: '18px',
-                  borderRadius: '50%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}>
+                <span className="sf-count-badge" aria-hidden="true">
                   {cartCount}
                 </span>
               )}
@@ -261,7 +242,7 @@ export function Header({ cartCount, onCartClick, onNavigate, onSignOut, currentV
             <button
               onClick={() => setMobileOpen(!mobileOpen)}
               className="show-mobile"
-              style={{ color: 'white', padding: '8px' }}
+              style={{ color: 'var(--surface)', padding: '8px' }}
               aria-label="Menu"
             >
               {mobileOpen ? <X size={22} /> : <Menu size={22} />}
@@ -330,7 +311,7 @@ export function Header({ cartCount, onCartClick, onNavigate, onSignOut, currentV
                   borderRadius: 'var(--radius)',
                   border: 'none',
                   background: 'rgba(255,255,255,0.1)',
-                  color: 'white',
+                  color: 'var(--surface)',
                   fontSize: 'var(--text-sm)',
                 }}
               />

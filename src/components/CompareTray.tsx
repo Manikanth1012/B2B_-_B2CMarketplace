@@ -27,7 +27,7 @@ export function CompareTray({ picks, onRemove, onClear, onOpen }: TrayProps) {
   return (
     <div style={{
       position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 60,
-      background: 'white', borderTop: '1px solid var(--border)',
+      background: 'var(--surface)', borderTop: '1px solid var(--border)',
       boxShadow: '0 -4px 16px rgba(0,0,0,0.08)', padding: '12px 20px',
     }}>
       <div style={{
@@ -71,7 +71,7 @@ export function CompareTray({ picks, onRemove, onClear, onOpen }: TrayProps) {
                   padding: '8px 18px', borderRadius: 'var(--radius)', border: 'none',
                   fontSize: 'var(--text-sm)', fontWeight: 700,
                   background: canCompare(picks.map(p => p.id)) ? 'var(--brand-navy)' : 'var(--gray-100)',
-                  color: canCompare(picks.map(p => p.id)) ? 'white' : 'var(--text-tertiary)',
+                  color: canCompare(picks.map(p => p.id)) ? 'var(--surface)' : 'var(--text-tertiary)',
                   cursor: canCompare(picks.map(p => p.id)) ? 'pointer' : 'not-allowed',
                 }}>
           Compare {picks.length}
@@ -116,7 +116,7 @@ export function CompareTable({
         padding: '32px 16px', overflowY: 'auto',
       }}>
       <div onClick={e => e.stopPropagation()} style={{
-        background: 'white', borderRadius: 'var(--radius-md)', width: '100%',
+        background: 'var(--surface)', borderRadius: 'var(--radius-md)', width: '100%',
         maxWidth: '1080px', overflow: 'hidden',
       }}>
         <div style={{
@@ -172,7 +172,7 @@ export function CompareTable({
                           padding: '7px 12px', borderRadius: 'var(--radius)', border: 'none',
                           fontSize: 'var(--text-xs)', fontWeight: 700,
                           background: canAct && !canAct(p) ? 'var(--gray-100)' : 'var(--brand-navy)',
-                          color: canAct && !canAct(p) ? 'var(--text-tertiary)' : 'white',
+                          color: canAct && !canAct(p) ? 'var(--text-tertiary)' : 'var(--surface)',
                           cursor: canAct && !canAct(p) ? 'not-allowed' : 'pointer',
                         }}>
                         {canAct && !canAct(p) ? 'Unavailable' : actionLabel}
@@ -184,11 +184,11 @@ export function CompareTable({
             </thead>
             <tbody>
               {rows.map((row, ri) => (
-                <tr key={row.label} style={{ background: ri % 2 ? 'var(--bg-alt)' : 'white' }}>
+                <tr key={row.label} style={{ background: ri % 2 ? 'var(--bg-alt)' : 'var(--surface)' }}>
                   <td style={{ ...td, fontWeight: 600, color: 'var(--text-secondary)' }}>
                     {row.label}
                     {row.note && (
-                      <div style={{ fontSize: '11px', fontWeight: 400, color: 'var(--text-tertiary)', marginTop: '2px' }}>
+                      <div style={{ fontSize: 'var(--text-xs)', fontWeight: 400, color: 'var(--text-tertiary)', marginTop: '2px' }}>
                         {row.note}
                       </div>
                     )}
