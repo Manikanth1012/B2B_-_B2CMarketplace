@@ -86,18 +86,28 @@ update public.operator_roles r
    and not for a suspended or removed operator. */
 create or replace function public.current_operator_role_id()
 returns text language sql stable security definer set search_path = public as $$
-  select ou.role_id
+  /* Exactly one live row, or nobody: a second row with the same email is
+     not a tie to break by sort order, it is something to refuse. */
+  select case when count(*) = 1 then max(ou.role_id) end
     from public.operator_users ou
     join auth.users au on lower(au.email) = lower(ou.email)
    where au.id = auth.uid()
      and coalesce(public.current_persona(), '') = 'operator'
      and coalesce(ou.status, 'active') not in ('suspended', 'removed', 'disabled', 'revoked', 'deactivated')
-   order by ou.sort_order, ou.id
-   limit 1
 $$;
 
 comment on function public.current_operator_role_id() is
-  'The operator_roles id of the signed-in operator, or null for anybody else.';
+  'The operator_roles id of the signed-in operator, or null for anybody else, and null when more than one live operator_users row carries their email.';
+
+/* The level the signed-in operator's role holds a capability at: none, read,
+   scoped or full. */
+create or replace function public.operator_capability_level(p_capability text)
+returns text language sql stable security definer set search_path = public as $$
+  select coalesce((
+    select coalesce(r.capabilities ->> p_capability, 'none')
+      from public.operator_roles r
+     where r.id = public.current_operator_role_id()), 'none')
+$$;
 
 /* Held at any level other than none. Callers that need full rather than read
    compare the level themselves; for the pii capabilities, holding is seeing. */
@@ -114,8 +124,128 @@ comment on function public.operator_can(text) is
 
 revoke all on function public.current_operator_role_id() from public, anon;
 revoke all on function public.operator_can(text) from public, anon;
+revoke all on function public.operator_capability_level(text) from public, anon;
 grant execute on function public.current_operator_role_id() to authenticated;
 grant execute on function public.operator_can(text) to authenticated;
+grant execute on function public.operator_capability_level(text) to authenticated;
+
+/* ------------------------------------------- who may change who sees what */
+
+/* Every operator could write operator_roles and operator_users (policy
+   operator_all_*, 20260729130300), so any operator could hand their own role
+   pii.view_pii, or point their own row at the admin role. From here:
+     - a role is created, changed or deleted only by a role holding Roles in
+       full, and a change to any pii.* key also needs pii.view_pii;
+     - a person is added, removed, or given another role, email or status
+       only by a role holding Access in full; giving or taking a role that
+       sees personal data also needs pii.view_pii; and nobody does any of
+       that to their own row.
+   The schedule and the service role (migrations, seeds) are not operators
+   and pass. */
+create or replace function public.guard_operator_role_write()
+returns trigger language plpgsql security definer set search_path = public as $$
+<<gr>>
+declare
+  v_old jsonb := '{}'::jsonb;
+  v_new jsonb := '{}'::jsonb;
+  v_pii_changed boolean;
+  v_claims text := nullif(current_setting('request.jwt.claims', true), '');
+begin
+  if public.is_scheduler() or (v_claims is not null and (v_claims::jsonb ->> 'role') = 'service_role') then
+    return coalesce(new, old);
+  end if;
+  if public.operator_capability_level('roles') <> 'full' then
+    raise exception using errcode = '42501',
+      message = 'Changing roles needs a role that holds Roles in full.';
+  end if;
+  if tg_op <> 'INSERT' then
+    v_old := coalesce(old.capabilities, '{}'::jsonb);
+  end if;
+  if tg_op <> 'DELETE' then
+    v_new := coalesce(new.capabilities, '{}'::jsonb);
+  end if;
+  select exists (
+    select 1
+      from (select k from jsonb_object_keys(v_old) k union select k from jsonb_object_keys(v_new) k) keys
+     where keys.k like 'pii.%'
+       and coalesce(v_old ->> keys.k, 'none') is distinct from coalesce(v_new ->> keys.k, 'none'))
+    into v_pii_changed;
+  if v_pii_changed and not public.operator_can('pii.view_pii') then
+    raise exception using errcode = '42501',
+      message = 'Changing who sees personal data needs a role that sees sensitive personal data (pii.view_pii).';
+  end if;
+  return coalesce(new, old);
+end $$;
+
+revoke all on function public.guard_operator_role_write() from public, anon, authenticated;
+
+drop trigger if exists z_guard_operator_role_write on public.operator_roles;
+create trigger z_guard_operator_role_write before insert or update or delete on public.operator_roles
+  for each row execute function public.guard_operator_role_write();
+
+create or replace function public.guard_operator_user_write()
+returns trigger language plpgsql security definer set search_path = public as $$
+<<gu>>
+declare
+  v_claims text := nullif(current_setting('request.jwt.claims', true), '');
+  v_me     text;
+  v_touch  boolean;
+  v_sees   boolean;
+  v_old_role text;
+  v_new_role text;
+begin
+  if public.is_scheduler() or (v_claims is not null and (v_claims::jsonb ->> 'role') = 'service_role') then
+    return coalesce(new, old);
+  end if;
+  if tg_op = 'UPDATE' then
+    v_touch := new.role_id is distinct from old.role_id
+            or lower(new.email) is distinct from lower(old.email)
+            or new.status is distinct from old.status;
+    if not v_touch then
+      return new;
+    end if;
+  end if;
+
+  if public.operator_capability_level('access') <> 'full' then
+    raise exception using errcode = '42501',
+      message = 'Adding, removing or moving an operator needs a role that holds Access in full.';
+  end if;
+
+  if tg_op <> 'INSERT' then
+    v_old_role := old.role_id;
+  end if;
+  if tg_op <> 'DELETE' then
+    v_new_role := new.role_id;
+  end if;
+
+  select lower(au.email) into v_me from auth.users au where au.id = auth.uid();
+  if v_me is not null and tg_op <> 'INSERT' and lower(old.email) = v_me then
+    raise exception using errcode = '42501',
+      message = 'Nobody changes their own operator access; ask another operator who holds Access.';
+  end if;
+  if v_me is not null and tg_op <> 'DELETE' and lower(new.email) = v_me then
+    raise exception using errcode = '42501',
+      message = 'Nobody changes their own operator access; ask another operator who holds Access.';
+  end if;
+
+  select exists (
+    select 1 from public.operator_roles r
+     where r.id in (v_old_role, v_new_role)
+       and (coalesce(r.capabilities ->> 'pii.view_pi', 'none') <> 'none'
+            or coalesce(r.capabilities ->> 'pii.view_pii', 'none') <> 'none'))
+    into v_sees;
+  if v_sees and v_old_role is distinct from v_new_role and not public.operator_can('pii.view_pii') then
+    raise exception using errcode = '42501',
+      message = 'Giving or taking a role that sees personal data needs a role that sees sensitive personal data (pii.view_pii).';
+  end if;
+  return coalesce(new, old);
+end $$;
+
+revoke all on function public.guard_operator_user_write() from public, anon, authenticated;
+
+drop trigger if exists z_guard_operator_user_write on public.operator_users;
+create trigger z_guard_operator_user_write before insert or update or delete on public.operator_users
+  for each row execute function public.guard_operator_user_write();
 
 /* ======================================================= 2. masking === */
 
@@ -1277,6 +1407,12 @@ begin
      or not exists (select 1 from public.operator_audit_categories a where a.id = 'Data protection') then
     raise exception 'the pii capabilities or the Data protection audit category are missing';
   end if;
+  if not exists (select 1 from pg_trigger t where t.tgname = 'z_guard_operator_role_write'
+                    and t.tgrelid = 'public.operator_roles'::regclass)
+     or not exists (select 1 from pg_trigger t where t.tgname = 'z_guard_operator_user_write'
+                       and t.tgrelid = 'public.operator_users'::regclass) then
+    raise exception 'operator roles or operator users are writable without the guard';
+  end if;
 
   for v_t in
     select pc.table_name, pc.column_name from public.pii_columns pc
@@ -1419,6 +1555,38 @@ begin
     select pc.kind, pc.rule, pc.class into v_brule from public.pii_columns pc
      where pc.table_name = 'partner_bank' and pc.column_name = 'account';
 
+    /* 0: an analyst cannot raise their own role, repoint their own row, or
+          add a second row for themselves. */
+    perform set_config('aventa.pii_caps', '', true);
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op1, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin
+      update public.operator_roles set capabilities = capabilities || '{"pii.view_pii":"full"}'::jsonb
+       where id = 'role-zz-pii-analyst';
+      reset role;
+      raise exception 'an analyst gave their own role pii.view_pii';
+    exception when insufficient_privilege then
+      null;
+    end;
+    begin
+      update public.operator_users set role_id = 'role-zz-pii-officer' where id = 'ou-zz-pii-1';
+      reset role;
+      raise exception 'an analyst pointed their own operator row at another role';
+    exception when insufficient_privilege then
+      null;
+    end;
+    begin
+      insert into public.operator_users (id, name, email, role_id, role_name, status, mfa_enabled, sort_order)
+      values ('ou-zz-pii-3', 'ZZ Self-check Three', 'pii-check-1@selfcheck.invalid', 'role-zz-pii-officer',
+              'ZZ self-check officer', 'active', false, -1);
+      reset role;
+      raise exception 'an analyst added a second operator row for themselves';
+    exception when insufficient_privilege then
+      null;
+    end;
+    reset role;
+    perform set_config('request.jwt.claims', null, true);
+
     /* 1: an analyst-role operator gets masked values, and cannot go round the
           view to the base column. */
     if v_cp.id is null or v_rule.rule is null then
@@ -1484,7 +1652,9 @@ begin
 
     /* 2 and 3: a support-role operator sees pi but not pii; a pii grant waits
           for a second operator, then unmasks for its requester only, until it
-          expires. */
+          expires. Role moves are made as the schedule, which the guard lets
+          through. */
+    perform set_config('request.jwt.claims', null, true);
     update public.operator_users set role_id = 'role-zz-pii-support', role_name = 'ZZ self-check support'
      where id = 'ou-zz-pii-1';
     if v_pb.partner_id is null or v_brule.rule is null or v_brule.class <> 'pii' then
@@ -1559,6 +1729,7 @@ begin
       end if;
 
       /* Somebody else, without the grant or the capability, still sees it masked. */
+      perform set_config('request.jwt.claims', null, true);
       update public.operator_users set role_id = 'role-zz-pii-analyst', role_name = 'ZZ self-check analyst'
        where id = 'ou-zz-pii-2';
       perform set_config('aventa.pii_caps', '', true);

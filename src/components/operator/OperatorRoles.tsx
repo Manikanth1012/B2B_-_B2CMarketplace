@@ -62,25 +62,32 @@ export function OperatorRoles() {
     const role = roles.find(r => r.id === id)
     if (role?.is_builtin) { toast('Built-in roles cannot be deleted', 'error'); return }
     if ((role?.assigned_count ?? 0) > 0) { toast('Cannot delete a role with users assigned — reassign them first', 'error'); return }
-    await supabase.from('operator_roles').delete().eq('id', id)
+    /* The database refuses a change the signed-in operator's role may not make
+       (spec 25: roles need Roles, people need Access, pii.* needs pii.view_pii,
+       and nobody moves their own row); say so rather than claim it happened. */
+    const { error } = await supabase.from('operator_roles').delete().eq('id', id)
+    if (error) { toast(error.message, 'error'); return }
     toast('Role deleted')
     await refreshRoles()
   }
 
   const handleDeleteUser = async (id: string) => {
-    await supabase.from('operator_users').delete().eq('id', id)
+    const { error } = await supabase.from('operator_users').delete().eq('id', id)
+    if (error) { toast(error.message, 'error'); return }
     toast('User removed')
     await refreshUsers()
   }
 
   const handleSaveRole = async (r: OperatorRole) => {
     if (r.id) {
-      await supabase.from('operator_roles').update(r).eq('id', r.id)
+      const { error } = await supabase.from('operator_roles').update(r).eq('id', r.id)
+      if (error) { toast(error.message, 'error'); return }
       toast('Role updated')
     } else {
       const id = `role-${Date.now()}`
       const sortOrder = roles.length > 0 ? Math.max(...roles.map(x => x.sort_order)) + 1 : 0
-      await supabase.from('operator_roles').insert({ ...r, id, sort_order: sortOrder, is_builtin: false, assigned_count: 0 })
+      const { error } = await supabase.from('operator_roles').insert({ ...r, id, sort_order: sortOrder, is_builtin: false, assigned_count: 0 })
+      if (error) { toast(error.message, 'error'); return }
       toast('Role created')
     }
     await refreshRoles()
@@ -90,12 +97,14 @@ export function OperatorRoles() {
 
   const handleSaveUser = async (u: OperatorUser) => {
     if (u.id) {
-      await supabase.from('operator_users').update(u).eq('id', u.id)
+      const { error } = await supabase.from('operator_users').update(u).eq('id', u.id)
+      if (error) { toast(error.message, 'error'); return }
       toast('User updated')
     } else {
       const id = `ou-${Date.now()}`
       const sortOrder = users.length > 0 ? Math.max(...users.map(x => x.sort_order)) + 1 : 0
-      await supabase.from('operator_users').insert({ ...u, id, sort_order: sortOrder, status: 'active', joined_at: new Date().toISOString(), last_active: null })
+      const { error } = await supabase.from('operator_users').insert({ ...u, id, sort_order: sortOrder, status: 'active', joined_at: new Date().toISOString(), last_active: null })
+      if (error) { toast(error.message, 'error'); return }
       toast('User invited')
     }
     await refreshUsers()
