@@ -94,7 +94,7 @@ export function RegisterShopper({ onLeave, onSignIn, onSso, onRegistered }: {
             verified; finding that out after typing it again is finding out too
             late. The form stays for everybody else, which is most people. */}
         <div style={{
-          background: 'white', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)',
+          background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)',
           padding: '16px 18px', marginTop: '20px',
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
           gap: '16px', flexWrap: 'wrap',
@@ -120,7 +120,7 @@ export function RegisterShopper({ onLeave, onSignIn, onSso, onRegistered }: {
         </div>
 
         <div style={{
-          background: 'white', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)',
+          background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)',
           padding: '22px', marginTop: '22px',
         }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '4px 18px' }}>
@@ -180,8 +180,8 @@ export function RegisterShopper({ onLeave, onSignIn, onSso, onRegistered }: {
               at the first keystroke is telling somebody off for typing. */}
           {draft.password.length > 0 && (
             <div style={{ marginTop: '-6px', marginBottom: '14px' }}>
-              <div style={{ height: '4px', borderRadius: '2px', background: 'var(--bg-alt)', overflow: 'hidden' }}>
-                <div style={{ height: '100%', width: BAND[strength].fill, background: BAND[strength].colour, borderRadius: '2px' }} />
+              <div style={{ height: '4px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-alt)', overflow: 'hidden' }}>
+                <div style={{ height: '100%', width: BAND[strength].fill, background: BAND[strength].colour, borderRadius: 'var(--radius-sm)' }} />
               </div>
               <div style={{ fontSize: 'var(--text-xs)', color: BAND[strength].colour, fontWeight: 700, marginTop: '4px' }}>
                 {BAND[strength].label}

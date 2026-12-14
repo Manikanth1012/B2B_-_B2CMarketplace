@@ -334,7 +334,7 @@ function StartForm({ copy, draft, markets, busy, onChange, onBegin, onResume, on
       </p>
 
       <div style={{
-        background: 'white', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)',
+        background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)',
         padding: '22px', marginTop: '22px',
       }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '4px 18px' }}>
@@ -425,7 +425,7 @@ function GateExplainer({ kindOf }: { kindOf: ApplicationKind }) {
       <ol style={{ listStyle: 'none', margin: '14px 0 0', padding: 0, display: 'grid', gap: '8px' }}>
         {steps.map((g, i) => (
           <li key={g.name} style={{
-            background: 'white', border: '1px solid var(--border)',
+            background: 'var(--surface)', border: '1px solid var(--border)',
             borderRadius: 'var(--radius-md)', padding: '12px 14px',
             display: 'flex', gap: '12px', alignItems: 'flex-start',
           }}>
@@ -433,7 +433,7 @@ function GateExplainer({ kindOf }: { kindOf: ApplicationKind }) {
               width: '24px', height: '24px', borderRadius: '50%', flexShrink: 0,
               background: 'var(--bg-alt)', color: 'var(--text-secondary)',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: '11px', fontWeight: 800,
+              fontSize: 'var(--text-xs)', fontWeight: 800,
             }}>{i + 1}</span>
             <span>
               <span style={{ display: 'block', fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text)' }}>
@@ -471,7 +471,7 @@ function ResumeForm({ form, busy, onChange, onResume, onBack }: {
         The reference and access code you were given when you started.
       </p>
       <div style={{
-        background: 'white', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)',
+        background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)',
         padding: '22px', marginTop: '20px', maxWidth: '520px',
       }}>
         <FormField label="Reference" required hint="Looks like APP-2026-0007">
@@ -525,7 +525,7 @@ function Issued({ creds, email, onContinue }: {
       </p>
 
       <div style={{
-        background: 'white', border: '2px solid var(--brand-navy)', borderRadius: 'var(--radius-md)',
+        background: 'var(--surface)', border: '2px solid var(--brand-navy)', borderRadius: 'var(--radius-md)',
         padding: '22px', marginTop: '20px',
       }}>
         <Field label="Reference" value={creds.reference} />
@@ -595,15 +595,15 @@ function GateRail({ steps, at, onGo }: {
               style={{
                 width: '100%', height: '100%', textAlign: 'left', cursor: 'pointer',
                 padding: '10px 11px', borderRadius: 'var(--radius-md)',
-                background: active ? 'white' : s.done ? 'var(--success-bg)' : 'var(--bg-alt)',
+                background: active ? 'var(--surface)' : s.done ? 'var(--success-bg)' : 'var(--bg-alt)',
                 border: `1px solid ${active ? 'var(--brand-navy)' : s.done ? 'var(--success)' : 'var(--border)'}`,
                 boxShadow: active ? 'var(--shadow-md)' : 'none',
                 display: 'flex', flexDirection: 'column', gap: '4px',
               }}
             >
               <span style={{ display: 'flex', alignItems: 'center', gap: '5px', color: s.done ? 'var(--success)' : 'var(--text-tertiary)' }}>
-                {s.done ? <Check size={13} /> : <span style={{ fontSize: '11px', fontWeight: 800 }}>{i + 1}</span>}
-                <span style={{ fontSize: '10px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                {s.done ? <Check size={13} /> : <span style={{ fontSize: 'var(--text-xs)', fontWeight: 800 }}>{i + 1}</span>}
+                <span style={{ fontSize: 'var(--text-xs)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                   {s.done ? 'Done' : `${s.answered}/${s.required}`}
                 </span>
               </span>
@@ -658,7 +658,7 @@ function StepCard({
 
   return (
     <div style={{
-      background: 'white', border: '1px solid var(--border)',
+      background: 'var(--surface)', border: '1px solid var(--border)',
       borderRadius: 'var(--radius-md)', padding: '22px',
     }}>
       <h2 style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--text)' }}>
@@ -681,7 +681,7 @@ function StepCard({
       {step.documents.length > 0 && (
         <div style={{ marginTop: '10px' }}>
           <div style={{
-            fontSize: '10px', fontWeight: 800, textTransform: 'uppercase',
+            fontSize: 'var(--text-xs)', fontWeight: 800, textTransform: 'uppercase',
             letterSpacing: '0.06em', color: 'var(--text-tertiary)',
             borderTop: '1px solid var(--border-light)', paddingTop: '14px', marginBottom: '4px',
           }}>
@@ -756,7 +756,7 @@ function Question({ field, value, saving, onSet, onSave }: {
         <span style={{
           position: 'absolute', right: 0, top: '2px', display: 'inline-flex',
           alignItems: 'center', gap: '4px',
-          fontSize: '10px', color: 'var(--text-tertiary)',
+          fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)',
         }}>
           <Loader size={11} /> saving
         </span>
@@ -855,10 +855,10 @@ function DocumentRow({ kind, file, busy, onUpload, onRemove }: {
       </span>
 
       <span style={{ display: 'flex', gap: '8px', alignItems: 'center', flexShrink: 0 }}>
-        {busy && <span style={{ fontSize: '11px', color: 'var(--text-tertiary)' }}>working…</span>}
+        {busy && <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>working…</span>}
         <label style={{
           padding: '5px 12px', borderRadius: 'var(--radius)', cursor: busy ? 'default' : 'pointer',
-          border: '1px solid var(--border)', background: 'white',
+          border: '1px solid var(--border)', background: 'var(--surface)',
           fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text)',
           opacity: busy ? 0.5 : 1,
         }}>
@@ -880,7 +880,7 @@ function DocumentRow({ kind, file, busy, onUpload, onRemove }: {
           <button onClick={() => void onRemove()} disabled={busy} title="Remove"
             style={{
               padding: '5px 8px', borderRadius: 'var(--radius)', cursor: 'pointer',
-              border: '1px solid var(--border)', background: 'white', color: 'var(--danger)',
+              border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--danger)',
             }}>
             <Trash2 size={13} />
           </button>
@@ -894,8 +894,8 @@ function chip(on: boolean): React.CSSProperties {
   return {
     padding: '6px 14px', borderRadius: 'var(--radius-full)', cursor: 'pointer',
     border: `1px solid ${on ? 'var(--brand-navy)' : 'var(--border)'}`,
-    background: on ? 'var(--brand-navy)' : 'white',
-    color: on ? 'white' : 'var(--text)',
+    background: on ? 'var(--brand-navy)' : 'var(--surface)',
+    color: on ? 'var(--surface)' : 'var(--text)',
     fontSize: 'var(--text-sm)', fontWeight: 700,
   }
 }
@@ -933,7 +933,7 @@ function Finished({ creds, submitted, onCarryOn }: {
       )}
 
       <div style={{
-        background: 'white', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)',
+        background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)',
         padding: '20px', marginTop: '20px', maxWidth: '520px',
       }}>
         <Field label="Reference" value={creds.reference} />

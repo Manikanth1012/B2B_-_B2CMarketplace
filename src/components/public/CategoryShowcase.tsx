@@ -48,7 +48,7 @@ export function CategoryShowcase({ title, subtitle, categories, products, counts
                 />
                 <span style={{
                   position: 'absolute', top: '10px', left: '10px', padding: '3px 8px',
-                  borderRadius: '999px', background: 'rgba(6,15,28,0.82)', color: 'white',
+                  borderRadius: 'var(--radius-full)', background: 'rgba(6,15,28,0.82)', color: 'var(--surface)',
                   fontSize: 'var(--text-xs)', fontWeight: 600,
                 }}>
                   {cat.audience}

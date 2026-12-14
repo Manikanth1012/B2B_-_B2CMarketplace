@@ -42,11 +42,11 @@ function FooterGroup({ heading, items, page, onNavigate }: {
               style={{
                 background: 'none', border: 'none', padding: 0, cursor: 'pointer',
                 fontSize: 'var(--text-sm)', textAlign: 'left',
-                color: page === n.id ? 'white' : 'rgba(255,255,255,0.75)',
+                color: page === n.id ? 'var(--surface)' : 'rgba(255,255,255,0.75)',
                 fontWeight: page === n.id ? 700 : 400,
               }}
               onMouseEnter={e => { e.currentTarget.style.color = 'white' }}
-              onMouseLeave={e => { e.currentTarget.style.color = page === n.id ? 'white' : 'rgba(255,255,255,0.75)' }}
+              onMouseLeave={e => { e.currentTarget.style.color = page === n.id ? 'var(--surface)' : 'rgba(255,255,255,0.75)' }}
             >
               {n.label}
             </button>

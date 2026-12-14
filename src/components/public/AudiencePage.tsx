@@ -141,7 +141,7 @@ export function AudiencePage({ page, onSignIn, onApply, onResumeApplication, onR
 
   return (
     <>
-      <section style={{ background: 'var(--brand-navy)', color: 'white' }}>
+      <section style={{ background: 'var(--brand-navy)', color: 'var(--surface)' }}>
         <div className="container" style={{ paddingTop: '56px', paddingBottom: '56px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '40px', alignItems: 'center' }}>
           <div>
             <h1 style={{ fontSize: 'var(--text-4xl)', fontWeight: 800, lineHeight: 1.15 }}>{c.title}</h1>
@@ -185,7 +185,7 @@ export function AudiencePage({ page, onSignIn, onApply, onResumeApplication, onR
               )}
               {page === 'enterprise' && (
                 <>
-                <button className="btn btn-secondary btn-lg" style={{ background: 'rgba(255,255,255,0.1)', color: 'white', borderColor: 'rgba(255,255,255,0.2)' }} onClick={onApplyBusiness}>
+                <button className="btn btn-secondary btn-lg" style={{ background: 'rgba(255,255,255,0.1)', color: 'var(--surface)', borderColor: 'rgba(255,255,255,0.2)' }} onClick={onApplyBusiness}>
                   Apply for an account
                 </button>
                 <button
@@ -204,7 +204,7 @@ export function AudiencePage({ page, onSignIn, onApply, onResumeApplication, onR
               )}
               {page === 'partner' && (
                 <>
-                <button className="btn btn-secondary btn-lg" style={{ background: 'rgba(255,255,255,0.1)', color: 'white', borderColor: 'rgba(255,255,255,0.2)' }} onClick={onApply}>
+                <button className="btn btn-secondary btn-lg" style={{ background: 'rgba(255,255,255,0.1)', color: 'var(--surface)', borderColor: 'rgba(255,255,255,0.2)' }} onClick={onApply}>
                   Apply to sell
                 </button>
                 <button
