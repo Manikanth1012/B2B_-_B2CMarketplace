@@ -45,7 +45,9 @@ export async function loadKbAdmin(): Promise<KbAdminBook> {
     supabase.from('kb_assets').select('*').order('sort_order'),
     supabase.from('partners').select('id,name,type,country').order('name'),
     supabase.from('enterprise_accounts').select('id,company').order('company'),
-    supabase.from(profilesSrc).select('customer_id,name').order('name'),
+    /* Ordered by the customer number, not the name: for a role that sees
+       names masked, sorting by initials is no order at all (spec 25). */
+    supabase.from(profilesSrc).select('customer_id,name').order('customer_id'),
   ])
 
   const readers: KbReader[] = [

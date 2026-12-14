@@ -878,7 +878,11 @@ function Documents({ detail, catName }: {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
             {detail.documents.map(d => (
               <DocRow key={d.id} name={d.name} meta={`${d.kind} · ${d.size}${d.uploaded_by ? ` · ${d.uploaded_by}` : ''}`}
-                      doc={{ id: d.id, name: d.name, path: d.path }} />
+                      doc={{ id: d.id, name: d.name, path: d.path }}
+                      pii={{
+                        subject: { kind: 'seller', id: detail.partner?.id, label: detail.partner?.name },
+                        field: { table: 'onboarding_documents', column: 'path', label: d.name },
+                      }} />
             ))}
           </div>
         </div>
@@ -908,8 +912,9 @@ function Documents({ detail, catName }: {
   )
 }
 
-function DocRow({ name, meta, warn, doc }: {
+function DocRow({ name, meta, warn, doc, pii }: {
   name: string; meta: string; warn?: string; doc: { id: string; name: string; path?: string | null }
+  pii?: React.ComponentProps<typeof EvidenceLink>['pii']
 }) {
   return (
     <div style={{
@@ -930,7 +935,7 @@ function DocRow({ name, meta, warn, doc }: {
       {/* Nothing to open where nothing was supplied — a View button on a
           missing document is a dead end dressed as an action. `EvidenceLink`
           decides that from the path rather than being told twice. */}
-      <EvidenceLink viewer={OPERATOR} doc={doc} />
+      <EvidenceLink viewer={OPERATOR} doc={doc} pii={pii} />
     </div>
   )
 }

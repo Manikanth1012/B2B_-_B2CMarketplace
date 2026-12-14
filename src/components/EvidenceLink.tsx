@@ -16,6 +16,10 @@ import { Download, ExternalLink, Loader as Loader2 } from 'lucide-react'
 import { openEvidence } from '../lib/evidenceRepo'
 import { whyNot } from '../lib/evidence'
 import type { Viewer } from '../lib/evidence'
+import { isMasked } from '../lib/pii'
+import type { PiiTable } from '../lib/piiRepo'
+import { MaskedValue } from './operator/MaskedValue'
+import type { MaskedSubject } from './operator/MaskedValue'
 
 export interface EvidenceDoc {
   id: string
@@ -29,15 +33,25 @@ const BTN: React.CSSProperties = {
   padding: '4px 10px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px',
 }
 
-export function EvidenceLink({ viewer, doc, compact }: {
+export function EvidenceLink({ viewer, doc, compact, pii, onRevealed }: {
   viewer: Viewer
   doc: EvidenceDoc
   /* Drop the labels where the row is already crowded. */
   compact?: boolean
+  /** Whose document this is and where its path is kept, so a path the
+      database masked (spec 25) offers Show rather than a link that cannot open. */
+  pii?: { subject: MaskedSubject; field: { table: PiiTable; column: string; label?: string } }
+  onRevealed?: () => void
 }) {
   const [busy, setBusy] = useState<'view' | 'download' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const blocked = whyNot(viewer, doc)
+
+  if (doc.path && isMasked(doc.path)) {
+    return pii
+      ? <MaskedValue value={doc.path} cls="pii" subject={pii.subject} field={pii.field} onRevealed={onRevealed}>Masked</MaskedValue>
+      : <span className="c-masked__value">Masked</span>
+  }
 
   async function go(mode: 'view' | 'download') {
     setBusy(mode); setError(null)

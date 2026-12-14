@@ -4,6 +4,7 @@ import {
   SectionCard, Table, Td, StatusPill, EmptyState, Btn, Modal,
   FormField, TextInput, TextArea, Select, toast, fmtInt, RowActions, FieldRow,
 } from './shared'
+import { MaskedValue } from './MaskedValue'
 import { Callout } from '../OnboardingJourney'
 import { useMarket } from '../../lib/MarketContext'
 import {
@@ -470,8 +471,12 @@ export function WithholdingPositions() {
                   )}
                 </Td>
                 <Td kind="text">
+                  {/* Only whether one is on file feeds the warnings; the number
+                      itself is shown as the reader's role allows (spec 25). */}
                   {p.tax_id
-                    ? <>{p.tax_label} {p.tax_id}</>
+                    ? <>{p.tax_label}{' '}
+                        <MaskedValue value={p.tax_id} cls="pii" subject={{ kind: 'seller', id: p.partner_id, label: p.partner_name }}
+                          field={{ table: 'partner_bank', column: 'tax_id', label: 'the tax number' }} /></>
                     : <span style={{ color: 'var(--warning)' }}>none on file</span>}
                 </Td>
                 <Td kind="text" style={{ maxWidth: '460px' }}>
