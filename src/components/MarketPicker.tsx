@@ -70,7 +70,7 @@ export function MarketPicker({ tone = 'dark' }: { tone?: 'dark' | 'light' }) {
           role="listbox"
           style={{
             position: 'absolute', top: '100%', left: 0, marginTop: '6px',
-            background: 'white', borderRadius: 'var(--radius-md)',
+            background: 'var(--surface)', borderRadius: 'var(--radius-md)',
             boxShadow: 'var(--shadow-lg)', border: '1px solid var(--border)',
             minWidth: '250px', zIndex: 300, overflow: 'hidden',
           }}
@@ -83,7 +83,7 @@ export function MarketPicker({ tone = 'dark' }: { tone?: 'dark' | 'light' }) {
           {home && (
             <div style={{
               padding: '9px 13px', borderBottom: '1px solid var(--border)',
-              fontSize: '11px', color: 'var(--text-secondary)', lineHeight: 1.5,
+              fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', lineHeight: 1.5,
             }}>
               You are registered in <strong>{market?.name}</strong>, so that is where you buy
               and whose tax you pay. Your account details are where this changes.
@@ -102,7 +102,7 @@ export function MarketPicker({ tone = 'dark' }: { tone?: 'dark' | 'light' }) {
                 disabled={!!home}
                 style={{
                   display: 'flex', alignItems: 'center', gap: '10px', width: '100%',
-                  padding: '10px 13px', background: active ? 'var(--bg-alt)' : 'white',
+                  padding: '10px 13px', background: active ? 'var(--bg-alt)' : 'var(--surface)',
                   border: 'none', borderBottom: '1px solid var(--border-light)',
                   cursor: home ? 'default' : 'pointer', textAlign: 'left',
                 }}
@@ -116,7 +116,7 @@ export function MarketPicker({ tone = 'dark' }: { tone?: 'dark' | 'light' }) {
                   </span>
                   {/* The tax is named because it is charged, and because it is
                       not the same tax in each of these three places. */}
-                  <span style={{ display: 'block', fontSize: '11px', color: 'var(--text-tertiary)' }}>
+                  <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
                     {currenciesOf(m.code, book.accepted).join(' · ') || m.currency} · {m.tax_label} {m.tax_rate}%
                   </span>
                 </span>
@@ -129,7 +129,7 @@ export function MarketPicker({ tone = 'dark' }: { tone?: 'dark' | 'light' }) {
               market, so this changes what you pay in and never what rate. */}
           {choices.length > 1 && (
             <div style={{ padding: '9px 13px', borderTop: '1px solid var(--border)' }}>
-              <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', marginBottom: '5px' }}>
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginBottom: '5px' }}>
                 {market.name} trades in
               </div>
               <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
@@ -143,9 +143,9 @@ export function MarketPicker({ tone = 'dark' }: { tone?: 'dark' | 'light' }) {
                       style={{
                         padding: '4px 10px', borderRadius: 'var(--radius-full)',
                         border: `1px solid ${on ? 'var(--brand-navy)' : 'var(--border)'}`,
-                        background: on ? 'var(--brand-navy)' : 'white',
-                        color: on ? 'white' : 'var(--text)',
-                        fontSize: '11px', fontWeight: 700, cursor: 'pointer',
+                        background: on ? 'var(--brand-navy)' : 'var(--surface)',
+                        color: on ? 'var(--surface)' : 'var(--text)',
+                        fontSize: 'var(--text-xs)', fontWeight: 700, cursor: 'pointer',
                       }}
                     >
                       {cur?.symbol ?? c} {c}
@@ -157,7 +157,7 @@ export function MarketPicker({ tone = 'dark' }: { tone?: 'dark' | 'light' }) {
           )}
 
           <p style={{
-            margin: 0, padding: '9px 13px', fontSize: '10px',
+            margin: 0, padding: '9px 13px', fontSize: 'var(--text-xs)',
             color: 'var(--text-tertiary)', background: 'var(--bg-alt)', lineHeight: 1.45,
           }}>
             Prices are set for each market, not converted at checkout.{' '}

@@ -98,13 +98,13 @@ export function PaymentGateway({ attempt, method, savedLabel, merchant, money, o
       display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
       padding: '32px 16px', overflowY: 'auto',
     }}>
-      <div style={{ width: 'min(440px, 100%)', background: 'white', borderRadius: '14px', overflow: 'hidden' }}>
-        <div style={{ padding: '16px 20px', background: '#1e293b', color: 'white' }}>
+      <div style={{ width: 'min(440px, 100%)', background: 'var(--surface)', borderRadius: 'var(--radius-xl)', overflow: 'hidden' }}>
+        <div style={{ padding: '16px 20px', background: 'var(--brand-navy-dark)', color: 'var(--surface)' }}>
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
             <ShieldCheck size={16} />
             <strong style={{ fontSize: 'var(--text-sm)' }}>{attempt.provider}</strong>
           </div>
-          <div style={{ fontSize: '11px', opacity: 0.75, marginTop: '2px' }}>
+          <div style={{ fontSize: 'var(--text-xs)', opacity: 0.75, marginTop: '2px' }}>
             Secure payment page · {attempt.reference}
           </div>
         </div>
@@ -115,15 +115,15 @@ export function PaymentGateway({ attempt, method, savedLabel, merchant, money, o
             paddingBottom: '12px', borderBottom: '1px solid var(--border)',
           }}>
             <div>
-              <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
                 Paying
               </div>
               <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700 }}>{merchant}</div>
               {attempt.order_ref && (
-                <div style={{ fontSize: '11px', color: 'var(--text-tertiary)' }}>Order {attempt.order_ref}</div>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>Order {attempt.order_ref}</div>
               )}
             </div>
-            <div style={{ fontSize: '24px', fontWeight: 800 }}>{money(attempt.amount)}</div>
+            <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800 }}>{money(attempt.amount)}</div>
           </div>
 
           {step === 'details' ? (
@@ -195,7 +195,7 @@ export function PaymentGateway({ attempt, method, savedLabel, merchant, money, o
                   background: 'var(--warning-bg)', border: '1px dashed var(--warning)',
                 }}>
                   <Smartphone size={15} style={{ color: 'var(--warning)', flexShrink: 0 }} />
-                  <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
                     Nothing is really sent, so here it is:{' '}
                     <strong style={{ letterSpacing: '0.14em', fontSize: 'var(--text-sm)', color: 'var(--text)' }}>
                       {confirm.shown}
@@ -235,7 +235,7 @@ export function PaymentGateway({ attempt, method, savedLabel, merchant, money, o
             </>
           )}
 
-          <div style={{ fontSize: '10px', color: 'var(--text-tertiary)', lineHeight: 1.5, borderTop: '1px solid var(--border-light)', paddingTop: '10px' }}>
+          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', lineHeight: 1.5, borderTop: '1px solid var(--border-light)', paddingTop: '10px' }}>
             This stands in for {attempt.provider}’s hosted page so the handoff can be walked end to end.
             Nothing typed here leaves your browser, and nothing is charged. {attempt.order_ref
               ? 'The order is placed only when a payment succeeds, which is the whole point of the trip.'
