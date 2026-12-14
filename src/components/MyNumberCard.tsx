@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Smartphone } from 'lucide-react'
+import { StatusBadge } from './ui/StatusBadge'
 import { supabase } from '../lib/supabase'
 import { loadHeldBy, onNetwork } from '../lib/numbersRepo'
 import {
@@ -71,42 +72,32 @@ export function MyNumberCard({ userId }: { userId: string | null }) {
 
   return (
     <div className="av-panel av-panel--flush">
-      <div style={{ padding: '18px 24px', borderBottom: '1px solid var(--border-light)' }}>
-        <h2 style={{
-          fontSize: 'var(--text-base)', fontWeight: 700, color: 'var(--text)',
-          display: 'flex', gap: '8px', alignItems: 'center',
-        }}>
-          <Smartphone size={16} style={{ color: 'var(--brand-navy)' }} />
+      <div className="av-panel__head">
+        <h2 className="av-head__title av-head__title--sm">
+          <span className="av-head__icon"><Smartphone size={16} aria-hidden="true" /></span>
           Your number and SIM
         </h2>
-        <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>
+        <p className="av-hint">
           What the network has allocated to you.
         </p>
       </div>
 
-      <div style={{ padding: '16px 24px 20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+      <div className="av-panel__body av-list">
         {msisdn.map(m => {
           const sim = sims.find(s => s.id === m.paired_with) ?? sims[0]
           const profile = sim ? profiles.find(p => p.iccid === sim.value) : undefined
           return (
-            <div key={m.id} style={{
-              border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-              padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: '6px',
-            }}>
-              <div style={{ display: 'flex', gap: '10px', alignItems: 'baseline', flexWrap: 'wrap' }}>
+            <div key={m.id} className="av-item av-item--stack">
+              <div className="av-item__head av-item__head--baseline">
                 {/* With its country code, the way the customer knows it. The
                     bare national number beside their own contact number reads
                     as two numbers rather than one. */}
-                <span style={{ fontSize: 'var(--text-lg)', fontWeight: 800, fontFamily: 'ui-monospace, monospace' }}>
+                <span className="av-number">
                   {formatMsisdn(m.value, m.market)}
                 </span>
-                <span style={{
-                  padding: '2px 10px', borderRadius: '999px', fontSize: 'var(--text-xs)', fontWeight: 700,
-                  background: m.state === 'assigned' ? '#DCFCE7' : '#FEF3C7',
-                  color: m.state === 'assigned' ? '#15803D' : '#92400E',
-                }}>{STATE_LABEL[m.state]}</span>
+                <StatusBadge tone={m.state === 'assigned' ? 'success' : 'warning'}>{STATE_LABEL[m.state]}</StatusBadge>
                 {m.plan && (
-                  <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>{m.plan}</span>
+                  <span className="av-item__title av-item__title--plain">{m.plan}</span>
                 )}
               </div>
 
@@ -116,33 +107,26 @@ export function MyNumberCard({ userId }: { userId: string | null }) {
               <Row label="Network reference" value={m.bss_ref} />
 
               {profile && (
-                <div style={{ marginTop: '4px' }}>
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginBottom: '4px' }}>
+                <div>
+                  <div className="av-item__sub av-item__sub--tertiary">
                     eSIM profile
                   </div>
-                  <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                  <div className="av-dots">
                     {ESIM_ORDER.filter(s => s !== 'deleted').map(s => (
-                      <span key={s} title={ESIM_LABEL[s]} style={{
-                        width: '10px', height: '10px', borderRadius: '50%',
-                        background: ESIM_ORDER.indexOf(s) <= ESIM_ORDER.indexOf(profile.state)
-                          ? 'var(--success)' : 'var(--gray-100)',
-                      }} />
+                      <span key={s} title={ESIM_LABEL[s]}
+                        className={`av-dot${ESIM_ORDER.indexOf(s) <= ESIM_ORDER.indexOf(profile.state) ? ' av-dot--on' : ''}`} />
                     ))}
-                    <span style={{ fontSize: 'var(--text-sm)', marginLeft: '6px', fontWeight: 600 }}>
+                    <span className="av-dots__label">
                       {ESIM_LABEL[profile.state]}
                     </span>
                   </div>
                   {profile.state === 'released' && profile.activation_code && (
-                    <div style={{
-                      marginTop: '6px', fontSize: '11px', fontFamily: 'ui-monospace, monospace',
-                      background: 'var(--bg-alt)', padding: '6px 8px', borderRadius: 'var(--radius)',
-                      wordBreak: 'break-all',
-                    }}>
+                    <div className="av-code">
                       {profile.activation_code}
                     </div>
                   )}
                   {profile.note && (
-                    <div style={{ fontSize: '11px', color: 'var(--text-tertiary)', marginTop: '4px' }}>
+                    <div className="av-item__sub av-item__sub--tertiary">
                       {profile.note}
                     </div>
                   )}
@@ -155,11 +139,8 @@ export function MyNumberCard({ userId }: { userId: string | null }) {
         {/* A SIM with no number on it is worth showing rather than hiding —
             a customer holding a card that does nothing will ring about it. */}
         {sims.filter(s => !msisdn.some(m => m.paired_with === s.id)).map(s => (
-          <div key={s.id} style={{
-            border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '10px 14px',
-            fontSize: 'var(--text-sm)', color: 'var(--text-secondary)',
-          }}>
-            SIM <span style={{ fontFamily: 'ui-monospace, monospace' }}>{s.value}</span> — not yet paired
+          <div key={s.id} className="av-item av-item--text">
+            SIM <span className="av-mono">{s.value}</span> — not yet paired
             with a number.
           </div>
         ))}
@@ -168,25 +149,25 @@ export function MyNumberCard({ userId }: { userId: string | null }) {
             not their phone number and reading it as one is what the screen
             used to invite. */}
         {devices.length > 0 && (
-          <div style={{ borderTop: '1px solid var(--border-light)', paddingTop: '12px' }}>
-            <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text-tertiary)', marginBottom: '6px' }}>
+          <div className="av-section">
+            <div className="av-section__title">
               Connectivity in devices you bought
             </div>
             {devices.map(d => {
               const line = rows.find(r => r.kind === 'msisdn' && r.stock_serial === d.stock_serial)
               return (
-                <div key={d.id} style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                <div key={d.id} className="av-line">
                   {d.device ?? 'A device'}
                   {' — '}
-                  <span style={{ fontFamily: 'ui-monospace, monospace' }}>{d.stock_serial}</span>
+                  <span className="av-mono">{d.stock_serial}</span>
                   {line && (
                     <>
                       {' · '}
-                      <span style={{ fontFamily: 'ui-monospace, monospace' }}>{formatMsisdn(line.value, line.market)}</span>
+                      <span className="av-mono">{formatMsisdn(line.value, line.market)}</span>
                     </>
                   )}
                   {d.device_order && (
-                    <span style={{ color: 'var(--text-tertiary)' }}>{' · from '}{d.device_order}</span>
+                    <span className="av-item__sub--tertiary">{' · from '}{d.device_order}</span>
                   )}
                 </div>
               )
@@ -194,7 +175,7 @@ export function MyNumberCard({ userId }: { userId: string | null }) {
           </div>
         )}
 
-        <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', margin: 0 }}>
+        <p className="av-hint">
           Changing or giving up a number is done through support. A number that is given back is held for
           ninety days before anybody else can have it, so that calls meant for you do not reach somebody else.
         </p>
@@ -205,13 +186,10 @@ export function MyNumberCard({ userId }: { userId: string | null }) {
 
 function Row({ label, value, mono }: { label: string; value: string | null; mono?: boolean }) {
   return (
-    <div style={{ display: 'flex', gap: '10px', fontSize: 'var(--text-sm)' }}>
-      <span style={{ color: 'var(--text-tertiary)', minWidth: '160px' }}>{label}</span>
+    <div className="av-kv">
+      <span className="av-kv__label">{label}</span>
       {/* Declared, never blank. */}
-      <span style={{
-        color: value ? 'var(--text)' : 'var(--text-tertiary)',
-        fontFamily: mono && value ? 'ui-monospace, monospace' : undefined,
-      }}>
+      <span className={`av-kv__value${!value ? ' av-kv__value--none' : ''}${mono && value ? ' av-mono' : ''}`}>
         {value ?? 'Not recorded'}
       </span>
     </div>
