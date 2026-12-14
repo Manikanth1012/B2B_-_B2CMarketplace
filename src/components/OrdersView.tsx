@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { Package, Clock, Check, Truck, X, MapPin, CircleAlert as AlertCircle, LifeBuoy } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { Dialog, StatusBadge } from './ui'
+import { Spinner } from './ui/Spinner'
 import { AccountPage } from './account/AccountPage'
 import { statusTone } from '../lib/consoleTone'
 import type { Order, OrderItem } from '../types'
@@ -108,9 +109,7 @@ export function OrdersView() {
   if (loading) {
     return (
       <AccountPage title="My Orders">
-        <div style={{ textAlign: 'center', padding: '32px 0' }}>
-          <div className="spinner" style={{ margin: '0 auto' }} />
-        </div>
+        <div className="av-loading-block"><Spinner size={24} /></div>
       </AccountPage>
     )
   }
@@ -119,9 +118,9 @@ export function OrdersView() {
     return (
       <AccountPage title="My Orders">
         <div className="acct-empty">
-          <Package size={48} aria-hidden="true" style={{ margin: '0 auto 16px', opacity: 0.3 }} />
-          <h2 style={{ marginBottom: '8px' }}>No orders yet</h2>
-          <p style={{ color: 'var(--text-secondary)' }}>When you place an order, it will appear here.</p>
+          <Package size={48} aria-hidden="true" className="acct-empty__icon" />
+          <h2 className="acct-empty__title">No orders yet</h2>
+          <p className="acct-empty__text">When you place an order, it will appear here.</p>
         </div>
       </AccountPage>
     )
@@ -220,36 +219,22 @@ export function OrdersView() {
                   /* No parts on file is a record older than this change, not
                      an order with nothing happening — so it keeps the rail it
                      was drawn with rather than rendering as empty. */
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0', overflowX: 'auto' }}>
+                  <div className="ord-stages">
                     {stages.map((stage, i) => {
                       const Icon = isDigital && i <= 1 ? (i === 0 ? Clock : Check) : (STAGE_ICONS[i] || Check)
                       const done = i <= currentStage
                       const isLast = i === stages.length - 1
                       return (
-                        <div key={stage} style={{ display: 'flex', alignItems: 'center', flex: isLast ? '0 0 auto' : '1 1 0' }}>
-                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-                            <div style={{
-                              width: '28px', height: '28px', borderRadius: '50%',
-                              display: 'flex', alignItems: 'center', justifyContent: 'center',
-                              background: done ? 'var(--brand-accent-dark)' : 'var(--bg-alt)',
-                              color: done ? 'white' : 'var(--text-secondary)',
-                            }}>
+                        <div key={stage} className={`ord-stage${isLast ? ' ord-stage--last' : ''}`}>
+                          <div className="ord-stage__node">
+                            <div className={`ord-stage__dot${done ? ' ord-stage__dot--done' : ''}`}>
                               <Icon size={14} aria-hidden="true" />
                             </div>
-                            <span style={{
-                              fontSize: 'var(--text-xs)', fontWeight: done ? 600 : 400,
-                              color: done ? 'var(--text)' : 'var(--text-secondary)',
-                              whiteSpace: 'nowrap',
-                            }}>
+                            <span className={`ord-stage__label${done ? ' ord-stage__label--done' : ''}`}>
                               {stage}
                             </span>
                           </div>
-                          {!isLast && (
-                            <div style={{
-                              flex: 1, height: '2px', margin: '0 4px', marginBottom: '18px',
-                              background: i < currentStage ? 'var(--brand-accent)' : 'var(--border-light)',
-                            }} />
-                          )}
+                          {!isLast && <div className={`ord-stage__bar${i < currentStage ? ' ord-stage__bar--done' : ''}`} />}
                         </div>
                       )
                     })}
@@ -315,15 +300,7 @@ export function OrdersView() {
       {/* Confirmed in place rather than by silently closing — a support request that
           leaves no trace is indistinguishable from one that failed. */}
       {raised && (
-        <div
-          role="status"
-          style={{
-            position: 'fixed', bottom: '24px', left: '50%', transform: 'translateX(-50%)',
-            background: 'var(--brand-navy)', color: 'white', padding: '12px 20px',
-            borderRadius: 'var(--radius)', boxShadow: 'var(--shadow-lg)', zIndex: 1100,
-            display: 'flex', alignItems: 'center', gap: '12px', fontSize: 'var(--text-sm)',
-          }}
-        >
+        <div role="status" className="ord-toast">
           Ticket {raised} raised — we will be in touch.
           <button onClick={() => setRaised(null)} aria-label="Dismiss" className="acct-icon-btn">
             <X size={16} aria-hidden="true" />
@@ -372,14 +349,11 @@ function NetworkFulfilment({ orderRef }: { orderRef: string }) {
 
   if (pushes.length === 0) return null
   return (
-    <div style={{ marginTop: '12px', marginLeft: '34px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+    <div className="ord-pushes">
       {pushes.map(p => {
         const bad = p.state === 'rejected' || p.state === 'failed'
         return (
-          <div key={p.id} style={{
-            fontSize: 'var(--text-xs)', lineHeight: 1.55,
-            color: bad ? 'var(--danger)' : 'var(--text-tertiary)',
-          }}>
+          <div key={p.id} className={`ord-push${bad ? ' ord-push--bad' : ''}`}>
             <strong>{p.product_name ?? p.product_id} — {STATE_LABEL[p.state].toLowerCase()}.</strong>{' '}
             {bad
               ? 'Nothing has been provisioned. Support has been given the reason and can move it on.'
@@ -420,27 +394,18 @@ function OrderDetailModal({ order, items, methods, onClose, bundleName }: {
             {stages.map((stage, i) => {
               const done = i <= currentStage
               return (
-                <div key={stage} style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
-                  <div style={{
-                    width: '24px', height: '24px', borderRadius: '50%',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    background: done ? 'var(--brand-accent-dark)' : 'var(--bg-alt)',
-                    color: done ? 'white' : 'var(--text-secondary)',
-                    flexShrink: 0,
-                  }}>
+                <div key={stage} className="ord-track">
+                  <div className={`ord-stage__dot ord-stage__dot--sm${done ? ' ord-stage__dot--done' : ''}`}>
                     {done ? <Check size={12} aria-hidden="true" /> : <Clock size={12} aria-hidden="true" />}
                   </div>
-                  <span style={{
-                    fontSize: 'var(--text-sm)', fontWeight: done ? 600 : 400,
-                    color: done ? 'var(--text)' : 'var(--text-secondary)',
-                  }}>
+                  <span className={`ord-track__label${done ? ' ord-stage__label--done' : ''}`}>
                     {stage}
                   </span>
                 </div>
               )
             })}
             {order.tracking_ref && (
-              <div className="ord-card__meta" style={{ marginTop: '8px', marginLeft: '34px' }}>
+              <div className="ord-card__meta ord-track__meta">
                 Carrier: {order.carrier} · Tracking: {order.tracking_ref}
               </div>
             )}
@@ -454,19 +419,19 @@ function OrderDetailModal({ order, items, methods, onClose, bundleName }: {
               ...(g.selectionId ? [
                 <div key={`b-${g.selectionId}`} className="ord-detail__line ord-detail__line--bundle">
                   <div>
-                    <div style={{ fontWeight: 600 }}>Bundle: {bundleName(g.selectionId)}</div>
+                    <div className="ord-strong">Bundle: {bundleName(g.selectionId)}</div>
                     <div className="ord-card__meta">Bought as one, at the bundle price; each part is sent and settled by its seller</div>
                   </div>
-                  <div style={{ fontWeight: 600 }}>{mny(g.lines.reduce((n, l) => n + l.price * l.quantity, 0))}</div>
+                  <div className="ord-strong">{mny(g.lines.reduce((n, l) => n + l.price * l.quantity, 0))}</div>
                 </div>,
               ] : []),
               ...g.lines.map((item) => (
               <div key={item.id} className={`ord-detail__line${g.selectionId ? ' ord-detail__line--in-bundle' : ''}`}>
                 <div>
-                  <div style={{ fontWeight: 500 }}>{item.product_name}</div>
+                  <div className="ord-medium">{item.product_name}</div>
                   <div className="ord-card__meta">Qty {item.quantity} · {mny(item.price)} each</div>
                 </div>
-                <div style={{ fontWeight: 600 }}>{mny(item.price * item.quantity)}</div>
+                <div className="ord-strong">{mny(item.price * item.quantity)}</div>
               </div>
               )),
             ])}
@@ -478,8 +443,8 @@ function OrderDetailModal({ order, items, methods, onClose, bundleName }: {
           {hasAddress && (
             <section className="ord-detail__section">
               <h3 className="ord-detail__h">Delivery address</h3>
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
-                <MapPin size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+              <div className="ord-address">
+                <MapPin size={16} aria-hidden="true" className="ord-address__icon" />
                 <div>
                   <div>{addr.line1}</div>
                   <div>{addr.city} {addr.pin}</div>
@@ -494,7 +459,7 @@ function OrderDetailModal({ order, items, methods, onClose, bundleName }: {
             <div className="ord-detail__row"><span>Before tax</span><span>{mny(order.subtotal)}</span></div>
             <div className="ord-detail__row"><span>Tax at {order.tax_rate}%</span><span>{mny(order.tax)}</span></div>
             <div className="ord-detail__row ord-detail__row--total"><span>Total</span><span>{mny(order.total)}</span></div>
-            <div className="ord-card__meta" style={{ marginTop: '4px' }}>
+            <div className="ord-card__meta ord-detail__paid">
               Paid by {paymentLabel(order.payment_method, methods)}
             </div>
           </section>

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { LifeBuoy, X } from 'lucide-react'
+import { LifeBuoy } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import type { Order } from '../types'
 import {
@@ -8,6 +8,9 @@ import {
 } from '../lib/orderTickets'
 import { attachFile } from '../lib/attachmentRepo'
 import { AttachmentPicker } from './AttachmentPicker'
+import { Dialog } from './ui/Dialog'
+import { Btn } from './ui/Btn'
+import { FormField, TextArea } from './operator/shared'
 
 /* Raising a ticket against an order. The rules — which categories exist, what
    severity each carries, what counts as a usable description, what may be
@@ -76,108 +79,60 @@ export function RaiseTicketModal({ order, raisedBy, onClose, onRaised }: {
   }
 
   return (
-    <div
-      onClick={onClose}
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 300, padding: '24px' }}
+    <Dialog
+      open onClose={onClose}
+      title={<span className="rt-title"><span className="rt-title__icon"><LifeBuoy size={20} aria-hidden="true" /></span>Get help with this order</span>}
+      description={<>{order.order_ref}{order.seller && ` · ${order.seller}`}</>}
+      footer={<>
+        <Btn variant="secondary" size="sm" onClick={onClose}>Cancel</Btn>
+        <Btn size="sm" onClick={submit} disabled={saving}>
+          {saving ? 'Raising…' : files.length ? `Raise ticket with ${files.length} file${files.length === 1 ? '' : 's'}` : 'Raise ticket'}
+        </Btn>
+      </>}
     >
-      <div
-        onClick={e => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-label={`Raise a ticket on ${order.order_ref}`}
-        style={{ background: 'white', borderRadius: 'var(--radius-lg)', width: '100%', maxWidth: '480px', boxShadow: 'var(--shadow-lg)', overflow: 'hidden' }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '20px 24px', borderBottom: '1px solid var(--border-light)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <LifeBuoy size={20} style={{ color: 'var(--brand-accent-dark)' }} />
-            <div>
-              <h2 style={{ fontSize: 'var(--text-base)', fontWeight: 700, margin: 0 }}>Get help with this order</h2>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
-                {order.order_ref}{order.seller && ` · ${order.seller}`}
-              </div>
-            </div>
+      <div className="av-form">
+        <div role="group" aria-labelledby="ticket-category">
+          <div id="ticket-category" className="c-field__label">What is this about?</div>
+          <div className="av-chips">
+            {TICKET_CATEGORIES.map(c => (
+              <button key={c} type="button" className="c-chip" onClick={() => setCategory(c)} aria-pressed={category === c}>
+                {c}
+              </button>
+            ))}
           </div>
-          <button onClick={onClose} aria-label="Close" style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-tertiary)' }}>
-            <X size={20} />
-          </button>
         </div>
 
-        <div style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div>
-            <label style={{ display: 'block', fontSize: 'var(--text-sm)', fontWeight: 600, marginBottom: '8px' }}>
-              What is this about?
-            </label>
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-              {TICKET_CATEGORIES.map(c => (
-                <button
-                  key={c}
-                  onClick={() => setCategory(c)}
-                  aria-pressed={category === c}
-                  style={{
-                    padding: '8px 14px', borderRadius: 'var(--radius)', cursor: 'pointer',
-                    fontSize: 'var(--text-sm)', fontWeight: 600,
-                    border: `1px solid ${category === c ? 'var(--brand-accent-dark)' : 'var(--border)'}`,
-                    background: category === c ? 'var(--brand-accent-dark)' : 'white',
-                    color: category === c ? 'white' : 'var(--text-secondary)',
-                  }}
-                >
-                  {c}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="ticket-note" style={{ display: 'block', fontSize: 'var(--text-sm)', fontWeight: 600, marginBottom: '8px' }}>
-              Tell us what happened
-            </label>
-            <textarea
-              id="ticket-note"
-              value={note}
-              onChange={e => { setNote(e.target.value); setError('') }}
-              rows={4}
-              placeholder="The parcel was marked delivered but nothing arrived."
-              style={{
-                width: '100%', padding: '10px 12px', borderRadius: 'var(--radius)',
-                border: '1px solid var(--border)', fontSize: 'var(--text-sm)',
-                fontFamily: 'inherit', resize: 'vertical',
-              }}
-            />
-          </div>
-
-          {/* Attachments. A photograph of a damaged parcel says in one glance
-              what a paragraph says badly, and the desk used to have to ask for
-              it by email. The markup was written here first; it now lives in
-              AttachmentPicker because the four other forms that ask for
-              evidence were offering a text box instead. */}
-          <AttachmentPicker
-            files={files}
-            onChange={setFiles}
-            disabled={saving}
-            onError={setError}
+        <FormField label="Tell us what happened" compact>
+          <TextArea
+            id="ticket-note"
+            value={note}
+            onChange={e => { setNote(e.target.value); setError('') }}
+            rows={4}
+            placeholder="The parcel was marked delivered but nothing arrived."
           />
+        </FormField>
 
-          {/* The promise being made, before it is made. */}
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', background: 'var(--bg-alt)', padding: '10px 12px', borderRadius: 'var(--radius)' }}>
-            Raised as <strong style={{ color: 'var(--text-secondary)' }}>{severity}</strong> — we aim to respond within {slaHours} hours.
-          </div>
+        {/* Attachments. A photograph of a damaged parcel says in one glance
+            what a paragraph says badly, and the desk used to have to ask for
+            it by email. The markup was written here first; it now lives in
+            AttachmentPicker because the four other forms that ask for
+            evidence were offering a text box instead. */}
+        <AttachmentPicker
+          files={files}
+          onChange={setFiles}
+          disabled={saving}
+          onError={setError}
+        />
 
-          {error && (
-            <div role="alert" style={{ fontSize: 'var(--text-sm)', color: 'var(--danger)' }}>{error}</div>
-          )}
-
-          {stage && (
-            <div role="status" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{stage}</div>
-          )}
+        {/* The promise being made, before it is made. */}
+        <div className="rt-promise">
+          Raised as <strong>{severity}</strong> — we aim to respond within {slaHours} hours.
         </div>
 
-        <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', padding: '16px 24px', borderTop: '1px solid var(--border-light)' }}>
-          <button onClick={onClose} className="btn btn-secondary btn-sm">Cancel</button>
-          <button onClick={submit} disabled={saving} className="btn btn-primary btn-sm">
-            {saving ? 'Raising…' : files.length ? `Raise ticket with ${files.length} file${files.length === 1 ? '' : 's'}` : 'Raise ticket'}
-          </button>
-        </div>
+        {error && <div role="alert" className="av-error av-error--md">{error}</div>}
+
+        {stage && <div role="status" className="av-hint">{stage}</div>}
       </div>
-    </div>
+    </Dialog>
   )
 }

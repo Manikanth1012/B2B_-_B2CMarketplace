@@ -11,6 +11,9 @@ import {
 } from '../lib/privacy'
 import { formatDateOnly } from '../lib/subscriptions'
 import { useMarket } from '../lib/MarketContext'
+import { StatusBadge } from './ui/StatusBadge'
+import { Btn } from './ui/Btn'
+import { TextInput } from './operator/shared'
 
 interface DataRequest { id: string; kind: string; raised: string; due: string; status: string }
 
@@ -136,136 +139,115 @@ export function PrivacyCard({ profile, showToast }: {
 
   return (
     <div className="av-panel">
-      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
-        <span style={{ color: 'var(--brand-accent-dark)' }}><ShieldCheck size={18} /></span>
-        <h2 style={{ fontWeight: 700, fontSize: 'var(--text-lg)' }}>Privacy</h2>
+      <div className="av-head">
+        <span className="av-head__icon"><ShieldCheck size={18} aria-hidden="true" /></span>
+        <h2 className="av-head__title">Privacy</h2>
       </div>
-      <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginBottom: '20px' }}>
+      <p className="av-lede">
         What sellers see, and what you can ask us for
       </p>
 
       {/* Stated, not switched. A toggle that cannot really stop the sharing — a seller
           shipping a parcel must have the address — would be worse than the sentence. */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '20px' }}>
+      <div className="av-list av-list--spaced av-list--tight">
         {SHARING.map(s => (
-          <div key={s.what} style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '12px' }}>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text)' }}>{s.what}</div>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', lineHeight: 1.45 }}>{s.detail}</div>
+          <div key={s.what} className="av-item__row">
+            <div className="av-item__main">
+              <div className="av-item__title av-item__title--plain">{s.what}</div>
+              <div className="av-item__sub av-item__sub--tertiary">{s.detail}</div>
             </div>
-            <span style={{
-              flexShrink: 0, padding: '2px 10px', borderRadius: '999px', fontSize: 'var(--text-xs)', fontWeight: 700,
-              background: s.shared ? '#DBEAFE' : '#DCFCE7', color: s.shared ? '#1D4ED8' : '#15803D',
-            }}>
+            <StatusBadge tone={s.shared ? 'info' : 'success'}>
               {s.shared ? 'Shared' : 'Never'}
-            </span>
+            </StatusBadge>
           </div>
         ))}
       </div>
 
-      <div style={{ borderTop: '1px solid var(--border-light)', paddingTop: '16px', marginBottom: '16px' }}>
-        <h3 style={{ fontSize: 'var(--text-sm)', fontWeight: 700, marginBottom: '8px' }}>A copy of your data</h3>
+      <div className="av-section av-section--spaced">
+        <h3 className="av-section__title">A copy of your data</h3>
         {requests.length > 0 ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px' }}>
+          <div className="av-list av-list--tight av-list--spaced">
             {requests.map(r => (
-              <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+              <div key={r.id} className="av-item__row av-item__row--center">
                 <div>
-                  <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{r.kind}</div>
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                  <div className="av-item__title">{r.kind}</div>
+                  <div className="av-item__sub av-item__sub--tertiary">
                     Raised {formatDateOnly(r.raised)} · {r.id}
                   </div>
                 </div>
-                <span style={{ flexShrink: 0, padding: '2px 10px', borderRadius: '999px', fontSize: 'var(--text-xs)', fontWeight: 700, background: '#FEF3C7', color: '#92400E' }}>
-                  Due {formatDateOnly(r.due)}
-                </span>
+                <StatusBadge tone="warning">Due {formatDateOnly(r.due)}</StatusBadge>
               </div>
             ))}
           </div>
         ) : (
-          <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', margin: '0 0 12px', lineHeight: 1.5 }}>
+          <p className="av-hint av-hint--spaced">
             You can ask for a copy of everything held about you. We have {CLOSURE_NOTICE_DAYS} days to answer,
             and it arrives as a download link to your registered email.
           </p>
         )}
 
         {asking ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <select value={kind} onChange={e => setKind(e.target.value as RequestKind)} style={selectStyle}>
+          <div className="av-form">
+            <select value={kind} onChange={e => setKind(e.target.value as RequestKind)} className="c-input" aria-label="Kind of request">
               {REQUEST_KINDS.map(k => <option key={k} value={k}>{k}</option>)}
             </select>
-            <ul style={{ margin: 0, paddingLeft: '18px', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', lineHeight: 1.6 }}>
+            <ul className="av-bullets">
               {REQUEST_IMPACT.map(i => <li key={i}>{i}</li>)}
             </ul>
-            <div style={{ display: 'flex', gap: '8px' }}>
-              <button onClick={raiseRequest} className="btn btn-primary btn-sm">Request my data</button>
-              <button onClick={() => setAsking(false)} className="btn btn-secondary btn-sm">Cancel</button>
+            <div className="av-form__actions">
+              <Btn size="sm" onClick={raiseRequest}>Request my data</Btn>
+              <Btn variant="secondary" size="sm" onClick={() => setAsking(false)}>Cancel</Btn>
             </div>
           </div>
         ) : (
-          <button onClick={() => setAsking(true)} className="btn btn-secondary btn-sm" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Download size={14} /> Request my data
-          </button>
+          <Btn variant="secondary" size="sm" onClick={() => setAsking(true)}>
+            <Download size={14} aria-hidden="true" /> Request my data
+          </Btn>
         )}
       </div>
 
-      <div style={{ borderTop: '1px solid var(--border-light)', paddingTop: '16px' }}>
-        <h3 style={{ fontSize: 'var(--text-sm)', fontWeight: 700, marginBottom: '8px' }}>Closing your account</h3>
+      <div className="av-section">
+        <h3 className="av-section__title">Closing your account</h3>
 
         {closure ? (
-          <div style={{ background: '#FEF3C7', border: '1px solid #FCD34D', borderRadius: 'var(--radius)', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: 'var(--text-sm)', color: '#92400E', fontWeight: 600 }}>
-              <TriangleAlert size={15} /> Closure scheduled for {formatDateOnly(closure)}
+          <div className="av-callout">
+            <div className="av-callout__title">
+              <TriangleAlert size={15} aria-hidden="true" /> Closure scheduled for {formatDateOnly(closure)}
             </div>
-            <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: '#92400E', lineHeight: 1.5 }}>
+            <p>
               Everything keeps working until then. You can stop this at any point.
             </p>
-            <button onClick={cancelClosure} className="btn btn-secondary btn-sm" style={{ alignSelf: 'flex-start' }}>
+            <Btn variant="secondary" size="sm" className="av-self-start" onClick={cancelClosure}>
               Keep my account
-            </button>
+            </Btn>
           </div>
         ) : closing ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <select value={reason} onChange={e => setReason(e.target.value)} style={selectStyle}>
+          <div className="av-form">
+            <select value={reason} onChange={e => setReason(e.target.value)} className="c-input" aria-label="Reason for closing">
               {CLOSURE_REASONS.map(r => <option key={r} value={r}>{r}</option>)}
             </select>
-            <ul style={{ margin: 0, paddingLeft: '18px', fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+            <ul className="av-bullets">
               {impact.map(i => <li key={i}>{i}</li>)}
             </ul>
-            <input
+            <TextInput
               value={typed}
               onChange={e => setTyped(e.target.value)}
               placeholder={`Type ${CLOSURE_CONFIRM_WORD} to confirm`}
               aria-label={`Type ${CLOSURE_CONFIRM_WORD} to confirm`}
-              style={selectStyle}
             />
-            <div style={{ display: 'flex', gap: '8px' }}>
-              <button
-                onClick={scheduleClosure}
-                disabled={!canScheduleClosure(typed)}
-                className="btn btn-sm"
-                style={{
-                  background: 'var(--danger)', color: 'white', border: 'none',
-                  opacity: canScheduleClosure(typed) ? 1 : 0.45,
-                  cursor: canScheduleClosure(typed) ? 'pointer' : 'not-allowed',
-                }}
-              >
+            <div className="av-form__actions">
+              <Btn variant="danger" size="sm" onClick={scheduleClosure} disabled={!canScheduleClosure(typed)}>
                 Schedule closure
-              </button>
-              <button onClick={() => setClosing(false)} className="btn btn-secondary btn-sm">Cancel</button>
+              </Btn>
+              <Btn variant="secondary" size="sm" onClick={() => setClosing(false)}>Cancel</Btn>
             </div>
           </div>
         ) : (
-          <button onClick={openClosure} className="btn btn-secondary btn-sm" style={{ color: 'var(--danger)' }}>
+          <Btn variant="secondary" size="sm" className="av-danger-btn" onClick={openClosure}>
             Close my account
-          </button>
+          </Btn>
         )}
       </div>
     </div>
   )
-}
-
-const selectStyle: React.CSSProperties = {
-  width: '100%', padding: '9px 12px', borderRadius: 'var(--radius)',
-  border: '1px solid var(--border)', fontSize: 'var(--text-sm)',
-  fontFamily: 'inherit', color: 'var(--text)', background: 'white',
 }

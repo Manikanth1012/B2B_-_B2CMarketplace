@@ -3,7 +3,8 @@ import {
   Wallet as WalletIcon, Plus, Lock, Zap, CreditCard, Landmark, Smartphone,
   Building2, ShieldCheck,
 } from 'lucide-react'
-import { SectionCard, EmptyState, Btn, Modal, FormField, TextInput, Select, toast, fmtDate } from './operator/shared'
+import { SectionCard, EmptyState, Btn, Modal, FormField, TextInput, Select, Table, TableRow, Td, toast, fmtDate } from './operator/shared'
+import { Spinner } from './ui/Spinner'
 import { Callout } from './OnboardingJourney'
 import { useMarket } from '../lib/MarketContext'
 import { loadMyWallet } from '../lib/walletRepo'
@@ -68,12 +69,12 @@ export function WalletCard({ paymentMethods, onChanged, title, intro, whose }: {
   }, [])
   useEffect(() => { void reload() }, [reload])
 
-  if (!my) return <div style={{ textAlign: 'center', padding: '30px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
+  if (!my) return <div className="av-loading-block"><Spinner size={24} /></div>
 
   if (!my.wallet) {
     return (
       <SectionCard title={title ?? 'Wallet'}>
-        <div style={{ padding: '16px 20px' }}>
+        <div className="wl-pad">
           <EmptyState message="No wallet on this account yet" />
         </div>
       </SectionCard>
@@ -96,39 +97,39 @@ export function WalletCard({ paymentMethods, onChanged, title, intro, whose }: {
       <SectionCard
         title={title ?? 'Wallet'}
         subtitle={`Opened ${fmtDate(w.opened)} · last movement ${fmtDate(w.last_move)} · held in ${w.currency}`}
-        action={<Btn size="sm" onClick={() => setAdding(true)}><Plus size={13} /> Top up</Btn>}>
-        <div style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+        action={<Btn size="sm" onClick={() => setAdding(true)}><Plus size={13} aria-hidden="true" /> Top up</Btn>}>
+        <div className="wl-pad wl-stack">
           {my.loadError && <Callout tone="danger">{my.loadError}</Callout>}
           {intro}
 
-          <div style={{ display: 'flex', gap: '10px', alignItems: 'baseline', flexWrap: 'wrap' }}>
-            <WalletIcon size={20} style={{ color: 'var(--text-tertiary)' }} />
-            <span style={{ fontSize: '30px', fontWeight: 800, lineHeight: 1 }}>{money(Number(w.balance))}</span>
-            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>available to spend</span>
+          <div className="wl-balance">
+            <span className="wl-balance__icon"><WalletIcon size={20} aria-hidden="true" /></span>
+            <span className="wl-balance__value">{money(Number(w.balance))}</span>
+            <span className="wl-balance__note">available to spend</span>
           </div>
 
           {/* The split, always. It is the difference between money you can get
               back and money you can only spend here. */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' }}>
-            <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '11px 13px' }}>
-              <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                <Lock size={12} style={{ color: 'var(--brand-navy)' }} />
-                <strong style={{ fontSize: 'var(--text-xs)' }}>
+          <div className="wl-pots">
+            <div className="wl-pot">
+              <div className="wl-pot__head">
+                <span className="wl-pot__icon"><Lock size={12} aria-hidden="true" /></span>
+                <strong>
                   {company ? 'The company\u2019s money' : 'Your money'} — {money(Number(w.cash))}
                 </strong>
               </div>
-              <p style={{ fontSize: '11px', color: 'var(--text-tertiary)', margin: '3px 0 0' }}>
+              <p className="wl-pot__text">
                 {company
                   ? 'What the account topped up and what was refunded here. Returnable to the account\u2019s own instrument on request, and on closure.'
                   : 'What you topped up and what was refunded here. You can ask for it back at any time, and it is returned if you close your account.'}
               </p>
             </div>
-            <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '11px 13px' }}>
-              <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                <Zap size={12} style={{ color: 'var(--success)' }} />
-                <strong style={{ fontSize: 'var(--text-xs)' }}>Credit — {money(Number(w.promo))}</strong>
+            <div className="wl-pot">
+              <div className="wl-pot__head">
+                <span className="wl-pot__icon wl-pot__icon--credit"><Zap size={12} aria-hidden="true" /></span>
+                <strong>Credit — {money(Number(w.promo))}</strong>
               </div>
-              <p style={{ fontSize: '11px', color: 'var(--text-tertiary)', margin: '3px 0 0' }}>
+              <p className="wl-pot__text">
                 {company
                   ? 'Points the account converted and goodwill from support. Spendable here, but it cannot be paid out as cash — so it goes first.'
                   : 'Points you converted and goodwill from support. Spendable here, but it cannot be paid out as cash — so spend it before your own money.'}
@@ -158,8 +159,8 @@ export function WalletCard({ paymentMethods, onChanged, title, intro, whose }: {
               customer most needs to be able to look up. */}
           {unfinished.length > 0 && (
             <div>
-              <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, marginBottom: '7px' }}>Payments that did not go through</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
+              <div className="wl-sub">Payments that did not go through</div>
+              <div className="av-list av-list--tight">
                 {unfinished.map(a => {
                   const d = describeAttempt(a, money)
                   return (
@@ -173,38 +174,32 @@ export function WalletCard({ paymentMethods, onChanged, title, intro, whose }: {
           )}
 
           <div>
-            <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, marginBottom: '7px' }}>Statement</div>
+            <div className="wl-sub">Statement</div>
             {statement.length === 0 ? (
               <EmptyState message="Top-ups, refunds and spend appear here" />
             ) : (
-              <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-md)' }}>
-                {statement.map((e, i) => {
+              <Table headers={['Date', 'What', { label: 'Amount', align: 'right' }, { label: 'Balance', align: 'right' }]}>
+                {statement.map(e => {
                   const src = my.sources.find(s => s.id === e.source)
                   return (
-                    <div key={e.id} style={{
-                      display: 'flex', gap: '10px', padding: '9px 12px', alignItems: 'baseline', flexWrap: 'wrap',
-                      borderTop: i === 0 ? 'none' : '1px solid var(--border-light)',
-                    }}>
-                      <span style={{ fontSize: '10px', color: 'var(--text-tertiary)', minWidth: '76px' }}>{fmtDate(e.when_date)}</span>
-                      <div style={{ flex: 1, minWidth: '160px' }}>
-                        <div style={{ fontSize: 'var(--text-xs)' }}>{e.what}</div>
-                        <div style={{ fontSize: '10px', color: e.pot === 'cash' ? 'var(--brand-navy)' : 'var(--success)' }}>
+                    <TableRow key={e.id}>
+                      <Td kind="date">{fmtDate(e.when_date)}</Td>
+                      <Td kind="text">
+                        <div>{e.what}</div>
+                        <div className={`wl-pot__text${e.pot === 'cash' ? '' : ' wl-pot__text--credit'}`}>
                           {e.pot === 'cash' ? 'Your money' : 'Credit'} · {src?.label ?? e.source}
                         </div>
-                      </div>
-                      <span style={{
-                        fontSize: 'var(--text-xs)', fontWeight: 700, minWidth: '70px', textAlign: 'right',
-                        color: Number(e.amount) < 0 ? 'var(--text-secondary)' : 'var(--success)',
-                      }}>
-                        {Number(e.amount) < 0 ? '−' : '+'}{money(Math.abs(Number(e.amount)))}
-                      </span>
-                      <span style={{ fontSize: '10px', color: 'var(--text-tertiary)', minWidth: '72px', textAlign: 'right' }}>
-                        {money(e.balance)}
-                      </span>
-                    </div>
+                      </Td>
+                      <Td kind="num">
+                        <span className={Number(e.amount) < 0 ? 'wl-out' : 'wl-in'}>
+                          {Number(e.amount) < 0 ? '−' : '+'}{money(Math.abs(Number(e.amount)))}
+                        </span>
+                      </Td>
+                      <Td kind="num">{money(e.balance)}</Td>
+                    </TableRow>
                   )
                 })}
-              </div>
+              </Table>
             )}
           </div>
         </div>
@@ -340,7 +335,7 @@ function TopUpDialog({ my, money, methods: saved, onClose, onDone }: {
           {busy ? 'Starting…' : `Pay ${money(Math.max(0, value))}`}
         </Btn>
       </>}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      <div className="wl-stack">
         <Callout tone="info">
           What you add is your own money. It stays yours — you can ask for it back at any time, and it is
           returned to the card or account it came from if you close your account.
@@ -353,16 +348,10 @@ function TopUpDialog({ my, money, methods: saved, onClose, onDone }: {
         {!start.ok && <Callout tone="warning" title="A payment is already in progress">{start.reason}</Callout>}
         {start.ok && start.note && <Callout tone="warning">{start.note}</Callout>}
 
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+        <div className="av-chips">
           {chips.map(v => (
-            <button key={v} onClick={() => setAmount(String(v))}
-                    style={{
-                      padding: '7px 14px', borderRadius: 'var(--radius)', cursor: 'pointer',
-                      fontSize: 'var(--text-sm)', fontWeight: 700, whiteSpace: 'nowrap',
-                      border: `1px solid ${amount === String(v) ? 'var(--brand-navy)' : 'var(--border)'}`,
-                      background: amount === String(v) ? 'var(--brand-navy)' : 'white',
-                      color: amount === String(v) ? 'white' : 'var(--text-secondary)',
-                    }}>{money(v)}</button>
+            <button key={v} type="button" className="c-chip" aria-pressed={amount === String(v)}
+                    onClick={() => setAmount(String(v))}>{money(v)}</button>
           ))}
         </div>
 
@@ -373,31 +362,27 @@ function TopUpDialog({ my, money, methods: saved, onClose, onDone }: {
 
         <FormField label="Pay with" required>
           {!catalogue ? (
-            <div className="spinner" style={{ margin: '6px 0' }} />
+            <Spinner size={18} />
           ) : offers.length === 0 ? (
             <Callout tone="warning">
               No way to pay is set up for this market yet. Support can take the top-up over the phone.
             </Callout>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
+            <div className="av-list av-list--tight">
               {offers.map(o => {
                 const on = chosen === o.method.id
                 return (
-                  <button key={o.method.id}
+                  <button key={o.method.id} type="button"
                           onClick={() => { setChosen(o.method.id); setSavedCard(null) }}
-                          style={{
-                            textAlign: 'left', cursor: 'pointer', padding: '11px 13px',
-                            borderRadius: 'var(--radius-md)', background: on ? 'var(--bg-alt)' : 'white',
-                            border: `1px solid ${on ? 'var(--brand-navy)' : 'var(--border)'}`,
-                          }}>
-                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                          className={`wl-offer${on ? ' wl-offer--on' : ''}`}>
+                    <div className="wl-offer__head">
                       <MethodIcon kind={o.method.kind} />
-                      <strong style={{ fontSize: 'var(--text-sm)' }}>{o.method.label}</strong>
-                      <span style={{ fontSize: '10px', color: 'var(--text-tertiary)' }}>
+                      <strong>{o.method.label}</strong>
+                      <span className="wl-pot__text">
                         via {o.provider} · {o.method.typical}
                       </span>
                     </div>
-                    <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '3px' }}>
+                    <div className="wl-pot__text">
                       {o.method.blurb}
                     </div>
                   </button>
@@ -438,5 +423,5 @@ function MethodIcon({ kind }: { kind: MethodKind }) {
     : kind === 'upi' ? Smartphone
     : kind === 'mobile_money' ? Smartphone
     : Building2
-  return <Icon size={15} style={{ color: 'var(--brand-navy)' }} />
+  return <span className="wl-pot__icon"><Icon size={15} aria-hidden="true" /></span>
 }

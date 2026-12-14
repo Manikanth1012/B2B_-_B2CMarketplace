@@ -6,6 +6,7 @@ import {
   myRules, byCategory, summarisePrefs, toggleKind, validatePreference, orderKinds,
   filterLog, notDelivered, explain, when, STATE_LABEL, PERSONA_LABEL,
 } from '../lib/notifications'
+import { Btn } from './ui/Btn'
 import type { Persona, KindId, Effective, LogState, LogEntry } from '../lib/notifications'
 
 /* One preferences screen, shared by the seller, the enterprise buyer and the
@@ -43,7 +44,7 @@ export function NotificationPreferencesView({
   }
 
   if (!book) {
-    return <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-tertiary)' }}>Loading your preferences…</div>
+    return <div className="np-loading">Loading your preferences…</div>
   }
 
   const scope: 'user' | 'partner' = partnerId ? 'partner' : 'user'
@@ -85,7 +86,7 @@ export function NotificationPreferencesView({
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div className="np-stack">
       <Banner>
         Pick what reaches you and where. The switch turns a whole subject off; the chips beside it decide which
         channels the ones you keep are sent on.
@@ -97,23 +98,15 @@ export function NotificationPreferencesView({
       </Banner>
 
       {note && (
-        <div style={{
-          padding: '10px 12px', borderRadius: 'var(--radius-md)', fontSize: 'var(--text-sm)',
-          background: note.bad ? 'var(--danger-bg)' : 'var(--success-bg)',
-          color: note.bad ? 'var(--danger)' : 'var(--success)',
-          borderLeft: `3px solid ${note.bad ? 'var(--danger)' : 'var(--success)'}`,
-        }}>{note.text}</div>
+        <div className={`np-note${note.bad ? ' np-note--bad' : ''}`}>{note.text}</div>
       )}
 
       {book.loadError && (
-        <div style={{
-          padding: '10px 12px', borderRadius: 'var(--radius-md)', fontSize: 'var(--text-sm)',
-          background: 'var(--danger-bg)', color: 'var(--danger)',
-        }}>{book.loadError}</div>
+        <div className="np-note np-note--bad np-note--plain">{book.loadError}</div>
       )}
 
       {groups.map(group => (
-        <Panel key={group.category} icon={<Bell size={18} />} title={group.category}>
+        <Panel key={group.category} icon={<Bell size={18} aria-hidden="true" />} title={group.category}>
           <div>
             {group.items.map(e => {
               const templates = book.templates.filter(t => t.rule_id === e.rule.id)
@@ -134,29 +127,26 @@ export function NotificationPreferencesView({
       ))}
 
       {mine.length === 0 && (
-        <Panel icon={<Bell size={18} />} title="Nothing is set up yet">
-          <div style={{ padding: '16px 0', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+        <Panel icon={<Bell size={18} aria-hidden="true" />} title="Nothing is set up yet">
+          <div className="np-empty">
             The marketplace has not published any notifications for {PERSONA_LABEL[persona].toLowerCase()} yet.
           </div>
         </Panel>
       )}
 
       <Panel
-        icon={<History size={18} />}
+        icon={<History size={18} aria-hidden="true" />}
         title="What was actually sent to you"
         subtitle={`${book.log.length} messages · including anything we decided not to send, and why`}
         action={
-          <button onClick={() => setShowHistory(s => !s)} style={{
-            display: 'flex', alignItems: 'center', gap: '4px', border: 'none', background: 'none',
-            cursor: 'pointer', fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--brand-accent-dark)',
-          }}>
+          <Btn variant="tertiary" size="sm" onClick={() => setShowHistory(s => !s)} aria-expanded={showHistory}>
             {showHistory ? 'Hide' : 'Show'}
-            <ChevronDown size={14} style={{ transform: showHistory ? 'rotate(180deg)' : 'none', transition: 'transform 150ms' }} />
-          </button>
+            <span className={`np-chev${showHistory ? ' np-chev--open' : ''}`}><ChevronDown size={14} aria-hidden="true" /></span>
+          </Btn>
         }
       >
         {showHistory ? <HistoryList log={book.log} /> : (
-          <div style={{ padding: '12px 0', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+          <div className="np-empty">
             {notDelivered(book.log).length > 0
               ? `${notDelivered(book.log).length} of these never reached you. Open the list to see why.`
               : 'Everything we sent got through.'}
@@ -164,7 +154,7 @@ export function NotificationPreferencesView({
         )}
       </Panel>
 
-      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', lineHeight: 1.6 }}>
+      <div className="np-foot">
         Anything about a payment failing, a service being interrupted or a price changing is always sent,
         whatever is set here — you would want to know, and in most places we are required to tell you. Those
         subjects still let you choose the channel, as long as one is left on.
@@ -188,40 +178,37 @@ function RuleRow({ entry, busy, sample, onEnabled, onKind, onReset }: {
   const allowed = orderKinds(rule.kinds)
 
   return (
-    <div data-rule={rule.id} style={{ padding: '16px 0', borderBottom: '1px solid var(--border-light, var(--border))', opacity: busy ? 0.6 : 1 }}>
-      <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
-        <div style={{ flex: '1 1 260px', minWidth: 0 }}>
-          <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', marginBottom: '2px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+    <div data-rule={rule.id} className={`np-rule${busy ? ' np-rule--busy' : ''}`}>
+      <div className="np-rule__row">
+        <div className="np-rule__main">
+          <div className="np-rule__name">
             {rule.name}
             {rule.mandatory && (
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--info)' }}>
-                <Lock size={10} /> always sent
+              <span className="np-rule__flag np-rule__flag--info">
+                <Lock size={10} aria-hidden="true" /> always sent
               </span>
             )}
             {entry.customised && (
-              <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-tertiary)' }}>you changed this</span>
+              <span className="np-rule__flag">you changed this</span>
             )}
           </div>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', lineHeight: 1.5 }}>{rule.why}</div>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '3px', display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <div className="np-rule__why">{rule.why}</div>
+          <div className="np-rule__meta">
             <span>{rule.throttle}</span>
             <span>Goes to: {rule.audience}</span>
             <span>Last sent: {rule.last_sent ?? 'never'}</span>
-            <button onClick={() => setOpen(o => !o)} style={{
-              border: 'none', background: 'none', padding: 0, cursor: 'pointer',
-              fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--brand-accent-dark)',
-            }}>{open ? 'Hide the wording' : 'See what it says'}</button>
+            <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} className="np-link">
+              {open ? 'Hide the wording' : 'See what it says'}
+            </button>
             {entry.pref && (
-              <button onClick={onReset} style={{
-                border: 'none', background: 'none', padding: 0, cursor: 'pointer',
-                display: 'inline-flex', alignItems: 'center', gap: '3px',
-                fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-tertiary)',
-              }}><RotateCcw size={10} /> Back to default</button>
+              <button type="button" onClick={onReset} className="np-link np-link--quiet">
+                <RotateCcw size={10} aria-hidden="true" /> Back to default
+              </button>
             )}
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+        <div className="np-chips">
           {allowed.map(k => {
             const on = entry.kinds.includes(k)
             const last = on && entry.kinds.length === 1
@@ -229,27 +216,21 @@ function RuleRow({ entry, busy, sample, onEnabled, onKind, onReset }: {
             return (
               <button
                 key={k}
+                type="button"
                 onClick={() => onKind(k)}
                 disabled={busy}
+                aria-pressed={on}
                 title={stuck
                   ? rule.mandatory
                     ? 'This has to reach you somewhere — add another channel first'
                     : 'It would have nowhere to go. Turn the whole subject off instead.'
                   : undefined}
-                style={{
-                  display: 'flex', alignItems: 'center', gap: '4px',
-                  padding: '6px 12px', borderRadius: 'var(--radius-full)',
-                  /* With the whole subject off, a chosen channel is drawn as an
-                     outline rather than faded to 45%: faded white-on-teal was
-                     2.32:1, and the chip is still a live control. */
-                  border: `1px ${on && !entry.enabled ? 'dashed' : 'solid'} ${on ? 'var(--brand-accent-dark)' : 'var(--border)'}`,
-                  background: on && entry.enabled ? 'var(--brand-accent-dark)' : 'var(--surface, white)',
-                  color: on && entry.enabled ? 'white' : on ? 'var(--brand-accent-dark)' : 'var(--text-secondary)',
-                  fontSize: 'var(--text-xs)', fontWeight: 600,
-                  cursor: busy ? 'wait' : 'pointer',
-                }}
+                /* With the whole subject off, a chosen channel is drawn as an
+                   outline rather than faded to 45%: faded white-on-teal was
+                   2.32:1, and the chip is still a live control. */
+                className={`c-chip np-chip${on && !entry.enabled ? ' np-chip--idle' : ''}${busy ? ' np-chip--busy' : ''}`}
               >
-                {on ? <Check size={12} /> : <Minus size={12} />}
+                {on ? <Check size={12} aria-hidden="true" /> : <Minus size={12} aria-hidden="true" />}
                 {k}
               </button>
             )
@@ -257,43 +238,28 @@ function RuleRow({ entry, busy, sample, onEnabled, onKind, onReset }: {
         </div>
 
         <button
-          className="np-switch"
+          type="button"
+          className={`np-switch${entry.enabled ? ' np-switch--on' : ''}`}
           onClick={() => onEnabled(!entry.enabled)}
           disabled={busy || rule.mandatory}
           aria-label={`Turn ${rule.name} ${entry.enabled ? 'off' : 'on'}`}
           title={rule.mandatory ? 'This one cannot be switched off — choose where it reaches you instead' : undefined}
-          style={{
-            width: '44px', height: '24px', borderRadius: '12px', flexShrink: 0,
-            background: entry.enabled ? 'var(--brand-accent-dark)' : 'var(--border)',
-            border: 'none', cursor: rule.mandatory ? 'not-allowed' : 'pointer',
-            position: 'relative', transition: 'background 200ms ease',
-            opacity: rule.mandatory ? 0.6 : 1,
-          }}
         >
-          <div style={{
-            position: 'absolute', top: '3px', left: entry.enabled ? '23px' : '3px',
-            width: '18px', height: '18px', borderRadius: '50%', background: 'white',
-            transition: 'left 200ms ease',
-          }} />
+          <span className="np-switch__thumb" aria-hidden="true" />
         </button>
       </div>
 
       {open && (
-        <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div className="np-sample-list">
           {sample.filter(s => entry.kinds.includes(s.kind_id)).map(s => (
-            <div key={s.kind_id} style={{
-              padding: '10px 12px', borderRadius: 'var(--radius-md)',
-              background: 'var(--bg-alt)', border: '1px solid var(--border)',
-            }}>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', fontWeight: 700, marginBottom: '4px' }}>
-                {s.kind_id.toUpperCase()}
-              </div>
-              <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700 }}>{s.subject}</div>
-              <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>{s.body}</div>
+            <div key={s.kind_id} className="np-sample">
+              <div className="np-sample__kind">{s.kind_id.toUpperCase()}</div>
+              <div className="np-sample__subject">{s.subject}</div>
+              <div className="np-sample__body">{s.body}</div>
             </div>
           ))}
           {sample.filter(s => entry.kinds.includes(s.kind_id)).length === 0 && (
-            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)' }}>
+            <div className="np-empty">
               Nothing is going out on this while every channel is off.
             </div>
           )}
@@ -309,43 +275,30 @@ function HistoryList({ log }: { log: LogEntry[] }) {
   const [state, setState] = useState<LogState | 'all'>('all')
   const rows = filterLog(log, { state })
 
-  const tone: Record<LogState, string> = {
-    delivered: 'var(--success)', sent: 'var(--info)', queued: 'var(--text-tertiary)',
-    failed: 'var(--danger)', suppressed: 'var(--warning)',
-  }
-
   return (
     <div>
-      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', padding: '4px 0 12px' }}>
+      <div className="np-chips np-chips--history">
         {(['all', 'delivered', 'failed', 'suppressed'] as const).map(s => (
-          <button key={s} onClick={() => setState(s)} style={{
-            padding: '4px 12px', borderRadius: 'var(--radius-full)', cursor: 'pointer',
-            border: `1px solid ${state === s ? 'var(--brand-accent)' : 'var(--border)'}`,
-            background: state === s ? 'var(--brand-accent-dark)' : 'transparent',
-            color: state === s ? 'white' : 'var(--text-secondary)',
-            fontSize: 'var(--text-xs)', fontWeight: 600,
-          }}>
+          <button key={s} type="button" className="c-chip" aria-pressed={state === s} onClick={() => setState(s)}>
             {s === 'all' ? 'Everything' : STATE_LABEL[s]}
             {' '}({s === 'all' ? log.length : log.filter(e => e.state === s).length})
           </button>
         ))}
       </div>
 
-      {rows.length === 0 && (
-        <div style={{ padding: '12px 0', fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)' }}>Nothing here.</div>
-      )}
+      {rows.length === 0 && <div className="np-empty">Nothing here.</div>}
 
       {rows.map(e => (
-        <div key={e.id} style={{ padding: '12px 0', borderTop: '1px solid var(--border-light, var(--border))' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
-            <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>{e.subject}</div>
-            <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: tone[e.state], whiteSpace: 'nowrap' }}>
+        <div key={e.id} className="np-log">
+          <div className="np-log__head">
+            <div className="np-log__subject">{e.subject}</div>
+            <div className={`np-log__state np-log__state--${e.state}`}>
               {STATE_LABEL[e.state]} · {e.kind_id} · {when(e.sent_at)}
             </div>
           </div>
-          <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', marginTop: '2px', lineHeight: 1.5 }}>{e.body}</div>
+          <div className="np-log__body">{e.body}</div>
           {(e.state === 'failed' || e.state === 'suppressed') && (
-            <div style={{ fontSize: 'var(--text-xs)', color: tone[e.state], marginTop: '4px' }}>{explain(e)}</div>
+            <div className={`np-log__why np-log__state--${e.state}`}>{explain(e)}</div>
           )}
         </div>
       ))}
@@ -363,16 +316,13 @@ function Panel({ icon, title, subtitle, action, children }: {
   action?: React.ReactNode; children: React.ReactNode
 }) {
   return (
-    <div style={{
-      background: 'var(--surface, white)', border: '1px solid var(--border)',
-      borderRadius: 'var(--radius-lg)', padding: '20px 24px',
-    }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', marginBottom: '8px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <span style={{ color: 'var(--brand-accent-dark)', display: 'flex' }}>{icon}</span>
+    <div className="np-panel">
+      <div className="np-panel__head">
+        <div className="np-panel__title">
+          <span className="np-panel__icon">{icon}</span>
           <div>
-            <div style={{ fontWeight: 700, fontSize: 'var(--text-base)' }}>{title}</div>
-            {subtitle && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{subtitle}</div>}
+            <div className="np-panel__name">{title}</div>
+            {subtitle && <div className="np-panel__sub">{subtitle}</div>}
           </div>
         </div>
         {action}
@@ -384,12 +334,9 @@ function Panel({ icon, title, subtitle, action, children }: {
 
 function Banner({ children }: { children: React.ReactNode }) {
   return (
-    <div style={{
-      background: 'var(--bg-alt)', borderRadius: 'var(--radius-lg)', padding: '16px 20px',
-      display: 'flex', gap: '12px', alignItems: 'flex-start',
-    }}>
-      <Bell size={20} style={{ color: 'var(--brand-accent-dark)', flexShrink: 0, marginTop: 2 }} />
-      <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.6 }}>{children}</div>
+    <div className="np-banner">
+      <span className="np-banner__icon"><Bell size={20} aria-hidden="true" /></span>
+      <div className="np-banner__text">{children}</div>
     </div>
   )
 }

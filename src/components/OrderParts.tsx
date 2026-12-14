@@ -30,7 +30,7 @@ export function OrderParts({ parts, showSeller = true }: {
 }) {
   if (parts.length === 0) return null
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+    <div className="opart-list">
       {parts.map(p => <PartRail key={p.id} part={p} showSeller={showSeller} />)}
     </div>
   )
@@ -44,25 +44,18 @@ function PartRail({ part, showSeller }: { part: Part; showSeller: boolean }) {
   const bad = part.state === 'failed'
 
   return (
-    <div style={{
-      border: `1px solid ${bad ? 'var(--danger)' : 'var(--border-light)'}`,
-      borderRadius: 'var(--radius)', padding: '10px 12px',
-      background: bad ? 'var(--danger-bg)' : 'transparent',
-    }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: off ? 0 : '10px' }}>
-        <Icon size={14} style={{ color: 'var(--text-tertiary)', flexShrink: 0 }} />
-        <span style={{ fontSize: 'var(--text-xs)', fontWeight: 700 }}>
+    <div className={`opart${bad ? ' opart--bad' : ''}`}>
+      <div className={`opart__head${off ? '' : ' opart__head--rail'}`}>
+        <span className="opart__icon"><Icon size={14} aria-hidden="true" /></span>
+        <span className="opart__kind">
           {KIND_NOUN[part.kind] ?? part.kind}
         </span>
         {showSeller && (
-          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+          <span className="opart__seller">
             from {part.seller}
           </span>
         )}
-        <span style={{
-          marginLeft: 'auto', fontSize: 'var(--text-xs)', fontWeight: 600,
-          color: bad ? 'var(--danger)' : 'var(--text-secondary)',
-        }}>
+        <span className={`opart__state${bad ? ' opart__state--bad' : ''}`}>
           {labelFor(part)}
         </span>
       </div>
@@ -70,42 +63,28 @@ function PartRail({ part, showSeller }: { part: Part; showSeller: boolean }) {
       {/* A part that failed or was refunded is not partway along a road, so it
           gets a sentence rather than a rail with an arbitrary position on it. */}
       {off ? (
-        <div style={{ display: 'flex', gap: '6px', alignItems: 'center', fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: '6px' }}>
-          <AlertTriangle size={12} style={{ color: bad ? 'var(--danger)' : 'var(--warning)', flexShrink: 0 }} />
+        <div className="opart__note">
+          <span className={`opart__warn${bad ? ' opart__warn--bad' : ''}`}><AlertTriangle size={12} aria-hidden="true" /></span>
           {bad
             ? 'This part could not be fulfilled. Nothing else on the order is affected.'
             : 'This part was refunded.'}
         </div>
       ) : (
-        <div style={{ display: 'flex', alignItems: 'center' }}>
+        <div className="opart__rail">
           {rail.map((state, i) => {
             const done = i <= at
             const last = i === rail.length - 1
             return (
-              <div key={state} style={{ display: 'flex', alignItems: 'center', flex: last ? '0 0 auto' : '1 1 0' }}>
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px', flexShrink: 0 }}>
-                  <div style={{
-                    width: '20px', height: '20px', borderRadius: '50%',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    background: done ? 'var(--brand-accent-dark)' : 'var(--bg-alt)',
-                    color: done ? 'white' : 'var(--text-tertiary)',
-                  }}>
-                    {done ? <Check size={11} /> : <Clock size={11} />}
+              <div key={state} className={`opart__step${last ? ' opart__step--last' : ''}`}>
+                <div className="opart__node">
+                  <div className={`opart__dot${done ? ' opart__dot--done' : ''}`}>
+                    {done ? <Check size={11} aria-hidden="true" /> : <Clock size={11} aria-hidden="true" />}
                   </div>
-                  <span style={{
-                    fontSize: '10px', whiteSpace: 'nowrap',
-                    fontWeight: i === at ? 700 : 400,
-                    color: done ? 'var(--text)' : 'var(--text-tertiary)',
-                  }}>
+                  <span className={`opart__label${i === at ? ' opart__label--now' : ''}${done ? ' opart__label--done' : ''}`}>
                     {labelFor({ kind: part.kind, state })}
                   </span>
                 </div>
-                {!last && (
-                  <div style={{
-                    flex: 1, height: '2px', margin: '0 4px', marginBottom: '14px',
-                    background: i < at ? 'var(--brand-accent)' : 'var(--border-light)',
-                  }} />
-                )}
+                {!last && <div className={`opart__bar${i < at ? ' opart__bar--done' : ''}`} />}
               </div>
             )
           })}
@@ -116,8 +95,8 @@ function PartRail({ part, showSeller }: { part: Part; showSeller: boolean }) {
           used to carry one tracking number for the whole order — on a mixed
           basket it was the handset's, printed under the eSIM as well. */}
       {part.tracking_ref && (
-        <div style={{ display: 'flex', gap: '6px', alignItems: 'center', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '8px' }}>
-          <Truck size={12} /> {part.carrier} · {part.tracking_ref}
+        <div className="opart__carriage">
+          <Truck size={12} aria-hidden="true" /> {part.carrier} · {part.tracking_ref}
         </div>
       )}
     </div>

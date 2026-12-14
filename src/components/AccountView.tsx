@@ -42,6 +42,8 @@ import type { RefundPolicy, RefundReason, RefundThreshold } from '../lib/refunds
 import { AccountPage } from './account/AccountPage'
 import { AccountTabs } from './account/AccountTabs'
 import { BentoCard, Dialog, StatusBadge } from './ui'
+import { Btn } from './ui/Btn'
+import { ConfirmDialog } from './ui/ConfirmDialog'
 import { statusTone } from '../lib/consoleTone'
 import { loadRequesterSla } from '../lib/ticketSlaRepo'
 import type { RequesterSla } from '../lib/ticketSlaRepo'
@@ -67,19 +69,12 @@ function fmtPts(n: number): string {
 
 /* The grey was #6B7280, 4.48:1 on the --bg-alt chip it sits on — just under
    AA for small text. --text-secondary is the same grey family at 7:1. */
-const SEV_COLORS: Record<string, string> = {
-  info: 'var(--text-secondary)',
-  warning: 'var(--warning)',
-  high: 'var(--danger)',
-  low: 'var(--text-secondary)',
-  normal: 'var(--text-secondary)',
-}
-
-const REFUND_STATES: Record<string, { label: string; color: string; bg: string }> = {
-  pending: { label: 'Pending', color: 'var(--warning)', bg: '#FEF3C7' },
-  refunded: { label: 'Refunded', color: 'var(--success)', bg: '#DCFCE7' },
-  partial: { label: 'Partial', color: 'var(--warning)', bg: '#FEF3C7' },
-  declined: { label: 'Declined', color: 'var(--danger)', bg: '#FEE2E2' },
+const SEV_TONES: Record<string, 'neutral' | 'warning' | 'danger'> = {
+  info: 'neutral',
+  warning: 'warning',
+  high: 'danger',
+  low: 'neutral',
+  normal: 'neutral',
 }
 
 export function AccountView({ initialTab, onWatchesChanged }: {
@@ -290,40 +285,32 @@ function ProfileTab({ profile, showToast, onWatchesChanged }: {
       <div className="av-grid">
         {/* Profile card */}
         <BentoCard className="av-card" headingLevel={2} title={<CardTitle icon={<User size={18} />}>Personal details</CardTitle>}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div className="av-col">
             <Field label="Full name" icon={<User size={14} />}>
-              <input style={inputStyle} value={name} onChange={(e) => setName(e.target.value)} />
+              <input className="c-input" value={name} onChange={(e) => setName(e.target.value)} />
             </Field>
             <Field label="Email" icon={<Mail size={14} />}>
-              <input style={inputStyle} value={email} onChange={(e) => setEmail(e.target.value)} />
+              <input className="c-input" value={email} onChange={(e) => setEmail(e.target.value)} />
             </Field>
             <Field label="Phone" icon={<Phone size={14} />}>
-              <input style={inputStyle} value={phone} onChange={(e) => setPhone(e.target.value)} />
+              <input className="c-input" value={phone} onChange={(e) => setPhone(e.target.value)} />
             </Field>
             <Field label="City" icon={<MapPin size={14} />}>
-              <input style={inputStyle} value={city} onChange={(e) => setCity(e.target.value)} />
+              <input className="c-input" value={city} onChange={(e) => setCity(e.target.value)} />
             </Field>
             <Field label="Date of birth" icon={<Cake size={14} />}>
-              <input style={inputStyle} type="date" value={dob}
+              <input className="c-input" type="date" value={dob}
                      max={new Date().toISOString().slice(0, 10)}
                      onChange={(e) => setDob(e.target.value)} />
-              <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
+              <p className="av-muted av-mt-4">
                 {dob
                   ? `${dobLine(dob)} · ${sourceLine((profile.dob_source ?? 'self') as DobSource)}`
                   : `Optional. We ask because a mobile number cannot be issued in your own name until you are ${ADULT}.`}
               </p>
             </Field>
-            <button
-              onClick={save}
-              disabled={saving}
-              style={{
-                ...btnPrimary,
-                cursor: saving ? 'not-allowed' : 'pointer',
-                alignSelf: 'flex-start',
-              }}
-            >
+            <Btn className="av-self-start" onClick={save} disabled={saving}>
               {saving ? 'Saving…' : 'Save changes'}
-            </button>
+            </Btn>
           </div>
         </BentoCard>
 
@@ -331,10 +318,10 @@ function ProfileTab({ profile, showToast, onWatchesChanged }: {
             marketplace writes to this customer in; the marketplace serves India, UAE
             and Kenya, so the options are those regions'. */}
         <BentoCard className="av-card" headingLevel={2} title={<CardTitle icon={<Globe size={18} />}>Preferences</CardTitle>} text="How we talk to you">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div className="av-col">
             <Field label="Preferred language" icon={<Globe size={14} />}>
               <select
-                style={inputStyle}
+                className="c-input"
                 value={language}
                 onChange={(e) => { setLanguage(e.target.value as typeof language); savePreference('language', e.target.value, 'Preferred language') }}
               >
@@ -343,14 +330,14 @@ function ProfileTab({ profile, showToast, onWatchesChanged }: {
             </Field>
             <Field label="Time zone" icon={<Clock size={14} />}>
               <select
-                style={inputStyle}
+                className="c-input"
                 value={timeZone}
                 onChange={(e) => { setTimeZone(e.target.value); savePreference('timeZone', e.target.value, 'Time zone') }}
               >
                 {TIME_ZONES.map(t => <option key={t} value={t}>{t}</option>)}
               </select>
             </Field>
-            <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', margin: 0, lineHeight: 1.5 }}>
+            <p className="av-hint">
               Bills, order updates and support replies follow your language. Changes save straight away.
             </p>
           </div>
@@ -369,7 +356,7 @@ function ProfileTab({ profile, showToast, onWatchesChanged }: {
 
         {/* Account summary */}
         <BentoCard className="av-card" headingLevel={2} title={<CardTitle icon={<Star size={18} />}>Account summary</CardTitle>}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div className="av-list">
             <SummaryRow label="Customer ID" value={profile.customer_id} />
             <SummaryRow label="Member since" value={profile.since} />
             <SummaryRow label="Tier"
@@ -554,47 +541,44 @@ function PasswordModal({ profile, onClose, showToast }: { profile: ConsumerProfi
 
   return (
     <Dialog open title="Change password" onClose={onClose}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div className="av-col">
         <Field label="Current password" icon={<Lock size={14} />}>
-          <input type="password" style={inputStyle} value={cur} onChange={(e) => setCur(e.target.value)} placeholder="Enter current password" />
+          <input type="password" className="c-input" value={cur} onChange={(e) => setCur(e.target.value)} placeholder="Enter current password" />
         </Field>
         <Field label="New password" icon={<Lock size={14} />}>
-          <input type="password" style={inputStyle} value={nw} onChange={(e) => setNw(e.target.value)} placeholder="At least 12 characters" />
+          <input type="password" className="c-input" value={nw} onChange={(e) => setNw(e.target.value)} placeholder="At least 12 characters" />
         </Field>
         <Field label="Confirm new password" icon={<Lock size={14} />}>
-          <input type="password" style={inputStyle} value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Re-enter new password" />
+          <input type="password" className="c-input" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Re-enter new password" />
         </Field>
         {nw.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <div style={{ flex: 1, height: '4px', borderRadius: '2px', background: 'var(--border)', overflow: 'hidden' }}>
-              <div style={{
-                width: `${(strength.level / 3) * 100}%`, height: '100%',
-                background: strength.level >= 3 ? 'var(--success)' : strength.level === 2 ? 'var(--warning)' : 'var(--danger)',
-                transition: 'width 150ms ease',
-              }} />
+          <div className="av-inline">
+            <div className="av-meter" aria-hidden="true">
+              <div className={`av-meter__fill av-meter__fill--${strength.level >= 3 ? 'good' : strength.level === 2 ? 'fair' : 'poor'}`}
+                style={{ width: `${(strength.level / 3) * 100}%` }} />
             </div>
-            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', minWidth: '64px' }}>{strength.label}</span>
+            <span className="av-muted av-meter__label">{strength.label}</span>
           </div>
         )}
-        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+        <div className="av-muted">
           At least {MIN_LENGTH} characters. A long passphrase is stronger than a short one with symbols in it.
         </div>
         {/* The demo personas are shared — one visitor changing Priya's password would
             lock out everybody else, and the credentials are printed on the sign-in
             cards. Said plainly rather than failing at the server. */}
         {demo && (
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--warning)', background: '#FEF3C7', padding: '10px 12px', borderRadius: 'var(--radius)', lineHeight: 1.5 }}>
+          <div className="av-callout av-callout--plain">
             This is a shared demonstration account, so its password is fixed — the
             credentials on the sign-in cards have to keep working. Everything else on
             this form is live: your current password is checked for real.
           </div>
         )}
-        {err && <div style={{ fontSize: 'var(--text-sm)', color: 'var(--danger)', fontWeight: 600 }}>{err}</div>}
-        <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
-          <button onClick={onClose} style={btnSecondary}>Cancel</button>
-          <button onClick={submit} disabled={saving || demo} style={{ ...btnPrimary, opacity: demo ? 0.5 : 1, cursor: demo ? 'not-allowed' : 'pointer' }}>
+        {err && <div className="av-error av-error--strong">{err}</div>}
+        <div className="av-actions-end">
+          <Btn variant="secondary" onClick={onClose}>Cancel</Btn>
+          <Btn onClick={submit} disabled={saving || demo}>
             {saving ? 'Saving…' : 'Change password'}
-          </button>
+          </Btn>
         </div>
       </div>
     </Dialog>
@@ -633,44 +617,40 @@ function MfaModal({ profile, onClose, showToast }: { profile: ConsumerProfile; o
   return (
     <Dialog open title="Two-factor authentication" onClose={onClose}>
       {step === 'manage' ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '16px', background: '#DCFCE7', borderRadius: 'var(--radius)' }}>
-            <Shield size={24} style={{ color: 'var(--success)' }} />
+        <div className="av-col">
+          <div className="av-callout av-callout--success av-callout--row">
+            <Shield size={24} className="av-ok" />
             <div>
-              <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>Two-factor auth is on</div>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+              <div className="av-strong">Two-factor auth is on</div>
+              <div className="av-sub">
                 You need a code from your authenticator app to sign in.
               </div>
             </div>
           </div>
-          <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+          <div className="av-body">
             Turning it off means anyone with your password can sign in. We recommend keeping it on.
           </div>
-          <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
-            <button onClick={onClose} style={btnSecondary}>Close</button>
-            <button onClick={toggle} disabled={saving} style={{ ...btnPrimary, background: 'var(--danger)' }}>
+          <div className="av-actions-end">
+            <Btn variant="secondary" onClick={onClose}>Close</Btn>
+            <Btn variant="danger" onClick={toggle} disabled={saving}>
               {saving ? 'Working…' : 'Turn off 2FA'}
-            </button>
+            </Btn>
           </div>
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+        <div className="av-col">
+          <div className="av-body">
             Scan the QR code in your authenticator app (Google Authenticator, Authy, etc.) and enter the 6-digit code it shows.
           </div>
-          <div style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            padding: '24px', background: 'var(--bg-alt)', borderRadius: 'var(--radius)',
-            border: '2px dashed var(--border)',
-          }}>
-            <Shield size={48} style={{ color: 'var(--brand-accent-dark)' }} />
+          <div className="av-qr">
+            <Shield size={48} className="av-accent" />
           </div>
           <Field label="6-digit code" icon={<Lock size={14} />}>
-            <input style={inputStyle} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" maxLength={6} />
+            <input className="c-input" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" maxLength={6} />
           </Field>
-          <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
-            <button onClick={onClose} style={btnSecondary}>Cancel</button>
-            <button onClick={verify} disabled={saving} style={btnPrimary}>{saving ? 'Verifying…' : 'Verify and enable'}</button>
+          <div className="av-actions-end">
+            <Btn variant="secondary" onClick={onClose}>Cancel</Btn>
+            <Btn onClick={verify} disabled={saving}>{saving ? 'Verifying…' : 'Verify and enable'}</Btn>
           </div>
         </div>
       )}
@@ -678,8 +658,9 @@ function MfaModal({ profile, onClose, showToast }: { profile: ConsumerProfile; o
   )
 }
 
-function PaymentsModal({ onClose, showToast }: { onClose: () => void; showToast: (m: string) => void }) {
+export function PaymentsModal({ onClose, showToast }: { onClose: () => void; showToast: (m: string) => void }) {
   const [payments, setPayments] = useState<ConsumerPaymentMethod[]>([])
+  const [removingId, setRemovingId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [adding, setAdding] = useState(false)
   const [newKind, setNewKind] = useState('Visa')
@@ -701,6 +682,8 @@ function PaymentsModal({ onClose, showToast }: { onClose: () => void; showToast:
     load()
     showToast('Primary payment method updated')
   }
+
+  const removing = payments.find(p => p.id === removingId) ?? null
 
   const remove = async (id: string) => {
     await supabase.from('consumer_payment_methods').delete().eq('id', id)
@@ -725,63 +708,64 @@ function PaymentsModal({ onClose, showToast }: { onClose: () => void; showToast:
   return (
     <Dialog open title="Payment methods" onClose={onClose}>
       {loading ? (
-        <div style={{ textAlign: 'center', padding: '24px', color: 'var(--text-secondary)' }}>Loading…</div>
+        <div className="av-loading-block">Loading…</div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div className="av-list">
           {payments.map((p) => (
-            <div key={p.id} style={{
-              display: 'flex', gap: '12px', alignItems: 'center', padding: '14px',
-              border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-            }}>
-              <CreditCard size={20} style={{ color: 'var(--text-tertiary)' }} />
-              <div style={{ flex: 1 }}>
-                <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>
+            <div key={p.id} className="av-item av-item--center">
+              <span className="av-item__lead"><CreditCard size={20} aria-hidden="true" /></span>
+              <div className="av-item__main">
+                <div className="av-item__title">
                   {p.kind} {p.detail}
-                  {p.is_primary && <span style={{ marginLeft: '8px', fontSize: 'var(--text-xs)', color: 'var(--brand-accent-dark)' }}>Primary</span>}
+                  {p.is_primary && <span className="av-item__tag">Primary</span>}
                 </div>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                <div className="av-item__sub av-item__sub--tertiary">
                   {p.holder}{p.expires ? ` · expires ${p.expires}` : ''} · added {p.added}
                 </div>
-                {p.status === 'expired' && <span style={{ fontSize: 'var(--text-xs)', color: 'var(--danger)', fontWeight: 600 }}>Expired</span>}
+                {p.status === 'expired' && <StatusBadge tone="danger">Expired</StatusBadge>}
               </div>
               {!p.is_primary && p.status === 'active' && (
-                <button onClick={() => setPrimary(p.id)} style={btnSmall}>Make primary</button>
+                <Btn variant="secondary" size="sm" onClick={() => setPrimary(p.id)}>Make primary</Btn>
               )}
-              <button onClick={() => remove(p.id)} style={{ ...btnSmall, color: 'var(--danger)', borderColor: '#FCA5A5' }}>
-                <Trash2 size={14} />
-              </button>
+              <Btn variant="secondary" size="sm" className="av-danger-btn" onClick={() => setRemovingId(p.id)}
+                aria-label={`Remove ${p.kind} ${p.detail}`}>
+                <Trash2 size={14} aria-hidden="true" />
+              </Btn>
             </div>
           ))}
 
           {adding ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '16px', border: '1px solid var(--border)', borderRadius: 'var(--radius)' }}>
-              <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>Add a payment method</div>
-              <select style={inputStyle} value={newKind} onChange={(e) => setNewKind(e.target.value)}>
+            <div className="av-form av-item">
+              <div className="av-item__title">Add a payment method</div>
+              <select className="c-input" aria-label="Kind of card" value={newKind} onChange={(e) => setNewKind(e.target.value)}>
                 <option>Visa</option><option>Mastercard</option><option>Amex</option><option>Bill to mobile</option>
               </select>
-              <input style={inputStyle} value={newDetail} onChange={(e) => setNewDetail(e.target.value)} placeholder="Card number" />
-              <input style={inputStyle} value={newHolder} onChange={(e) => setNewHolder(e.target.value)} placeholder="Cardholder name" />
-              <input style={inputStyle} value={newExp} onChange={(e) => setNewExp(e.target.value)} placeholder="MM/YYYY" />
-              <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
-                <button onClick={() => setAdding(false)} style={btnSecondary}>Cancel</button>
-                <button onClick={add} style={btnPrimary}>Add</button>
+              <input className="c-input" value={newDetail} onChange={(e) => setNewDetail(e.target.value)} placeholder="Card number" aria-label="Card number" />
+              <input className="c-input" value={newHolder} onChange={(e) => setNewHolder(e.target.value)} placeholder="Cardholder name" aria-label="Cardholder name" />
+              <input className="c-input" value={newExp} onChange={(e) => setNewExp(e.target.value)} placeholder="MM/YYYY" aria-label="Expiry, MM/YYYY" />
+              <div className="av-actions-end">
+                <Btn variant="secondary" onClick={() => setAdding(false)}>Cancel</Btn>
+                <Btn onClick={add}>Add</Btn>
               </div>
             </div>
           ) : (
-            <button onClick={() => setAdding(true)} style={{
-              display: 'inline-flex', alignItems: 'center', gap: '8px', alignSelf: 'flex-start',
-              minHeight: '44px', padding: '10px 20px', borderRadius: 'var(--radius)', border: '1px solid var(--brand-accent-dark)',
-              background: 'white', color: 'var(--brand-accent-dark)', fontWeight: 600,
-              fontSize: 'var(--text-sm)', cursor: 'pointer',
-            }}>
-              <Plus size={16} /> Add payment method
-            </button>
+            <Btn variant="secondary" className="av-self-start" onClick={() => setAdding(true)}>
+              <Plus size={16} aria-hidden="true" /> Add payment method
+            </Btn>
           )}
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '8px' }}>
-            <button onClick={onClose} style={btnSecondary}>Done</button>
+          <div className="av-actions-end">
+            <Btn variant="secondary" onClick={onClose}>Done</Btn>
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={removing !== null} onClose={() => setRemovingId(null)} danger
+        onConfirm={() => { if (removing) void remove(removing.id) }}
+        title="Remove this payment method?"
+        message={removing ? `Remove ${removing.kind} ${removing.detail} (${removing.holder}) from your payment methods?` : ''}
+        confirmLabel="Remove"
+      />
     </Dialog>
   )
 }
@@ -807,29 +791,26 @@ function SessionsModal({ profile, onClose, showToast }: { profile: ConsumerProfi
 
   return (
     <Dialog open title="Active sessions" onClose={onClose}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-        <div style={{
-          display: 'flex', alignItems: 'center', gap: '12px', padding: '16px',
-          background: 'var(--bg-alt)', borderRadius: 'var(--radius)',
-        }}>
-          <Clock size={24} style={{ color: 'var(--brand-accent-dark)' }} />
+      <div className="av-col">
+        <div className="av-callout av-callout--neutral av-callout--row">
+          <Clock size={24} className="av-accent" />
           <div>
-            <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>
+            <div className="av-strong">
               {count} {count === 1 ? 'device' : 'devices'} currently signed in
             </div>
-            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+            <div className="av-muted">
               This includes this browser and any other devices where you are signed in.
             </div>
           </div>
         </div>
-        <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+        <div className="av-body">
           Signing out all devices means you will need to enter your password again on every device, including this one.
         </div>
-        <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
-          <button onClick={onClose} style={btnSecondary}>Cancel</button>
-          <button onClick={signOutAll} disabled={saving || count === 0} style={{ ...btnPrimary, background: 'var(--danger)' }}>
+        <div className="av-actions-end">
+          <Btn variant="secondary" onClick={onClose}>Cancel</Btn>
+          <Btn variant="danger" onClick={signOutAll} disabled={saving || count === 0}>
             {saving ? 'Signing out…' : 'Sign out all devices'}
-          </button>
+          </Btn>
         </div>
       </div>
     </Dialog>
@@ -873,19 +854,13 @@ function ActivityTab({ log }: { log: ConsumerAuditEntry[] }) {
                 <tr role="row" key={e.id}>
                   <td role="cell" data-label="When" className="av-nowrap">{e.when_date}</td>
                   <td role="cell" data-label="What">
-                    <div style={{ fontWeight: 600 }}>{e.label}</div>
+                    <div className="av-semi">{e.label}</div>
                     <div className="av-muted">{e.action}</div>
                   </td>
                   <td role="cell" data-label="Category">
-                    <span style={{
-                      padding: '2px 8px', borderRadius: 'var(--radius-full)',
-                      fontSize: 'var(--text-xs)', fontWeight: 600,
-                      background: 'var(--bg-alt)', color: SEV_COLORS[e.severity] || 'var(--text-secondary)',
-                    }}>
-                      {e.category}
-                    </span>
+                    <StatusBadge tone={SEV_TONES[e.severity] ?? 'neutral'} icon={null}>{e.category}</StatusBadge>
                   </td>
-                  <td role="cell" data-label="Detail" style={{ color: 'var(--text-secondary)' }}>{e.detail || '—'}</td>
+                  <td role="cell" data-label="Detail" className="av-sub-ink">{e.detail || '—'}</td>
                 </tr>
               ))}
             </tbody>
@@ -1002,52 +977,40 @@ function HouseholdTab({ members: initialMembers, currency, showToast }: {
       </div>
 
       <BentoCard className="av-card" headingLevel={2} title={<CardTitle icon={<Users size={18} />}>People on this account</CardTitle>} text={`${active.length} active · ${members.length - active.length} invited`}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0' }}>
+        <div className="av-members">
           {members.map((m) => (
             <div key={m.id}>
               {/* Wraps on a phone: the cap, status and actions drop under the
                   name rather than squeezing it to one word a line. */}
-              <div className="av-member" style={{
-                borderBottom: editingId === m.id ? 'none' : '1px solid var(--border-light)',
-              }}>
+              <div className={`av-member${editingId === m.id ? ' av-member--open' : ''}`}>
                 {/* Avatar */}
-                <div style={{
-                  width: '44px', height: '44px', borderRadius: '50%',
-                  background: m.is_you ? 'var(--brand-accent-dark)' : 'var(--bg-alt)',
-                  color: m.is_you ? 'white' : 'var(--text-secondary)',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontWeight: 700, fontSize: 'var(--text-sm)', flexShrink: 0,
-                }}>
+                <div className={`av-avatar${m.is_you ? ' av-avatar--you' : ''}`} aria-hidden="true">
                   {m.name.split(' ').map((w) => w[0]).join('').slice(0, 2)}
                 </div>
 
                 <div className="av-member__who">
-                  <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>
+                  <div className="av-strong">
                     {m.name}
-                    {m.is_you && <span style={{ marginLeft: '8px', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>(you)</span>}
+                    {m.is_you && <span className="av-item__tag av-item__tag--quiet">(you)</span>}
                   </div>
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{m.email}</div>
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>
+                  <div className="av-muted">{m.email}</div>
+                  <div className="av-muted av-mt-2">
                     {m.role_name} · Joined {m.joined} · Last active {m.last_active || 'Never'}
                   </div>
                 </div>
 
                 {/* MFA badge */}
-                <div style={{
-                  display: 'flex', alignItems: 'center', gap: '4px',
-                  fontSize: 'var(--text-xs)', fontWeight: 600,
-                  color: m.mfa ? 'var(--success)' : 'var(--warning)',
-                }}>
-                  <Shield size={14} />
+                <div className={`av-mfa${m.mfa ? ' av-mfa--on' : ''}`}>
+                  <Shield size={14} aria-hidden="true" />
                   {m.mfa ? '2FA on' : 'No 2FA'}
                 </div>
 
                 {/* Cap */}
                 {m.cap !== null && m.cap !== undefined && m.cap > 0 && (
-                  <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>Monthly cap</div>
-                    <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>{fmtIn(m.cap, currency)}</div>
-                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                  <div className="av-end">
+                    <div className="av-muted">Monthly cap</div>
+                    <div className="av-strong">{fmtIn(m.cap, currency)}</div>
+                    <div className="av-muted">
                       {fmtIn(m.spent ?? 0, currency)} spent
                     </div>
                   </div>
@@ -1058,58 +1021,49 @@ function HouseholdTab({ members: initialMembers, currency, showToast }: {
 
                 {/* Actions — not shown for yourself */}
                 {!m.is_you && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', flexShrink: 0 }}>
+                  <div className="av-item__actions">
                     {m.status === 'invited' && (
-                      <button onClick={() => resendInvite(m)} style={btnSecondarySmall}>
+                      <Btn variant="secondary" size="sm" onClick={() => resendInvite(m)}>
                         Resend invite
-                      </button>
+                      </Btn>
                     )}
-                    <button
-                      onClick={() => editingId === m.id ? setEditingId(null) : openEdit(m)}
-                      style={btnSecondarySmall}
-                    >
+                    <Btn variant="secondary" size="sm"
+           onClick={() => editingId === m.id ? setEditingId(null) : openEdit(m)}>
                       {editingId === m.id ? 'Cancel' : 'Manage'}
-                    </button>
-                    <button
-                      onClick={() => removeMember(m)}
-                      style={{ ...btnSecondarySmall, color: 'var(--danger)', borderColor: 'var(--danger)' }}
-                    >
+                    </Btn>
+                    <Btn variant="secondary" size="sm" className="av-danger-btn"
+           onClick={() => removeMember(m)}>
                       Remove
-                    </button>
+                    </Btn>
                   </div>
                 )}
               </div>
 
               {/* Inline edit panel */}
               {editingId === m.id && (
-                <div style={{
-                  padding: '16px 20px', marginBottom: '8px',
-                  background: 'var(--bg-alt)', borderRadius: 'var(--radius)',
-                  border: '1px solid var(--border)', borderTop: 'none',
-                  display: 'flex', flexDirection: 'column', gap: '14px',
-                }}>
-                  <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>Edit {m.name}</div>
+                <div className="av-edit-panel">
+                  <div className="av-strong">Edit {m.name}</div>
                   <div className="av-two">
                     <Field label="Role" icon={<Users size={14} />}>
-                      <select style={inputStyle} value={editRole} onChange={(e) => setEditRole(e.target.value)}>
+                      <select className="c-input" value={editRole} onChange={(e) => setEditRole(e.target.value)}>
                         {ROLE_OPTIONS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
                       </select>
                     </Field>
                     {editRole !== 'View only' && (
                       <Field label={`Monthly spend cap (${mark})`} icon={<Wallet size={14} />}>
                         <input
-                          style={inputStyle} type="number" min="0" step={capStep}
+                          className="c-input" type="number" min="0" step={capStep}
                           value={editCap} onChange={(e) => setEditCap(e.target.value)}
                           placeholder={`e.g. ${capSuggestion || capStep} — leave blank for no cap`}
                         />
                       </Field>
                     )}
                   </div>
-                  <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
-                    <button onClick={() => setEditingId(null)} style={btnSecondary}>Cancel</button>
-                    <button onClick={() => saveEdit(m)} disabled={saving} style={btnPrimary}>
+                  <div className="av-actions-end">
+                    <Btn variant="secondary" onClick={() => setEditingId(null)} >Cancel</Btn>
+                    <Btn onClick={() => saveEdit(m)} disabled={saving}>
                       {saving ? 'Saving…' : 'Save changes'}
-                    </button>
+                    </Btn>
                   </div>
                 </div>
               )}
@@ -1119,69 +1073,50 @@ function HouseholdTab({ members: initialMembers, currency, showToast }: {
 
         {/* Add someone */}
         {!showAdd ? (
-          <button
-            onClick={() => setShowAdd(true)}
-            style={{
-              marginTop: '16px', display: 'inline-flex', alignItems: 'center', gap: '8px',
-              minHeight: '44px', padding: '10px 20px', borderRadius: 'var(--radius)', border: '1px solid var(--brand-accent-dark)',
-              background: 'white', color: 'var(--brand-accent-dark)', fontWeight: 600,
-              fontSize: 'var(--text-sm)', cursor: 'pointer',
-            }}
-          >
-            <Plus size={16} /> Add someone
-          </button>
+          <Btn variant="secondary" className="av-mt-16" onClick={() => setShowAdd(true)}>
+            <Plus size={16} aria-hidden="true" /> Add someone
+          </Btn>
         ) : (
-          <div style={{
-            marginTop: '16px', padding: '20px',
-            border: '1px solid var(--border)', borderRadius: 'var(--radius)',
-            display: 'flex', flexDirection: 'column', gap: '14px',
-          }}>
-            <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>Invite someone to your account</div>
+          <div className="av-edit-panel av-edit-panel--new">
+            <div className="av-strong">Invite someone to your account</div>
             <div className="av-two">
               <Field label="Full name" icon={<User size={14} />}>
-                <input style={inputStyle} value={addName} onChange={(e) => setAddName(e.target.value)} placeholder="e.g. Ananya Raman" />
+                <input className="c-input" value={addName} onChange={(e) => setAddName(e.target.value)} placeholder="e.g. Ananya Raman" />
               </Field>
               <Field label="Email address" icon={<Mail size={14} />}>
-                <input style={inputStyle} type="email" value={addEmail} onChange={(e) => setAddEmail(e.target.value)} placeholder="e.g. ananya@gmail.com" />
+                <input className="c-input" type="email" value={addEmail} onChange={(e) => setAddEmail(e.target.value)} placeholder="e.g. ananya@gmail.com" />
               </Field>
             </div>
             <div className="av-two">
               <Field label="Role" icon={<Users size={14} />}>
-                <select style={inputStyle} value={addRole} onChange={(e) => setAddRole(e.target.value)}>
+                <select className="c-input" value={addRole} onChange={(e) => setAddRole(e.target.value)}>
                   {ROLE_OPTIONS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
                 </select>
               </Field>
               {addRole !== 'View only' && (
                 <Field label={`Monthly spend cap (${mark})`} icon={<Wallet size={14} />}>
                   <input
-                    style={inputStyle} type="number" min="0" step={capStep}
+                    className="c-input" type="number" min="0" step={capStep}
                     value={addCap} onChange={(e) => setAddCap(e.target.value)}
                     placeholder={`e.g. ${capSuggestion || capStep} — leave blank for no cap`}
                   />
                 </Field>
               )}
             </div>
-            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+            <div className="av-muted">
               They will receive an email invite with a link to set up their account. The link is valid for 7 days.
             </div>
-            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
-              <button onClick={() => setShowAdd(false)} style={btnSecondary}>Cancel</button>
-              <button onClick={addMember} disabled={saving} style={btnPrimary}>
+            <div className="av-actions-end">
+              <Btn variant="secondary" onClick={() => setShowAdd(false)} >Cancel</Btn>
+              <Btn onClick={addMember} disabled={saving}>
                 {saving ? 'Sending…' : 'Send invite'}
-              </button>
+              </Btn>
             </div>
           </div>
         )}
       </BentoCard>
     </div>
   )
-}
-
-const btnSecondarySmall: React.CSSProperties = {
-  minHeight: '44px',
-  padding: '5px 12px', borderRadius: 'var(--radius)', border: '1px solid var(--border-strong)',
-  background: 'white', color: 'var(--text-secondary)', fontWeight: 600,
-  fontSize: 'var(--text-xs)', cursor: 'pointer',
 }
 
 /* ============================== REFUNDS TAB ============================== */
@@ -1218,10 +1153,10 @@ function RefundsTab({ book, onChanged, showToast }: {
 
       <BentoCard className="av-card" headingLevel={2} title={<CardTitle icon={<RotateCcw size={18} />}>Your refunds</CardTitle>} text={`${book.refunds.length} on record`}>
         <div className="av-card__actions">
-          <button onClick={() => setAsking(true)} style={btnPrimary}>Ask for a refund</button>
+          <Btn onClick={() => setAsking(true)} >Ask for a refund</Btn>
         </div>
         {book.refunds.length === 0 ? (
-          <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', padding: '8px 0' }}>
+          <div className="av-muted av-muted--sm av-py-8">
             Nothing yet. If something never arrived, arrived broken or was charged twice, ask here and
             whoever sold it has two days to answer.
           </div>
@@ -1250,11 +1185,11 @@ function RefundsTab({ book, onChanged, showToast }: {
               return (
                 <tr role="row" key={r.id}>
                   <td role="cell" data-label="Refund" className="av-table__main">
-                    <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', marginBottom: '2px' }}>{r.item}</div>
-                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginBottom: '4px' }}>
+                    <div className="av-strong">{r.item}</div>
+                    <div className="av-muted av-mb-4">
                       {r.id} · Order {r.order_ref} · {r.seller}
                     </div>
-                    <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+                    <div className="av-body">
                       {REASONS[r.reason].label}
                     </div>
                     {/* Who is deciding and by when. It is the question a customer
@@ -1264,28 +1199,28 @@ function RefundsTab({ book, onChanged, showToast }: {
                         "the seller is deciding this" underneath "Approved" is
                         the page contradicting itself. */}
                     {(r.state === 'requested' || r.state === 'escalated') && (
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: '5px', lineHeight: 1.5 }}>
+                      <div className="av-sub av-mt-4 av-leading">
                         <strong>{own.owner === 'marketplace' ? 'The marketplace' : r.seller} is deciding this.</strong>
                         {clock && clock.level !== 'settled' ? ` ${clock.text}` : ''}
                       </div>
                     )}
                     {r.decision_note && (
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '5px', lineHeight: 1.5 }}>
+                      <div className="av-muted av-mt-4 av-leading">
                         {r.decided_on ? `Decided ${r.decided_on} by ${r.decided_by} — ` : ''}{r.decision_note}
                       </div>
                     )}
                     {r.escalated_why && (
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '5px', lineHeight: 1.5 }}>
+                      <div className="av-muted av-mt-4 av-leading">
                         Taken over by the marketplace: {r.escalated_why}
                       </div>
                     )}
                   </td>
                   <td role="cell" data-label="Amount" className="av-num">
-                    <div style={{ fontWeight: 800, fontSize: 'var(--text-lg)' }}>
+                    <div className="av-amount">
                       {fmtIn(Number(r.refunded ?? r.amount), r.currency)}
                     </div>
                     {r.state === 'partial' && (
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                      <div className="av-muted">
                         of {fmtIn(Number(r.amount), r.currency)} asked for
                       </div>
                     )}
@@ -1304,11 +1239,11 @@ function RefundsTab({ book, onChanged, showToast }: {
 
       {book.policy && (
         <BentoCard className="av-card" headingLevel={2} title={<CardTitle icon={<Clock size={18} />}>What you are entitled to</CardTitle>} text="The rules everybody here plays by">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: 'var(--text-sm)', lineHeight: 1.6 }}>
+          <div className="av-prose">
             <div>{book.policy.escalation_rule}</div>
             <div>{book.policy.store_credit}</div>
             {book.windows.length > 0 && (
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+              <div className="av-muted">
                 {book.windows.map((w) => `${w.category_id}: ${w.days} days`).join(' · ')}
               </div>
             )}
@@ -1394,18 +1329,18 @@ function AskForRefund({ policy, thresholds, onClose, onDone, showToast }: {
 
   return (
     <Dialog open title="Ask for a refund" onClose={onClose}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div className="av-col">
         {orders === null ? (
-          <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)' }}>Loading your orders…</div>
+          <div className="av-muted av-muted--sm">Loading your orders…</div>
         ) : orders.length === 0 ? (
-          <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', lineHeight: 1.6 }}>
+          <div className="av-muted av-muted--sm av-leading">
             Every item on your orders already has a refund request against it. To raise a second one on the
             same item, contact support — a duplicate request would only sit behind the first.
           </div>
         ) : (
           <>
             <Field label="Which order" icon={<RotateCcw size={14} />}>
-              <select style={inputStyle} value={pick} onChange={(e) => setPick(e.target.value)}>
+              <select className="c-input" value={pick} onChange={(e) => setPick(e.target.value)}>
                 {orders.map((o) => (
                   <option key={`${o.order_ref}::${o.product_id}`} value={`${o.order_ref}::${o.product_id}`}>
                     {o.item} — {fmtIn(o.amount, o.currency)} · {o.order_ref} · {o.placed}
@@ -1415,19 +1350,19 @@ function AskForRefund({ policy, thresholds, onClose, onDone, showToast }: {
             </Field>
 
             <Field label="What went wrong" icon={<AlertCircle size={14} />}>
-              <select style={inputStyle} value={reason} onChange={(e) => setReason(e.target.value as RefundReason)}>
+              <select className="c-input" value={reason} onChange={(e) => setReason(e.target.value as RefundReason)}>
                 {REASON_LIST.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
               </select>
             </Field>
 
             <Field label="In your own words" icon={<MessageSquare size={14} />}>
-              <textarea style={{ ...inputStyle, minHeight: '80px', resize: 'vertical' }}
+              <textarea className="c-input"
                         value={detail} onChange={(e) => setDetail(e.target.value)}
                         placeholder="A line or two on what happened. The seller reads this." />
             </Field>
 
             <Field label="Anything that backs it up" icon={<FileText size={14} />}>
-              <input style={inputStyle} value={evidence} onChange={(e) => setEvidence(e.target.value)}
+              <input className="c-input" value={evidence} onChange={(e) => setEvidence(e.target.value)}
                      placeholder={REASONS[reason].evidence} />
             </Field>
 
@@ -1443,47 +1378,40 @@ function AskForRefund({ policy, thresholds, onClose, onDone, showToast }: {
             />
 
             {chosen && auto && (
-              <div style={{
-                fontSize: 'var(--text-xs)', lineHeight: 1.6, padding: '10px 12px',
-                borderRadius: 'var(--radius)',
-                background: auto.yes ? '#DCFCE7' : 'var(--bg-alt)',
-                color: auto.yes ? 'var(--success)' : 'var(--text-secondary)',
-              }}>
+              <div className={`av-callout av-callout--plain${auto.yes ? ' av-callout--success' : ' av-callout--neutral'}`}>
                 {auto.yes
                   ? `This one is agreed on the spot — ${auto.because.charAt(0).toLowerCase()}${auto.because.slice(1)}`
                   : `${chosen.first_party ? 'The marketplace' : chosen.seller} has ${policy.seller_sla_hours} hours to answer. If none comes, the marketplace decides it — you do not have to chase anybody.`}
               </div>
             )}
-            {err && <div style={{ fontSize: 'var(--text-sm)', color: 'var(--danger)', fontWeight: 600 }}>{err}</div>}
-            <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
-              <button onClick={onClose} style={btnSecondary}>Cancel</button>
-              <button
-                disabled={saving || !chosen}
-                onClick={async () => {
-                  if (!chosen) return
-                  setSaving(true); setErr('')
-                  const r = await requestRefund({ order: chosen, policy, thresholds, reason, detail, evidence })
-                  if (!r.ok) { setSaving(false); setErr(r.reason); return }
+            {err && <div className="av-error av-error--strong">{err}</div>}
+            <div className="av-actions-end">
+              <Btn variant="secondary" onClick={onClose}>Cancel</Btn>
+              <Btn
+        disabled={saving || !chosen}
+        onClick={async () => {
+         if (!chosen) return
+         setSaving(true); setErr('')
+         const r = await requestRefund({ order: chosen, policy, thresholds, reason, detail, evidence })
+         if (!r.ok) { setSaving(false); setErr(r.reason); return }
 
-                  /* The request first, then what backs it up — a file has
-                     nothing to hang off until the refund has an id. A failed
-                     upload does not unwind the request; it names the file so
-                     it can be sent again. */
-                  const failed: string[] = []
-                  for (const f of files) {
-                    const up = await attachRefundEvidence({ refundId: r.refund_id, file: f })
-                    if (!up.ok) failed.push(f.name)
-                  }
-                  setSaving(false)
-                  showToast(failed.length
-                    ? `${r.note ?? 'Refund requested'} ${failed.length} file${failed.length === 1 ? '' : 's'} did not upload.`
-                    : r.note ?? 'Refund requested')
-                  await onDone()
-                }}
-                style={{ ...btnPrimary, opacity: saving || !chosen ? 0.5 : 1 }}
-              >
+         /* The request first, then what backs it up — a file has
+           nothing to hang off until the refund has an id. A failed
+           upload does not unwind the request; it names the file so
+           it can be sent again. */
+         const failed: string[] = []
+         for (const f of files) {
+          const up = await attachRefundEvidence({ refundId: r.refund_id, file: f })
+          if (!up.ok) failed.push(f.name)
+         }
+         setSaving(false)
+         showToast(failed.length
+          ? `${r.note ?? 'Refund requested'} ${failed.length} file${failed.length === 1 ? '' : 's'} did not upload.`
+          : r.note ?? 'Refund requested')
+         await onDone()
+        }}>
                 {saving ? 'Sending…' : 'Ask for it back'}
-              </button>
+              </Btn>
             </div>
           </>
         )}
@@ -1605,22 +1533,18 @@ function BillsTab({ bills, showToast }: { bills: ConsumerBill[]; showToast: (m: 
                   <td role="cell" data-label="Period">{b.period}</td>
                   <td role="cell" data-label="Issued">{b.issued}</td>
                   <td role="cell" data-label="Due">{b.due}</td>
-                  <td role="cell" data-label="Total" className="av-num" style={{ fontWeight: 700 }}>{billMoney(b)}</td>
+                  <td role="cell" data-label="Total" className="av-num av-bold">{billMoney(b)}</td>
                   <td role="cell" data-label="Status">
                     <StatusBadge tone={statusTone(b.status)}>{b.status}</StatusBadge>
                   </td>
                   <td role="cell" data-label="Bill" className="av-num">
-                    <div style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '6px' }}>
-                      <button onClick={() => setViewing(b)} disabled={!book} aria-label={`View bill ${b.id}`} style={{
-                        ...billBtn, opacity: book ? 1 : 0.5,
-                      }}>
+                    <div className="av-item__actions">
+                      <Btn variant="secondary" size="sm" onClick={() => setViewing(b)} disabled={!book} aria-label={`View bill ${b.id}`}>
                         <Eye size={12} aria-hidden="true" /> View
-                      </button>
-                      <button onClick={() => downloadBill(b)} disabled={!book} aria-label={`PDF of bill ${b.id}`} style={{
-                        ...billBtn, opacity: book ? 1 : 0.5,
-                      }}>
+                      </Btn>
+                      <Btn variant="secondary" size="sm" onClick={() => downloadBill(b)} disabled={!book} aria-label={`PDF of bill ${b.id}`}>
                         <Download size={12} aria-hidden="true" /> PDF
-                      </button>
+                      </Btn>
                     </div>
                   </td>
                 </tr>
@@ -1629,7 +1553,7 @@ function BillsTab({ bills, showToast }: { bills: ConsumerBill[]; showToast: (m: 
           </table>
         </div>
         <div className="av-pager"><Pager page={billsPage} noun="bills" /></div>
-        <div style={{ marginTop: '16px', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+        <div className="av-muted av-mt-16">
           Your bill includes your Aventa mobile plan, all subscriptions, and any one-off purchases made during the billing period. The total shown is what was charged to your mobile account.
         </div>
       </BentoCard>
@@ -1638,26 +1562,17 @@ function BillsTab({ bills, showToast }: { bills: ConsumerBill[]; showToast: (m: 
         <Dialog open title={`${template.doc_title} — ${viewing.period}`} onClose={() => setViewing(null)} wide>
           <BillDocument template={template} ids={ids} facts={factsFor(viewing, book)}
             sections={book.sections} clearance={stamp ?? undefined} />
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '20px' }}>
-            <button onClick={() => setViewing(null)} style={billBtn}>Close</button>
-            <button onClick={() => downloadBill(viewing, 'txt')} style={billBtn}>Plain text</button>
-            <button onClick={() => downloadBill(viewing)} style={{ ...billBtn, borderColor: 'var(--brand-navy)', background: 'var(--brand-navy)', color: 'white' }}>
-              <Download size={12} /> Download PDF
-            </button>
+          <div className="av-actions-end av-mt-20">
+            <Btn variant="secondary" size="sm" onClick={() => setViewing(null)}>Close</Btn>
+            <Btn variant="secondary" size="sm" onClick={() => downloadBill(viewing, 'txt')}>Plain text</Btn>
+            <Btn size="sm" onClick={() => downloadBill(viewing)}>
+              <Download size={12} aria-hidden="true" /> Download PDF
+            </Btn>
           </div>
         </Dialog>
       )}
     </div>
   )
-}
-
-const billBtn: React.CSSProperties = {
-  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px',
-  minHeight: '44px',
-  padding: '4px 12px', borderRadius: 'var(--radius)',
-  border: '1px solid var(--border-strong)', background: 'white',
-  color: 'var(--text-secondary)', fontWeight: 600,
-  fontSize: 'var(--text-xs)', cursor: 'pointer',
 }
 
 /* When a ticket was raised, from the column the table actually has.
@@ -1753,34 +1668,24 @@ function SupportTab({ tickets: initialTickets, showToast }: { tickets: ConsumerT
 
       <BentoCard className="av-card" headingLevel={2} title={<CardTitle icon={<LifeBuoy size={18} />}>Help & Support</CardTitle>} text="Track your support requests and raise a new one">
         {!showNew ? (
-          <button onClick={() => setShowNew(true)} style={{
-            display: 'inline-flex', alignItems: 'center', gap: '8px',
-            minHeight: '44px', padding: '10px 20px', borderRadius: 'var(--radius)',
-            border: '1px solid var(--brand-accent-dark)', background: 'white',
-            color: 'var(--brand-accent-dark)', fontWeight: 600,
-            fontSize: 'var(--text-sm)', cursor: 'pointer', marginBottom: '16px',
-          }}>
-            <Plus size={16} /> Raise a ticket
-          </button>
+          <Btn variant="secondary" className="av-mb-16" onClick={() => setShowNew(true)}>
+            <Plus size={16} aria-hidden="true" /> Raise a ticket
+          </Btn>
         ) : (
-          <div style={{
-            display: 'flex', flexDirection: 'column', gap: '14px',
-            padding: '20px', border: '1px solid var(--border)',
-            borderRadius: 'var(--radius)', marginBottom: '16px',
-          }}>
-            <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)' }}>New support ticket</div>
+          <div className="av-edit-panel av-edit-panel--new av-mb-16">
+            <div className="av-strong">New support ticket</div>
             <Field label="Subject" icon={<MessageSquare size={14} />}>
-              <input style={inputStyle} value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Briefly describe the issue" />
+              <input className="c-input" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Briefly describe the issue" />
             </Field>
             <div className="av-two">
               <Field label="Category" icon={<Info size={14} />}>
-                <select style={inputStyle} value={category} onChange={(e) => setCategory(e.target.value)}>
+                <select className="c-input" value={category} onChange={(e) => setCategory(e.target.value)}>
                   <option>General</option><option>Delivery</option><option>Product</option>
                   <option>Technical</option><option>Billing</option><option>Account</option>
                 </select>
               </Field>
               <Field label="Priority" icon={<AlertCircle size={14} />}>
-                <select style={inputStyle} value={severity} onChange={(e) => setSeverity(e.target.value)}>
+                <select className="c-input" value={severity} onChange={(e) => setSeverity(e.target.value)}>
                   <option value="P1">P1 — Urgent</option>
                   <option value="P2">P2 — High</option>
                   <option value="P3">P3 — Normal</option>
@@ -1790,7 +1695,7 @@ function SupportTab({ tickets: initialTickets, showToast }: { tickets: ConsumerT
             </div>
             <Field label="Message" icon={<MessageSquare size={14} />}>
               <textarea
-                style={{ ...inputStyle, minHeight: '80px', resize: 'vertical' }}
+                className="c-input"
                 value={message} onChange={(e) => setMessage(e.target.value)}
                 placeholder="Describe the issue in detail"
               />
@@ -1804,11 +1709,11 @@ function SupportTab({ tickets: initialTickets, showToast }: { tickets: ConsumerT
               onError={reason => reason && showToast(reason)}
             />
 
-            <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
-              <button onClick={() => setShowNew(false)} style={btnSecondary}>Cancel</button>
-              <button onClick={createTicket} disabled={submitting} style={btnPrimary}>
+            <div className="av-actions-end">
+              <Btn variant="secondary" onClick={() => setShowNew(false)} >Cancel</Btn>
+              <Btn onClick={createTicket} disabled={submitting} >
                 {submitting ? 'Creating…' : 'Create ticket'}
-              </button>
+              </Btn>
             </div>
           </div>
         )}
@@ -1835,12 +1740,12 @@ function SupportTab({ tickets: initialTickets, showToast }: { tickets: ConsumerT
                       <span>{t.subject}</span>
                       <ChevronRight size={16} aria-hidden="true" />
                     </button>
-                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                    <div className="av-muted">
                       {t.id} · {t.category} · opened {openedOn(t)} · {t.channel}
                     </div>
                     {t.status !== 'resolved' && t.status !== 'closed' && <TicketDueLines sla={due[t.id]} />}
                     {t.owner && (
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                      <div className="av-muted">
                         Owner: {t.owner}
                       </div>
                     )}
@@ -1921,30 +1826,21 @@ function TicketDetailModal({ ticket, onClose, showToast }: { ticket: ConsumerTic
        ticket it is rather than as a bare reference number. */
     <Dialog open onClose={onClose}
       title={<>{ticket.id}<span className="av-dialog-sub">{ticket.subject}</span></>}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '20px' }}>
+        <div className="av-chips av-mb-20">
           <TicketStatus status={ticket.status} resolvedLabel="waiting on you" />
           <StatusBadge tone={statusTone(ticket.severity)} icon={null}>{ticket.severity}</StatusBadge>
           <StatusBadge tone="neutral">{ticket.category}</StatusBadge>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '20px' }}>
+        <div className="av-list av-mb-20">
           {messages.map((m, i) => {
             const isMe = m.who === 'Priya Raman'
             return (
-              <div key={i} style={{
-                display: 'flex', flexDirection: 'column',
-                alignItems: isMe ? 'flex-end' : 'flex-start',
-              }}>
-                <div style={{
-                  maxWidth: '80%', padding: '12px 16px',
-                  borderRadius: 'var(--radius-lg)',
-                  background: isMe ? 'var(--brand-accent-dark)' : 'var(--bg-alt)',
-                  color: isMe ? 'white' : 'var(--text)',
-                  fontSize: 'var(--text-sm)',
-                }}>
+              <div key={i} className={`av-msg${isMe ? ' av-msg--me' : ''}`}>
+                <div className="av-msg__bubble">
                   {m.text}
                 </div>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '4px' }}>
+                <div className="av-muted av-mt-4">
                   {m.who} · {m.when}
                 </div>
               </div>
@@ -1953,11 +1849,8 @@ function TicketDetailModal({ ticket, onClose, showToast }: { ticket: ConsumerTic
         </div>
 
         {ticket.resolution_note && (
-          <div style={{
-            padding: '12px 14px', borderRadius: 'var(--radius)', marginBottom: '16px',
-            background: '#DCFCE7', fontSize: 'var(--text-sm)', lineHeight: 1.6,
-          }}>
-            <strong style={{ display: 'block', marginBottom: '2px' }}>What they say fixed it</strong>
+          <div className="av-callout av-callout--success av-callout--prose av-mb-16">
+            <strong className="av-callout__title">What they say fixed it</strong>
             {ticket.resolution_note}
           </div>
         )}
@@ -1965,43 +1858,41 @@ function TicketDetailModal({ ticket, onClose, showToast }: { ticket: ConsumerTic
         {/* The rung this screen never had. The desk has answered; nothing is
             over until this customer says whether that answer worked. */}
         {ticket.status === 'resolved' && (
-          <div style={{ borderTop: '1px solid var(--border-light)', paddingTop: '16px' }}>
-            <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, marginBottom: '4px' }}>
+          <div className="av-section">
+            <div className="av-strong av-mb-4">
               Is this actually resolved?
             </div>
-            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', lineHeight: 1.6, marginBottom: '12px' }}>
+            <div className="av-muted av-leading av-mb-12">
               {consentText}
             </div>
             {saying ? (
               <>
                 <textarea
-                  style={{ ...inputStyle, minHeight: '60px', resize: 'vertical', marginBottom: '12px' }}
+                  className="c-input av-mb-12"
                   value={reply} onChange={(e) => setReply(e.target.value)}
                   placeholder="What is still wrong? This goes back to the desk with the ticket."
                   aria-label="What is still wrong"
                 />
-                <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
-                  <button onClick={() => setSaying(false)} style={btnSecondary}>Cancel</button>
-                  <button onClick={sendBack} disabled={sending || !reply.trim()}
-                          style={{ ...btnPrimary, background: 'var(--danger)' }}>
+                <div className="av-actions-end">
+                  <Btn variant="secondary" onClick={() => setSaying(false)} >Cancel</Btn>
+                  <Btn variant="danger" onClick={sendBack} disabled={sending || !reply.trim()}>
                     {sending ? 'Sending…' : 'Send it back'}
-                  </button>
+                  </Btn>
                 </div>
               </>
             ) : (
-              <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
-                <button onClick={() => setSaying(true)} style={btnSecondary}>No, it is not fixed</button>
-                <button onClick={agree} disabled={sending}
-                        style={{ ...btnPrimary, background: 'var(--success)' }}>
+              <div className="av-actions-end">
+                <Btn variant="secondary" onClick={() => setSaying(true)} >No, it is not fixed</Btn>
+                <Btn variant="success" onClick={agree} disabled={sending}>
                   {sending ? 'Saving…' : 'Yes, this is resolved'}
-                </button>
+                </Btn>
               </div>
             )}
           </div>
         )}
 
         {ticket.status === 'closed' && (
-          <div style={{ borderTop: '1px solid var(--border-light)', paddingTop: '16px', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+          <div className="av-section av-muted">
             {ticket.closed_how === 'confirmed'
               ? `${ticket.confirmed_by ?? 'You'} confirmed this was resolved.`
               : ticket.closed_how === 'offline'
@@ -2012,18 +1903,18 @@ function TicketDetailModal({ ticket, onClose, showToast }: { ticket: ConsumerTic
         )}
 
         {ticket.status !== 'resolved' && ticket.status !== 'closed' && (
-          <div style={{ borderTop: '1px solid var(--border-light)', paddingTop: '16px' }}>
+          <div className="av-section">
             <textarea
-              style={{ ...inputStyle, minHeight: '60px', resize: 'vertical', marginBottom: '12px' }}
+              className="c-input av-mb-12"
               value={reply} onChange={(e) => setReply(e.target.value)}
               placeholder="Type a reply…"
               aria-label="Your reply"
             />
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button onClick={sendReply} disabled={sending || !reply.trim()} style={btnPrimary}>
-                <Send size={14} style={{ display: 'inline', marginRight: '4px' }} />
+            <div className="av-actions-end">
+              <Btn onClick={sendReply} disabled={sending || !reply.trim()} >
+                <Send size={14} aria-hidden="true" />
                 {sending ? 'Sending…' : 'Send reply'}
-              </button>
+              </Btn>
             </div>
           </div>
         )}
@@ -2039,46 +1930,6 @@ function TicketStatus({ status, resolvedLabel }: { status: string; resolvedLabel
   // Escalated is still open with the desk, so it stays amber as it was, not statusTone's red.
   if (status === 'escalated') return <StatusBadge tone="warning">{status}</StatusBadge>
   return <StatusBadge tone={statusTone(status)}>{status}</StatusBadge>
-}
-
-/* ============================== SHARED UI ============================== */
-/* Controls are 44px tall and edged in --border-strong (3:1 against white, WCAG
-   1.4.11). The inputs no longer set `outline: none`: inline, it beat the global
-   :focus-visible ring, so a keyboard user could not see which field they were
-   in. */
-const inputStyle: React.CSSProperties = {
-  width: '100%',
-  minHeight: '44px',
-  padding: '10px 14px',
-  borderRadius: 'var(--radius)',
-  border: '1px solid var(--border-strong)',
-  background: 'white',
-  fontSize: 'var(--text-sm)',
-  transition: 'border-color 200ms ease',
-}
-
-const btnPrimary: React.CSSProperties = {
-  minHeight: '44px',
-  padding: '10px 24px', borderRadius: 'var(--radius)', border: 'none',
-  background: 'var(--brand-accent-dark)', color: 'white', fontWeight: 600,
-  fontSize: 'var(--text-sm)', cursor: 'pointer',
-  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
-}
-
-const btnSecondary: React.CSSProperties = {
-  minHeight: '44px',
-  padding: '10px 24px', borderRadius: 'var(--radius)', border: '1px solid var(--border-strong)',
-  background: 'white', color: 'var(--text-secondary)', fontWeight: 600,
-  fontSize: 'var(--text-sm)', cursor: 'pointer',
-  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
-}
-
-const btnSmall: React.CSSProperties = {
-  minHeight: '44px', minWidth: '44px',
-  padding: '6px 12px', borderRadius: 'var(--radius)', border: '1px solid var(--border-strong)',
-  background: 'white', color: 'var(--text-secondary)', fontWeight: 600,
-  fontSize: 'var(--text-xs)', cursor: 'pointer',
-  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px',
 }
 
 /* Table header and cell styles live in account-view.css (.av-table) now, so
@@ -2111,12 +1962,8 @@ function Field({ label, icon, children }: { label: string; icon: React.ReactNode
   const controlId = Children.toArray(children).map((c) => (isValidElement<{ id?: string }>(c) ? c.props.id : undefined)).find(Boolean) ?? id
   return (
     <div>
-      <label htmlFor={controlId} style={{
-        display: 'flex', alignItems: 'center', gap: '6px',
-        fontSize: 'var(--text-sm)', fontWeight: 600, marginBottom: '6px',
-        color: 'var(--text-secondary)',
-      }}>
-        <span aria-hidden="true" style={{ display: 'inline-flex' }}>{icon}</span> {label}
+      <label htmlFor={controlId} className="av-field-label">
+        <span aria-hidden="true" className="av-field-label__icon">{icon}</span> {label}
       </label>
       {controls}
     </div>
@@ -2125,12 +1972,9 @@ function Field({ label, icon, children }: { label: string; icon: React.ReactNode
 
 function SummaryRow({ label, value }: { label: string; value: string }) {
   return (
-    <div style={{
-      display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-      padding: '10px 0', borderBottom: '1px solid var(--border-light)',
-    }}>
-      <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>{label}</span>
-      <span style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>{value}</span>
+    <div className="av-summary-row">
+      <span className="av-body">{label}</span>
+      <span className="av-strong">{value}</span>
     </div>
   )
 }

@@ -6,6 +6,9 @@ import {
   validateReview, canReview, stars, MIN_BODY, type Review,
 } from '../lib/reviews'
 import { formatDateOnly } from '../lib/subscriptions'
+import { StatusBadge } from './ui/StatusBadge'
+import { Btn } from './ui/Btn'
+import { TextInput, TextArea } from './operator/shared'
 
 /* "Reviews you have written", plus the things you bought and have not reviewed yet.
    The second half is the point: without it a shopper has no way to find the product
@@ -75,44 +78,40 @@ export function MyReviewsCard({ showToast }: { showToast: (m: string) => void })
 
   return (
     <div className="av-panel">
-      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
-        <span style={{ color: 'var(--brand-accent-dark)' }}><Star size={18} /></span>
-        <h2 style={{ fontWeight: 700, fontSize: 'var(--text-lg)' }}>Your reviews</h2>
+      <div className="av-head">
+        <span className="av-head__icon"><Star size={18} aria-hidden="true" /></span>
+        <h2 className="av-head__title">Your reviews</h2>
       </div>
-      <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)', marginBottom: '20px' }}>
+      <p className="av-lede">
         Only things you have bought, and each one once
       </p>
 
       {mine.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '20px' }}>
+        <div className="av-list av-list--spaced">
           {mine.map(r => (
-            <div key={r.id} style={{ border: '1px solid var(--border-light)', borderRadius: 'var(--radius)', padding: '12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700 }}>{r.title}</div>
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--star)', letterSpacing: '1px' }}>{stars(r.rating)}</div>
+            <div key={r.id} className="av-item av-item--stack">
+              <div className="av-item__row">
+                <div className="av-item__main">
+                  <div className="av-item__title">{r.title}</div>
+                  <div className="av-stars">{stars(r.rating)}</div>
                 </div>
-                <span style={{
-                  flexShrink: 0, padding: '2px 10px', borderRadius: '999px', fontSize: 'var(--text-xs)', fontWeight: 700,
-                  background: r.status === 'published' ? '#DCFCE7' : r.status === 'pending' ? '#FEF3C7' : '#FEE2E2',
-                  color: r.status === 'published' ? '#15803D' : r.status === 'pending' ? '#92400E' : '#B91C1C',
-                }}>
+                <StatusBadge tone={r.status === 'published' ? 'success' : r.status === 'pending' ? 'warning' : 'danger'}>
                   {r.status === 'pending' ? 'Being checked' : r.status === 'published' ? 'Live' : 'Not published'}
-                </span>
+                </StatusBadge>
               </div>
-              <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', margin: '6px 0 0', lineHeight: 1.5 }}>{r.body}</p>
+              <p className="av-hint">{r.body}</p>
               {/* A refusal without its reason is not something anyone can act on. */}
               {r.status === 'rejected' && r.reject_reason && (
-                <p style={{ fontSize: 'var(--text-xs)', color: '#B91C1C', margin: '6px 0 0' }}>
+                <p className="av-hint av-hint--danger">
                   Not published — {r.reject_reason.toLowerCase()}
                 </p>
               )}
               {r.reply_text && (
-                <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--border-light)' }}>
-                  <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700 }}>
+                <div className="av-section">
+                  <div className="av-item__title">
                     {r.reply_by} replied{r.reply_at && ` · ${formatDateOnly(r.reply_at)}`}
                   </div>
-                  <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', margin: '3px 0 0', lineHeight: 1.5 }}>{r.reply_text}</p>
+                  <p className="av-hint">{r.reply_text}</p>
                 </div>
               )}
             </div>
@@ -121,78 +120,65 @@ export function MyReviewsCard({ showToast }: { showToast: (m: string) => void })
       )}
 
       {writing ? (
-        <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius)', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700 }}>{writing.name}</div>
-          <div style={{ display: 'flex', gap: '4px' }}>
+        <div className="av-form av-item">
+          <div className="av-item__title">{writing.name}</div>
+          <div className="av-dots">
             {[1, 2, 3, 4, 5].map(n => (
               <button
                 key={n}
+                type="button"
                 onClick={() => setRating(n)}
                 aria-label={`${n} star${n === 1 ? '' : 's'}`}
                 aria-pressed={rating === n}
-                style={{
-                  background: 'none', border: 'none', cursor: 'pointer', padding: '2px',
-                  fontSize: '22px', lineHeight: 1,
-                  color: n <= rating ? 'var(--star)' : 'var(--border)',
-                }}
+                className={`av-star-btn${n <= rating ? ' av-star-btn--on' : ''}`}
               >
                 ★
               </button>
             ))}
           </div>
-          <input
+          <TextInput
             value={title}
             onChange={e => { setTitle(e.target.value); setError(null) }}
             placeholder="A short headline"
             aria-label="Review headline"
-            style={inputStyle}
           />
-          <textarea
+          <TextArea
             value={body}
             onChange={e => { setBody(e.target.value); setError(null) }}
             rows={4}
             placeholder={`What was it like? At least ${MIN_BODY} characters.`}
             aria-label="Your review"
-            style={{ ...inputStyle, resize: 'vertical' }}
           />
-          <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', margin: 0 }}>
+          <p className="av-hint">
             Reviews are checked before they go live. Yours will show here while it waits.
           </p>
-          {error && <div role="alert" style={{ fontSize: 'var(--text-sm)', color: 'var(--danger)' }}>{error}</div>}
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button onClick={submit} disabled={saving} className="btn btn-primary btn-sm">
+          {error && <div role="alert" className="av-error">{error}</div>}
+          <div className="av-form__actions">
+            <Btn size="sm" onClick={submit} disabled={saving}>
               {saving ? 'Sending…' : 'Submit review'}
-            </button>
-            <button onClick={() => setWriting(null)} className="btn btn-secondary btn-sm">Cancel</button>
+            </Btn>
+            <Btn variant="secondary" size="sm" onClick={() => setWriting(null)}>Cancel</Btn>
           </div>
         </div>
       ) : unreviewed.length > 0 ? (
         <div>
-          <h3 style={{ fontSize: 'var(--text-sm)', fontWeight: 700, marginBottom: '8px' }}>Waiting on your verdict</h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <h3 className="av-section__title">Waiting on your verdict</h3>
+          <div className="av-list av-list--tight">
             {unreviewed.map(p => (
-              <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-                <span style={{ fontSize: 'var(--text-sm)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {p.name}
-                </span>
-                <button onClick={() => open(p)} className="btn btn-secondary btn-sm" style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
-                  <Pencil size={12} /> Write a review
-                </button>
+              <div key={p.id} className="av-item__row av-item__row--center">
+                <span className="av-ellipsis">{p.name}</span>
+                <Btn variant="secondary" size="sm" onClick={() => open(p)}>
+                  <Pencil size={12} aria-hidden="true" /> Write a review
+                </Btn>
               </div>
             ))}
           </div>
         </div>
       ) : mine.length === 0 ? (
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', margin: 0 }}>
+        <p className="av-hint">
           Once you have bought something, you can review it here.
         </p>
       ) : null}
     </div>
   )
-}
-
-const inputStyle: React.CSSProperties = {
-  width: '100%', padding: '9px 12px', borderRadius: 'var(--radius)',
-  border: '1px solid var(--border)', fontSize: 'var(--text-sm)',
-  fontFamily: 'inherit', color: 'var(--text)',
 }
