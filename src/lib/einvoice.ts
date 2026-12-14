@@ -46,6 +46,8 @@ export interface Regime {
   effective_from: string
   note: string | null
   sort_order: number
+  /** Added by the operator (spec 27): cleared as not-required until its connection is live. Absent before the migration. */
+  gated_on_connection?: boolean
 }
 
 export interface ClearanceRecord {

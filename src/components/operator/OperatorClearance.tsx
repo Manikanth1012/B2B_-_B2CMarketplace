@@ -1,14 +1,22 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
-import { RefreshCw, Globe } from 'lucide-react'
-import { SectionCard, EmptyState, Btn, StatusPill, Table, Td, toast } from './shared'
+import { RefreshCw, Globe, Plus } from 'lucide-react'
+import { SectionCard, EmptyState, Btn, StatusPill, Table, Td, RowActions, toast, fmtDateTime } from './shared'
+import { StatusBadge } from '../ui/StatusBadge'
+import { Tabs } from '../ui/Tabs'
 import { Callout } from '../OnboardingJourney'
 import { Pager, usePaging } from '../Pager'
+import { AuthorityDrawer, AddAuthorityDrawer } from './OperatorAuthorityDrawer'
 import { loadClearanceBook, clearDocument } from '../../lib/einvoiceRepo'
 import type { ClearanceBook, ClearanceDoc } from '../../lib/einvoiceRepo'
+import { loadAuthorityBook, NO_AUTHORITIES } from '../../lib/taxAuthorityRepo'
+import type { AuthorityBook } from '../../lib/taxAuthorityRepo'
+import { CONNECTION_STATUS_TEXT, connectionTone, recentCounts, marketsWithoutRegime } from '../../lib/taxAuthority'
+import type { AuthorityConnection } from '../../lib/taxAuthority'
 import {
   regimeFor, regimeLine, outstanding, coverage, canIssue, faceOfDocument,
   cancellable, scannable, STATUS_LABEL, STATUS_TONE,
 } from '../../lib/einvoice'
+import type { Regime } from '../../lib/einvoice'
 import { useMarket } from '../../lib/MarketContext'
 
 /* Statutory clearance.
@@ -23,14 +31,68 @@ import { useMarket } from '../../lib/MarketContext'
  * rejection under India's IRP is blocking a customer from being invoiced at
  * all; the same rejection in the Emirates is a reporting backlog. Sorting them
  * into one undifferentiated "uncleared" list is how the urgent one waits.
+ *
+ * Spec 27: each card opens a drawer where the operator manages the authority —
+ * its rules, its connection, and what has gone to it. Before the migration the
+ * cards are read-only, as they always were.
  */
+
+function AuthorityCard({ regime, book, conn, now, onOpen }: {
+  regime: Regime
+  book: ClearanceBook
+  conn: AuthorityConnection | null
+  now: number
+  onOpen?: () => void
+}) {
+  const records = book.docs.map(d => d.record)
+  const c = coverage(records, regime.market)
+  const recent = recentCounts(records, regime.market, now)
+  const body = (
+    <>
+      <div className="c-authority-card__head">
+        <span className="c-authority-card__title"><Globe size={14} aria-hidden="true" /> {regime.scheme}</span>
+        {conn && <StatusBadge tone={connectionTone(conn.status)}>{CONNECTION_STATUS_TEXT[conn.status]}</StatusBadge>}
+      </div>
+      <div>
+        <span className={c.failed > 0 ? 'c-authority-card__figure c-authority-card__figure--bad' : 'c-authority-card__figure'}>{c.pct}%</span>
+        {' '}
+        <span className="c-authority-card__line">
+          {c.cleared} of {c.inScope} registered{c.failed > 0 && <> · <strong>{c.failed} rejected</strong></>}
+        </span>
+      </div>
+      <p className="c-authority-card__line">{regimeLine(regime)}</p>
+      {conn && (
+        <>
+          <p className="c-authority-card__line">
+            {regime.authority} · {conn.mode === 'live' ? 'Live' : 'Sandbox'} · Last successful call: {conn.last_call_at ? fmtDateTime(conn.last_call_at) : 'never'}
+          </p>
+          <p className="c-authority-card__line">
+            Last 30 days: {recent.cleared} cleared · {recent.failed} failed · {recent.pending} pending
+          </p>
+        </>
+      )}
+      {regime.effective_from > new Date().toISOString().slice(0, 10) && (
+        <p className="c-authority-card__warn">Not in force until {regime.effective_from}.</p>
+      )}
+    </>
+  )
+  return onOpen
+    ? <button type="button" className="c-authority-card" aria-label={`Manage ${regime.scheme}`} onClick={onOpen}>{body}</button>
+    : <div className="c-authority-card">{body}</div>
+}
 
 export function OperatorClearance() {
   const [book, setBook] = useState<ClearanceBook | null>(null)
+  const [auth, setAuth] = useState<AuthorityBook>(NO_AUTHORITIES)
   const [busy, setBusy] = useState<string | null>(null)
+  const [open, setOpen] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
   const { fmtIn } = useMarket()
 
-  const reload = useCallback(async () => setBook(await loadClearanceBook()), [])
+  const reload = useCallback(async () => {
+    const [b, a] = await Promise.all([loadClearanceBook(), loadAuthorityBook().catch(() => NO_AUTHORITIES)])
+    setBook(b); setAuth(a)
+  }, [])
   useEffect(() => { void reload() }, [reload])
 
   const submit = async (d: ClearanceDoc) => {
@@ -41,12 +103,14 @@ export function OperatorClearance() {
     if (!r.ok) { toast(r.why ?? 'The portal refused the document.', 'error'); return }
     toast(r.status === 'not-required'
       ? `${d.record.doc_id} is out of scope — ${r.why}`
-      : `${d.record.doc_id} is registered.`)
+      : r.status === 'pending'
+        ? `${d.record.doc_id} is queued — ${r.why}`
+        : `${d.record.doc_id} is registered.`)
     await reload()
   }
 
   if (!book) {
-    return <div style={{ textAlign: 'center', padding: '40px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
+    return <div className="c-section-pad"><div className="spinner" /></div>
   }
   if (book.loadError) {
     return <Callout tone="danger" title="The clearance record did not load">{book.loadError}</Callout>
@@ -56,9 +120,12 @@ export function OperatorClearance() {
   const queue = outstanding(records, book.regimes)
   const byId = new Map(book.docs.map(d => [d.record.id, d]))
   const blocking = queue.filter(q => q.blocking)
+  const now = Date.now()
+  const opened = open ? regimeFor(book.regimes, open) : null
+  const addable = marketsWithoutRegime(auth.markets, book.regimes)
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div className="c-stack">
       {blocking.length > 0 && (
         <Callout tone="danger" title={`${blocking.length} ${blocking.length === 1 ? 'invoice cannot' : 'invoices cannot'} be issued`}>
           {blocking[0].regime?.scheme} registers an invoice before it is issued. Until these are
@@ -67,39 +134,31 @@ export function OperatorClearance() {
         </Callout>
       )}
 
-      <div style={{ display: 'grid', gap: '12px', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
-        {book.regimes.map(r => {
-          const c = coverage(records, r.market)
-          return (
-            <div key={r.market} style={{
-              border: '1px solid var(--border)', borderRadius: '10px', padding: '14px 16px',
-              background: 'var(--surface)',
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Globe size={14} style={{ color: 'var(--text-tertiary)' }} />
-                <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--text)' }}>{r.scheme}</strong>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', margin: '8px 0 4px' }}>
-                <span style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: c.failed > 0 ? 'var(--danger)' : 'var(--text)' }}>
-                  {c.pct}%
-                </span>
-                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
-                  {c.cleared} of {c.inScope} registered
-                  {c.failed > 0 && <> · <strong style={{ color: 'var(--danger)' }}>{c.failed} rejected</strong></>}
-                </span>
-              </div>
-              <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', lineHeight: 1.5, margin: 0 }}>
-                {regimeLine(r)}
-              </p>
-              {r.effective_from > new Date().toISOString().slice(0, 10) && (
-                <p style={{ fontSize: 'var(--text-xs)', color: 'var(--warning)', marginTop: '6px' }}>
-                  Not in force until {r.effective_from}.
-                </p>
-              )}
-            </div>
-          )
-        })}
+      {auth.error && <Callout tone="warning" title="Some of the authority record did not load">{auth.error}</Callout>}
+
+      {auth.available && (
+        <div className="c-action-bar">
+          <Btn variant="secondary" onClick={() => setAdding(true)} disabled={addable.length === 0}
+            title={addable.length === 0 ? 'Every market already has an authority.' : undefined}>
+            <Plus size={14} aria-hidden="true" /> Add an authority
+          </Btn>
+        </div>
+      )}
+
+      <div className="c-authority-grid">
+        {book.regimes.map(r => (
+          <AuthorityCard key={r.market} regime={r} book={book} now={now}
+            conn={auth.available ? auth.connections[r.market] ?? null : null}
+            onOpen={auth.available ? () => setOpen(r.market) : undefined} />
+        ))}
       </div>
+
+      {opened && (
+        <AuthorityDrawer regime={opened} conn={auth.connections[opened.market] ?? null}
+          pending={auth.revisions.find(v => v.market === opened.market) ?? null}
+          records={records} onClose={() => setOpen(null)} onChanged={reload} />
+      )}
+      {adding && <AddAuthorityDrawer markets={addable} onClose={() => setAdding(false)} onChanged={reload} />}
 
       <SectionCard
         title="Waiting on an authority"
@@ -108,35 +167,33 @@ export function OperatorClearance() {
         {queue.length === 0
           ? <EmptyState message="Every document in scope is registered." />
           : (
-            <Table headers={['Document', 'Market', 'Issued to', 'Amount', 'State', 'Why', '']}>
+            <Table headers={['Document', 'Market', 'Issued to', { label: 'Amount', align: 'right' }, 'State', 'Why', '']}>
               {queue.map(q => {
                 const d = byId.get(q.record.id)!
                 const gate = canIssue(q.regime, q.record, q.record.audience)
                 return (
-                  <tr key={q.record.id} style={q.blocking ? { background: 'var(--danger-bg)' } : undefined}>
-                    <Td>
-                      <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}>{q.record.doc_id}</strong>
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                  <tr key={q.record.id}>
+                    <Td kind="id">
+                      <strong className="c-mono">{q.record.doc_id}</strong>
+                      <div className="c-sub">
                         {q.record.doc_kind === 'consumer_bill' ? 'Consumer bill' : 'Enterprise invoice'} · {q.record.audience.toUpperCase()}
                       </div>
                     </Td>
-                    <Td>{q.regime?.scheme ?? q.record.market}</Td>
-                    <Td>{d?.doc?.party ?? '—'}</Td>
-                    <Td right>{d?.doc ? fmtIn(d.doc.total, d.doc.currency) : '—'}</Td>
-                    <Td><StatusPill status={STATUS_TONE[q.record.status]} label={STATUS_LABEL[q.record.status]} /></Td>
-                    <Td style={{ maxWidth: '34ch' }}>
-                      <span style={{ fontSize: 'var(--text-xs)', color: q.blocking ? 'var(--danger)' : 'var(--text-secondary)' }}>
-                        {gate.ok ? 'The obligation is outstanding but the document has been issued.' : gate.reason}
-                      </span>
+                    <Td kind="text">{q.regime?.scheme ?? q.record.market}</Td>
+                    <Td kind="text">{d?.doc?.party ?? '—'}</Td>
+                    <Td kind="num">{d?.doc ? fmtIn(d.doc.total, d.doc.currency) : '—'}</Td>
+                    <Td kind="status"><StatusPill status={STATUS_TONE[q.record.status]} label={q.record.failure_code === 'PAUSED' ? 'Held by a pause' : STATUS_LABEL[q.record.status]} /></Td>
+                    <Td kind="text" clamp={3}>
+                      {q.record.failure_code === 'PAUSED'
+                        ? q.record.failure_reason ?? 'Submissions are paused.'
+                        : gate.ok ? 'The obligation is outstanding but the document has been issued.' : gate.reason}
                     </Td>
-                    <Td right>
-                      <Btn size="sm" variant={q.blocking ? 'primary' : 'secondary'}
-                        disabled={busy === q.record.id}
-                        onClick={() => void submit(d)}>
-                        {busy === q.record.id
-                          ? 'Submitting…'
-                          : <><RefreshCw size={12} style={{ marginRight: 5 }} />{q.record.attempts > 0 ? 'Resubmit' : 'Submit'}</>}
-                      </Btn>
+                    <Td>
+                      <RowActions label={q.record.doc_id} actions={[{
+                        id: 'submit', label: busy === q.record.id ? 'Submitting…' : q.record.attempts > 0 ? 'Resubmit' : 'Submit',
+                        variant: q.blocking ? 'primary' : 'secondary', disabled: busy === q.record.id,
+                        icon: <RefreshCw size={12} aria-hidden="true" />, onClick: () => void submit(d),
+                      }]} />
                     </Td>
                   </tr>
                 )
@@ -170,17 +227,8 @@ function Registered({ book }: { book: ClearanceBook }) {
       title="Registered documents"
       subtitle="What the authority returned, and what is therefore printed on the customer's copy."
       action={
-        <div style={{ display: 'flex', gap: '4px' }}>
-          {['all', ...book.regimes.map(r => r.market)].map(m => (
-            <button key={m} onClick={() => setMarket(m)} style={{
-              padding: '4px 10px', borderRadius: '999px', cursor: 'pointer',
-              border: `1px solid ${market === m ? 'var(--brand-navy)' : 'var(--border)'}`,
-              background: market === m ? 'var(--brand-navy)' : 'transparent',
-              color: market === m ? '#fff' : 'var(--text-secondary)',
-              fontSize: 'var(--text-xs)', fontWeight: 600,
-            }}>{m === 'all' ? 'All' : m}</button>
-          ))}
-        </div>
+        <Tabs ariaLabel="Market" value={market} onChange={setMarket}
+          tabs={[{ id: 'all', label: 'All' }, ...book.regimes.map(r => ({ id: r.market, label: r.market }))]} />
       }
     >
       {rows.length === 0
@@ -195,16 +243,16 @@ function Registered({ book }: { book: ClearanceBook }) {
                 const scan = scannable(d.record)
                 return (
                   <tr key={d.record.id}>
-                    <Td>
-                      <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}>{d.record.doc_id}</strong>
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{d.doc?.party ?? '—'}</div>
+                    <Td kind="id">
+                      <strong className="c-mono">{d.record.doc_id}</strong>
+                      <div className="c-sub">{d.doc?.party ?? '—'}</div>
                     </Td>
-                    <Td>{regime?.scheme ?? d.record.market}</Td>
-                    <Td><StatusPill status={STATUS_TONE[d.record.status]} label={STATUS_LABEL[d.record.status]} /></Td>
-                    <Td style={{ maxWidth: '38ch' }}>
+                    <Td kind="text">{regime?.scheme ?? d.record.market}</Td>
+                    <Td kind="status"><StatusPill status={STATUS_TONE[d.record.status]} label={STATUS_LABEL[d.record.status]} /></Td>
+                    <Td kind="text">
                       {face.length === 0
                         ? (
-                          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                          <span className="c-sub">
                             {d.record.status === 'not-required'
                               ? `${regime?.scheme ?? 'The regime'} does not cover this document.`
                               : d.record.transmission_ref
@@ -213,23 +261,21 @@ function Registered({ book }: { book: ClearanceBook }) {
                           </span>
                         )
                         : face.map(f => (
-                          <div key={f.label} style={{ fontSize: 'var(--text-xs)', lineHeight: 1.6 }}>
-                            <span style={{ color: 'var(--text-tertiary)' }}>{f.label} </span>
-                            <span style={f.mono
-                              ? { fontFamily: 'var(--font-mono)', wordBreak: 'break-all', color: 'var(--text)' }
-                              : { color: 'var(--text)' }}>{f.value}</span>
+                          <div key={f.label}>
+                            <span className="c-sub">{f.label} </span>
+                            <span className={f.mono ? 'c-mono' : undefined}>{f.value}</span>
                           </div>
                         ))}
                     </Td>
-                    <Td>
+                    <Td kind="text">
                       {scan === null
-                        ? <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>—</span>
+                        ? <span className="c-sub">—</span>
                         : scan === 'signed'
-                          ? <span style={{ fontSize: 'var(--text-xs)', color: 'var(--success)' }}>Signed QR</span>
-                          : <a href={scan} target="_blank" rel="noreferrer" style={{ fontSize: 'var(--text-xs)' }}>Authority page</a>}
+                          ? <StatusBadge tone="success">Signed QR</StatusBadge>
+                          : <a href={scan} target="_blank" rel="noreferrer">Authority page</a>}
                     </Td>
-                    <Td style={{ maxWidth: '30ch' }}>
-                      <span style={{ fontSize: 'var(--text-xs)', color: cancel.ok ? 'var(--text)' : 'var(--text-tertiary)' }}>
+                    <Td kind="text">
+                      <span className={cancel.ok ? undefined : 'c-sub'}>
                         {cancel.ok ? `Until ${cancel.until.slice(0, 16).replace('T', ' ')}` : cancel.reason}
                       </span>
                     </Td>
