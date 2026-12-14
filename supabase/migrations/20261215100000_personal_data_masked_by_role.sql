@@ -24,16 +24,28 @@
  *        - the API column grants on tagged columns are revoked from anon and
  *          authenticated; untagged columns stay granted, so writes, joins and
  *          narrow reads keep working on the base table.
- *      Who sees a tagged value unmasked (`pii_reveal`):
- *        - the scheduler, the service role and definer functions (invoices,
- *          statements, nightly jobs read the base tables, never these views);
- *        - every signed-in non-operator persona, for the rows their RLS
- *          already scopes to them (their own, their account's, their own
- *          seller records or the orders they supply);
- *        - an operator whose role holds `pii.view_pi` (for pi) or
- *          `pii.view_pii` (for pii);
- *        - an operator with an active, unexpired unmask grant for the subject.
- *      Anybody else gets the masked value.
+ *      How each tagged value is shown, full, masked or hidden (`pii_reveal`,
+ *      spec addendum):
+ *        1. the scheduler and the service role: full (definer functions
+ *           read the base tables, so invoices, statements and nightly jobs
+ *           keep real values);
+ *        2. the data subject (the shopper, the account's own rows, a user's
+ *           own row, the seller's own records): full, always;
+ *        3. an operator with an active, unexpired grant: full;
+ *        4. the field's visibility grid (`pii_columns.visibility`) for the
+ *           caller's audience: `role:<id>`, `seller_counterparty`,
+ *           `business_colleague`;
+ *        5. not in the grid: an operator's class capability (`pii.view_pi`,
+ *           `pii.view_pii`), else the audience default.
+ *      An operator without exactly one live role, and anybody else: masked.
+ *      Grids are edited with `set_pii_visibility` (pii.view_pii, audited).
+ *
+ *   4b. Who may change access: guard triggers on operator_roles and
+ *      operator_users (Roles / Access in full; pii.view_pii for anything
+ *      touching personal data; never one's own row).
+ *
+ *   4c. `confirm_partner_bank_change`: a seller's requested bank change is
+ *      promoted in SQL, never from values a screen read.
  *
  *   5. Unmask grants: `request_pii_unmask`, `approve_pii_unmask`,
  *      `refuse_pii_unmask`, `revoke_pii_unmask`, `open_pii_grant`. pi grants
@@ -364,6 +376,11 @@ create table if not exists public.pii_tables (
   subject_kind_sql text not null,
   subject_id_sql   text not null,
   subject_kinds    text[] not null,
+  /* The one person a row is about, as SQL over `t` (a user id), when the
+     subject is an account: an account's user reading their own row is the
+     subject, a colleague is `business_colleague`. Null when the row is about
+     the account or the seller as a whole. */
+  person_sql       text,
   sort_order       integer not null default 0
 );
 
@@ -376,6 +393,13 @@ create table if not exists public.pii_columns (
   note        text,
   tagged_by   text not null default 'Seeded by 20261215100000',
   tagged_at   timestamptz not null default now(),
+  /* Who sees this field how (addendum): audience → full, masked or hidden.
+     Audiences: `role:<operator_roles.id>`, `seller_counterparty`,
+     `business_colleague`. The subject is always full and is never a key. An
+     audience missing here falls back to the role's class capability (an
+     operator) or to the defaults in pii_default_visibility (sellers and
+     colleagues). */
+  visibility  jsonb not null default '{}'::jsonb check (jsonb_typeof(visibility) = 'object'),
   primary key (table_name, column_name)
 );
 
@@ -397,32 +421,34 @@ revoke all on public.pii_columns from public, anon, authenticated;
 grant select on public.pii_tables to authenticated;
 grant select on public.pii_columns to authenticated;
 
-insert into public.pii_tables (table_name, area, label, pk_column, subject_kind_sql, subject_id_sql, subject_kinds, sort_order) values
-  ('consumer_profile',         'Shoppers',           'Shopper profile',        'id',         '''shopper''', 't.user_id::text', '{shopper}', 1),
-  ('consumer_addresses',       'Shoppers',           'Address book',           'id',         '''shopper''', 't.user_id::text', '{shopper}', 2),
-  ('consumer_household',       'Shoppers',           'Household members',      'id',         '''shopper''', 't.user_id::text', '{shopper}', 3),
-  ('consumer_payment_methods', 'Shoppers',           'Payment methods',        'id',         '''shopper''', 't.user_id::text', '{shopper}', 4),
-  ('consumer_documents',       'Shoppers',           'Shopper documents',      'id',         '''shopper''', 't.user_id::text', '{shopper}', 5),
+insert into public.pii_tables (table_name, area, label, pk_column, subject_kind_sql, subject_id_sql, subject_kinds, person_sql, sort_order) values
+  ('consumer_profile',         'Shoppers',           'Shopper profile',        'id',         '''shopper''', 't.user_id::text', '{shopper}', 't.user_id::text', 1),
+  ('consumer_addresses',       'Shoppers',           'Address book',           'id',         '''shopper''', 't.user_id::text', '{shopper}', 't.user_id::text', 2),
+  ('consumer_household',       'Shoppers',           'Household members',      'id',         '''shopper''', 't.user_id::text', '{shopper}', 't.user_id::text', 3),
+  ('consumer_payment_methods', 'Shoppers',           'Payment methods',        'id',         '''shopper''', 't.user_id::text', '{shopper}', 't.user_id::text', 4),
+  ('consumer_documents',       'Shoppers',           'Shopper documents',      'id',         '''shopper''', 't.user_id::text', '{shopper}', 't.user_id::text', 5),
   ('orders',                   'Orders',             'Orders',                 'id',
      'case when t.account_id is not null then ''business'' else ''shopper'' end',
-     'coalesce(t.account_id, t.user_id::text)', '{business,shopper}', 10),
+     'coalesce(t.account_id, t.user_id::text)', '{business,shopper}', 't.user_id::text', 10),
+  /* A ticket with no account, seller or shopper behind it (raised on the
+     desk) is its own subject, so it can still be asked about. */
   ('support_tickets',          'Tickets',            'Support tickets',        'id',
-     'case when t.account_id is not null then ''business'' when t.partner_id is not null then ''seller'' else ''shopper'' end',
-     'coalesce(t.account_id, t.partner_id, t.user_id::text)', '{business,seller,shopper}', 20),
-  ('enterprise_users',         'Business buyers',    'Business users',         'id',         '''business''', 't.account_id', '{business}', 30),
-  ('enterprise_billing',       'Business buyers',    'Billing and bank',       'account_id', '''business''', 't.account_id', '{business}', 31),
-  ('partners',                 'Sellers',            'Seller records',         'id',         '''seller''',   't.id',         '{seller}', 40),
-  ('partner_users',            'Sellers',            'Seller users',           'id',         '''seller''',   't.partner_id', '{seller}', 41),
-  ('partner_bank',             'Sellers',            'Seller bank and tax',    'partner_id', '''seller''',   't.partner_id', '{seller}', 42),
-  ('partner_contacts',         'Sellers',            'Seller contacts',        'id',         '''seller''',   't.partner_id', '{seller}', 43),
-  ('onboarding_documents',     'Sellers',            'Onboarding documents',   'id',         '''seller''',   't.partner_id', '{seller}', 44),
-  ('applications',             'Applications',       'Applications',           'id',         '''application''', 't.id',             '{application}', 50),
-  ('application_documents',    'Applications',       'Application documents',  'id',         '''application''', 't.application_id', '{application}', 51),
-  ('telco_identities',         'Network identities', 'Telco identities',       'subject',    '''telco''',    't.subject',    '{telco}', 60)
+     'case when t.account_id is not null then ''business'' when t.partner_id is not null then ''seller'' when t.user_id is not null then ''shopper'' else ''ticket'' end',
+     'coalesce(t.account_id, t.partner_id, t.user_id::text, t.id)', '{business,seller,shopper,ticket}', 't.user_id::text', 20),
+  ('enterprise_users',         'Business buyers',    'Business users',         'id',         '''business''', 't.account_id', '{business}', 't.user_id::text', 30),
+  ('enterprise_billing',       'Business buyers',    'Billing and bank',       'account_id', '''business''', 't.account_id', '{business}', null, 31),
+  ('partners',                 'Sellers',            'Seller records',         'id',         '''seller''',   't.id',         '{seller}', null, 40),
+  ('partner_users',            'Sellers',            'Seller users',           'id',         '''seller''',   't.partner_id', '{seller}', null, 41),
+  ('partner_bank',             'Sellers',            'Seller bank and tax',    'partner_id', '''seller''',   't.partner_id', '{seller}', null, 42),
+  ('partner_contacts',         'Sellers',            'Seller contacts',        'id',         '''seller''',   't.partner_id', '{seller}', null, 43),
+  ('onboarding_documents',     'Sellers',            'Onboarding documents',   'id',         '''seller''',   't.partner_id', '{seller}', null, 44),
+  ('applications',             'Applications',       'Applications',           'id',         '''application''', 't.id',             '{application}', null, 50),
+  ('application_documents',    'Applications',       'Application documents',  'id',         '''application''', 't.application_id', '{application}', null, 51),
+  ('telco_identities',         'Network identities', 'Telco identities',       'subject',    '''telco''',    't.subject',    '{telco}', null, 60)
 on conflict (table_name) do update set area = excluded.area, label = excluded.label,
   pk_column = excluded.pk_column, subject_kind_sql = excluded.subject_kind_sql,
   subject_id_sql = excluded.subject_id_sql, subject_kinds = excluded.subject_kinds,
-  sort_order = excluded.sort_order;
+  person_sql = excluded.person_sql, sort_order = excluded.sort_order;
 
 /* The curated tags. Only columns that exist here are tagged; a tag the
    operator has since changed or removed on the screen is not re-imposed by a
@@ -480,13 +506,41 @@ select v.t, v.c, v.cls, v.k, v.r, v.n
     on ic.table_schema = 'public' and ic.table_name = v.t and ic.column_name = v.c
 on conflict (table_name, column_name) do nothing;
 
+/* The defaults for an audience a grid does not name (addendum): a seller
+   serving a buyer sees what fulfilment needs (name, phone, address) in full,
+   the email masked and anything sensitive hidden; a business user sees a
+   colleague in full. */
+create or replace function public.pii_default_visibility(p_audience text, p_class text, p_kind text)
+returns text language sql immutable set search_path = public as $$
+  select case
+    when p_audience = 'business_colleague' then 'full'
+    when p_audience = 'seller_counterparty' and p_class = 'pii' then 'hidden'
+    when p_audience = 'seller_counterparty' and p_kind = 'email' then 'masked'
+    when p_audience = 'seller_counterparty' and p_kind in ('name', 'phone', 'address') then 'full'
+    else 'masked'
+  end
+$$;
+
+revoke all on function public.pii_default_visibility(text, text, text) from public;
+grant execute on function public.pii_default_visibility(text, text, text) to authenticated;
+
+/* The seed grids: today's behaviour, written down, except the safer seller
+   defaults. Roles are not written: a role missing from a grid follows its
+   capability, so the Roles screen keeps working as it does today. A grid the
+   operator has already set is left alone. */
+update public.pii_columns pc
+   set visibility = jsonb_build_object(
+         'seller_counterparty', public.pii_default_visibility('seller_counterparty', pc.class, pc.kind),
+         'business_colleague',  public.pii_default_visibility('business_colleague', pc.class, pc.kind))
+ where pc.visibility = '{}'::jsonb;
+
 /* ============================================ 4. grants and the access log === */
 
 create table if not exists public.pii_unmask_grants (
   id                uuid primary key default gen_random_uuid(),
   requested_by      uuid not null,
   requested_by_name text not null,
-  subject_kind      text not null check (subject_kind in ('shopper', 'business', 'seller', 'application', 'telco')),
+  subject_kind      text not null check (subject_kind in ('shopper', 'business', 'seller', 'application', 'telco', 'ticket')),
   subject_id        text not null,
   scope             text not null check (scope in ('field', 'record')),
   table_name        text,
@@ -547,97 +601,175 @@ grant select on public.pii_access_log to authenticated;
 
 /* ============================================== 5. who sees it unmasked === */
 
-create or replace function public.pii_reveal(p_class text, p_subject_kind text, p_subject_id text,
-                                             p_table text, p_column text)
-returns boolean language plpgsql volatile security definer set search_path = public as $$
+/* How the caller sees one tagged value: 'full', 'masked' or 'hidden' (null on
+   screen). In order (addendum):
+     1. the service role and the schedule: full;
+     2. the data subject: full, always;
+     3. an operator's active, unexpired grant: full (pii reads logged);
+     4. the column's grid for the caller's audience;
+     5. no entry: an operator's class capability, else the audience default.
+   A shopper reading somebody else's row, a column not in the catalogue, an
+   operator with no single live role, and anybody else: masked. */
+create or replace function public.pii_reveal(p_table text, p_column text, p_subject_kind text,
+                                             p_subject_id text, p_person text)
+returns text language plpgsql volatile security definer set search_path = public as $$
 <<rv>>
 declare
   v_uid     uuid := auth.uid();
   v_claims  text := nullif(current_setting('request.jwt.claims', true), '');
   v_cache   text;
   v_persona text;
+  v_role    text;
   v_pi      boolean;
   v_pii     boolean;
+  v_account text;
+  v_partner text;
+  v_class   text;
+  v_kind    text;
+  v_vis     jsonb;
+  v_grid    text;
   v_grant   uuid;
 begin
-  /* The service role, and the schedule (pg_cron, the SQL editor). */
   if v_claims is not null and (v_claims::jsonb ->> 'role') = 'service_role' then
-    return true;
+    return 'full';
   end if;
   if v_uid is null then
-    return public.is_scheduler();
+    if public.is_scheduler() then
+      return 'full';
+    end if;
+    return 'masked';
   end if;
 
-  /* Once per transaction per user: who they are and what their role holds. */
+  select pc.class, pc.kind, pc.visibility into v_class, v_kind, v_vis
+    from public.pii_columns pc
+   where pc.table_name = p_table and pc.column_name = p_column;
+  if v_class is null then
+    return 'masked';
+  end if;
+
+  /* Once per transaction per user: who they are, their operator role and
+     what it holds, and the account or seller they belong to. */
   v_cache := current_setting('aventa.pii_caps', true);
   if v_cache is not null and split_part(v_cache, '|', 1) = v_uid::text then
     v_persona := split_part(v_cache, '|', 2);
-    v_pi := split_part(v_cache, '|', 3) = 'true';
-    v_pii := split_part(v_cache, '|', 4) = 'true';
+    v_role    := split_part(v_cache, '|', 3);
+    v_pi      := split_part(v_cache, '|', 4) = 'true';
+    v_pii     := split_part(v_cache, '|', 5) = 'true';
+    v_account := split_part(v_cache, '|', 6);
+    v_partner := split_part(v_cache, '|', 7);
   else
     v_persona := coalesce(public.current_persona(), '');
-    v_pi := public.operator_can('pii.view_pi');
-    v_pii := public.operator_can('pii.view_pii');
+    v_role    := coalesce(public.current_operator_role_id(), '');
+    v_pi      := public.operator_can('pii.view_pi');
+    v_pii     := public.operator_can('pii.view_pii');
+    v_account := coalesce(public.current_account_id(), '');
+    v_partner := coalesce(public.current_partner_id(), '');
     perform set_config('aventa.pii_caps',
-      v_uid::text || '|' || v_persona || '|' || v_pi::text || '|' || v_pii::text, true);
+      v_uid::text || '|' || v_persona || '|' || v_role || '|' || v_pi::text || '|' || v_pii::text
+        || '|' || v_account || '|' || v_partner, true);
   end if;
 
   if v_persona = '' then
-    return false;
-  end if;
-  /* A shopper, business user or seller reads only what their RLS already
-     scopes to them: their own rows, their account's, the orders they supply. */
-  if v_persona <> 'operator' then
-    return true;
-  end if;
-  if p_class = 'pi' and v_pi then
-    return true;
-  end if;
-  if p_class = 'pii' and v_pii then
-    return true;
-  end if;
-  if p_subject_id is null or p_subject_kind is null then
-    return false;
+    return 'masked';
   end if;
 
-  select g.id into v_grant
-    from public.pii_unmask_grants g
-   where g.requested_by = v_uid
-     and g.subject_kind = p_subject_kind
-     and g.subject_id = p_subject_id
-     and g.status = 'active'
-     and g.expires_at > now()
-     and (g.scope = 'record' or (g.table_name = p_table and g.column_name = p_column))
-     and (p_class = 'pi' or g.class = 'pii')
-   order by g.expires_at desc
-   limit 1;
-  if v_grant is null then
-    return false;
-  end if;
-  if p_class <> 'pii' then
-    return true;
+  /* A shopper: their own rows. */
+  if v_persona = 'consumer' then
+    if p_person = v_uid::text or (p_subject_kind = 'shopper' and p_subject_id = v_uid::text) then
+      return 'full';
+    end if;
+    return 'masked';
   end if;
 
-  /* A pii value under a grant is shown only once its read is on the log.
-     A read-only request (a GET) cannot write the log, so it sees the value
-     only after open_pii_grant, or an earlier read, has logged it. */
-  if exists (select 1 from public.pii_access_log l
-              where l.grant_id = v_grant and l.viewer = v_uid
-                and l.subject_kind = p_subject_kind and l.subject_id = p_subject_id
-                and l.table_name = p_table and l.column_name = p_column) then
-    return true;
+  /* A business user: themselves and the account's own rows in full; a
+     colleague by the grid. */
+  if v_persona = 'enterprise' then
+    if p_person = v_uid::text then
+      return 'full';
+    end if;
+    if p_subject_kind = 'business' and v_account <> '' and p_subject_id = v_account then
+      if p_person is null then
+        return 'full';
+      end if;
+      v_grid := v_vis ->> 'business_colleague';
+      if v_grid in ('full', 'masked', 'hidden') then
+        return v_grid;
+      end if;
+      return public.pii_default_visibility('business_colleague', v_class, v_kind);
+    end if;
+    return 'masked';
   end if;
-  if coalesce(current_setting('transaction_read_only', true), 'off') = 'on' then
-    return false;
+
+  /* A seller: their own records in full; a buyer on an order or ticket they
+     serve by the grid. */
+  if v_persona = 'partner' then
+    if p_subject_kind = 'seller' and v_partner <> '' and p_subject_id = v_partner then
+      return 'full';
+    end if;
+    v_grid := v_vis ->> 'seller_counterparty';
+    if v_grid in ('full', 'masked', 'hidden') then
+      return v_grid;
+    end if;
+    return public.pii_default_visibility('seller_counterparty', v_class, v_kind);
   end if;
-  insert into public.pii_access_log (viewer, viewer_name, subject_kind, subject_id, table_name, column_name, grant_id)
-  values (v_uid, public.risk_operator_name(), p_subject_kind, p_subject_id, p_table, p_column, v_grant)
-  on conflict do nothing;
-  return true;
+
+  if v_persona <> 'operator' or v_role = '' then
+    return 'masked';
+  end if;
+
+  /* An operator's grant. */
+  if p_subject_id is not null and p_subject_kind is not null then
+    select g.id into v_grant
+      from public.pii_unmask_grants g
+     where g.requested_by = v_uid
+       and g.subject_kind = p_subject_kind
+       and g.subject_id = p_subject_id
+       and g.status = 'active'
+       and g.expires_at > now()
+       and (g.scope = 'record' or (g.table_name = p_table and g.column_name = p_column))
+       and (v_class = 'pi' or g.class = 'pii')
+     order by g.expires_at desc
+     limit 1;
+    if v_grant is not null then
+      if v_class = 'pi' then
+        return 'full';
+      end if;
+      /* A pii value under a grant is shown only once its read is on the log.
+         A read-only request (a GET) cannot write it, so it shows after
+         open_pii_grant, or an earlier read, has. Only a catalogued pii column
+         of a table this subject can have is ever logged. */
+      if exists (select 1 from public.pii_access_log l
+                  where l.grant_id = v_grant and l.viewer = v_uid
+                    and l.subject_kind = p_subject_kind and l.subject_id = p_subject_id
+                    and l.table_name = p_table and l.column_name = p_column) then
+        return 'full';
+      end if;
+      if coalesce(current_setting('transaction_read_only', true), 'off') <> 'on'
+         and exists (select 1 from public.pii_tables pt
+                      where pt.table_name = p_table and p_subject_kind = any (pt.subject_kinds)) then
+        insert into public.pii_access_log (viewer, viewer_name, subject_kind, subject_id, table_name, column_name, grant_id)
+        values (v_uid, public.risk_operator_name(), p_subject_kind, p_subject_id, p_table, p_column, v_grant)
+        on conflict do nothing;
+        return 'full';
+      end if;
+    end if;
+  end if;
+
+  /* The grid for this operator's role. */
+  v_grid := v_vis ->> ('role:' || v_role);
+  if v_grid in ('full', 'masked', 'hidden') then
+    return v_grid;
+  end if;
+
+  /* No entry: the role's class capability. */
+  if (v_class = 'pi' and v_pi) or (v_class = 'pii' and v_pii) then
+    return 'full';
+  end if;
+  return 'masked';
 end $$;
 
 comment on function public.pii_reveal(text, text, text, text, text) is
-  'Whether the caller sees a tagged value unmasked: the schedule or service role; any non-operator persona (RLS already scopes their rows); an operator holding pii.view_pi / pii.view_pii; an operator with an active grant (pii reads under a grant are logged).';
+  'full, masked or hidden for one tagged value: the schedule or service role; the subject; an operator''s active grant (pii reads logged); the column''s visibility grid for the caller''s audience; else the role''s class capability or the audience default.';
 
 revoke all on function public.pii_reveal(text, text, text, text, text) from public, anon;
 grant execute on function public.pii_reveal(text, text, text, text, text) to authenticated;
@@ -716,15 +848,17 @@ begin
         v_tagged := v_tagged || ', ';
       end if;
       v_tagged := v_tagged || quote_ident(v_c.col);
+      /* One pii_reveal call per cell (a simple CASE evaluates it once):
+         full shows the value, masked the rule's result, hidden nothing. */
       if v_c.typ = 'jsonb' then
         v_select := v_select || format(
-          'case when public.pii_reveal(%L, %s, %s, %L, %L) then t.%I else public.pii_mask_json(%L, %L, t.%I) end as %I',
-          v_c.class, v_t.subject_kind_sql, v_t.subject_id_sql, p_table, v_c.col,
+          'case public.pii_reveal(%L, %L, %s, %s, %s) when ''full'' then t.%I when ''masked'' then public.pii_mask_json(%L, %L, t.%I) else null::jsonb end as %I',
+          p_table, v_c.col, v_t.subject_kind_sql, v_t.subject_id_sql, coalesce(v_t.person_sql, 'null::text'),
           v_c.col, v_c.kind, v_c.rule, v_c.col, v_c.col);
       else
         v_select := v_select || format(
-          'case when public.pii_reveal(%L, %s, %s, %L, %L) then t.%I::text else public.pii_mask(%L, %L, t.%I::text) end as %I',
-          v_c.class, v_t.subject_kind_sql, v_t.subject_id_sql, p_table, v_c.col,
+          'case public.pii_reveal(%L, %L, %s, %s, %s) when ''full'' then t.%I::text when ''masked'' then public.pii_mask(%L, %L, t.%I::text) else null::text end as %I',
+          p_table, v_c.col, v_t.subject_kind_sql, v_t.subject_id_sql, coalesce(v_t.person_sql, 'null::text'),
           v_c.col, v_c.kind, v_c.rule, v_c.col, v_c.col);
       end if;
     end if;
@@ -769,9 +903,43 @@ end $$;
 /* Security-invoker views read their sources with the caller's grants, so the
    ones that name a tagged column read the protected view instead: same rows,
    masked for an operator who may not see them. Definitions copied from their
-   latest migrations with only the source changed. */
+   latest migrations with only the source changed.
+
+   Each is replaced only while it is still the version copied here (its
+   columns and a line only that version has) or already this migration's
+   own. A view a later migration has changed is left alone with a NOTICE, so
+   a re-run never reverts it. */
+create or replace function public.pii_view_is_expected(p_view text, p_cols text[], p_marker text)
+returns boolean language plpgsql stable set search_path = public as $$
+<<ve>>
+declare
+  v_rel  regclass := to_regclass('public.' || p_view);
+  v_cols text[];
+  v_def  text;
+begin
+  if v_rel is null then
+    return false;
+  end if;
+  select array_agg(a.attname::text order by a.attnum) into v_cols
+    from pg_attribute a where a.attrelid = v_rel and a.attnum > 0 and not a.attisdropped;
+  v_def := pg_get_viewdef(v_rel);
+  if p_cols is not null and v_cols is distinct from p_cols then
+    return false;
+  end if;
+  return v_def like '%\_protected%' or position(p_marker in v_def) > 0;
+end $$;
+
+revoke all on function public.pii_view_is_expected(text, text[], text) from public, anon, authenticated;
 
 /* 20260806290000 + 20260806300000 (security_invoker). */
+do $do$
+<<v1>>
+begin
+  if not public.pii_view_is_expected('market_consistency', array['finding', 'subject', 'detail'], 'nowhere to be paid') then
+    raise notice 'PII: market_consistency is not the version this migration knows, so it was left as it is. Point its orders at orders_protected by hand.';
+    return;
+  end if;
+  execute $v$
 create or replace view market_consistency
 with (security_invoker = on) as
 with mc as (select market_code, currency from market_currencies)
@@ -857,9 +1025,20 @@ union all
     from partners pt
    where pt.status = 'live'
      and exists (select 1 from partner_markets pm where pm.partner_id = pt.id and pm.state = 'approved')
-     and not exists (select 1 from partner_bank b where b.partner_id = pt.id);
+     and not exists (select 1 from partner_bank b where b.partner_id = pt.id)
+  $v$;
+end $do$;
 
 /* 20260807100000. */
+do $do$
+<<v2>>
+begin
+  if not public.pii_view_is_expected('notification_recipient',
+           array['scope', 'key', 'name', 'persona', 'ref', 'detail'], 'operator_users') then
+    raise notice 'PII: notification_recipient is not the version this migration knows, so it was left as it is. Point it at the protected views by hand.';
+    return;
+  end if;
+  execute $v$
 create or replace view public.notification_recipient
 with (security_invoker = on) as
   select 'user'::text                     as scope,
@@ -901,9 +1080,19 @@ with (security_invoker = on) as
          'operator',
          ou.id,
          coalesce(ou.role_name, '')
-    from public.operator_users ou;
+    from public.operator_users ou
+  $v$;
+end $do$;
 
-/* 20260807170000. */
+/* 20260807170000. Its leading columns are number_resource's own (n.*). */
+do $do$
+<<v3>>
+begin
+  if not public.pii_view_is_expected('number_holder', null, 'device_order') then
+    raise notice 'PII: number_holder is not the version this migration knows, so it was left as it is. Point it at the protected views by hand.';
+    return;
+  end if;
+  execute $v$
 create or replace view public.number_holder
 with (security_invoker = on) as
   select n.*,
@@ -916,9 +1105,21 @@ with (security_invoker = on) as
          (select p.name from public.stock_unit su join public.products p on p.id = su.product_id
            where su.serial = n.stock_serial) as device,
          (select su.order_ref from public.stock_unit su where su.serial = n.stock_serial) as device_order
-    from public.number_resource n;
+    from public.number_resource n
+  $v$;
+end $do$;
 
 /* 20260807230000. */
+do $do$
+<<v4>>
+begin
+  if not public.pii_view_is_expected('customer_network_status',
+           array['user_id', 'name', 'customer_id', 'market', 'subject', 'on_network', 'network_since',
+                 'days_on_network', 'kyc_level', 'kyc_id_kind', 'personal_lines'], 'personal_lines') then
+    raise notice 'PII: customer_network_status is not the version this migration knows, so it was left as it is. Point it at consumer_profile_protected by hand.';
+    return;
+  end if;
+  execute $v$
 create or replace view public.customer_network_status
 with (security_invoker = on) as
   select cp.user_id, cp.name, cp.customer_id, cp.market,
@@ -934,9 +1135,21 @@ with (security_invoker = on) as
     from public.consumer_profile_protected cp
     left join public.identity_links il on il.user_id = cp.user_id
     left join public.telco_identities t on t.subject = il.subject
-   where cp.user_id is not null;
+   where cp.user_id is not null
+  $v$;
+end $do$;
 
 /* 20260810240000. */
+do $do$
+<<v5>>
+begin
+  if not public.pii_view_is_expected('renewal_watch',
+           array['ref', 'product_id', 'product_name', 'vendor_id', 'vendor', 'cycle', 'price', 'currency',
+                 'user_id', 'customer', 'due', 'days_late', 'band'], 'subscription_charge') then
+    raise notice 'PII: renewal_watch is not the version this migration knows, so it was left as it is. Point it at consumer_profile_protected by hand.';
+    return;
+  end if;
+  execute $v$
 create or replace view public.renewal_watch
 with (security_invoker = on) as
   select s.ref,
@@ -968,7 +1181,9 @@ with (security_invoker = on) as
      and s.next_renewal <= current_date
      and p.partner_id is not null
      and c.id is null
-     and (s.ends_at is null or s.ends_at > s.next_renewal);
+     and (s.ends_at is null or s.ends_at > s.next_renewal)
+  $v$;
+end $do$;
 
 /* `my_personal_data` is the caller's own row (`where cp.user_id = auth.uid()`)
    and keeps `dob` a date, so it reads as its owner rather than through the
@@ -1015,8 +1230,8 @@ begin
   if v_uid is null or coalesce(public.current_persona(), '') <> 'operator' then
     raise exception using errcode = '42501', message = 'Only an operator can ask to see masked personal data.';
   end if;
-  if p_subject_kind is null or p_subject_kind not in ('shopper', 'business', 'seller', 'application', 'telco') then
-    raise exception using errcode = '22023', message = 'Say whose data: shopper, business, seller, application or telco.';
+  if p_subject_kind is null or p_subject_kind not in ('shopper', 'business', 'seller', 'application', 'telco', 'ticket') then
+    raise exception using errcode = '22023', message = 'Say whose data: shopper, business, seller, application, telco or ticket.';
   end if;
   if nullif(btrim(coalesce(p_subject_id, '')), '') is null then
     raise exception using errcode = '22023', message = 'Say which person or account.';
@@ -1369,6 +1584,58 @@ begin
   return jsonb_build_object('table_name', p_table, 'column_name', p_column, 'untagged', true);
 end $$;
 
+/* Who sees one field how (addendum). The grid replaces the old one whole:
+   keys are `role:<an existing role id>`, `seller_counterparty` or
+   `business_colleague`, values full, masked or hidden. The subject is not a
+   key: they always see their own data in full. Takes effect at once, because
+   pii_reveal reads the grid on every read. */
+create or replace function public.set_pii_visibility(p_table text, p_column text, p_visibility jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<sv>>
+declare
+  v_before jsonb;
+  v_bad    text;
+begin
+  if coalesce(public.current_persona(), '') <> 'operator' or not public.operator_can('pii.view_pii') then
+    raise exception using errcode = '42501',
+      message = 'Changing who sees personal data needs a role that sees sensitive personal data (pii.view_pii).';
+  end if;
+  if p_visibility is null or jsonb_typeof(p_visibility) <> 'object' then
+    raise exception using errcode = '22023', message = 'The grid is a set of audiences, each full, masked or hidden.';
+  end if;
+  select pc.visibility into v_before from public.pii_columns pc
+   where pc.table_name = p_table and pc.column_name = p_column for update;
+  if not found then
+    raise exception using errcode = 'P0002', message = format('%s.%s is not tagged.', p_table, p_column);
+  end if;
+
+  select e.k into v_bad
+    from jsonb_each_text(p_visibility) as e(k, v)
+   where not (e.k in ('seller_counterparty', 'business_colleague')
+              or (e.k like 'role:%' and exists (select 1 from public.operator_roles r where 'role:' || r.id = e.k)))
+   limit 1;
+  if v_bad is not null then
+    raise exception using errcode = '22023',
+      message = format('%s is not an audience. The subject always sees their own data and is not set here.', v_bad);
+  end if;
+  select e.k into v_bad
+    from jsonb_each_text(p_visibility) as e(k, v)
+   where e.v not in ('full', 'masked', 'hidden')
+   limit 1;
+  if v_bad is not null then
+    raise exception using errcode = '22023', message = format('%s must be full, masked or hidden.', v_bad);
+  end if;
+
+  update public.pii_columns pc set visibility = p_visibility
+   where pc.table_name = p_table and pc.column_name = p_column;
+  perform public.pii_audit('Visibility changed', 'pii_columns:' || p_table || '.' || p_column,
+    v_before::text, p_visibility::text, 'warning');
+  return jsonb_build_object('table_name', p_table, 'column_name', p_column, 'visibility', p_visibility);
+end $$;
+
+revoke all on function public.set_pii_visibility(text, text, jsonb) from public, anon;
+grant execute on function public.set_pii_visibility(text, text, jsonb) to authenticated;
+
 revoke all on function public.request_pii_unmask(text, text, text, text, integer, text, text) from public, anon;
 revoke all on function public.approve_pii_unmask(uuid, text) from public, anon;
 revoke all on function public.refuse_pii_unmask(uuid, text) from public, anon;
@@ -1435,6 +1702,14 @@ declare
   v_val   text;
   v_exp   text;
   v_bexp  text;
+  v_demo  uuid;
+  v_sel   record;
+  v_oid   uuid;
+  v_ship  text;
+  v_mail  text;
+  v_base  record;
+  v_emailrule record;
+  v_seen_seller boolean;
   v_op1   uuid := 'd2500000-0000-4000-8000-000000000001';
   v_op2   uuid := 'd2500000-0000-4000-8000-000000000002';
 begin
@@ -1472,6 +1747,14 @@ begin
                        and t.tgrelid = 'public.operator_users'::regclass) then
     raise exception 'operator roles or operator users are writable without the guard';
   end if;
+  if exists (select 1 from public.pii_columns pc, jsonb_each_text(pc.visibility) as e(k, v)
+              where e.v not in ('full', 'masked', 'hidden') or e.k = 'subject') then
+    raise exception 'a visibility grid holds a value other than full, masked or hidden, or sets the subject';
+  end if;
+  if exists (select 1 from public.pii_columns pc where pc.class = 'pii'
+                and coalesce(pc.visibility ->> 'seller_counterparty', 'hidden') = 'full') then
+    raise notice 'PII SELF-CHECK: a sensitive field is shown in full to sellers (the operator chose this).';
+  end if;
 
   for v_t in
     select pc.table_name, pc.column_name from public.pii_columns pc
@@ -1508,8 +1791,10 @@ begin
                                'customer_network_status', 'renewal_watch']) v
      where to_regclass('public.' || v) is not null
        and pg_get_viewdef(to_regclass('public.' || v)) !~ '_protected') x;
+  /* A view a later migration changed was left alone (above); it is named
+     here so somebody points it at the protected views by hand. */
   if v_s is not null then
-    raise exception 'these views still read tagged columns from the base tables: %', v_s;
+    raise notice 'PII SELF-CHECK: these views were left as a later migration wrote them and do not read the protected views yet: %', v_s;
   end if;
 
   select string_agg(p.proname, ', ') into v_s
@@ -1669,6 +1954,31 @@ begin
       end;
       reset role;
 
+      /* The grid decides for a role it names: hidden is nothing, full is the
+         value, whatever the role's capability says. */
+      update public.pii_columns
+         set visibility = visibility || '{"role:role-zz-pii-analyst":"hidden"}'::jsonb
+       where table_name = 'consumer_profile' and column_name = 'email';
+      perform set_config('aventa.pii_caps', '', true);
+      set local role authenticated;
+      select p.email into v_val from public.consumer_profile_protected p where p.id = v_cp.id;
+      reset role;
+      if v_val is not null then
+        raise exception 'a field the grid hides from a role still came back for it';
+      end if;
+      update public.pii_columns
+         set visibility = visibility || '{"role:role-zz-pii-analyst":"full"}'::jsonb
+       where table_name = 'consumer_profile' and column_name = 'email';
+      set local role authenticated;
+      select p.email into v_val from public.consumer_profile_protected p where p.id = v_cp.id;
+      reset role;
+      if v_val is distinct from v_cp.email then
+        raise exception 'a field the grid shows a role in full was masked for it';
+      end if;
+      update public.pii_columns
+         set visibility = visibility - 'role:role-zz-pii-analyst'
+       where table_name = 'consumer_profile' and column_name = 'email';
+
       /* A pi grant for one field is active at once, for the requester. */
       perform set_config('aventa.pii_caps', '', true);
       set local role authenticated;
@@ -1819,8 +2129,70 @@ begin
           scheduler, so they keep real values. */
     perform set_config('aventa.pii_caps', '', true);
     perform set_config('request.jwt.claims', null, true);
-    if not public.pii_reveal('pii', 'seller', 'any', 'partner_bank', 'account') then
+    if public.pii_reveal('partner_bank', 'account', 'seller', 'any', null) is distinct from 'full' then
       raise exception 'the scheduler is masked, so a nightly job or a statutory document would print masked values';
+    end if;
+
+    /* 6: the demo operator's view is unchanged: her role sees personal data,
+          and the grids name no role, so she sees it in full. */
+    select au.id into v_demo
+      from auth.users au join public.profiles pr on pr.id = au.id and pr.persona = 'operator'
+     where lower(au.email) = 'anika.sharma@aventa.com';
+    if v_demo is null or v_cp.id is null then
+      raise notice 'PII SELF-CHECK: no demo operator login (or no shopper), so the demo view check did not run.';
+    elsif not exists (select 1 from public.operator_users ou join public.operator_roles r on r.id = ou.role_id
+                       where lower(ou.email) = 'anika.sharma@aventa.com'
+                         and coalesce(r.capabilities ->> 'pii.view_pi', 'none') <> 'none') then
+      raise notice 'PII SELF-CHECK: the demo operator''s role does not see PI (the operator changed it), so the demo view check did not run.';
+    else
+      perform set_config('aventa.pii_caps', '', true);
+      perform set_config('request.jwt.claims', json_build_object('sub', v_demo, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      select p.email into v_val from public.consumer_profile_protected p where p.id = v_cp.id;
+      reset role;
+      perform set_config('request.jwt.claims', null, true);
+      if v_val is distinct from v_cp.email then
+        raise exception 'the demo operator no longer sees a shopper''s email in full';
+      end if;
+    end if;
+
+    /* 7: a seller still sees the shipping details on the orders they supply,
+          and the buyer's email only as the grid says (masked by default). */
+    v_seen_seller := false;
+    for v_sel in
+      select pr.id as uid from public.profiles pr
+       where pr.persona = 'partner' and pr.partner_id is not null
+       order by pr.id
+    loop
+      perform set_config('aventa.pii_caps', '', true);
+      perform set_config('request.jwt.claims', json_build_object('sub', v_sel.uid, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      v_oid := null;
+      select o.id, o.shipping_address::text, o.buyer_email into v_oid, v_ship, v_mail
+        from public.orders_protected o
+       where o.shipping_address is not null and o.buyer_email is not null
+       order by o.id limit 1;
+      reset role;
+      perform set_config('request.jwt.claims', null, true);
+      if v_oid is not null then
+        v_seen_seller := true;
+        select o.shipping_address::text as ship, o.buyer_email as mail into v_base
+          from public.orders o where o.id = v_oid;
+        select coalesce(pc.visibility ->> 'seller_counterparty', 'masked') as vis, pc.kind, pc.rule into v_emailrule
+          from public.pii_columns pc where pc.table_name = 'orders' and pc.column_name = 'buyer_email';
+        if (select coalesce(pc.visibility ->> 'seller_counterparty', 'full') from public.pii_columns pc
+             where pc.table_name = 'orders' and pc.column_name = 'shipping_address') = 'full'
+           and v_ship is distinct from v_base.ship then
+          raise exception 'a seller no longer sees the shipping address on an order they supply';
+        end if;
+        if v_emailrule.vis = 'masked' and v_mail is distinct from public.pii_mask(v_emailrule.kind, v_emailrule.rule, v_base.mail) then
+          raise exception 'a seller saw a buyer''s email the grid masks for them';
+        end if;
+        exit;
+      end if;
+    end loop;
+    if not v_seen_seller then
+      raise notice 'PII SELF-CHECK: no seller with an order to ship, so the seller shipping check did not run.';
     end if;
     select count(*) into v_n
       from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace

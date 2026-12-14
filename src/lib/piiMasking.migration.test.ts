@@ -75,15 +75,50 @@ describe('personal data migration', () => {
     expect(build).toContain("grant select on public.%i to authenticated")
   })
 
-  it('reveals for the schedule, subjects, the capability or a grant, and logs pii reads under a grant once', () => {
+  it('resolves full, masked or hidden in the addendum\'s order, and logs pii reads under a grant once', () => {
     const rv = fn('pii_reveal')
-    expect(rv).toContain('return public.is_scheduler();')
-    expect(rv).toContain("'service_role'")
-    expect(rv).toContain("if v_persona <> 'operator' then")
-    expect(rv).toContain("p_class = 'pii' and v_pii")
+    expect(rv).toContain('returns text')
+    const order = [
+      "'service_role'", 'if public.is_scheduler() then',
+      "if v_persona = 'consumer' then", "if v_persona = 'enterprise' then", "if v_persona = 'partner' then",
+      "if v_persona <> 'operator' or v_role = '' then",
+      'from public.pii_unmask_grants g', "v_grid := v_vis ->> ('role:' || v_role);",
+      "(v_class = 'pi' and v_pi) or (v_class = 'pii' and v_pii)",
+    ].map(s => rv.indexOf(s))
+    expect(order.every(i => i >= 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+    expect(rv).toContain("v_vis ->> 'seller_counterparty'")
+    expect(rv).toContain("v_vis ->> 'business_colleague'")
     expect(rv).toContain("current_setting('transaction_read_only', true)")
+    expect(rv).toContain('p_subject_kind = any (pt.subject_kinds)')
     expect(rv).toContain('on conflict do nothing')
     expect(sql).toContain('unique (grant_id, viewer, subject_kind, subject_id, table_name, column_name)')
+  })
+
+  it('keeps a visibility grid per field, seeds the safer seller defaults, and edits it with pii.view_pii, audited', () => {
+    expect(sql).toContain("visibility  jsonb not null default '{}'::jsonb check (jsonb_typeof(visibility) = 'object')")
+    const dv = fn('pii_default_visibility')
+    expect(dv).toContain("p_audience = 'seller_counterparty' and p_class = 'pii' then 'hidden'")
+    expect(dv).toContain("p_audience = 'seller_counterparty' and p_kind = 'email' then 'masked'")
+    expect(dv).toContain("p_kind in ('name', 'phone', 'address') then 'full'")
+    expect(dv).toContain("p_audience = 'business_colleague' then 'full'")
+    expect(sql).toContain("where pc.visibility = '{}'::jsonb;")
+    const sv = fn('set_pii_visibility')
+    expect(sv).toContain("public.operator_can('pii.view_pii')")
+    expect(sv).toContain("'visibility changed'")
+    expect(sv).toContain('v_before::text, p_visibility::text')
+    expect(sv).toContain("e.v not in ('full', 'masked', 'hidden')")
+    const build = sql.slice(sql.indexOf('create or replace function public.pii_build_view('), sql.indexOf('end $build$;'))
+    expect(build).toContain("when ''full'' then t.%i::text when ''masked'' then public.pii_mask(")
+    expect(build).toContain('else null::text end')
+    expect(sql).toContain("raise exception 'the demo operator no longer sees a shopper''s email in full'")
+    expect(sql).toContain("raise exception 'a seller no longer sees the shipping address on an order they supply'")
+  })
+
+  it('re-creates the five views only while they are the version it copied', () => {
+    for (const v of ['market_consistency', 'notification_recipient', 'number_holder', 'customer_network_status', 'renewal_watch']) {
+      expect(sql).toContain(`if not public.pii_view_is_expected('${v}',`)
+    }
   })
 
   it('refuses non-operators and keeps dual control on pii', () => {
