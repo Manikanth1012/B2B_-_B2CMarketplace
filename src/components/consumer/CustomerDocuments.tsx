@@ -37,16 +37,16 @@ export function CustomerDocuments({ viewer }: { viewer: Viewer }) {
   const paged = usePaging(docs, { initialSize: 5 })
 
   if (loading) {
-    return <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)' }}>Loading your documents…</p>
+    return <p className="av-hint">Loading your documents…</p>
   }
 
   if (error) {
-    return <p style={{ fontSize: 'var(--text-sm)', color: 'var(--danger)' }}>{error}</p>
+    return <p className="av-hint av-hint--danger">{error}</p>
   }
 
   if (docs.length === 0) {
     return (
-      <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)' }}>
+      <p className="av-hint">
         Nothing on file yet. Documents appear here as the account collects them — the agreement when it
         opens, a confirmation whenever the plan changes, and a certificate for anything covered.
       </p>
@@ -54,34 +54,25 @@ export function CustomerDocuments({ viewer }: { viewer: Viewer }) {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      <div style={{
-        display: 'flex', gap: '10px', alignItems: 'flex-start', padding: '12px 14px',
-        background: 'var(--info-bg)', borderLeft: '3px solid var(--info)', borderRadius: 'var(--radius-md)',
-      }}>
-        <ShieldCheck size={16} style={{ color: 'var(--info)', flexShrink: 0, marginTop: '1px' }} />
-        <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', margin: 0, lineHeight: 1.5 }}>
+    <div className="av-form">
+      <div className="av-note av-note--info">
+        <span className="av-note__icon av-note__icon--info"><ShieldCheck size={16} aria-hidden="true" /></span>
+        <p className="av-hint">
           Yours to keep. Every link is signed for a couple of minutes and only works while you are signed in,
           so a link forwarded to somebody else is a dead link by the time they open it.
         </p>
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      <div className="av-list av-list--tight">
         {paged.rows.map(d => (
-          <div key={d.id} style={{
-            display: 'flex', gap: '12px', alignItems: 'center', padding: '12px 14px',
-            border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', background: 'white',
-          }}>
-            <span style={{
-              width: 34, height: 34, flexShrink: 0, borderRadius: 'var(--radius-sm)', background: 'var(--bg-alt)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-tertiary)',
-            }}><FileText size={17} /></span>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text)' }}>{d.name}</div>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+          <div key={d.id} className="av-item av-item--center">
+            <span className="av-doc-icon"><FileText size={17} aria-hidden="true" /></span>
+            <div className="av-item__main">
+              <div className="av-item__title">{d.name}</div>
+              <div className="av-item__sub">
                 {d.category} · {d.issued} · {d.kind} {d.size}
               </div>
-              <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', margin: '4px 0 0', lineHeight: 1.45 }}>
+              <p className="av-hint av-hint--tight">
                 {d.detail}
               </p>
             </div>

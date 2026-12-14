@@ -294,3 +294,17 @@
 .wl-offer:hover { background: var(--bg-alt); }
 .wl-offer--on { background: var(--bg-alt); border-color: var(--brand-navy); }
 .wl-offer__head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: var(--text-sm); }
+
+/* ---------- Documents ---------- */
+.av-note--info { padding: 12px 14px; background: var(--info-bg); border-left: 3px solid var(--info); border-radius: var(--radius-md); box-shadow: none; align-items: flex-start; }
+.av-note__icon--info { color: var(--info); margin-top: 1px; }
+.av-item--center { align-items: center; padding: 12px 14px; border-color: var(--border); border-radius: var(--radius-md); }
+.av-doc-icon { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 34px; height: 34px; border-radius: var(--radius-sm); background: var(--bg-alt); color: var(--text-secondary); }
+.av-hint--tight { margin-top: 4px; }
+
+/* ---------- Raise a ticket (RaiseTicketModal) ---------- */
+.rt-title { display: inline-flex; align-items: center; gap: 10px; }
+.rt-title__icon { display: inline-flex; color: var(--brand-accent-dark); }
+.rt-promise { padding: 10px 12px; border-radius: var(--radius); background: var(--bg-alt); font-size: var(--text-xs); color: var(--text-secondary); }
+.rt-promise strong { color: var(--text); }
+.av-error--md { font-size: var(--text-sm); }

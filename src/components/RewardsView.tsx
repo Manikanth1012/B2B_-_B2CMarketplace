@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { Zap, Star, TrendingUp, Clock, Award, Gift, Wallet, FileText, Tag, RefreshCw, Send, Minus, Plus, Check, CircleAlert as AlertCircle, Info } from 'lucide-react'
 import { BentoCard, KpiCard, StatusBadge, Dialog } from './ui'
 import { AccountPage } from './account/AccountPage'
+import { Table, TableRow, Td } from './operator/shared'
 import { creditWalletFromRewards, loadMyWallet } from '../lib/walletRepo'
 import { loadMyRewards, redeemPoints as redeemThroughTheMarketplace } from '../lib/loyaltyRepo'
 import {
@@ -195,7 +196,7 @@ export function RewardsView() {
   if (loading || !programme || !member) {
     return (
       <AccountPage title="Rewards">
-        <div style={{ textAlign: 'center', padding: '32px 0', color: 'var(--text-secondary)' }}>Loading rewards…</div>
+        <div className="av-loading">Loading rewards…</div>
       </AccountPage>
     )
   }
@@ -270,12 +271,9 @@ export function RewardsView() {
               return (
                 <div key={t.id} className="rw-rung">
                   <div
-                    className="rw-rung__dot"
-                    style={{
-                      background: state === 'past' ? '#16A34A20' : state === 'here' ? t.colour + '30' : 'var(--bg-alt)',
-                      color: state === 'past' ? 'var(--success)' : state === 'here' ? 'var(--text)' : 'var(--text-secondary)',
-                      border: state === 'here' ? `2px solid ${t.colour}` : '2px solid transparent',
-                    }}
+                    className={`rw-rung__dot rw-rung__dot--${state}`}
+                    /* The tier's own colour is data (loyalty_tiers.colour), so it stays a value. */
+                    style={state === 'here' ? { background: t.colour + '30', border: `2px solid ${t.colour}` } : undefined}
                   >
                     {state === 'past' ? <Check size={16} aria-hidden="true" /> : state === 'here' ? <Star size={16} aria-hidden="true" /> : i + 1}
                   </div>
@@ -370,7 +368,7 @@ export function RewardsView() {
                     </div>
                   </div>
                   <div className="rw-option__foot">
-                    <span className="rw-text rw-text--small" style={{ flex: '1 1 auto' }}>
+                    <span className="rw-text rw-text--small rw-grow">
                       From {fmtPts(o.min)} · funded by {FUNDER_LABELS[o.cost] || o.cost}
                     </span>
                     {afford ? (
@@ -392,42 +390,31 @@ export function RewardsView() {
         <BentoCard headingLevel={2}
           title={<span className="rw-title"><FileText size={18} aria-hidden="true" />Every movement on the account</span>}
           text={`${fmtPts(earned12)} earned on this account · ${ledger.length} movements on record`}>
-          <div className="rw-table-wrap">
-            <table className="rw-table">
-              <thead>
-                <tr>
-                  <th scope="col">When</th>
-                  <th scope="col">What</th>
-                  <th scope="col">Why</th>
-                  <th scope="col" className="rw-num">Points</th>
-                  <th scope="col" className="rw-num">Worth</th>
-                </tr>
-              </thead>
-              <tbody>
-                {ledgerPage.rows.map((t) => {
-                  const tl = TYPE_LABELS[t.type] || { label: t.type, sign: 0 }
-                  return (
-                    <tr key={t.id}>
-                      <td style={{ whiteSpace: 'nowrap' }}>{t.when_date}</td>
-                      <td>
-                        <StatusBadge tone={t.points < 0 ? 'danger' : t.points > 0 ? 'success' : 'neutral'} icon={null}>
-                          {tl.label}
-                        </StatusBadge>
-                      </td>
-                      <td>
-                        <div>{t.note}</div>
-                        {t.ref && <div className="rw-text rw-text--small">{t.ref}</div>}
-                      </td>
-                      <td className="rw-num" style={{ fontWeight: 600, color: t.points < 0 ? 'var(--danger)' : t.points > 0 ? 'var(--success)' : 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
-                        {t.points > 0 ? '+' : ''}{Math.round(t.points).toLocaleString('en-US')}
-                      </td>
-                      <td className="rw-num" style={{ whiteSpace: 'nowrap' }}>{fmtIn(Number(t.value), t.currency ?? member.currency)}</td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+          <Table headers={['When', 'What', 'Why', { label: 'Points', align: 'right' }, { label: 'Worth', align: 'right' }]}>
+            {ledgerPage.rows.map((t) => {
+              const tl = TYPE_LABELS[t.type] || { label: t.type, sign: 0 }
+              return (
+                <TableRow key={t.id}>
+                  <Td kind="date">{t.when_date}</Td>
+                  <Td kind="status">
+                    <StatusBadge tone={t.points < 0 ? 'danger' : t.points > 0 ? 'success' : 'neutral'} icon={null}>
+                      {tl.label}
+                    </StatusBadge>
+                  </Td>
+                  <Td kind="text">
+                    <div>{t.note}</div>
+                    {t.ref && <div className="rw-text rw-text--small">{t.ref}</div>}
+                  </Td>
+                  <Td kind="num">
+                    <span className={`rw-points${t.points < 0 ? ' rw-points--out' : t.points > 0 ? ' rw-points--in' : ''}`}>
+                      {t.points > 0 ? '+' : ''}{Math.round(t.points).toLocaleString('en-US')}
+                    </span>
+                  </Td>
+                  <Td kind="num">{fmtIn(Number(t.value), t.currency ?? member.currency)}</Td>
+                </TableRow>
+              )
+            })}
+          </Table>
           <Pager page={ledgerPage} noun="movements" />
         </BentoCard>
 
@@ -435,31 +422,19 @@ export function RewardsView() {
         <BentoCard headingLevel={2}
           title={<span className="rw-title"><Info size={18} aria-hidden="true" />How points are earned here</span>}
           text={programme.rounding_note}>
-          <div className="rw-table-wrap">
-            <table className="rw-table">
-              <thead>
-                <tr>
-                  <th scope="col">Rule</th>
-                  <th scope="col">Applies to</th>
-                  <th scope="col" className="rw-num">Rate</th>
-                  <th scope="col">Running</th>
-                </tr>
-              </thead>
-              <tbody>
-                {activeRules.map((r) => (
-                  <tr key={r.id}>
-                    <td>
-                      <strong>{r.name}</strong>
-                      <div className="rw-text rw-text--small">{r.why}</div>
-                    </td>
-                    <td>{r.scope === 'all' ? 'Everything' : r.scope === 'vertical' ? r.scope_id : r.scope_id || 'Everything'}</td>
-                    <td className="rw-num" style={{ fontWeight: 600 }}>{r.rate}×</td>
-                    <td>{r.from}{r.to ? ` – ${r.to}` : ' onwards'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <Table headers={['Rule', 'Applies to', { label: 'Rate', align: 'right' }, 'Running']}>
+            {activeRules.map((r) => (
+              <TableRow key={r.id}>
+                <Td kind="text">
+                  <strong>{r.name}</strong>
+                  <div className="rw-text rw-text--small">{r.why}</div>
+                </Td>
+                <Td kind="text">{r.scope === 'all' ? 'Everything' : r.scope === 'vertical' ? r.scope_id : r.scope_id || 'Everything'}</Td>
+                <Td kind="num"><strong>{r.rate}×</strong></Td>
+                <Td kind="text">{r.from}{r.to ? ` – ${r.to}` : ' onwards'}</Td>
+              </TableRow>
+            ))}
+          </Table>
         </BentoCard>
       </div>
 
@@ -523,7 +498,7 @@ export function RewardsView() {
           </div>
 
           {redeemError ? (
-            <div className="acct-notice acct-notice--danger" role="alert" style={{ margin: 0 }}>
+            <div className="acct-notice acct-notice--danger acct-notice--flush" role="alert">
               <div><strong>{redeemError}</strong></div>
             </div>
           ) : (() => {

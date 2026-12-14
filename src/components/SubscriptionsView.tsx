@@ -5,6 +5,7 @@ import type { Subscription } from '../types'
 import { statusLine, monthlyTotal, billingCurrency, actionsFor, isActive } from '../lib/subscriptions'
 import { useMarket } from '../lib/MarketContext'
 import { StatusBadge } from './ui'
+import { Spinner } from './ui/Spinner'
 import { AccountPage } from './account/AccountPage'
 import { statusTone } from '../lib/consoleTone'
 
@@ -43,9 +44,7 @@ export function SubscriptionsView() {
   if (loading) {
     return (
       <AccountPage title="My Subscriptions">
-        <div style={{ textAlign: 'center', padding: '32px 0' }}>
-          <div className="spinner" style={{ margin: '0 auto' }} />
-        </div>
+        <div className="av-loading-block"><Spinner size={24} /></div>
       </AccountPage>
     )
   }
@@ -54,9 +53,9 @@ export function SubscriptionsView() {
     return (
       <AccountPage title="My Subscriptions">
         <div className="acct-empty">
-          <RefreshCw size={48} aria-hidden="true" style={{ margin: '0 auto 16px', opacity: 0.3 }} />
-          <h2 style={{ marginBottom: '8px' }}>No subscriptions</h2>
-          <p style={{ color: 'var(--text-secondary)' }}>Your active recurring services will appear here.</p>
+          <RefreshCw size={48} aria-hidden="true" className="acct-empty__icon" />
+          <h2 className="acct-empty__title">No subscriptions</h2>
+          <p className="acct-empty__text">Your active recurring services will appear here.</p>
         </div>
       </AccountPage>
     )
