@@ -9,10 +9,12 @@ const repo = vi.hoisted(() => ({
   snap: null as unknown,
   loadDataProtection: vi.fn(),
   approveUnmask: vi.fn(), refuseUnmask: vi.fn(), revokeUnmask: vi.fn(), tagColumn: vi.fn(), untagColumn: vi.fn(),
+  openGrant: vi.fn(), setVisibility: vi.fn(),
 }))
 vi.mock('../../lib/piiRepo', () => repo)
 
 import { OperatorDataProtection } from './OperatorDataProtection'
+import { chooseOption } from '../ui/Dropdown.testing'
 
 const SNAP = {
   available: true,
@@ -91,5 +93,54 @@ describe('Data protection', () => {
     render(<OperatorDataProtection />)
     expect(await screen.findByText('Masking is not switched on yet')).toBeTruthy()
     expect(screen.queryByRole('tab')).toBeNull()
+  })
+
+  it('offers no Approve or Refuse on your own request, and none to an operator who cannot see PII', async () => {
+    repo.loadDataProtection.mockResolvedValue({ ...SNAP, me: { id: 'u-9', canPii: true } })
+    const user = userEvent.setup()
+    render(<OperatorDataProtection />)
+    await user.click(await screen.findByRole('tab', { name: /Access/ }))
+    expect(within(screen.getByRole('region', { name: 'Waiting for approval' })).queryByRole('button', { name: /Approve/ })).toBeNull()
+    cleanup()
+    repo.loadDataProtection.mockResolvedValue({ ...SNAP, me: { id: 'u-1', canPii: false } })
+    render(<OperatorDataProtection />)
+    await user.click(await screen.findByRole('tab', { name: /Access/ }))
+    expect(within(screen.getByRole('region', { name: 'Waiting for approval' })).queryByRole('button', { name: /Refuse/ })).toBeNull()
+    await user.click(screen.getByRole('tab', { name: /Columns/ }))
+    expect(screen.queryByRole('button', { name: 'Tag a column' })).toBeNull()
+  })
+
+  it('opens your own approved PII grant, so the masked screens show it', async () => {
+    const active = { ...SNAP.grants[0], id: 'g9', status: 'active', starts_at: '2026-12-14T09:00:00Z', expires_at: '2099-01-01T00:00:00Z', decided_by_name: 'Karthik Menon' }
+    repo.loadDataProtection.mockResolvedValue({ ...SNAP, grants: [active], me: { id: 'u-9', canPii: false } })
+    repo.openGrant.mockResolvedValue({ ok: true, value: undefined })
+    const user = userEvent.setup()
+    render(<OperatorDataProtection />)
+    await user.click(await screen.findByRole('tab', { name: /Access/ }))
+    await user.click(within(screen.getByRole('region', { name: 'Grants' })).getByRole('button', { name: /^Open/ }))
+    expect(repo.openGrant).toHaveBeenCalledWith('g9')
+    expect((await screen.findByRole('status')).textContent).toMatch(/Opened/)
+  })
+
+  it('sets who sees a field on the grid, with the subject locked at Full', async () => {
+    repo.loadDataProtection.mockResolvedValue({
+      ...SNAP,
+      columns: SNAP.columns.map(c => ({ ...c, visibility: { seller_counterparty: 'masked', business_colleague: 'full' } })),
+      me: { id: 'u-1', canPii: true },
+    })
+    repo.tagColumn.mockResolvedValue({ ok: true, value: undefined })
+    repo.setVisibility.mockResolvedValue({ ok: true, value: undefined })
+    const user = userEvent.setup()
+    render(<OperatorDataProtection />)
+    const orders = await screen.findByRole('region', { name: 'Orders' })
+    await user.click(within(orders).getByRole('button', { name: /^Edit/ }))
+    const drawer = screen.getByRole('dialog')
+    expect(within(drawer).getByText('Always: everybody may see their own data.')).toBeTruthy()
+    chooseOption(within(drawer).getByRole('combobox', { name: 'Read-Only Analyst sees' }), 'hidden')
+    chooseOption(within(drawer).getByRole('combobox', { name: 'A seller serving the buyer sees' }), 'full')
+    await user.click(within(drawer).getByRole('button', { name: 'Save' }))
+    expect(repo.setVisibility).toHaveBeenCalledWith('orders', 'buyer_email', {
+      seller_counterparty: 'full', business_colleague: 'full', 'role:role-013': 'hidden',
+    })
   })
 })

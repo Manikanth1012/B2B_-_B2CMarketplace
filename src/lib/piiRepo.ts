@@ -82,6 +82,8 @@ export interface PiiColumnRow {
   note: string | null
   tagged_by: string
   tagged_at: string
+  /** Audience → full, masked or hidden (addendum). Missing before it. */
+  visibility?: Record<string, string>
 }
 
 export interface UnmaskGrant {
@@ -134,12 +136,28 @@ export interface DataProtectionSnapshot {
   grants: UnmaskGrant[]
   log: AccessLogRow[]
   roles: RoleSight[]
+  /** Who is looking: their user id, and whether their role sees PII (so
+      the screen offers Approve, Refuse, tagging and the grid only to them). */
+  me?: { id: string | null; canPii: boolean }
   loadError?: string
 }
 
 const held = (v: unknown) => typeof v === 'string' && v !== 'none' && v !== ''
 
+async function whoIsLooking(): Promise<{ id: string | null; canPii: boolean }> {
+  try {
+    const [{ data: u }, can] = await Promise.all([
+      supabase.auth.getUser(),
+      supabase.rpc('operator_can', { p_capability: 'pii.view_pii' }),
+    ])
+    return { id: u?.user?.id ?? null, canPii: !can.error && can.data === true }
+  } catch {
+    return { id: null, canPii: false }
+  }
+}
+
 export async function loadDataProtection(): Promise<DataProtectionSnapshot> {
+  const mePromise = whoIsLooking()
   const [t, c, g, l, r] = await Promise.all([
     supabase.from('pii_tables').select('table_name, area, label, pk_column, subject_kinds, sort_order').order('sort_order'),
     supabase.from('pii_columns').select('*').order('table_name').order('column_name'),
@@ -160,6 +178,7 @@ export async function loadDataProtection(): Promise<DataProtectionSnapshot> {
     grants: (g.data ?? []) as UnmaskGrant[],
     log: (l.data ?? []) as AccessLogRow[],
     roles,
+    me: await mePromise,
     ...(failed ? { loadError: `Data protection did not load (${failed.message}).` } : {}),
   }
 }
@@ -236,6 +255,12 @@ export async function tagColumn(c: {
     p_table: c.table, p_column: c.column, p_class: c.cls, p_kind: c.kind, p_rule: c.rule,
     p_note: c.note?.trim() || null,
   })
+  return error ? fail(error) : { ok: true, value: undefined }
+}
+
+/** Replace one field's visibility grid (addendum). */
+export async function setVisibility(table: string, column: string, grid: Record<string, string>): Promise<Done> {
+  const { error } = await supabase.rpc('set_pii_visibility', { p_table: table, p_column: column, p_visibility: grid })
   return error ? fail(error) : { ok: true, value: undefined }
 }
 

@@ -11,11 +11,12 @@ import {
 } from './shared'
 import { Callout } from '../OnboardingJourney'
 import {
-  CLASS_LABEL, KIND_LABEL, MINUTES_LABEL, PII_CLASSES, PII_KINDS, PII_RULES, RULE_LABEL, SAMPLE, grantState, maskValue,
+  CLASS_LABEL, KIND_LABEL, MINUTES_LABEL, PII_CLASSES, PII_KINDS, PII_RULES, RULE_LABEL, SAMPLE, VISIBILITIES,
+  VISIBILITY_LABEL, defaultVisibility, grantState, maskValue, roleVisibility,
 } from '../../lib/pii'
-import type { PiiClass, PiiKind, PiiRule } from '../../lib/pii'
+import type { PiiClass, PiiKind, PiiRule, Visibility } from '../../lib/pii'
 import {
-  approveUnmask, loadDataProtection, refuseUnmask, revokeUnmask, tagColumn, untagColumn,
+  approveUnmask, loadDataProtection, openGrant, refuseUnmask, revokeUnmask, setVisibility, tagColumn, untagColumn,
 } from '../../lib/piiRepo'
 import type { DataProtectionSnapshot, PiiColumnRow, UnmaskGrant } from '../../lib/piiRepo'
 
@@ -73,14 +74,21 @@ export function OperatorDataProtection() {
             <p className="op-dp__note">
               Set on Roles &amp; Users: “See personal information” unmasks PI, “See sensitive personal data” unmasks PII.
             </p>
-            <Table headers={['Role', 'PI', 'PII']}>
-              {snap.roles.map(r => (
-                <tr key={r.id}>
-                  <Td kind="text">{r.name}</Td>
-                  <Td kind="status"><StatusBadge tone={r.pi ? 'success' : 'neutral'}>{r.pi ? 'Sees' : 'Masked'}</StatusBadge></Td>
-                  <Td kind="status"><StatusBadge tone={r.pii ? 'success' : 'neutral'}>{r.pii ? 'Sees' : 'Masked'}</StatusBadge></Td>
-                </tr>
-              ))}
+            <Table headers={['Role', 'PI', 'PII', { label: 'Fields in full', align: 'right' }, { label: 'Masked', align: 'right' }, { label: 'Hidden', align: 'right' }]}>
+              {snap.roles.map(r => {
+                const n = { full: 0, masked: 0, hidden: 0 }
+                for (const c of snap.columns) n[roleVisibility(c.visibility, r.id, c.class, r).value]++
+                return (
+                  <tr key={r.id}>
+                    <Td kind="text">{r.name}</Td>
+                    <Td kind="status"><StatusBadge tone={r.pi ? 'success' : 'neutral'}>{r.pi ? 'Sees' : 'Masked'}</StatusBadge></Td>
+                    <Td kind="status"><StatusBadge tone={r.pii ? 'success' : 'neutral'}>{r.pii ? 'Sees' : 'Masked'}</StatusBadge></Td>
+                    <Td kind="num">{n.full}</Td>
+                    <Td kind="num">{n.masked}</Td>
+                    <Td kind="num">{n.hidden}</Td>
+                  </tr>
+                )
+              })}
             </Table>
           </BentoCard>
 
@@ -105,7 +113,16 @@ export function OperatorDataProtection() {
 
 /* --------------------------------------------------------------- columns -- */
 
-interface TagForm { table: string; column: string; cls: PiiClass; kind: PiiKind; rule: PiiRule; note: string; editing: boolean }
+interface TagForm {
+  table: string; column: string; cls: PiiClass; kind: PiiKind; rule: PiiRule; note: string; editing: boolean
+  /** The field's visibility grid as stored, and whether it was changed here. */
+  grid: Record<string, string>; gridDirty: boolean
+}
+
+const AUDIENCES: { key: string; label: string }[] = [
+  { key: 'seller_counterparty', label: 'A seller serving the buyer' },
+  { key: 'business_colleague', label: 'A colleague in the same business account' },
+]
 
 function ColumnsTab({ snap, onSaid, onChanged }: {
   snap: DataProtectionSnapshot; onSaid: (s: Said) => void; onChanged: () => Promise<void>
@@ -125,14 +142,21 @@ function ColumnsTab({ snap, onSaid, onChanged }: {
     return [...byArea.entries()]
   }, [snap])
   const labelOf = (table: string) => snap.tables.find(t => t.table_name === table)?.label ?? table
+  /* Tagging, untagging and the grid need pii.view_pii; the database refuses
+     anybody else, so the screen does not offer it. */
+  const canEdit = snap.me?.canPii !== false
 
   const save = async () => {
     if (!form) return
     if (!form.table || !form.column.trim()) { setProblem('Choose a table and name the column.'); return }
     setBusy(true); setProblem(null)
     const res = await tagColumn({ table: form.table, column: form.column.trim(), cls: form.cls, kind: form.kind, rule: form.rule, note: form.note })
+    if (!res.ok) { setBusy(false); setProblem(res.reason); return }
+    if (form.gridDirty) {
+      const vis = await setVisibility(form.table, form.column.trim(), form.grid)
+      if (!vis.ok) { setBusy(false); setProblem(vis.reason); return }
+    }
     setBusy(false)
-    if (!res.ok) { setProblem(res.reason); return }
     onSaid({ ok: true, text: `${form.table}.${form.column.trim()} is tagged ${CLASS_LABEL[form.cls]}, masked as ${RULE_LABEL[form.rule].toLowerCase()}.` })
     setForm(null)
     void onChanged()
@@ -152,10 +176,10 @@ function ColumnsTab({ snap, onSaid, onChanged }: {
 
   return (
     <>
-      <FilterBar actions={
+      <FilterBar actions={canEdit &&
         <Btn size="sm" onClick={() => {
           setProblem(null)
-          setForm({ table: snap.tables[0]?.table_name ?? '', column: '', cls: 'pi', kind: 'name', rule: 'redact', note: '', editing: false })
+          setForm({ table: snap.tables[0]?.table_name ?? '', column: '', cls: 'pi', kind: 'name', rule: 'redact', note: '', editing: false, grid: {}, gridDirty: false })
         }}>Tag a column</Btn>
       } />
       {areas.length === 0 && <EmptyState icon={<ShieldCheck size={28} />} message="No column is tagged as personal data." />}
@@ -173,11 +197,11 @@ function ColumnsTab({ snap, onSaid, onChanged }: {
                 <Td kind="text"><span className="c-mono">{maskValue(c.rule, SAMPLE[c.kind] ?? 'Value')}</span></Td>
                 <Td>
                   <RowActions label={`${c.table_name}.${c.column_name}`} actions={[
-                    { id: 'edit', label: 'Edit', srOnly: `${c.table_name}.${c.column_name}`, onClick: () => {
+                    canEdit && { id: 'edit', label: 'Edit', srOnly: `${c.table_name}.${c.column_name}`, onClick: () => {
                       setProblem(null)
-                      setForm({ table: c.table_name, column: c.column_name, cls: c.class, kind: c.kind, rule: c.rule, note: c.note ?? '', editing: true })
+                      setForm({ table: c.table_name, column: c.column_name, cls: c.class, kind: c.kind, rule: c.rule, note: c.note ?? '', editing: true, grid: { ...(c.visibility ?? {}) }, gridDirty: false })
                     } },
-                    { id: 'untag', label: 'Untag', variant: 'danger', srOnly: `${c.table_name}.${c.column_name}`, onClick: () => { setProblem(null); setWhy(''); setUntag(c) } },
+                    canEdit && { id: 'untag', label: 'Untag', variant: 'danger', srOnly: `${c.table_name}.${c.column_name}`, onClick: () => { setProblem(null); setWhy(''); setUntag(c) } },
                   ]} />
                 </Td>
               </tr>
@@ -230,6 +254,35 @@ function ColumnsTab({ snap, onSaid, onChanged }: {
             <FormField label="Note">
               <TextInput aria-label="Note" value={form.note} onChange={e => setForm({ ...form, note: e.target.value })} />
             </FormField>
+            <h3 className="op-dp__h">Who sees it</h3>
+            <p className="op-dp__note">
+              A role left as it is follows its capability on Roles &amp; Users. Takes effect on the next read.
+            </p>
+            <Table headers={['Audience', 'Sees']}>
+              <tr>
+                <Td kind="text">The person or account it is about</Td>
+                <Td kind="text">
+                  <StatusBadge tone="success">Full</StatusBadge>{' '}
+                  <span className="op-dp__note">Always: everybody may see their own data.</span>
+                </Td>
+              </tr>
+              {[...AUDIENCES, ...snap.roles.map(r => ({ key: `role:${r.id}`, label: r.name }))].map(a => {
+                const role = snap.roles.find(r => `role:${r.id}` === a.key)
+                const current = (form.grid[a.key] as Visibility | undefined)
+                  ?? (role ? roleVisibility(form.grid, role.id, form.cls, role).value : defaultVisibility(a.key, form.cls, form.kind))
+                return (
+                  <tr key={a.key}>
+                    <Td kind="text">{a.label}</Td>
+                    <Td>
+                      <Select aria-label={`${a.label} sees`} value={current}
+                        onChange={e => setForm({ ...form, grid: { ...form.grid, [a.key]: e.target.value }, gridDirty: true })}>
+                        {VISIBILITIES.map(v => <option key={v} value={v}>{VISIBILITY_LABEL[v]}</option>)}
+                      </Select>
+                    </Td>
+                  </tr>
+                )
+              })}
+            </Table>
             {problem && <p role="alert" className="op-dp__refused">{problem}</p>}
           </>
         )}
@@ -300,6 +353,18 @@ function AccessTab({ snap, onSaid, onChanged }: {
     void onChanged()
   }
 
+  /* Approve and Refuse are a second operator's, and need pii.view_pii; Open
+     is the requester's own, once a pii grant is approved (it logs the reads,
+     after which the masked screens show the values). */
+  const mine = (g: UnmaskGrant) => !!snap.me?.id && g.requested_by === snap.me.id
+  const canDecide = (g: UnmaskGrant) => snap.me?.canPii !== false && !mine(g)
+  const open = async (g: UnmaskGrant) => {
+    const res = await openGrant(g.id)
+    onSaid(res.ok
+      ? { ok: true, text: `Opened: ${g.subject_kind} ${g.subject_id} shows unmasked until ${fmtDateTime(g.expires_at)}.` }
+      : { ok: false, text: res.reason })
+  }
+
   const revoke = async (g: UnmaskGrant) => {
     const res = await revokeUnmask(g.id)
     onSaid(res.ok ? { ok: true, text: 'The grant was revoked.' } : { ok: false, text: res.reason })
@@ -324,9 +389,9 @@ function AccessTab({ snap, onSaid, onChanged }: {
                   <Td kind="text" clamp={2} title={g.reason}>{g.reason}</Td>
                   <Td>
                     <RowActions label={g.requested_by_name} actions={[
-                      { id: 'approve', label: 'Approve', variant: 'primary', srOnly: `${g.requested_by_name}'s request`,
+                      canDecide(g) && { id: 'approve', label: 'Approve', variant: 'primary', srOnly: `${g.requested_by_name}'s request`,
                         onClick: () => { setProblem(null); setNote(''); setDeciding({ grant: g, decision: 'approve' }) } },
-                      { id: 'refuse', label: 'Refuse', variant: 'danger', srOnly: `${g.requested_by_name}'s request`,
+                      canDecide(g) && { id: 'refuse', label: 'Refuse', variant: 'danger', srOnly: `${g.requested_by_name}'s request`,
                         onClick: () => { setProblem(null); setNote(''); setDeciding({ grant: g, decision: 'refuse' }) } },
                     ]} />
                   </Td>
@@ -355,6 +420,8 @@ function AccessTab({ snap, onSaid, onChanged }: {
                     <Td kind="text">{g.decided_by_name ?? (g.class === 'pi' ? 'Not needed' : '—')}</Td>
                     <Td>
                       <RowActions label={`${g.requested_by_name}'s grant`} actions={[
+                        state === 'active' && g.class === 'pii' && mine(g) && { id: 'open', label: 'Open', variant: 'primary',
+                          srOnly: `your grant for ${g.subject_kind} ${g.subject_id}`, onClick: () => { void open(g) } },
                         state === 'active' && { id: 'revoke', label: 'Revoke', variant: 'danger', srOnly: `${g.requested_by_name}'s grant`, onClick: () => { void revoke(g) } },
                       ]} />
                     </Td>

@@ -372,7 +372,7 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
               </div>
               <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '12px' }}>Opened by{' '}
                 <MaskedValue value={selected.opened_by} initials cls="pi"
-                  subject={subjectOf(selected as unknown as { account_id?: string | null; partner_id?: string | null; user_id?: string | null }, selected.id)}
+                  subject={subjectOf(selected as unknown as { account_id?: string | null; partner_id?: string | null; user_id?: string | null }, selected.id, selected.id)}
                   field={{ table: 'support_tickets', column: 'opened_by', label: 'who raised it' }}
                   onRevealed={() => { void refresh() }} /> ·{selected.org} · {fmtDateTime(selected.opened_at)}</div>
               {selected.owner && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: '4px' }}>Owner: {selected.owner}</div>}

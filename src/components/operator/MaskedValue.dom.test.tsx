@@ -6,15 +6,44 @@ import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 vi.mock('../../lib/supabase', () => ({ supabase: {} }))
-const repo = vi.hoisted(() => ({ requestUnmask: vi.fn() }))
+const repo = vi.hoisted(() => ({ requestUnmask: vi.fn(), openGrant: vi.fn() }))
 vi.mock('../../lib/piiRepo', () => repo)
 
-import { MaskedValue } from './MaskedValue'
+import { MaskedValue, subjectOf } from './MaskedValue'
 import { chooseOption } from '../ui/Dropdown.testing'
 
-afterEach(() => { cleanup(); repo.requestUnmask.mockReset() })
+afterEach(() => { cleanup(); repo.requestUnmask.mockReset(); repo.openGrant.mockReset() })
 
 const field = { table: 'orders' as const, column: 'buyer_email', label: 'the email' }
+
+describe('an approved PII request', () => {
+  it('is opened from the value itself: still waiting until approved, then shown', async () => {
+    repo.requestUnmask.mockResolvedValue({ ok: true, value: { id: 'g7', status: 'pending', class: 'pii', expires_at: null, existing: false } })
+    repo.openGrant
+      .mockResolvedValueOnce({ ok: false, reason: 'This grant is not active.' })
+      .mockResolvedValueOnce({ ok: true, value: undefined })
+    const onRevealed = vi.fn()
+    const user = userEvent.setup()
+    render(<MaskedValue value="•••• 6819" cls="pii" subject={{ kind: 'seller', id: 'P-1' }} onRevealed={onRevealed}
+      field={{ table: 'partner_bank', column: 'iban', label: 'the IBAN' }} />)
+    await user.click(screen.getByRole('button', { name: /show the iban/i }))
+    await user.type(screen.getByLabelText('Reason'), 'Payout bounced, checking the account')
+    await user.click(screen.getByRole('button', { name: 'Ask for approval' }))
+    await user.click(await screen.findByRole('button', { name: /open the iban/i }))
+    expect(repo.openGrant).toHaveBeenLastCalledWith('g7')
+    expect(await screen.findByText('Still waiting for approval')).toBeTruthy()
+    expect(onRevealed).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: /open the iban/i }))
+    expect(onRevealed).toHaveBeenCalled()
+  })
+
+  it('offers Show on an address cut down to its city, and on a ticket with nobody behind it', () => {
+    render(<MaskedValue value={{ city: 'Pune', country: 'IN' }} cityOnly cls="pi" subject={{ kind: 'shopper', id: 'u-1' }}
+      field={{ table: 'orders', column: 'shipping_address', label: 'the address' }}>Pune, IN</MaskedValue>)
+    expect(screen.getByRole('button', { name: /show the address/i })).toBeTruthy()
+    expect(subjectOf({ account_id: null, partner_id: null, user_id: null }, 'T-1', 'T-1')).toEqual({ kind: 'ticket', id: 'T-1', label: 'T-1' })
+  })
+})
 
 describe('a masked value', () => {
   it('is shown as it is, with no Show, when it is not masked', () => {
