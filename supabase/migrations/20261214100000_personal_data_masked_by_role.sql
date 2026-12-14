@@ -849,6 +849,352 @@ alter view public.my_personal_data set (security_invoker = off, security_barrier
 alter function public.guard_personal_line() security definer;
 alter function public.guard_personal_line() set search_path = public;
 
+/* ===================================================== 8. unmasking === */
+
+create or replace function public.pii_audit(p_action text, p_object text, p_before text, p_after text, p_severity text)
+returns void language plpgsql security definer set search_path = public as $$
+<<au>>
+begin
+  insert into public.operator_audit_log
+    (id, when_ts, actor, role, action, object, category, severity, before_val, after_val, outcome)
+  values
+    ('AUD-PII-' || replace(gen_random_uuid()::text, '-', ''), now(), public.risk_operator_name(),
+     coalesce((select r.name from public.operator_roles r where r.id = public.current_operator_role_id()),
+              'Marketplace operations'),
+     p_action, p_object, 'Data protection', coalesce(p_severity, 'info'), p_before, p_after, 'success');
+end $$;
+
+revoke all on function public.pii_audit(text, text, text, text, text) from public, anon, authenticated;
+
+/* Asking. pi: active at once for the requester. pii (a pii field, or a whole
+   record, which includes pii): waits for a second operator. An open request
+   for the same thing is returned rather than repeated. */
+create or replace function public.request_pii_unmask(p_subject_kind text, p_subject_id text, p_scope text,
+                                                     p_reason text, p_minutes integer,
+                                                     p_table text default null, p_column text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<rq>>
+declare
+  v_uid    uuid := auth.uid();
+  v_class  text;
+  v_table  text;
+  v_column text;
+  v_row    public.pii_unmask_grants;
+begin
+  if v_uid is null or coalesce(public.current_persona(), '') <> 'operator' then
+    raise exception using errcode = '42501', message = 'Only an operator can ask to see masked personal data.';
+  end if;
+  if p_subject_kind is null or p_subject_kind not in ('shopper', 'business', 'seller', 'application', 'telco') then
+    raise exception using errcode = '22023', message = 'Say whose data: shopper, business, seller, application or telco.';
+  end if;
+  if nullif(btrim(coalesce(p_subject_id, '')), '') is null then
+    raise exception using errcode = '22023', message = 'Say which person or account.';
+  end if;
+  if p_scope is null or p_scope not in ('field', 'record') then
+    raise exception using errcode = '22023', message = 'The scope is this field or this person''s record.';
+  end if;
+  if char_length(btrim(coalesce(p_reason, ''))) < 10 then
+    raise exception using errcode = '22023', message = 'Give a reason of at least 10 characters.';
+  end if;
+  if p_minutes is null or p_minutes not in (15, 60, 1440) then
+    raise exception using errcode = '22023', message = 'Ask for 15 minutes, an hour or a day.';
+  end if;
+
+  if p_scope = 'field' then
+    v_table := p_table;
+    v_column := p_column;
+    select pc.class into v_class from public.pii_columns pc
+     where pc.table_name = p_table and pc.column_name = p_column;
+    if v_class is null then
+      raise exception using errcode = '22023', message = format('%s.%s is not tagged as personal data.', p_table, p_column);
+    end if;
+  else
+    v_class := 'pii';
+  end if;
+
+  select * into v_row from public.pii_unmask_grants g
+   where g.requested_by = v_uid and g.subject_kind = p_subject_kind and g.subject_id = p_subject_id
+     and g.scope = p_scope
+     and g.table_name is not distinct from v_table and g.column_name is not distinct from v_column
+     and (g.status = 'pending' or (g.status = 'active' and g.expires_at > now()))
+   order by g.requested_at desc
+   limit 1;
+  if found then
+    return jsonb_build_object('id', v_row.id, 'status', v_row.status, 'class', v_row.class,
+                              'expires_at', v_row.expires_at, 'existing', true);
+  end if;
+
+  if v_class = 'pi' then
+    insert into public.pii_unmask_grants
+      (requested_by, requested_by_name, subject_kind, subject_id, scope, table_name, column_name, class,
+       reason, minutes, status, starts_at, expires_at)
+    values
+      (v_uid, public.risk_operator_name(), p_subject_kind, btrim(p_subject_id), p_scope, v_table, v_column, v_class,
+       btrim(p_reason), p_minutes, 'active', now(), now() + make_interval(mins => p_minutes))
+    returning * into v_row;
+  else
+    insert into public.pii_unmask_grants
+      (requested_by, requested_by_name, subject_kind, subject_id, scope, table_name, column_name, class,
+       reason, minutes, status)
+    values
+      (v_uid, public.risk_operator_name(), p_subject_kind, btrim(p_subject_id), p_scope, v_table, v_column, v_class,
+       btrim(p_reason), p_minutes, 'pending')
+    returning * into v_row;
+  end if;
+
+  perform public.pii_audit('Unmask requested', 'pii_unmask_grants:' || v_row.id, null,
+    format('%s %s, %s%s, %s minutes, %s: %s', v_row.subject_kind, v_row.subject_id, v_row.scope,
+           coalesce(' ' || v_row.table_name || '.' || v_row.column_name, ''), v_row.minutes, v_row.status, v_row.reason),
+    'info');
+
+  return jsonb_build_object('id', v_row.id, 'status', v_row.status, 'class', v_row.class,
+                            'expires_at', v_row.expires_at, 'existing', false);
+end $$;
+
+/* The second operator. Holds pii.view_pii, and is not the requester. */
+create or replace function public.approve_pii_unmask(p_grant uuid, p_note text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<ap>>
+declare
+  v_uid uuid := auth.uid();
+  v_row public.pii_unmask_grants;
+begin
+  if v_uid is null or coalesce(public.current_persona(), '') <> 'operator' then
+    raise exception using errcode = '42501', message = 'Only an operator can approve an unmask request.';
+  end if;
+  if not public.operator_can('pii.view_pii') then
+    raise exception using errcode = '42501', message = 'Approving needs a role that sees sensitive personal data (pii.view_pii).';
+  end if;
+  select * into v_row from public.pii_unmask_grants g where g.id = p_grant for update;
+  if not found then
+    raise exception using errcode = 'P0002', message = 'There is no such unmask request.';
+  end if;
+  if v_row.status <> 'pending' then
+    raise exception using errcode = '22023', message = format('This request is %s, not waiting for approval.', v_row.status);
+  end if;
+  if v_row.requested_by = v_uid then
+    raise exception using errcode = '42501', message = 'A second operator has to approve your own request.';
+  end if;
+
+  update public.pii_unmask_grants g
+     set status = 'active', decided_by = v_uid, decided_by_name = public.risk_operator_name(),
+         decided_at = now(), decision_note = nullif(btrim(coalesce(p_note, '')), ''),
+         starts_at = now(), expires_at = now() + make_interval(mins => g.minutes)
+   where g.id = p_grant
+  returning * into v_row;
+
+  perform public.pii_audit('Unmask approved', 'pii_unmask_grants:' || v_row.id, 'pending',
+    format('active until %s for %s', to_char(v_row.expires_at, 'YYYY-MM-DD HH24:MI TZ'), v_row.requested_by_name),
+    'warning');
+  return jsonb_build_object('id', v_row.id, 'status', v_row.status, 'expires_at', v_row.expires_at);
+end $$;
+
+create or replace function public.refuse_pii_unmask(p_grant uuid, p_note text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<rf>>
+declare
+  v_uid uuid := auth.uid();
+  v_row public.pii_unmask_grants;
+begin
+  if v_uid is null or coalesce(public.current_persona(), '') <> 'operator' then
+    raise exception using errcode = '42501', message = 'Only an operator can refuse an unmask request.';
+  end if;
+  if not public.operator_can('pii.view_pii') then
+    raise exception using errcode = '42501', message = 'Refusing needs a role that sees sensitive personal data (pii.view_pii).';
+  end if;
+  select * into v_row from public.pii_unmask_grants g where g.id = p_grant for update;
+  if not found then
+    raise exception using errcode = 'P0002', message = 'There is no such unmask request.';
+  end if;
+  if v_row.status <> 'pending' then
+    raise exception using errcode = '22023', message = format('This request is %s, not waiting for approval.', v_row.status);
+  end if;
+
+  update public.pii_unmask_grants g
+     set status = 'refused', decided_by = v_uid, decided_by_name = public.risk_operator_name(),
+         decided_at = now(), decision_note = nullif(btrim(coalesce(p_note, '')), '')
+   where g.id = p_grant
+  returning * into v_row;
+
+  perform public.pii_audit('Unmask refused', 'pii_unmask_grants:' || v_row.id, 'pending',
+    coalesce('refused: ' || v_row.decision_note, 'refused'), 'info');
+  return jsonb_build_object('id', v_row.id, 'status', v_row.status);
+end $$;
+
+/* Ending a grant early: the requester, or anybody holding pii.view_pii. */
+create or replace function public.revoke_pii_unmask(p_grant uuid)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<rk>>
+declare
+  v_uid uuid := auth.uid();
+  v_row public.pii_unmask_grants;
+begin
+  if v_uid is null or coalesce(public.current_persona(), '') <> 'operator' then
+    raise exception using errcode = '42501', message = 'Only an operator can revoke an unmask grant.';
+  end if;
+  select * into v_row from public.pii_unmask_grants g where g.id = p_grant for update;
+  if not found then
+    raise exception using errcode = 'P0002', message = 'There is no such unmask grant.';
+  end if;
+  if v_row.requested_by <> v_uid and not public.operator_can('pii.view_pii') then
+    raise exception using errcode = '42501', message = 'Only the requester, or an operator who sees sensitive personal data, can revoke this.';
+  end if;
+  if v_row.status not in ('pending', 'active') then
+    raise exception using errcode = '22023', message = format('This grant is already %s.', v_row.status);
+  end if;
+
+  update public.pii_unmask_grants g
+     set status = 'revoked', revoked_by_name = public.risk_operator_name(), revoked_at = now()
+   where g.id = p_grant
+  returning * into v_row;
+
+  perform public.pii_audit('Unmask revoked', 'pii_unmask_grants:' || v_row.id, 'active', 'revoked', 'info');
+  return jsonb_build_object('id', v_row.id, 'status', v_row.status);
+end $$;
+
+/* Opening an active pii grant: logs the reads it covers, so a following GET
+   (which cannot write) shows the values. Returns how many were logged. */
+create or replace function public.open_pii_grant(p_grant uuid)
+returns integer language plpgsql security definer set search_path = public as $$
+<<og>>
+declare
+  v_uid  uuid := auth.uid();
+  v_row  public.pii_unmask_grants;
+  v_n    integer := 0;
+begin
+  if v_uid is null or coalesce(public.current_persona(), '') <> 'operator' then
+    raise exception using errcode = '42501', message = 'Only an operator can open an unmask grant.';
+  end if;
+  select * into v_row from public.pii_unmask_grants g where g.id = p_grant;
+  if not found or v_row.requested_by <> v_uid then
+    raise exception using errcode = '42501', message = 'This grant is not yours.';
+  end if;
+  if v_row.status <> 'active' or v_row.expires_at <= now() then
+    raise exception using errcode = '22023', message = 'This grant is not active.';
+  end if;
+  if v_row.class <> 'pii' then
+    return 0;
+  end if;
+
+  insert into public.pii_access_log (viewer, viewer_name, subject_kind, subject_id, table_name, column_name, grant_id)
+  select v_uid, public.risk_operator_name(), v_row.subject_kind, v_row.subject_id, pc.table_name, pc.column_name, v_row.id
+    from public.pii_columns pc
+    join public.pii_tables pt on pt.table_name = pc.table_name
+   where pc.class = 'pii'
+     and v_row.subject_kind = any (pt.subject_kinds)
+     and (v_row.scope = 'record' or (pc.table_name = v_row.table_name and pc.column_name = v_row.column_name))
+  on conflict do nothing;
+  get diagnostics v_n = row_count;
+  return v_n;
+end $$;
+
+/* ============================================ 9. editing the catalogue === */
+
+/* Tag a column, or change a tag's class, kind, rule or note. A new tag must be
+   on a text or jsonb column, so the protected view keeps its shape; anything
+   else is tagged in a migration. */
+create or replace function public.tag_pii_column(p_table text, p_column text, p_class text, p_kind text,
+                                                 p_rule text, p_note text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<tg>>
+declare
+  v_t      public.pii_tables;
+  v_typ    text;
+  v_before public.pii_columns;
+  v_after  public.pii_columns;
+begin
+  if coalesce(public.current_persona(), '') <> 'operator' or not public.operator_can('pii.view_pii') then
+    raise exception using errcode = '42501', message = 'Tagging personal data needs a role that sees sensitive personal data (pii.view_pii).';
+  end if;
+  select * into v_t from public.pii_tables pt where pt.table_name = p_table;
+  if not found then
+    raise exception using errcode = '22023', message = format('%s is not a table the data protection catalogue covers.', p_table);
+  end if;
+  if p_column = v_t.pk_column then
+    raise exception using errcode = '22023', message = 'The key column identifies the row and cannot be masked.';
+  end if;
+  if p_class not in ('pi', 'pii')
+     or p_kind not in ('name', 'email', 'phone', 'address', 'gov_id', 'bank', 'document', 'free_text')
+     or p_rule not in ('partial_email', 'partial_phone', 'initials', 'city_only', 'last4', 'redact', 'hash') then
+    raise exception using errcode = '22023', message = 'Class, kind or rule is not one the catalogue knows.';
+  end if;
+  select format_type(a.atttypid, a.atttypmod) into v_typ
+    from pg_attribute a
+   where a.attrelid = to_regclass('public.' || quote_ident(p_table)) and a.attname = p_column
+     and a.attnum > 0 and not a.attisdropped;
+  if v_typ is null then
+    raise exception using errcode = '22023', message = format('%s has no column %s.', p_table, p_column);
+  end if;
+
+  select * into v_before from public.pii_columns pc where pc.table_name = p_table and pc.column_name = p_column;
+  if v_before.table_name is null and v_typ not in ('text', 'jsonb') then
+    raise exception using errcode = '22023', message = format('%s.%s is %s; only text and jsonb columns are tagged from the screen.', p_table, p_column, v_typ);
+  end if;
+
+  insert into public.pii_columns (table_name, column_name, class, kind, rule, note, tagged_by, tagged_at)
+  values (p_table, p_column, p_class, p_kind, p_rule, nullif(btrim(coalesce(p_note, '')), ''),
+          public.risk_operator_name(), now())
+  on conflict (table_name, column_name) do update
+     set class = excluded.class, kind = excluded.kind, rule = excluded.rule, note = excluded.note,
+         tagged_by = excluded.tagged_by, tagged_at = excluded.tagged_at
+  returning * into v_after;
+
+  perform public.pii_build_view(p_table);
+  perform public.pii_audit(case when v_before.table_name is null then 'Column tagged' else 'Tag changed' end,
+    'pii_columns:' || p_table || '.' || p_column,
+    case when v_before.table_name is null then null
+         else format('%s %s %s', v_before.class, v_before.kind, v_before.rule) end,
+    format('%s %s %s', v_after.class, v_after.kind, v_after.rule), 'warning');
+  return to_jsonb(v_after);
+end $$;
+
+create or replace function public.untag_pii_column(p_table text, p_column text, p_note text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<ut>>
+declare
+  v_before public.pii_columns;
+  v_typ    text;
+begin
+  if coalesce(public.current_persona(), '') <> 'operator' or not public.operator_can('pii.view_pii') then
+    raise exception using errcode = '42501', message = 'Untagging personal data needs a role that sees sensitive personal data (pii.view_pii).';
+  end if;
+  select * into v_before from public.pii_columns pc where pc.table_name = p_table and pc.column_name = p_column;
+  if not found then
+    raise exception using errcode = 'P0002', message = format('%s.%s is not tagged.', p_table, p_column);
+  end if;
+  if char_length(btrim(coalesce(p_note, ''))) < 10 then
+    raise exception using errcode = '22023', message = 'Say why this is no longer personal data (at least 10 characters).';
+  end if;
+  select format_type(a.atttypid, a.atttypmod) into v_typ
+    from pg_attribute a
+   where a.attrelid = to_regclass('public.' || quote_ident(p_table)) and a.attname = p_column
+     and a.attnum > 0 and not a.attisdropped;
+  if v_typ is not null and v_typ not in ('text', 'jsonb') then
+    raise exception using errcode = '22023', message = format('%s.%s is %s; untag it in a migration.', p_table, p_column, v_typ);
+  end if;
+
+  delete from public.pii_columns pc where pc.table_name = p_table and pc.column_name = p_column;
+  perform public.pii_build_view(p_table);
+  perform public.pii_audit('Column untagged', 'pii_columns:' || p_table || '.' || p_column,
+    format('%s %s %s', v_before.class, v_before.kind, v_before.rule), btrim(p_note), 'warning');
+  return jsonb_build_object('table_name', p_table, 'column_name', p_column, 'untagged', true);
+end $$;
+
+revoke all on function public.request_pii_unmask(text, text, text, text, integer, text, text) from public, anon;
+revoke all on function public.approve_pii_unmask(uuid, text) from public, anon;
+revoke all on function public.refuse_pii_unmask(uuid, text) from public, anon;
+revoke all on function public.revoke_pii_unmask(uuid) from public, anon;
+revoke all on function public.open_pii_grant(uuid) from public, anon;
+revoke all on function public.tag_pii_column(text, text, text, text, text, text) from public, anon;
+revoke all on function public.untag_pii_column(text, text, text) from public, anon;
+grant execute on function public.request_pii_unmask(text, text, text, text, integer, text, text) to authenticated;
+grant execute on function public.approve_pii_unmask(uuid, text) to authenticated;
+grant execute on function public.refuse_pii_unmask(uuid, text) to authenticated;
+grant execute on function public.revoke_pii_unmask(uuid) to authenticated;
+grant execute on function public.open_pii_grant(uuid) to authenticated;
+grant execute on function public.tag_pii_column(text, text, text, text, text, text) to authenticated;
+grant execute on function public.untag_pii_column(text, text, text) to authenticated;
+
 notify pgrst, 'reload schema';
 
 commit;
