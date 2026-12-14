@@ -495,6 +495,8 @@ export function templateWarnings(
 
 export function validateTemplate(
   t: { subject: string; body: string; kind_id: KindId }, kinds: Kind[], catalogue: readonly Placeholder[] = fallbackCatalogue(),
+  /** The wording as last saved: a retired key it already held is not newly added, so it does not block saving. */
+  saved?: { subject: string; body: string } | null,
 ): Check {
   if (!t.subject.trim()) return { ok: false, reason: 'A message with no subject is one nobody opens' }
   if (!t.body.trim()) return { ok: false, reason: 'Write what it says' }
@@ -506,9 +508,10 @@ export function validateTemplate(
       reason: `${kind.label} cuts off at ${kind.max_chars} characters and this is ${t.body.length}. It would arrive half-written.`,
     }
   }
+  const held = saved ? placeholdersIn(saved.subject + ' ' + saved.body) : []
   const unknown = placeholdersIn(t.subject + ' ' + t.body).filter((k) => {
     const p = catalogue.find((x) => x.key === k)
-    return !p || p.retired_at !== null
+    return !p || (p.retired_at !== null && !held.includes(k))
   })
   if (unknown.length) {
     return { ok: false, reason: `Nothing fills in ${unknown.map((u) => `{${u}}`).join(', ')} — it would be sent as written` }

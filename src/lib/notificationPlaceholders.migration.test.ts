@@ -17,7 +17,48 @@ function fn(name: string): string {
   return rest.slice(0, rest.indexOf(tag, open + tag.length) + tag.length)
 }
 
+describe('the seeded events cover the default templates', () => {
+  const raw = (f: string) => readFileSync(new URL(f, dir), 'utf8').replace(/\r\n/g, '\n')
+  const seed = raw('20261214200000_notification_placeholders.sql')
+  const original = raw('20260731220000_notifications.sql')
+
+  const provided = new Map<string, string[] | 'every'>()
+  for (const m of seed.matchAll(/^\s+\('([a-z_]+)',[\s\S]*?\n\s+array\[([^\]]*)\]/gm)) {
+    const ids = [...m[2].matchAll(/'([a-z._]+)'/g)].map(x => x[1])
+    provided.set(m[1], ids.length === 0 ? 'every' : ids)
+  }
+  const eventOf = new Map([...original.matchAll(/\('(NR-[A-Z0-9]+)', '\w+', '([a-z._]+)'/g)].map(m => [m[1], m[2]]))
+
+  it('reads the seed and the rules', () => {
+    expect(provided.size).toBe(15)
+    expect(eventOf.size).toBeGreaterThan(20)
+  })
+
+  it('every key a hand-written default template uses is provided by its rule\'s event', () => {
+    let checked = 0
+    for (const m of original.matchAll(/update notification_templates set([\s\S]*?)where rule_id = '(NR-[A-Z0-9]+)'/g)) {
+      const event = eventOf.get(m[2])
+      expect(event, m[2]).toBeTruthy()
+      for (const k of new Set([...m[1].matchAll(/\{([a-z_]+)\}/g)].map(x => x[1]))) {
+        const events = provided.get(k)
+        expect(events, `${k} is not seeded`).toBeTruthy()
+        expect(events === 'every' || events!.includes(event!), `{${k}} on ${m[2]} (${event}) would warn "not provided"`).toBe(true)
+        checked++
+      }
+    }
+    expect(checked).toBeGreaterThan(30)
+  })
+})
+
 describe('notification placeholders, as a migration', () => {
+  it('self-check: compares only the original keys, and a failing retire sub-check is a notice', () => {
+    expect(code).toContain('v_skipped := v_skipped + 1')
+    expect(code).toContain('position(v_tpl.name in v_txt) = 0')
+    expect(code).not.toContain("not like '%' || v_tpl.name")
+    expect(code).toContain('to_regprocedure(')
+    expect(code).not.toContain('v_n <> 6')
+  })
+
   it('is one transaction, idempotent, with the self-check last and rolled back', () => {
     const c = code.trim()
     expect(c.startsWith('begin;')).toBe(true)

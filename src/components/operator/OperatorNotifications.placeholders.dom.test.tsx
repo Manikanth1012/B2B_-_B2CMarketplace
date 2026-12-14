@@ -87,8 +87,21 @@ describe('Notifications > Placeholders', () => {
     await user.click(within(row).getByRole('button', { name: /Retire/ }))
     const dialog = await screen.findByRole('dialog')
     expect(h.retire).not.toHaveBeenCalled()
-    await user.click(within(dialog).getByRole('button', { name: 'Retire' }))
-    await waitFor(() => expect(h.retire).toHaveBeenCalledWith('support_email', expect.any(String)))
+    /* A fixed key says what stops being filled in, and a reason is required. */
+    expect(within(dialog).getByText('A fixed value stops being filled in')).toBeTruthy()
+    const go = within(dialog).getByRole('button', { name: 'Retire' }) as HTMLButtonElement
+    expect(go.disabled).toBe(true)
+    fireEvent.change(within(dialog).getByLabelText(/^Why is it being retired/), { target: { value: 'Replaced by the help centre link' } })
+    await user.click(go)
+    await waitFor(() => expect(h.retire).toHaveBeenCalledWith('support_email', 'Replaced by the help centre link'))
+  })
+
+  it('is read only when the catalogue failed to load, as before the migration', async () => {
+    const user = await open({ placeholders: fallbackCatalogue(), missing: false, error: 'boom' })
+    await goTo(user, 'Placeholders')
+    expect(await screen.findByText('The catalogue did not load')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Add placeholder/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Edit/ })).toBeNull()
   })
 
   it('adds a placeholder, and refuses a bad key before it reaches the database', async () => {

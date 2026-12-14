@@ -128,7 +128,7 @@ export function OperatorNotifications() {
       <PageHeader title="Notifications"
         description="What the platform says, to whom, on which channel, and what it actually said."
         actions={tab === 'rules' ? <Btn onClick={startNew}><Plus size={14} /> New rule</Btn>
-          : tab === 'placeholders' && !catalogue.missing
+          : tab === 'placeholders' && !catalogue.missing && !catalogue.error
             ? <Btn onClick={() => setAddingPlaceholder(true)}><Plus size={14} /> Add placeholder</Btn> : undefined} />
 
       {book.loadError && <Callout tone="danger" title="Some of this did not load">{book.loadError}</Callout>}
@@ -172,12 +172,12 @@ export function OperatorNotifications() {
           <RulesTab book={book} persona={persona} onPersona={setPersona}
                     onEdit={r => setEditing({ rule: { ...r }, isNew: false })}
                     onReload={reload} silent={silent}
-                    schedule={schedule} onSchedule={reloadSchedule} catalogue={catalogue.placeholders} />
+                    schedule={schedule} onSchedule={reloadSchedule} catalogue={catalogue.placeholders} currency={home} />
         )}
         {tab === 'wording' && <WordingTab book={book} onEdit={setWording} />}
         {tab === 'placeholders' && (
           <PlaceholdersTab cat={catalogue} events={book.events} wording={liveWording(book.rules, book.templates, schedule.steps)}
-            adding={addingPlaceholder} onAddClose={() => setAddingPlaceholder(false)} onReload={reloadCatalogue} />
+            currency={home} adding={addingPlaceholder} onAddClose={() => setAddingPlaceholder(false)} onReload={reloadCatalogue} />
         )}
         {tab === 'channels' && <ChannelsTab book={book} onReload={reload} />}
         {tab === 'recipients' && <RecipientsTab book={book} />}
@@ -200,8 +200,9 @@ export function OperatorNotifications() {
 
 /* ----------------------------------------------------------------- rules --- */
 
-function RulesTab({ book, persona, onPersona, onEdit, onReload, silent, schedule, onSchedule, catalogue }: {
+function RulesTab({ book, persona, onPersona, onEdit, onReload, silent, schedule, onSchedule, catalogue, currency }: {
   catalogue: readonly Placeholder[]
+  currency: string
   schedule: ScheduleState
   onSchedule: () => Promise<void>
   book: NotificationBook
@@ -313,7 +314,7 @@ function RulesTab({ book, persona, onPersona, onEdit, onReload, silent, schedule
       )}
       {!schedule.missing && !schedule.error && datedRules.map(r => (
         <ScheduleSection key={r.id} rule={r} event={events.get(r.event_id)!} kinds={book.kinds}
-          steps={schedule.steps.filter(s => s.rule_id === r.id)} onChanged={onSchedule} catalogue={catalogue} />
+          steps={schedule.steps.filter(s => s.rule_id === r.id)} onChanged={onSchedule} catalogue={catalogue} currency={currency} />
       ))}
 
       {silent.length > 0 && (
@@ -558,15 +559,16 @@ function WordingModal({ book, template, catalogue, onClose, onSaved }: {
   const kind = book.kinds.find(k => k.id === form.kind_id)
   const rule = book.rules.find(r => r.id === form.rule_id)
   const left = remaining(form.body, kind)
-  const check = validateTemplate(form, book.kinds, catalogue)
+  const check = validateTemplate(form, book.kinds, catalogue, template)
   const used = placeholdersIn(form.subject + ' ' + form.body)
   const event = book.events.find(e => e.id === rule?.event_id)
   const warnings = templateWarnings(form, catalogue, rule?.event_id, event?.label)
-  const samples = sampleMap(catalogue)
+  const { book: moneyBook } = useMarket()
+  const samples = sampleMap(catalogue, moneyBook.currencies.find(c => c.is_reporting)?.code ?? 'USD')
 
   const submit = async () => {
     setBusy(true)
-    const res = await saveTemplate({ template: form, kinds: book.kinds, by: ACTOR, catalogue })
+    const res = await saveTemplate({ template: form, kinds: book.kinds, by: ACTOR, catalogue, saved: template })
     setBusy(false)
     toast(res.ok ? res.note ?? 'Saved' : res.reason, res.ok ? 'success' : 'error')
     if (res.ok) await onSaved()

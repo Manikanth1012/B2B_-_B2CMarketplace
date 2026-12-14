@@ -54,10 +54,12 @@ export function scheduleBlock(rule: Pick<Rule, 'id' | 'name'>, steps: readonly R
   return `${rule.name} has a schedule step that is on with nothing written (${where}). Write it, or turn the step off, before turning the rule on.`
 }
 
-export function ScheduleSection({ rule, event, kinds, steps, onChanged, catalogue = FALLBACK_CATALOGUE }: {
+export function ScheduleSection({ rule, event, kinds, steps, onChanged, catalogue = FALLBACK_CATALOGUE, currency = 'USD' }: {
   rule: Rule
   event: NotificationEvent
   kinds: Kind[]
+  /** The currency a money sample is previewed in (the reporting currency). */
+  currency?: string
   /** The placeholder catalogue; today's fixed keys before the migration. */
   catalogue?: readonly Placeholder[]
   /** This rule's steps. */
@@ -164,7 +166,7 @@ export function ScheduleSection({ rule, event, kinds, steps, onChanged, catalogu
       </div>
 
       {editing && (
-        <StepModal rule={rule} event={event} kinds={kinds} step={editing.step} catalogue={catalogue}
+        <StepModal rule={rule} event={event} kinds={kinds} step={editing.step} catalogue={catalogue} currency={currency}
           onClose={created => { setEditing(null); if (created) void onChanged() }}
           onSaved={async note => { setEditing(null); await report(true, note) }} />
       )}
@@ -180,8 +182,8 @@ export function ScheduleSection({ rule, event, kinds, steps, onChanged, catalogu
 
 type Words = Record<string, { subject: string; body: string }>
 
-function StepModal({ rule, event, kinds, step, catalogue, onClose, onSaved }: {
-  rule: Rule; event: NotificationEvent; kinds: Kind[]; step: RuleStep | null; catalogue: readonly Placeholder[]
+function StepModal({ rule, event, kinds, step, catalogue, currency, onClose, onSaved }: {
+  rule: Rule; event: NotificationEvent; kinds: Kind[]; step: RuleStep | null; catalogue: readonly Placeholder[]; currency: string
   /** `created`: a new step was made before the modal closed without finishing, so the list must reload. */
   onClose: (created: boolean) => void; onSaved: (note: string) => Promise<void>
 }) {
@@ -195,7 +197,7 @@ function StepModal({ rule, event, kinds, step, catalogue, onClose, onSaved }: {
   const [made, setMade] = useState<RuleStep | null>(step)
 
   const last = latestOffset(event.id)
-  const samples = useMemo(() => sampleMap(catalogue), [catalogue])
+  const samples = useMemo(() => sampleMap(catalogue, currency), [catalogue, currency])
   const offset = offsetText.trim() === '' ? NaN : Number(offsetText)
   const check = validateStep({ offset_days: offset, kinds: chosen }, rule.kinds, event.id, rule.persona)
   const saved = useMemo(() => new Map((made?.templates ?? []).map(t => [t.kind_id as string, t])), [made])
@@ -212,7 +214,7 @@ function StepModal({ rule, event, kinds, step, catalogue, onClose, onSaved }: {
   const wordProblem = chosen
     .map(k => ({ k, w: say(k) }))
     .filter(x => x.w.subject.trim() !== '' || x.w.body.trim() !== '')
-    .map(x => ({ k: x.k, c: validateTemplate({ ...x.w, kind_id: x.k }, kinds, catalogue) }))
+    .map(x => ({ k: x.k, c: validateTemplate({ ...x.w, kind_id: x.k }, kinds, catalogue, step?.templates.find(t => t.kind_id === x.k)) }))
     .find(x => !x.c.ok)
   const unwritten = chosen.filter(k => say(k).subject.trim() === '' || say(k).body.trim() === '')
   const needWords = isOn && unwritten.length > 0

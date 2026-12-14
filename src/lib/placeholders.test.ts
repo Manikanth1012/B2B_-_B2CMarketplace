@@ -47,6 +47,11 @@ describe('the catalogue as rules', () => {
     expect(validateTemplate(warn, kinds, cat).ok).toBe(true)
     expect(templateWarnings(warn, cat, 'partner.golive', 'A seller goes live')).toHaveLength(1)
     expect(validateTemplate({ ...t, body: '{old}' }, kinds, cat).ok).toBe(false)
+    /* A retired key the wording already held is not newly added: unchanged wording still saves. */
+    const held = { subject: 'Hi', body: '{old}' }
+    expect(validateTemplate({ ...t, body: '{old}' }, kinds, cat, held).ok).toBe(true)
+    expect(validateTemplate({ ...t, body: '{old} {old}' }, kinds, cat, held).ok).toBe(true)
+    expect(validateTemplate({ ...t, body: '{old} {nickname}' }, kinds, cat, held).ok).toBe(false)
   })
 
   it('without a catalogue the fixed list still applies', () => {
@@ -59,7 +64,8 @@ describe('the catalogue as rules', () => {
 describe('the preview', () => {
   it('formats each sample by its format', () => {
     expect(formatSample(ph({ key: 'a', format: 'date', sample: '2026-12-04' }))).toBe('04 Dec 2026')
-    expect(formatSample(ph({ key: 'a', format: 'money', sample: '142' }))).toBe('$142.00')
+    expect(formatSample(ph({ key: 'a', format: 'money', sample: '142' }))).toBe('USD 142.00')
+    expect(formatSample(ph({ key: 'a', format: 'money', sample: '142' }), 'KES')).toBe('KES 142.00')
     expect(formatSample(ph({ key: 'a', format: 'money', sample: '€12,50' }))).toBe('€12,50')
     expect(formatSample(ph({ key: 'a', format: 'number', sample: ' 3 ' }))).toBe('3')
   })

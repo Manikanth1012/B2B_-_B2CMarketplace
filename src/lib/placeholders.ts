@@ -53,21 +53,24 @@ export function pickable(cat: readonly Placeholder[], eventId: string | null | u
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 /** The sample as the preview shows it, by format: an ISO date as '04 Dec 2026',
-    a bare number as money to two places, anything else as written. */
-export function formatSample(p: Pick<Placeholder, 'format' | 'sample' | 'fixed_value' | 'source'>): string {
+    a bare number as money to two places in the given currency (the same shape
+    as `money()` in notifications.ts, never a bare symbol), anything else as written. */
+export function formatSample(
+  p: Pick<Placeholder, 'format' | 'sample' | 'fixed_value' | 'source'>, currency = 'USD',
+): string {
   const raw = (p.source === 'fixed' && p.fixed_value ? p.fixed_value : p.sample).trim()
   if (p.format === 'date') {
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw)
     if (m && Number(m[2]) >= 1 && Number(m[2]) <= 12) return `${m[3]} ${MONTHS[Number(m[2]) - 1]} ${m[1]}`
     return raw
   }
-  if (p.format === 'money' && /^-?\d+(\.\d+)?$/.test(raw)) return `$${Number(raw).toFixed(2)}`
+  if (p.format === 'money' && /^-?\d+(\.\d+)?$/.test(raw)) return `${currency} ${Number(raw).toFixed(2)}`
   return raw
 }
 
 /** The map `preview()` fills from: every live key's formatted sample. */
-export function sampleMap(cat: readonly Placeholder[]): Record<string, string> {
-  return Object.fromEntries(cat.filter(isLive).map(p => [p.key, formatSample(p)]))
+export function sampleMap(cat: readonly Placeholder[], currency = 'USD'): Record<string, string> {
+  return Object.fromEntries(cat.filter(isLive).map(p => [p.key, formatSample(p, currency)]))
 }
 
 export const keysIn = (text: string): string[] =>

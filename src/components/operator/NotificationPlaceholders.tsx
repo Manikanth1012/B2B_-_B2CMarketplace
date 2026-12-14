@@ -5,7 +5,7 @@ import { StatusBadge } from '../ui/StatusBadge'
 import { Callout } from '../OnboardingJourney'
 import {
   SectionCard, Btn, FormField, TextInput, TextArea, Select, Table, Td, EmptyState, RowActions, FieldRow,
-  ConfirmDialog, toast,
+  Modal, toast,
 } from './shared'
 import { savePlaceholder, retirePlaceholder } from '../../lib/notificationRepo'
 import type { PlaceholderBook } from '../../lib/notificationRepo'
@@ -35,28 +35,38 @@ export function liveWording(rules: readonly Rule[], templates: readonly Template
   return [...own, ...stepped]
 }
 
-export function PlaceholdersTab({ cat, events, wording, adding, onAddClose, onReload }: {
+export function PlaceholdersTab({ cat, events, wording, currency = 'USD', adding, onAddClose, onReload }: {
   cat: PlaceholderBook
   events: readonly NotificationEvent[]
   wording: readonly WordingRef[]
+  /** The currency a money sample is shown in (the reporting currency). */
+  currency?: string
   adding: boolean
   onAddClose: () => void
   onReload: () => Promise<void>
 }) {
   const [editing, setEditing] = useState<Placeholder | null>(null)
   const [retiring, setRetiring] = useState<Placeholder | null>(null)
+  const [why, setWhy] = useState('')
+  const [retireBusy, setRetireBusy] = useState(false)
   const eventName = useMemo(() => new Map(events.map(e => [e.id, e.label])), [events])
   const rows = [...cat.placeholders].sort((a, b) => Number(!isLive(a)) - Number(!isLive(b)) || a.key.localeCompare(b.key))
+  /* Before the migration the rows are the fallback; after a failed read they are the fallback
+     too, and saving over them would overwrite real rows. Read only either way. */
+  const readOnly = cat.missing || !!cat.error
 
+  const closeRetire = () => { setRetiring(null); setWhy('') }
   const retire = async () => {
-    if (!retiring) return
-    const res = await retirePlaceholder(retiring.key, 'Retired from the Placeholders tab')
+    if (!retiring || !why.trim()) return
+    setRetireBusy(true)
+    const res = await retirePlaceholder(retiring.key, why.trim())
+    setRetireBusy(false)
     toast(res.ok ? res.note ?? 'Retired' : res.reason, res.ok ? 'success' : 'error')
-    if (res.ok) await onReload()
+    if (res.ok) { closeRetire(); await onReload() }
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+    <div className="op-rules">
       {cat.missing && (
         <Callout tone="info" title="Placeholders are not managed here yet">
           These are the keys the editor has always known. Apply the placeholder migration to add, edit and retire them.
@@ -82,7 +92,7 @@ export function PlaceholdersTab({ cat, events, wording, adding, onAddClose, onRe
                   <Td kind="text">{SOURCE_LABEL[p.source]}</Td>
                   <Td kind="text">
                     {p.events.length === 0 ? 'Every event' : (
-                      <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: 'var(--space-1)' }}>
+                      <span className="op-rules__chips">
                         {p.events.slice(0, 3).map(id => <StatusBadge key={id} tone="neutral" icon={null}>{eventName.get(id) ?? id}</StatusBadge>)}
                         {p.events.length > 3 && <StatusBadge tone="neutral" icon={null}>{`+${p.events.length - 3} more`}</StatusBadge>}
                       </span>
@@ -91,16 +101,16 @@ export function PlaceholdersTab({ cat, events, wording, adding, onAddClose, onRe
                   <Td kind="status">
                     {isPersonal(p) ? <StatusBadge tone="warning">Contains personal data</StatusBadge> : '—'}
                   </Td>
-                  <Td kind="text">{formatSample(p)}</Td>
+                  <Td kind="text">{formatSample(p, currency)}</Td>
                   <Td>
                     <RowActions label={`{${p.key}}`} actions={[
-                      cat.missing || !isLive(p) ? null
+                      readOnly || !isLive(p) ? null
                         : { id: 'edit', label: 'Edit', variant: 'secondary', icon: <Pencil size={12} />, srOnly: `{${p.key}}`, onClick: () => setEditing(p) },
-                      cat.missing || !isLive(p) ? null
+                      readOnly || !isLive(p) ? null
                         : { id: 'retire', label: 'Retire', variant: 'danger', icon: <Archive size={12} />, srOnly: `{${p.key}}`,
                             disabled: block !== null, title: block ?? undefined, onClick: () => setRetiring(p) },
                     ]} />
-                    {block && isLive(p) && !cat.missing && <div className="sr-only">{`Cannot retire {${p.key}}: ${block}`}</div>}
+                    {block && isLive(p) && !readOnly && <div className="sr-only">{`Cannot retire {${p.key}}: ${block}`}</div>}
                   </Td>
                 </tr>
               )
@@ -114,10 +124,26 @@ export function PlaceholdersTab({ cat, events, wording, adding, onAddClose, onRe
           onClose={() => { setEditing(null); onAddClose() }}
           onSaved={async () => { setEditing(null); onAddClose(); await onReload() }} />
       )}
-      <ConfirmDialog open={retiring !== null} onClose={() => setRetiring(null)} danger
-        title={`Retire {${retiring?.key ?? ''}}?`} confirmLabel="Retire"
-        message="It stays on record but can no longer be used in new wording. This cannot be undone here."
-        onConfirm={() => { void retire() }} />
+      <Modal open={retiring !== null} onClose={closeRetire} title={`Retire {${retiring?.key ?? ''}}?`}
+        footer={<>
+          <Btn variant="secondary" size="sm" onClick={closeRetire}>Cancel</Btn>
+          <Btn variant="danger" size="sm" onClick={() => { void retire() }} disabled={retireBusy || !why.trim()}>
+            {retireBusy ? 'Retiring…' : 'Retire'}
+          </Btn>
+        </>}>
+        <p className="c-modal__message">
+          It stays on record but can no longer be used in new wording. This cannot be undone here.
+        </p>
+        {retiring?.source === 'fixed' && (
+          <Callout tone="warning" title="A fixed value stops being filled in">
+            Once retired, {`{${retiring.key}}`} is no longer filled in, including by the nightly reminders: anything
+            still written with it would be sent as written.
+          </Callout>
+        )}
+        <FormField label="Why is it being retired?" required>
+          <TextArea rows={2} value={why} onChange={e => setWhy(e.target.value)} />
+        </FormField>
+      </Modal>
     </div>
   )
 }

@@ -276,9 +276,13 @@ export async function deleteRule(rule: Rule, preferences: Preference[]): Promise
 /* ------------------------------------------------------------- templates -- */
 
 export async function saveTemplate(
-  { template, kinds, by, catalogue }: { template: Template; kinds: Kind[]; by: string; catalogue?: readonly Placeholder[] },
+  { template, kinds, by, catalogue, saved }: {
+    template: Template; kinds: Kind[]; by: string; catalogue?: readonly Placeholder[]
+    /** The wording as last saved, so a retired key it already held does not block saving. */
+    saved?: { subject: string; body: string } | null
+  },
 ): Promise<Result> {
-  const check = validateTemplate(template, kinds, catalogue)
+  const check = validateTemplate(template, kinds, catalogue, saved)
   if (!check.ok) return check
   const { error } = await supabase.from('notification_templates').update({
     subject: template.subject.trim(),
