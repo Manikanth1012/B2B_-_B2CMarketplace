@@ -349,4 +349,29 @@
 .pd-reply { margin-top: 10px; margin-left: var(--space-3); padding-left: var(--space-3); border-left: 3px solid var(--brand-accent-dark); }
 .pd-reply__body { font-size: var(--text-sm); color: var(--text-secondary); margin: 3px 0 0; line-height: 1.55; }
 .pd-mid { font-size: var(--text-sm); font-weight: 600; margin-bottom: var(--space-2); }
+
+/* ---- CartDrawer ---- */
+.cd-backdrop { position: fixed; inset: 0; background: var(--scrim); z-index: 200; animation: fadeIn 200ms ease; }
+.cd-return { display: flex; align-items: center; gap: 5px; }
+.cd-total { display: flex; justify-content: space-between; margin-bottom: var(--space-5); padding-top: var(--space-3); border-top: 1px solid var(--border); }
+
+/* ---- CompareTray ---- */
+.cmp-tray { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; background: var(--surface); border-top: 1px solid var(--border); box-shadow: var(--shadow-tray); padding: var(--space-3) var(--space-5); }
+.cmp-tray__inner { max-width: 1280px; margin: 0 auto; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.cmp-tray__icon { color: var(--brand-navy); flex-shrink: 0; }
+.cmp-pick { display: inline-flex; align-items: center; gap: 6px; padding: 4px var(--space-2) 4px 10px; border-radius: var(--radius-full); background: var(--bg-alt); border: 1px solid var(--border); font-size: var(--text-xs); max-width: 260px; }
+.cmp-iconbtn { background: none; border: none; cursor: pointer; padding: 0; display: flex; }
+.cmp-scrim { position: fixed; inset: 0; z-index: 80; background: var(--scrim); display: flex; align-items: flex-start; justify-content: center; padding: var(--space-8) var(--space-4); overflow-y: auto; }
+.cmp-sheet { background: var(--surface); border-radius: var(--radius-md); width: 100%; max-width: 1080px; overflow: hidden; }
+.cmp-sheet__head { padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+.cmp-note { font-size: var(--text-xs); color: var(--text-tertiary); margin-top: 2px; }
+.cmp-toggle { display: flex; gap: 6px; align-items: center; font-size: var(--text-xs); color: var(--text-secondary); cursor: pointer; }
+.cmp-closebtn { background: none; border: none; cursor: pointer; display: flex; }
+.cmp-scroll { overflow-x: auto; }
+.cmp-table { width: 100%; border-collapse: collapse; }
+.cmp-cellnote { font-size: var(--text-xs); font-weight: 400; color: var(--text-tertiary); margin-top: 2px; }
+.cmp-win { display: inline-flex; gap: 6px; align-items: center; }
+/* Keyboard: every control in the tray and the sheet shows a ring, and the order is the visual order. */
+.cmp-tray :focus-visible, .cmp-sheet :focus-visible { outline: 2px solid var(--focus-color); outline-offset: 2px; }
+@media (max-width: 480px) { .cmp-tray { padding: var(--space-3); } .cmp-pick { max-width: 100%; } }
 /* @endmap */

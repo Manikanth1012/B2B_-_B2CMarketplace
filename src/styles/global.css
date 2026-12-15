@@ -47,6 +47,7 @@
   --on-dark-line: rgba(255,255,255,0.12);
   --on-dark-hairline: rgba(255,255,255,0.08);
   --scrim: rgba(0,0,0,0.5);
+  --shadow-tray: 0 -4px 16px rgba(15,23,42,0.08);
 
   /* ---- v1 palette names, re-pointed ---- */
   --brand-navy: #081F52;
