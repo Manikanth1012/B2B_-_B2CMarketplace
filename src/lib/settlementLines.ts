@@ -1,0 +1,115 @@
+/**
+ * The arithmetic of a settlement line (spec 15), as
+ * 20261216100000_sales_reach_settlement_and_ledger.sql writes it. The
+ * database is the authority; this mirrors it so the rules can be tested
+ * without one and so the Settlement screen can explain a line.
+ */
+
+/** Two decimals, half away from zero, as Postgres `round(numeric, 2)`. */
+export function round2(x: number): number {
+  const s = Math.sign(x)
+  return (s * Math.round(Number((Math.abs(x) * 100).toFixed(6)))) / 100
+}
+
+/** What the buyer paid for the line in the order's own money, tax included.
+    A price is tax-inclusive unless the order is a shopper's and the product
+    is quoted before tax. */
+export function origGross(
+  { unitPrice, quantity, inclusive, taxRate }:
+  { unitPrice: number; quantity: number; inclusive: boolean; taxRate: number },
+): number {
+  return inclusive
+    ? round2(unitPrice * quantity)
+    : round2(unitPrice * quantity * (1 + taxRate / 100))
+}
+
+/** USD, at the rate (quote units per USD) on the order's date. Null with no
+    rate: the line is held rather than converted at an invented rate. */
+export function toUsd(orig: number, fxRate: number | null | undefined): number | null {
+  if (fxRate == null || !(fxRate > 0)) return null
+  return round2(orig / fxRate)
+}
+
+/** Tax inside a gross, commission and net. `settlement_line_money`. */
+export function lineMoney(
+  { gross, taxRate, commissionRate, fees, refunds }:
+  { gross: number; taxRate: number; commissionRate: number; fees: number; refunds: number },
+): { tax: number; commission: number; net: number } {
+  const tax = round2((gross * taxRate) / (100 + taxRate))
+  const commission = round2((gross * commissionRate) / 100)
+  return { tax, commission, net: round2(gross - commission - fees - refunds) }
+}
+
+/** The plan's payment fee, once per order and seller, on the first line:
+    pct of the gross written with it, plus the flat fee only if no earlier
+    line of that order and seller exists. */
+export function paymentFee(
+  { grossWritten, pct, flat, firstForOrder }:
+  { grossWritten: number; pct: number; flat: number; firstForOrder: boolean },
+): number {
+  return round2((grossWritten * pct) / 100 + (firstForOrder ? flat : 0))
+}
+
+/** The late-period rule: a sale on or before the end of the seller's latest
+    statement moves to the day after it and keeps its own date. ISO dates. */
+export function lateDate(
+  saleOn: string, lastSettledEnd: string | null,
+): { occurredOn: string; lateFrom: string | null } {
+  if (lastSettledEnd && saleOn <= lastSettledEnd) {
+    const d = new Date(`${lastSettledEnd}T00:00:00Z`)
+    d.setUTCDate(d.getUTCDate() + 1)
+    return { occurredOn: d.toISOString().slice(0, 10), lateFrom: saleOn }
+  }
+  return { occurredOn: saleOn, lateFrom: null }
+}
+
+export interface Leg { account: string; debit: number; credit: number; what: string }
+
+/** The ledger entry for a line, through the default mapping: Dr clearing
+    (1010) gross; Cr seller payable (2010) gross less tax, commission and fees;
+    Cr tax (2200), commission (4010) and fees (4020). A refund is Dr 2010,
+    Cr 1010. */
+export function ledgerLegs(
+  l: { gross: number; tax: number; commission: number; fees: number; refunds: number },
+): Leg[] {
+  const legs: Leg[] = []
+  const payable = round2(l.gross - l.tax - l.commission - l.fees)
+  if (l.gross) legs.push({ account: '1010', debit: l.gross, credit: 0, what: 'Clearing — gross collected' })
+  if (payable) legs.push({ account: '2010', debit: 0, credit: payable, what: 'Seller payable' })
+  if (l.tax) legs.push({ account: '2200', debit: 0, credit: l.tax, what: 'Tax payable' })
+  if (l.commission) legs.push({ account: '4010', debit: 0, credit: l.commission, what: 'Commission revenue' })
+  if (l.fees) legs.push({ account: '4020', debit: 0, credit: l.fees, what: 'Fee revenue' })
+  if (l.refunds) {
+    legs.push({ account: '2010', debit: l.refunds, credit: 0, what: 'Refund borne by the seller' })
+    legs.push({ account: '1010', debit: 0, credit: l.refunds, what: 'Refund paid to the buyer' })
+  }
+  return legs
+}
+
+/** Whether the entry balances: debits equal credits and no leg is negative
+    (deductions larger than the gross are refused). */
+export function isBalanced(legs: readonly Leg[]): boolean {
+  if (legs.some(g => g.debit < 0 || g.credit < 0)) return false
+  const dr = legs.reduce((a, g) => a + g.debit, 0)
+  const cr = legs.reduce((a, g) => a + g.credit, 0)
+  return round2(dr) === round2(cr)
+}
+
+/** A whole line, priced: what `settlement_write_items` writes for one item. */
+export function priceLine(input: {
+  unitPrice: number; quantity: number; inclusive: boolean; taxRate: number
+  fxRate: number | null; commissionRate: number | null
+  fees?: number; refunds?: number
+}): { held: true; reason: string; origGross: number } | {
+  held: false; origGross: number; gross: number; tax: number; commission: number
+  fees: number; refunds: number; net: number
+} {
+  const orig = origGross(input)
+  const gross = toUsd(orig, input.fxRate)
+  if (gross === null) return { held: true, reason: 'No USD rate on or before the order date.', origGross: orig }
+  if (input.commissionRate == null) return { held: true, reason: 'No commission plan is agreed.', origGross: orig }
+  const fees = input.fees ?? 0
+  const refunds = input.refunds ?? 0
+  const m = lineMoney({ gross, taxRate: input.taxRate, commissionRate: input.commissionRate, fees, refunds })
+  return { held: false, origGross: orig, gross, fees, refunds, ...m }
+}
