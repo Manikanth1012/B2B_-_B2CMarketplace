@@ -1192,7 +1192,11 @@ begin
     end if;
     select t.effective_from into v_start from public.tax_regime t where t.market = 'ZZ';
     update public.tax_regime_revision v set effective_from = current_date where v.market = 'ZZ' and v.applied_at is null;
-    if public.tax_regime_promote_due() < 1
+    /* Promoted first, on its own: the scalar subqueries in a condition run as
+       init plans before the rest of it, so they would read the rules from
+       before the change took effect. */
+    v_n := public.tax_regime_promote_due();
+    if v_n < 1
        or (select t.clearance from public.tax_regime t where t.market = 'ZZ') <> 'at-issue'
        or (select t.cancel_hours from public.tax_regime t where t.market = 'ZZ') <> 48
        or (select t.effective_from from public.tax_regime t where t.market = 'ZZ') is distinct from v_start
