@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
-  ROW_CAP, capRows, cellText, chartCurrencies, chartSeries, countTotal, csvColumns, csvName, defaultFilters,
-  monthLabel, moneyTotals, parseFilters, rangeProblem, reportCsv, reportsFor, serialiseFilters, sortRows,
+  CONTEXT_ID, ROW_CAP, capRows, cellText, chartCurrencies, chartSeries, contextCount, countTotal, csvColumns, csvName,
+  defaultFilters, kpisFromRows, kpisFromTotals, monthLabel, moneyTotals, parseFilters, rangeProblem, reportCsv, reportsFor,
+  serialiseFilters, sortRows, totalsSpec,
 } from './framework'
 import type { ReportDef, ReportRow } from './types'
 
@@ -128,6 +129,63 @@ describe('chart', () => {
     const def = { ...DEF, chart: { type: 'bar' as const, label: 'market', value: 'lines', title: 'Lines', reverse: true } }
     expect(chartCurrencies(def, ROWS)).toEqual([])
     expect(chartSeries(def, ROWS, null)).toEqual([{ label: 'KE', value: 1 }, { label: 'AE', value: 1 }, { label: 'IN', value: 5 }])
+  })
+
+  it('keeps two things with one name apart by a second field', () => {
+    const def = { ...DEF, chart: { type: 'bar' as const, label: 'name', labelWith: 'id', value: 'lines', title: 'Lines' } }
+    const rows: ReportRow[] = [{ name: 'Acme', id: 'P1', lines: 1 }, { name: 'Acme', id: 'P2', lines: 2 }, { name: 'Acme', id: 'P1', lines: 3 }]
+    expect(chartSeries(def, rows, null)).toEqual([{ label: 'Acme (P1)', value: 4 }, { label: 'Acme (P2)', value: 2 }])
+  })
+})
+
+describe('headline totals', () => {
+  const KDEF: Pick<ReportDef, 'columns' | 'kpis' | 'kpiContext'> = {
+    columns: [
+      { key: 'status', label: 'Status', kind: 'status' },
+      { key: 'currency', label: 'Currency', kind: 'id' },
+      { key: 'n', label: 'Statements', kind: 'int' },
+      { key: 'paid', label: 'Paid out', kind: 'money', currencyKey: 'pay_cur' },
+    ],
+    kpis: [
+      { id: 'n', label: 'Statements', key: 'n', exclude: { key: 'status', values: ['void'] } },
+      { id: 'paid', label: 'Paid out', key: 'paid', exclude: { key: 'status', values: ['void'] } },
+    ],
+    kpiContext: { key: 'n', only: { key: 'status', values: ['void'] }, text: n => `${n} void` },
+  }
+  const rows: ReportRow[] = [
+    { status: 'paid', currency: 'USD', n: 2, paid: 100, pay_cur: 'INR' },
+    { status: 'paid', currency: 'USD', n: 1, paid: 5, pay_cur: 'AED' },
+    { status: 'void', currency: 'USD', n: 4, paid: 999, pay_cur: 'INR' },
+  ]
+
+  it('asks report_totals for each figure, with the currency column money is grouped by', () => {
+    expect(totalsSpec(KDEF)).toEqual([
+      { id: 'n', key: 'n', exclude: { key: 'status', values: ['void'] } },
+      { id: 'paid', key: 'paid', currency_key: 'pay_cur', exclude: { key: 'status', values: ['void'] } },
+      { id: CONTEXT_ID, key: 'n', only: { key: 'status', values: ['void'] } },
+    ])
+  })
+
+  it('reads the database totals: money per currency, largest first, never added across currencies', () => {
+    const totals = [
+      { id: 'n', currency: null, total: 3 },
+      { id: 'paid', currency: 'AED', total: '5.00' },
+      { id: 'paid', currency: 'INR', total: 100 },
+      { id: CONTEXT_ID, currency: null, total: 4 },
+    ]
+    const [n, paid] = kpisFromTotals(KDEF, totals)
+    expect(n).toMatchObject({ money: false, count: 3 })
+    expect(paid).toMatchObject({ money: true, groups: [{ currency: 'INR', total: { amount: 100 } }, { currency: 'AED', total: { amount: 5 } }] })
+    expect(contextCount(KDEF, { totals })).toBe(4)
+  })
+
+  it('adds the same figures from rows in hand, leaving out what the figure leaves out', () => {
+    const [n, paid] = kpisFromRows(KDEF, rows)
+    expect(n).toMatchObject({ money: false, count: 3 })
+    expect(paid).toMatchObject({ money: true, groups: [{ currency: 'INR', total: { amount: 100 } }, { currency: 'AED', total: { amount: 5 } }] })
+    expect(contextCount(KDEF, { rows })).toBe(4)
+    expect(kpisFromRows({ ...KDEF, kpis: [{ id: 'x', label: 'Only void', key: 'n', only: { key: 'status', values: ['void'] } }] }, rows)[0])
+      .toMatchObject({ count: 4 })
   })
 })
 

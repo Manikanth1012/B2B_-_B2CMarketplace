@@ -34,8 +34,8 @@ describe('reports migration', () => {
   })
 
   it('runs every report as the caller, so RLS applies, with explicit grants', () => {
-    for (const name of [...FUNCTIONS, 'report_range', 'report_filter']) {
-      const body = name.startsWith('report_range') || name === 'report_filter'
+    for (const name of [...FUNCTIONS, 'report_range', 'report_filter', 'report_totals']) {
+      const body = !FUNCTIONS.includes(name)
         ? sql.slice(sql.indexOf(`function public.${name}(`), sql.indexOf(`function public.${name}(`) + 900)
         : fn(name)
       expect(body, name).toContain('security invoker set search_path = public')
@@ -53,9 +53,24 @@ describe('reports migration', () => {
     expect(sql).not.toMatch(/\bif\s+case\b/)
   })
 
-  it('limits the range to 24 months and caps the rows at 5,001', () => {
+  it('limits the range to 24 months and leaves the row cap to the page, so totals see every row', () => {
     expect(sql).toContain("interval '24 months'")
-    for (const name of FUNCTIONS) expect(fn(name), name).toContain('limit 5001')
+    for (const name of FUNCTIONS) expect(fn(name), name).not.toMatch(/\blimit \d+/)
+  })
+
+  it('totals only the named reports, with every client name quoted', () => {
+    const at = sql.indexOf('create or replace function public.report_totals(')
+    const body = sql.slice(at, sql.indexOf(' $$;', at))
+    for (const r of FINANCE_REPORTS) expect(body).toContain(`'${r.id}'`)
+    expect(body).toContain("raise exception using errcode = '22023'")
+    expect(body).toContain("v_name  constant text := '^[a-z][a-z0-9_]{0,62}$'")
+    expect(body).toContain("format('t.%i::text', v_cur)")
+    expect(body).toContain("'report_' || p_report")
+    expect(body).toContain('return query execute v_sql using filters, v_exv, v_onv')
+  })
+
+  it('adds indexes on the dates the reports range over', () => {
+    expect(sql).toContain('create index if not exists settlement_lines_occurred_idx on public.settlement_lines (occurred_on);')
   })
 
   it('names a currency on every money row and never reads personal data', () => {
@@ -70,11 +85,30 @@ describe('reports migration', () => {
     }
   })
 
-  it('uses the spec 23 agreed plan and the spec 27 clearance', () => {
-    expect(fn('report_commission_by_seller')).toContain("q.state = 'accepted'")
-    expect(fn('report_commission_by_seller')).toContain('public.partner_category_plans')
+  it('uses the spec 23 plan in force on the line\'s date and the spec 27 clearance', () => {
+    expect(fn('report_commission_by_seller')).toContain('public.category_plan_for(l.partner_id, l.category_id, l.occurred_on)')
+    expect(fn('report_commission_by_seller')).toContain('group by x.partner_id, x.category_id, x.cur, x.plan_id')
     expect(fn('report_einvoice_clearance')).toContain('public.einvoice_clearance')
+  })
+
+  it('reports the figures a finance reader needs apart', () => {
+    /* I2: tax inside the gross. */
+    expect(fn('report_revenue_by_market')).toContain('sum(l.tax), sum(l.gross - l.tax)')
+    /* m1: a plain join on the unique order_ref, not a lateral per line. */
+    expect(fn('report_revenue_by_market')).toContain('left join public.orders od on od.order_ref = l.order_ref')
+    expect(fn('report_revenue_by_market')).not.toContain('lateral')
+    /* I3: the payout in its own currency. */
     expect(fn('report_settlements')).toContain('sum(s.withholding)')
+    expect(fn('report_settlements')).toContain('sum(coalesce(s.payout_net, s.net))')
+    expect(fn('report_settlements')).toContain('coalesce(s.payout_currency, s.currency)')
+    /* I5: asked for and gone back. */
+    expect(fn('report_refunds_disputes')).toContain('coalesce(r.refunded, 0)')
+    expect(fn('report_refunds_disputes')).toMatch(/returns table \([^)]*requested numeric, refunded numeric\)/)
+    /* m9: a market from the order. */
+    expect(fn('report_refunds_disputes')).toContain('left join public.orders od on od.order_ref = x.order_ref')
+    /* I6: days past due, with a Current band. */
+    expect(fn('report_receivables_ageing')).toContain("when v_asof - i.due <= 0 then 'current'")
+    expect(fn('report_receivables_ageing')).not.toContain('v_asof - i.issued')
   })
 
   it('keeps saved views to their owner', () => {

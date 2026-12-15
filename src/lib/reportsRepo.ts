@@ -9,19 +9,44 @@
  */
 import { supabase } from './supabase'
 import { isMissing } from './priceBookPayload'
-import { capRows } from './reports/framework'
-import type { Option, ReportDef, ReportLoad, ReportOptions, ReportRow, SerialisedFilters } from './reports/types'
+import { PAGE_ROWS, ROW_CAP, capRows, totalsSpec } from './reports/framework'
+import type { Option, ReportDef, ReportLoad, ReportOptions, ReportRow, SerialisedFilters, TotalRow } from './reports/types'
 
 type Wire = { code?: string | null; message?: string | null } | null
 
+/**
+ * A report's rows, read in pages of 1,000 (PostgREST's max_rows would cut a
+ * single read there and say nothing), until a page comes back short or one
+ * row past the cap has arrived, which is how the page knows it was capped.
+ */
 export async function runReport(def: ReportDef, filters: SerialisedFilters): Promise<ReportLoad> {
   if (def.load) return def.load(filters)
+  const fn = def.rpc ?? `report_${def.id}`
+  const rows: ReportRow[] = []
   try {
-    const { data, error, status } = await supabase.rpc(def.rpc ?? `report_${def.id}`, { filters })
-    if (error) return { ok: false, missing: isMissing(error as Wire, status), error: error.message ?? 'The report could not be run.' }
-    return { ok: true, ...capRows((data ?? []) as ReportRow[]) }
+    for (let from = 0; from <= ROW_CAP; from += PAGE_ROWS) {
+      const to = Math.min(from + PAGE_ROWS, ROW_CAP + 1) - 1
+      const { data, error, status } = await supabase.rpc(fn, { filters }).range(from, to)
+      if (error) return { ok: false, missing: isMissing(error as Wire, status), error: error.message ?? 'The report could not be run.' }
+      const page = (data ?? []) as ReportRow[]
+      rows.push(...page)
+      if (page.length < to - from + 1) break
+    }
+    return { ok: true, ...capRows(rows) }
   } catch (e) {
     return { ok: false, missing: false, error: e instanceof Error ? e.message : 'The report could not be run.' }
+  }
+}
+
+/** The headline totals over every row, from `report_totals`. */
+export async function loadReportTotals(def: ReportDef, filters: SerialisedFilters):
+  Promise<{ ok: true; value: TotalRow[] } | { ok: false; missing: boolean; error: string }> {
+  try {
+    const { data, error, status } = await supabase.rpc('report_totals', { p_report: def.id, filters, p_spec: totalsSpec(def) })
+    if (error) return { ok: false, missing: isMissing(error as Wire, status), error: error.message ?? 'The totals could not be read.' }
+    return { ok: true, value: (data ?? []) as TotalRow[] }
+  } catch (e) {
+    return { ok: false, missing: false, error: e instanceof Error ? e.message : 'The totals could not be read.' }
   }
 }
 

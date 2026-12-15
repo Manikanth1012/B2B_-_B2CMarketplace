@@ -11,11 +11,12 @@ import { Pager, usePaging } from '../Pager'
 import { useMarket } from '../../lib/MarketContext'
 import { saveBlob } from '../../lib/billPdf'
 import {
-  ROW_CAP, cellText, chartCurrencies, chartSeries, countTotal, csvName, defaultFilters, moneyTotals, parseFilters,
-  rangeProblem, reportCsv, serialiseFilters, sortRows,
+  ROW_CAP, cellText, chartCurrencies, chartSeries, contextCount, csvName, defaultFilters, kpisFromRows, kpisFromTotals,
+  parseFilters, rangeProblem, reportCsv, serialiseFilters, sortRows,
 } from '../../lib/reports/framework'
-import type { ColumnKind, FilterKey, Option, ReportColumn, ReportDef, ReportFilters, ReportOptions, ReportRow } from '../../lib/reports/types'
-import { deleteReportView, loadReportViews, runReport, saveReportView } from '../../lib/reportsRepo'
+import type { KpiFigure } from '../../lib/reports/framework'
+import type { ColumnKind, FilterKey, Option, ReportColumn, ReportDef, ReportFilters, ReportOptions, ReportRow, TotalRow } from '../../lib/reports/types'
+import { deleteReportView, loadReportTotals, loadReportViews, runReport, saveReportView } from '../../lib/reportsRepo'
 import type { SavedView } from '../../lib/reportsRepo'
 
 /* One report on screen (spec 28): the header, a filter bar built from the
@@ -49,13 +50,17 @@ export function ReportPage({ def, options = NO_OPTIONS, onBack, today }: {
   options?: ReportOptions
   /** Back to the list of reports. */
   onBack?: () => void
-  /** `YYYY-MM-DD`; defaults to the local today. */
+  /** `YYYY-MM-DD`; defaults to the browser's today. The database's defaults use
+      its own date (UTC), so near midnight the two can differ by a day; the
+      page always sends its dates, so what is shown is what was asked for. */
   today?: string
 }) {
   const { fmtIn } = useMarket()
   const now = today ?? isoDay(new Date())
   const [filters, setFilters] = useState<ReportFilters>(() => defaultFilters(def, now))
   const [state, setState] = useState<State>({ kind: 'loading' })
+  /* Totals over every row, from the database; null while loading or when they could not be read. */
+  const [totals, setTotals] = useState<TotalRow[] | null>(null)
   const [sort, setSort] = useState<{ key: string; dir: 'asc' | 'desc' } | null>(def.defaultSort ?? null)
   const [chartCur, setChartCur] = useState<string | null>(null)
   /* null: saved views are not available (the table is not there yet). */
@@ -72,12 +77,16 @@ export function ReportPage({ def, options = NO_OPTIONS, onBack, today }: {
     if (problem) return
     let live = true
     setState({ kind: 'loading' })
+    setTotals(null)
     runReport(def, wire).then(r => {
       if (!live) return
       if (r.ok) setState({ kind: 'ok', rows: r.rows, capped: r.capped })
       else if (r.missing) setState({ kind: 'missing' })
       else setState({ kind: 'error', error: r.error })
     })
+    if (def.kpis.length > 0 && !def.load) {
+      loadReportTotals(def, wire).then(t => { if (live) setTotals(t.ok ? t.value : null) })
+    }
     return () => { live = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [def.id, key, problem])
@@ -137,6 +146,17 @@ export function ReportPage({ def, options = NO_OPTIONS, onBack, today }: {
     },
   })
 
+  /* The headline figures: from the database over every row when it answered;
+     otherwise added up from the rows in hand, and said to be so when those are
+     not all of them. */
+  const capped = state.kind === 'ok' && state.capped
+  const figures: KpiFigure[] = totals ? kpisFromTotals(def, totals) : kpisFromRows(def, rows)
+  const excluded = totals ? contextCount(def, { totals }) : contextCount(def, { rows })
+  const kpiContext = [
+    def.kpiContext && excluded > 0 ? def.kpiContext.text(excluded) : null,
+    !totals && capped ? `Totals of the ${fmtInt(ROW_CAP)} rows shown only.` : null,
+  ].filter(Boolean).join(' ') || undefined
+
   const chartCol = def.chart ? def.columns.find(c => c.key === def.chart!.value) : undefined
   const chartFmt = (n: number) => (chartCol?.kind === 'money' && plotCur ? fmtIn(n, plotCur) : fmtInt(n))
 
@@ -167,7 +187,7 @@ export function ReportPage({ def, options = NO_OPTIONS, onBack, today }: {
           ? <span role="alert">{problem}</span>
           : state.kind === 'ok'
             ? (state.capped
-                ? `Showing the first ${fmtInt(ROW_CAP)} rows: the report was cut short. Narrow the filters to see the rest.`
+                ? `Capped at ${fmtInt(ROW_CAP)} rows: the table and the CSV hold those rows only${totals ? '; the totals cover every row' : ''}. Narrow the filters to see the rest.`
                 : `${fmtInt(rows.length)} ${rows.length === 1 ? 'row matches' : 'rows match'} the filters`)
             : null}>
         {def.filters.includes('dateRange') && (
@@ -176,7 +196,7 @@ export function ReportPage({ def, options = NO_OPTIONS, onBack, today }: {
             onChange={r => set(r)} />
         )}
         {def.filters.includes('asOf') && (
-          <input type="date" className="c-input c-daterange__input" aria-label="As of" value={filters.to ?? ''}
+          <TextInput type="date" aria-label="As of" value={filters.to ?? ''}
             onChange={e => set({ to: e.target.value })} />
         )}
         {SELECTS.filter(s => def.filters.includes(s.key)).map(s => {
@@ -189,6 +209,8 @@ export function ReportPage({ def, options = NO_OPTIONS, onBack, today }: {
           )
         })}
       </FilterBar>
+
+      {def.note && state.kind !== 'missing' && <p className="op-report__note">{def.note}</p>}
 
       {state.kind === 'missing' && (
         <EmptyState title="Not available yet"
@@ -206,12 +228,12 @@ export function ReportPage({ def, options = NO_OPTIONS, onBack, today }: {
       {state.kind === 'ok' && rows.length > 0 && (
         <>
           <KpiRow label={`${def.title} totals`}>
-            {def.columns.filter(c => c.kpi).map(c => {
-              if (c.kind === 'money') {
-                const k = groupsToKpi(moneyTotals(rows, c), fmtIn)
-                return <KpiCard key={c.key} label={c.label} variant="money" value={k.value} unit={k.unit} breakdown={k.breakdown} />
+            {figures.map(f => {
+              if (f.money) {
+                const k = groupsToKpi(f.groups, fmtIn)
+                return <KpiCard key={f.kpi.id} label={f.kpi.label} variant="money" value={k.value} unit={k.unit} breakdown={k.breakdown} context={kpiContext} />
               }
-              return <KpiCard key={c.key} label={c.label} variant="ops" value={fmtInt(countTotal(rows, c))} />
+              return <KpiCard key={f.kpi.id} label={f.kpi.label} variant="ops" value={fmtInt(f.count)} context={kpiContext} />
             })}
           </KpiRow>
 

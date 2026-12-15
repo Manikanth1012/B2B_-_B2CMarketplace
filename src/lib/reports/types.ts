@@ -40,14 +40,33 @@ export interface ReportColumn {
   kind: ColumnKind
   /** For money: the row field holding its currency. */
   currencyKey?: string
-  /** Shown as a headline figure over the table (money grouped by currency). */
-  kpi?: boolean
 }
+
+/** Rows chosen by one field's value. */
+export interface RowSelect { key: string; values: string[] }
+
+/**
+ * A headline figure over the table: the sum of a column over every row the
+ * report returns (computed in the database by `report_totals`, so the page cap
+ * does not touch it), per currency for money. `exclude` and `only` choose rows.
+ */
+export interface ReportKpi {
+  id: string
+  label: string
+  key: string
+  exclude?: RowSelect
+  only?: RowSelect
+}
+
+/** One line of `report_totals`: a KPI's total in one currency (null for a count). */
+export interface TotalRow { id: string; currency: string | null; total: number | string | null }
 
 export interface ReportChart {
   type: 'column' | 'bar' | 'donut'
   /** The field each mark is labelled by. Rows sharing a label are added (within one currency). */
   label: string
+  /** A second field shown after the label, so two things with one name stay apart. */
+  labelWith?: string
   /** The field plotted: a money or int column. */
   value: string
   title: string
@@ -75,6 +94,11 @@ export interface ReportDef {
   /** What the status filter is called, when it is not "Status". */
   statusLabel?: string
   columns: ReportColumn[]
+  kpis: ReportKpi[]
+  /** A count shown on every headline card when it is not zero, e.g. the rows the totals leave out. */
+  kpiContext?: { key: string; only: RowSelect; text: (n: number) => string }
+  /** A line under the filters that the reader needs to read the figures right. */
+  note?: string
   chart?: ReportChart
   defaultSort?: { key: string; dir: 'asc' | 'desc' }
   /** The aggregation function it reads (default `report_<id>`). */

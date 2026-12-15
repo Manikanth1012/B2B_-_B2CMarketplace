@@ -4,10 +4,12 @@
 import { toCsv } from '../ledger'
 import { byCurrency, money } from '../money'
 import type { Money } from '../money'
-import type { ReportColumn, ReportDef, ReportFilters, ReportRow, SerialisedFilters } from './types'
+import type { ReportColumn, ReportDef, ReportFilters, ReportKpi, ReportRow, RowSelect, SerialisedFilters, TotalRow } from './types'
 
-/** Row-level reports return at most this many rows; the functions send one more so the page knows. */
+/** The page shows and exports at most this many rows; it reads one more to know when it stopped. */
 export const ROW_CAP = 5000
+/** PostgREST's max_rows on Supabase: a read returns at most this many, so the page reads in pages of it. */
+export const PAGE_ROWS = 1000
 /** The longest date range a report covers. */
 export const MAX_MONTHS = 24
 
@@ -126,6 +128,69 @@ export function countTotal(rows: readonly ReportRow[], col: ReportColumn): numbe
   return rows.reduce((s, r) => s + (num(r[col.key]) ?? 0), 0)
 }
 
+/** The id `report_totals` answers the context count under. */
+export const CONTEXT_ID = '__context'
+
+/** What `report_totals` is asked for: one entry per KPI (and the context count). */
+export function totalsSpec(def: Pick<ReportDef, 'columns' | 'kpis' | 'kpiContext'>): Record<string, unknown>[] {
+  const spec: Record<string, unknown>[] = def.kpis.map(k => {
+    const col = def.columns.find(c => c.key === k.key)
+    return {
+      id: k.id,
+      key: k.key,
+      ...(col?.kind === 'money' ? { currency_key: currencyKeyOf(col) } : {}),
+      ...(k.exclude ? { exclude: k.exclude } : {}),
+      ...(k.only ? { only: k.only } : {}),
+    }
+  })
+  if (def.kpiContext) spec.push({ id: CONTEXT_ID, key: def.kpiContext.key, only: def.kpiContext.only })
+  return spec
+}
+
+/** A headline figure: per-currency groups for money (as `groupsToKpi` takes them), a number for a count. */
+export type KpiFigure =
+  | { kpi: ReportKpi; money: true; groups: { currency: string; total: { amount: number } }[] }
+  | { kpi: ReportKpi; money: false; count: number }
+
+const isMoney = (def: Pick<ReportDef, 'columns'>, k: ReportKpi) => def.columns.find(c => c.key === k.key)?.kind === 'money'
+
+/** The headline figures from `report_totals`, largest currency first. */
+export function kpisFromTotals(def: Pick<ReportDef, 'columns' | 'kpis'>, totals: readonly TotalRow[]): KpiFigure[] {
+  return def.kpis.map(k => {
+    const mine = totals.filter(t => t.id === k.id)
+    if (isMoney(def, k)) {
+      const groups = mine
+        .filter(t => typeof t.currency === 'string' && t.currency !== '' && num(t.total) !== null)
+        .map(t => ({ currency: t.currency as string, total: { amount: num(t.total)! } }))
+        .sort((a, b) => b.total.amount - a.total.amount)
+      return { kpi: k, money: true as const, groups }
+    }
+    return { kpi: k, money: false as const, count: mine.reduce((s, t) => s + (num(t.total) ?? 0), 0) }
+  })
+}
+
+const picks = (r: ReportRow, sel: RowSelect | undefined, keep: boolean) =>
+  !sel || sel.values.includes(String(r[sel.key] ?? '')) === keep
+
+/** The same figures added up from rows in hand: the fallback, and what `report_totals` must agree with. */
+export function kpisFromRows(def: Pick<ReportDef, 'columns' | 'kpis'>, rows: readonly ReportRow[]): KpiFigure[] {
+  return def.kpis.map(k => {
+    const col = def.columns.find(c => c.key === k.key) ?? { key: k.key, label: k.label, kind: 'int' as const }
+    const chosen = rows.filter(r => picks(r, k.exclude, false) && picks(r, k.only, true))
+    return col.kind === 'money'
+      ? { kpi: k, money: true as const, groups: moneyTotals(chosen, col).map(g => ({ currency: g.currency, total: { amount: g.total.amount } })) }
+      : { kpi: k, money: false as const, count: countTotal(chosen, col) }
+  })
+}
+
+/** The context count from `report_totals`, or from rows in hand. */
+export function contextCount(def: Pick<ReportDef, 'kpiContext'>, from: { totals: readonly TotalRow[] } | { rows: readonly ReportRow[] }): number {
+  const c = def.kpiContext
+  if (!c) return 0
+  if ('totals' in from) return from.totals.filter(t => t.id === CONTEXT_ID).reduce((s, t) => s + (num(t.total) ?? 0), 0)
+  return from.rows.filter(r => picks(r, c.only, true)).reduce((s, r) => s + (num(r[c.key]) ?? 0), 0)
+}
+
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 /** "2026-07-01" as "Jul 2026", read from the text so no time zone moves it. */
@@ -217,9 +282,11 @@ export function chartSeries(
   const sums = new Map<string, number>()
   for (const r of useRows) {
     const raw = r[chart.label]
-    const label = raw === null || raw === undefined || raw === ''
+    const base = raw === null || raw === undefined || raw === ''
       ? '—'
       : labelCol?.kind === 'month' ? monthLabel(String(raw)) : labelCol?.kind === 'date' ? dayLabel(String(raw)) : String(raw)
+    const extra = chart.labelWith ? r[chart.labelWith] : null
+    const label = extra === null || extra === undefined || extra === '' ? base : `${base} (${extra})`
     if (!sums.has(label)) order.push(label)
     sums.set(label, (sums.get(label) ?? 0) + (num(r[chart.value]) ?? 0))
   }
