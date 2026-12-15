@@ -40,9 +40,13 @@
  *      An operator without exactly one live role, and anybody else: masked.
  *      Grids are edited with `set_pii_visibility` (pii.view_pii, audited).
  *
- *   4b. Who may change access: guard triggers on operator_roles and
- *      operator_users (Roles / Access in full; pii.view_pii for anything
- *      touching personal data; never one's own row).
+ *   4b. Who may change access: an operator row is linked to its login by id
+ *      (`operator_users.user_id`, backfilled once by email, then set on the
+ *      Access screen through `link_operator_login`); access never follows an
+ *      email. Guard triggers on operator_roles and operator_users: Roles /
+ *      Access in full; pii.view_pii for any change touching a role that sees
+ *      personal data; never one's own row or one's own role; one live row
+ *      per email.
  *
  *   4c. `confirm_partner_bank_change`: a seller's requested bank change is
  *      promoted in SQL, never from values a screen read.
@@ -94,23 +98,76 @@ update public.operator_roles r
               then 'full' else 'none' end)
  where not (r.capabilities ? 'pii.view_pii');
 
-/* The current operator's role: operator_users joined to the signed-in user by
-   email, the same link risk_operator_name uses. Only for the operator persona,
-   and not for a suspended or removed operator. */
+/* Which login an operator row belongs to, by id. An email is something a
+   person can change on their own login (and, with auto-confirm, at once), so
+   matching on it let anybody take the role of a staff address with no login
+   behind it. Access now follows this link only; the email is for display. */
+alter table public.operator_users
+  add column if not exists user_id uuid unique references auth.users(id) on delete set null;
+
+comment on column public.operator_users.user_id is
+  'The auth.users login this operator row belongs to. The only thing access follows. Set on the Access screen (link_operator_login), never by the person themselves.';
+
+/* Linked once, here, where exactly one login carries the row's email and no
+   other operator row does: the demo operator among them. A row with no login,
+   or an ambiguous one, stays unlinked and holds no role until somebody with
+   Access links it. */
+update public.operator_users ou
+   set user_id = au.id
+  from auth.users au
+ where ou.user_id is null
+   and lower(au.email) = lower(ou.email)
+   and (select count(*) from auth.users a2 where lower(a2.email) = lower(ou.email)) = 1
+   and (select count(*) from public.operator_users o2 where lower(o2.email) = lower(ou.email)) = 1
+   and not exists (select 1 from public.operator_users o3 where o3.user_id = au.id);
+
+do $$
+<<link>>
+declare
+  v_ambiguous text;
+begin
+  select string_agg(ou.id || ' (' || ou.email || ')', ', ') into v_ambiguous
+    from public.operator_users ou
+   where ou.user_id is null
+     and exists (select 1 from auth.users au where lower(au.email) = lower(ou.email));
+  if v_ambiguous is not null then
+    raise notice 'PII: these operator rows have a login but were not linked, because the email is not unique: %. Link them on the Access screen.', v_ambiguous;
+  end if;
+end $$;
+
+/* One live row per email (R3): a second live row with somebody's email is how
+   an Access holder could otherwise lock them out. Rows already duplicated are
+   named and the index waits for them to be resolved. */
+do $$
+<<uq>>
+declare
+  v_dup text;
+begin
+  select string_agg(x.e, ', ') into v_dup from (
+    select lower(ou.email) as e from public.operator_users ou
+     where coalesce(ou.status, 'active') = 'active'
+     group by lower(ou.email) having count(*) > 1) x;
+  if v_dup is not null then
+    raise notice 'PII: more than one live operator row carries %, so the one-live-row-per-email index was not created. Resolve them on the Access screen and re-run.', v_dup;
+    return;
+  end if;
+  execute 'create unique index if not exists operator_users_live_email_key on public.operator_users (lower(email)) where coalesce(status, ''active'') = ''active''';
+end $$;
+
+/* The current operator's role: their operator row, linked to the signed-in
+   login by id, live, and only for the operator persona. */
 create or replace function public.current_operator_role_id()
 returns text language sql stable security definer set search_path = public as $$
-  /* Exactly one live row, or nobody: a second row with the same email is
-     not a tie to break by sort order, it is something to refuse. */
-  select case when count(*) = 1 then max(ou.role_id) end
+  select ou.role_id
     from public.operator_users ou
-    join auth.users au on lower(au.email) = lower(ou.email)
-   where au.id = auth.uid()
+   where ou.user_id = auth.uid()
+     and auth.uid() is not null
      and coalesce(public.current_persona(), '') = 'operator'
-     and coalesce(ou.status, 'active') not in ('suspended', 'removed', 'disabled', 'revoked', 'deactivated')
+     and coalesce(ou.status, 'active') = 'active'
 $$;
 
 comment on function public.current_operator_role_id() is
-  'The operator_roles id of the signed-in operator, or null for anybody else, and null when more than one live operator_users row carries their email.';
+  'The operator_roles id of the signed-in operator, by their login id (operator_users.user_id), or null for anybody else. The email is never used for access.';
 
 /* The level the signed-in operator's role holds a capability at: none, read,
    scoped or full. */
@@ -171,6 +228,11 @@ begin
     raise exception using errcode = '42501',
       message = 'Changing roles needs a role that holds Roles in full.';
   end if;
+  /* Nobody edits the role they hold: another operator who holds Roles does. */
+  if tg_op <> 'INSERT' and old.id = public.current_operator_role_id() then
+    raise exception using errcode = '42501',
+      message = 'Nobody changes the role they hold; ask another operator who holds Roles.';
+  end if;
   if tg_op <> 'INSERT' then
     v_old := coalesce(old.capabilities, '{}'::jsonb);
   end if;
@@ -210,8 +272,11 @@ begin
   if public.is_scheduler() or (v_claims is not null and (v_claims::jsonb ->> 'role') = 'service_role') then
     return coalesce(new, old);
   end if;
+  /* What decides access on a row: its role, its login link, its email (what
+     a link is made from) and whether it is live. */
   if tg_op = 'UPDATE' then
     v_touch := new.role_id is distinct from old.role_id
+            or new.user_id is distinct from old.user_id
             or lower(new.email) is distinct from lower(old.email)
             or new.status is distinct from old.status;
     if not v_touch then
@@ -221,7 +286,7 @@ begin
 
   if public.operator_capability_level('access') <> 'full' then
     raise exception using errcode = '42501',
-      message = 'Adding, removing or moving an operator needs a role that holds Access in full.';
+      message = 'Adding, removing, linking or moving an operator needs a role that holds Access in full.';
   end if;
 
   if tg_op <> 'INSERT' then
@@ -231,25 +296,38 @@ begin
     v_new_role := new.role_id;
   end if;
 
+  /* Never one's own row: by login id, and by email for a row not linked yet. */
   select lower(au.email) into v_me from auth.users au where au.id = auth.uid();
-  if v_me is not null and tg_op <> 'INSERT' and lower(old.email) = v_me then
+  if tg_op <> 'INSERT' and (old.user_id = auth.uid() or (v_me is not null and lower(old.email) = v_me)) then
     raise exception using errcode = '42501',
       message = 'Nobody changes their own operator access; ask another operator who holds Access.';
   end if;
-  if v_me is not null and tg_op <> 'DELETE' and lower(new.email) = v_me then
+  if tg_op <> 'DELETE' and (new.user_id = auth.uid() or (v_me is not null and lower(new.email) = v_me)) then
     raise exception using errcode = '42501',
       message = 'Nobody changes their own operator access; ask another operator who holds Access.';
   end if;
 
+  /* Any such change to a row whose role sees personal data, before or
+     after, needs pii.view_pii: moving it, relinking it, re-emailing it and
+     reactivating it all decide who sees personal data. */
   select exists (
     select 1 from public.operator_roles r
      where r.id in (v_old_role, v_new_role)
        and (coalesce(r.capabilities ->> 'pii.view_pi', 'none') <> 'none'
             or coalesce(r.capabilities ->> 'pii.view_pii', 'none') <> 'none'))
     into v_sees;
-  if v_sees and v_old_role is distinct from v_new_role and not public.operator_can('pii.view_pii') then
+  if v_sees and not public.operator_can('pii.view_pii') then
     raise exception using errcode = '42501',
-      message = 'Giving or taking a role that sees personal data needs a role that sees sensitive personal data (pii.view_pii).';
+      message = 'Changing an operator whose role sees personal data needs a role that sees sensitive personal data (pii.view_pii).';
+  end if;
+
+  /* One live row per email, whether or not the index could be created. */
+  if tg_op <> 'DELETE' and coalesce(new.status, 'active') = 'active'
+     and exists (select 1 from public.operator_users o
+                  where o.id <> new.id and coalesce(o.status, 'active') = 'active'
+                    and lower(o.email) = lower(new.email)) then
+    raise exception using errcode = '23505',
+      message = format('Another live operator already uses %s.', new.email);
   end if;
   return coalesce(new, old);
 end $$;
@@ -259,6 +337,47 @@ revoke all on function public.guard_operator_user_write() from public, anon, aut
 drop trigger if exists z_guard_operator_user_write on public.operator_users;
 create trigger z_guard_operator_user_write before insert or update or delete on public.operator_users
   for each row execute function public.guard_operator_user_write();
+
+/* Linking an operator row to a login, from the Access screen: the login is
+   found by the row's email (or the one given), and must be exactly one. The
+   update goes through the guard above as the caller, so it needs Access in
+   full, pii.view_pii for a role that sees personal data, and is never one's
+   own row. Audited. */
+create or replace function public.link_operator_login(p_operator_user text, p_email text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<lk>>
+declare
+  v_row   public.operator_users;
+  v_email text;
+  v_uid   uuid;
+  v_n     integer;
+begin
+  if auth.uid() is null or coalesce(public.current_persona(), '') <> 'operator' then
+    raise exception using errcode = '42501', message = 'Only an operator can link an operator to a login.';
+  end if;
+  select * into v_row from public.operator_users ou where ou.id = p_operator_user;
+  if not found then
+    raise exception using errcode = 'P0002', message = 'There is no such operator.';
+  end if;
+  v_email := lower(btrim(coalesce(nullif(btrim(coalesce(p_email, '')), ''), v_row.email)));
+  select count(*) into v_n from auth.users au where lower(au.email) = v_email;
+  if v_n <> 1 then
+    raise exception using errcode = '22023',
+      message = format('%s logins use %s, so it cannot be linked. It needs exactly one.', v_n, v_email);
+  end if;
+  select au.id into v_uid from auth.users au where lower(au.email) = v_email;
+  if exists (select 1 from public.operator_users ou where ou.user_id = v_uid and ou.id <> v_row.id) then
+    raise exception using errcode = '23505', message = 'That login already belongs to another operator.';
+  end if;
+
+  update public.operator_users ou set user_id = v_uid where ou.id = v_row.id;
+  perform public.pii_audit('Operator linked to a login', 'operator_users:' || v_row.id,
+    coalesce(v_row.user_id::text, 'not linked'), v_email, 'warning');
+  return jsonb_build_object('id', v_row.id, 'linked_to', v_email);
+end $$;
+
+revoke all on function public.link_operator_login(text, text) from public, anon;
+grant execute on function public.link_operator_login(text, text) to authenticated;
 
 /* ======================================================= 2. masking === */
 
@@ -1712,6 +1831,7 @@ declare
   v_seen_seller boolean;
   v_op1   uuid := 'd2500000-0000-4000-8000-000000000001';
   v_op2   uuid := 'd2500000-0000-4000-8000-000000000002';
+  v_op3   uuid := 'd2500000-0000-4000-8000-000000000003';
 begin
   if not public.is_scheduler() then
     raise exception 'This session (%) is not one the schedule runs as, so the checks below would be refused.', session_user;
@@ -1797,6 +1917,26 @@ begin
     raise notice 'PII SELF-CHECK: these views were left as a later migration wrote them and do not read the protected views yet: %', v_s;
   end if;
 
+  /* R5: a view left alone must still be readable, or it ships broken. Each is
+     read as a signed-in user: a view still naming a tagged base column fails
+     here with permission denied instead of on somebody's screen. */
+  for v_t in
+    select x.v, x.src from (values
+      ('market_consistency', '20260806290000'), ('notification_recipient', '20260807100000'),
+      ('number_holder', '20260807170000'), ('customer_network_status', '20260807230000'),
+      ('renewal_watch', '20260810240000')) as x(v, src)
+     where to_regclass('public.' || x.v) is not null
+  loop
+    set local role authenticated;
+    begin
+      execute format('select 1 from public.%I limit 0', v_t.v);
+      reset role;
+    exception when insufficient_privilege then
+      reset role;
+      raise exception '% was changed by a migration after %, still reads a tagged column from its base table, and would fail for every user. Point it at the protected views, then re-run.', v_t.v, v_t.src;
+    end;
+  end loop;
+
   select string_agg(p.proname, ', ') into v_s
     from pg_proc p join pg_namespace ns on ns.oid = p.pronamespace
    where ns.nspname = 'public' and p.proname <> 'pii_build_view'
@@ -1870,7 +2010,9 @@ begin
       ('role-zz-pii-support', 'ZZ self-check support', 'Self-check', false, 0, '{}',
        '{"support":"full","pii.view_pi":"full","pii.view_pii":"none"}'::jsonb, 9992),
       ('role-zz-pii-officer', 'ZZ self-check officer', 'Self-check', false, 0, '{}',
-       '{"compliance":"full","pii.view_pi":"full","pii.view_pii":"full"}'::jsonb, 9993);
+       '{"compliance":"full","pii.view_pi":"full","pii.view_pii":"full"}'::jsonb, 9993),
+      ('role-zz-pii-access', 'ZZ self-check access admin', 'Self-check', false, 0, '{}',
+       '{"roles":"full","access":"full","pii.view_pi":"full","pii.view_pii":"full"}'::jsonb, 9994);
 
     insert into auth.users (instance_id, id, aud, role, email, encrypted_password,
                             email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data,
@@ -1880,10 +2022,78 @@ begin
        now(), now(), now(), '{"persona":"operator","provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, '', '', '', ''),
       ('00000000-0000-0000-0000-000000000000', v_op2, 'authenticated', 'authenticated', 'pii-check-2@selfcheck.invalid', '',
        now(), now(), now(), '{"persona":"operator","provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, '', '', '', '');
-    insert into public.profiles (id, persona) values (v_op1, 'operator'), (v_op2, 'operator');
-    insert into public.operator_users (id, name, email, role_id, role_name, status, mfa_enabled, sort_order) values
-      ('ou-zz-pii-1', 'ZZ Self-check One', 'pii-check-1@selfcheck.invalid', 'role-zz-pii-analyst', 'ZZ self-check analyst', 'active', false, 9991),
-      ('ou-zz-pii-2', 'ZZ Self-check Two', 'pii-check-2@selfcheck.invalid', 'role-zz-pii-officer', 'ZZ self-check officer', 'active', false, 9992);
+    insert into public.profiles (id, persona) values (v_op1, 'operator'), (v_op2, 'operator')
+    on conflict do nothing;
+    insert into public.operator_users (id, name, email, role_id, role_name, status, mfa_enabled, sort_order, user_id) values
+      ('ou-zz-pii-1', 'ZZ Self-check One', 'pii-check-1@selfcheck.invalid', 'role-zz-pii-analyst', 'ZZ self-check analyst', 'active', false, 9991, v_op1),
+      ('ou-zz-pii-2', 'ZZ Self-check Two', 'pii-check-2@selfcheck.invalid', 'role-zz-pii-officer', 'ZZ self-check officer', 'active', false, 9992, v_op2),
+      /* A staff row with no login behind it, holding a role that sees everything. */
+      ('ou-zz-pii-4', 'ZZ Self-check Four', 'pii-check-4@selfcheck.invalid', 'role-zz-pii-officer', 'ZZ self-check officer', 'active', false, 9994, null);
+
+    /* R1: access follows the login id, never the email. Changing your own
+       login's email to a staff address does not hand you its role, and a new
+       login made with a staff email gets no role either. */
+    update auth.users set email = 'pii-check-4@selfcheck.invalid' where id = v_op1;
+    perform set_config('aventa.pii_caps', '', true);
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op1, 'role', 'authenticated')::text, true);
+    v_s := public.current_operator_role_id();
+    perform set_config('request.jwt.claims', null, true);
+    if v_s is distinct from 'role-zz-pii-analyst' then
+      raise exception 'changing a login''s email moved it to role % (it holds role-zz-pii-analyst by its link)', coalesce(v_s, 'none');
+    end if;
+    update auth.users set email = 'pii-check-1@selfcheck.invalid' where id = v_op1;
+    insert into auth.users (instance_id, id, aud, role, email, encrypted_password,
+                            email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data,
+                            confirmation_token, recovery_token, email_change, email_change_token_new)
+    values ('00000000-0000-0000-0000-000000000000', v_op3, 'authenticated', 'authenticated', 'pii-check-4@selfcheck.invalid', '',
+            now(), now(), now(), '{"persona":"operator","provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, '', '', '', '');
+    insert into public.profiles (id, persona) values (v_op3, 'operator') on conflict do nothing;
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op3, 'role', 'authenticated')::text, true);
+    v_s := public.current_operator_role_id();
+    perform set_config('request.jwt.claims', null, true);
+    if v_s is not null then
+      raise exception 'a new login using a staff email took that staff member''s role (%)', v_s;
+    end if;
+
+    /* R6 and R7: an operator who holds Roles and Access in full still cannot
+       edit the role they hold, re-email their own row, or relink it. */
+    update public.operator_users set role_id = 'role-zz-pii-access', role_name = 'ZZ self-check access admin'
+     where id = 'ou-zz-pii-2';
+    perform set_config('aventa.pii_caps', '', true);
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op2, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin
+      update public.operator_roles set capabilities = capabilities || '{"security":"full"}'::jsonb
+       where id = 'role-zz-pii-access';
+      reset role;
+      raise exception 'an operator changed the role they hold';
+    exception when insufficient_privilege then
+      null;
+    end;
+    begin
+      update public.operator_users set email = 'pii-check-2b@selfcheck.invalid' where id = 'ou-zz-pii-2';
+      reset role;
+      raise exception 'an Access holder re-emailed their own operator row';
+    exception when insufficient_privilege then
+      null;
+    end;
+    begin
+      update public.operator_users set user_id = v_op3 where id = 'ou-zz-pii-2';
+      reset role;
+      raise exception 'an Access holder relinked their own operator row';
+    exception when insufficient_privilege then
+      null;
+    end;
+    /* And the same operator can link somebody else's row: the guard lets an
+       Access and PII holder through. */
+    perform public.link_operator_login('ou-zz-pii-4');
+    reset role;
+    perform set_config('request.jwt.claims', null, true);
+    if (select ou.user_id from public.operator_users ou where ou.id = 'ou-zz-pii-4') is distinct from v_op3 then
+      raise exception 'an Access holder could not link another operator to their login';
+    end if;
+    update public.operator_users set role_id = 'role-zz-pii-officer', role_name = 'ZZ self-check officer'
+     where id = 'ou-zz-pii-2';
 
     select cp.id, cp.user_id, cp.email into v_cp
       from public.consumer_profile cp
@@ -2141,9 +2351,9 @@ begin
     if v_demo is null or v_cp.id is null then
       raise notice 'PII SELF-CHECK: no demo operator login (or no shopper), so the demo view check did not run.';
     elsif not exists (select 1 from public.operator_users ou join public.operator_roles r on r.id = ou.role_id
-                       where lower(ou.email) = 'anika.sharma@aventa.com'
+                       where ou.user_id = v_demo and coalesce(ou.status, 'active') = 'active'
                          and coalesce(r.capabilities ->> 'pii.view_pi', 'none') <> 'none') then
-      raise notice 'PII SELF-CHECK: the demo operator''s role does not see PI (the operator changed it), so the demo view check did not run.';
+      raise notice 'PII SELF-CHECK: the demo operator is not linked to a live role that sees PI (unlinked, a duplicate row, or the operator changed the role), so the demo view check did not run.';
     else
       perform set_config('aventa.pii_caps', '', true);
       perform set_config('request.jwt.claims', json_build_object('sub', v_demo, 'role', 'authenticated')::text, true);
@@ -2151,8 +2361,10 @@ begin
       select p.email into v_val from public.consumer_profile_protected p where p.id = v_cp.id;
       reset role;
       perform set_config('request.jwt.claims', null, true);
+      /* A grid the operator set for her role decides instead, which is their
+         choice to make, not a fault: said, not refused. */
       if v_val is distinct from v_cp.email then
-        raise exception 'the demo operator no longer sees a shopper''s email in full';
+        raise notice 'PII SELF-CHECK: the demo operator does not see a shopper''s email in full (her role is not linked, or a grid names it). Check the Data protection screen.';
       end if;
     end if;
 

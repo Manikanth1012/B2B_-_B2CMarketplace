@@ -38,10 +38,21 @@ describe('personal data migration', () => {
     expect(sql).toContain("in ('operator admin', 'compliance officer')")
   })
 
-  it('resolves the operator role by email, for the operator persona only', () => {
-    const role = fn('current_operator_role_id')
-    expect(role).toContain('join auth.users au on lower(au.email) = lower(ou.email)')
+  it('resolves the operator role by login id, never by email, for a live operator only', () => {
+    const whole = fn('current_operator_role_id')
+    const role = whole.slice(0, whole.indexOf('$$;', whole.indexOf('as $$') + 5))
+    expect(role).toContain('where ou.user_id = auth.uid()')
+    expect(role).not.toContain('email')
+    expect(role).toContain("coalesce(ou.status, 'active') = 'active'")
     expect(role).toContain("public.current_persona(), '') = 'operator'")
+    expect(sql).toContain('add column if not exists user_id uuid unique references auth.users(id) on delete set null')
+    expect(sql).toContain('(select count(*) from auth.users a2 where lower(a2.email) = lower(ou.email)) = 1')
+    expect(sql).toContain("create unique index if not exists operator_users_live_email_key on public.operator_users (lower(email))")
+    const link = fn('link_operator_login')
+    expect(link).toContain("errcode = '42501'")
+    expect(link).toContain('if v_n <> 1 then')
+    expect(sql).toContain("raise exception 'changing a login''s email moved it to role %")
+    expect(sql).toContain("raise exception 'a new login using a staff email took that staff member''s role (%)'")
     expect(fn('operator_can')).toContain("'none') <> 'none'")
   })
 
@@ -111,7 +122,7 @@ describe('personal data migration', () => {
     const build = sql.slice(sql.indexOf('create or replace function public.pii_build_view('), sql.indexOf('end $build$;'))
     expect(build).toContain("when ''full'' then t.%i::text when ''masked'' then public.pii_mask(")
     expect(build).toContain('else null::text end')
-    expect(sql).toContain("raise exception 'the demo operator no longer sees a shopper''s email in full'")
+    expect(sql).toContain("raise notice 'pii self-check: the demo operator does not see a shopper''s email in full")
     expect(sql).toContain("raise exception 'a seller no longer sees the shipping address on an order they supply'")
   })
 
@@ -150,11 +161,21 @@ describe('personal data migration', () => {
     expect(gr).toContain("public.operator_can('pii.view_pii')")
     const gu = fn('guard_operator_user_write')
     expect(gu).toContain("operator_capability_level('access') <> 'full'")
-    expect(gu).toContain('lower(old.email) = v_me')
-    expect(gu).toContain('lower(new.email) = v_me')
+    expect(gu).toContain('old.user_id = auth.uid()')
+    expect(gu).toContain('new.user_id = auth.uid()')
+    expect(gu).toContain('new.user_id is distinct from old.user_id')
+    /* R2: any access-deciding change to a row whose role sees personal data. */
+    expect(gu).toContain("if v_sees and not public.operator_can('pii.view_pii') then")
+    expect(gu).toContain("errcode = '23505'")
+    /* R6: never the role you hold. */
+    expect(gr).toContain('old.id = public.current_operator_role_id()')
     expect(sql).toContain('create trigger z_guard_operator_role_write before insert or update or delete on public.operator_roles')
     expect(sql).toContain('create trigger z_guard_operator_user_write before insert or update or delete on public.operator_users')
-    expect(fn('current_operator_role_id')).toContain('case when count(*) = 1 then max(ou.role_id) end')
+    /* R7, R8, R5. */
+    expect(sql).toContain("raise exception 'an operator changed the role they hold'")
+    expect(sql).toContain("raise exception 'an access holder re-emailed their own operator row'")
+    expect(sql).toContain("values (v_op1, 'operator'), (v_op2, 'operator')\n    on conflict do nothing;")
+    expect(sql).toContain("execute format('select 1 from public.%i limit 0', v_t.v);")
     expect(sql).toContain("raise exception 'an analyst gave their own role pii.view_pii'")
     expect(sql).toContain("raise exception 'an analyst pointed their own operator row at another role'")
     expect(sql).toContain("raise exception 'an analyst added a second operator row for themselves'")
