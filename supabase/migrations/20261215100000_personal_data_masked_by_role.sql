@@ -138,6 +138,53 @@ begin
   end if;
 end $$;
 
+/* The bootstrap. Linking needs an operator who holds Roles and Access in
+   full and is linked themselves; if the backfill linked none, nobody could
+   ever press Link login. So one such live row is linked anyway, to the one
+   login carrying its email whose profile is operator, even if that email was
+   never confirmed. Said loudly. If there is still nobody, the NOTICE says how
+   to do it in SQL. Run by the migration (and the self-check) only. */
+create or replace function public.pii_bootstrap_operator_link()
+returns text language plpgsql security definer set search_path = public as $$
+<<boot>>
+declare
+  v_row record;
+begin
+  if exists (select 1 from public.operator_users ou
+               join public.operator_roles r on r.id = ou.role_id
+              where ou.user_id is not null and coalesce(ou.status, 'active') = 'active'
+                and coalesce(r.capabilities ->> 'roles', 'none') = 'full'
+                and coalesce(r.capabilities ->> 'access', 'none') = 'full') then
+    return null;
+  end if;
+
+  select ou.id, ou.email, au.id as uid into v_row
+    from public.operator_users ou
+    join public.operator_roles r on r.id = ou.role_id
+    join auth.users au on lower(au.email) = lower(ou.email)
+    join public.profiles pr on pr.id = au.id and pr.persona = 'operator'
+   where ou.user_id is null and coalesce(ou.status, 'active') = 'active'
+     and coalesce(r.capabilities ->> 'roles', 'none') = 'full'
+     and coalesce(r.capabilities ->> 'access', 'none') = 'full'
+     and (select count(*) from auth.users a2 where lower(a2.email) = lower(ou.email)) = 1
+     and not exists (select 1 from public.operator_users o3 where o3.user_id = au.id)
+   order by ou.sort_order, ou.id
+   limit 1;
+
+  if v_row.id is null then
+    raise notice 'BOOTSTRAP: no live operator holding Roles and Access in full is linked to a login, and none can be linked automatically, so nobody can use Link login. Fix it in SQL: update public.operator_users set user_id = (select id from auth.users where lower(email) = lower(''<their login email>'')) where id = ''<their operator row id>'';';
+    return null;
+  end if;
+
+  update public.operator_users ou set user_id = v_row.uid where ou.id = v_row.id;
+  raise notice 'BOOTSTRAP: linked % without a confirmed email so the console is not locked out (operator row %). Check it is the right person.', v_row.email, v_row.id;
+  return v_row.id;
+end $$;
+
+revoke all on function public.pii_bootstrap_operator_link() from public, anon, authenticated;
+
+select public.pii_bootstrap_operator_link();
+
 do $$
 <<link>>
 declare
@@ -190,11 +237,22 @@ end $$;
 
 revoke all on function public.check_one_live_operator_per_email() from public, anon, authenticated;
 
+/* Only when a row becomes live or takes an email: saving a row that is
+   already one of a pair (its role, its name) is not what made the pair, and
+   refusing it would stop anybody resolving it. */
 drop trigger if exists z_one_live_operator_per_email on public.operator_users;
-create constraint trigger z_one_live_operator_per_email
-  after insert or update of email, status on public.operator_users
+drop trigger if exists z_one_live_operator_per_email_ins on public.operator_users;
+drop trigger if exists z_one_live_operator_per_email_upd on public.operator_users;
+create constraint trigger z_one_live_operator_per_email_ins
+  after insert on public.operator_users
   deferrable initially deferred
   for each row execute function public.check_one_live_operator_per_email();
+create constraint trigger z_one_live_operator_per_email_upd
+  after update on public.operator_users
+  deferrable initially deferred
+  for each row
+  when (lower(new.email) is distinct from lower(old.email) or new.status is distinct from old.status)
+  execute function public.check_one_live_operator_per_email();
 
 /* The current operator's role: their operator row, linked to the signed-in
    login by id, live, and only for the operator persona. */
@@ -363,8 +421,12 @@ begin
       message = 'Changing an operator whose role sees personal data needs a role that sees sensitive personal data (pii.view_pii).';
   end if;
 
-  /* One live row per email, whether or not the index could be created. */
+  /* One live row per email, whether or not the index could be created: on
+     a new row, or one that takes an email or becomes live; not on saving a
+     row that already was one of a pair for some other reason. */
   if tg_op <> 'DELETE' and coalesce(new.status, 'active') = 'active'
+     and (tg_op = 'INSERT' or lower(new.email) is distinct from lower(old.email)
+          or new.status is distinct from old.status)
      and exists (select 1 from public.operator_users o
                   where o.id <> new.id and coalesce(o.status, 'active') = 'active'
                     and lower(o.email) = lower(new.email)) then
@@ -2129,6 +2191,7 @@ declare
   v_op1   uuid := 'd2500000-0000-4000-8000-000000000001';
   v_op2   uuid := 'd2500000-0000-4000-8000-000000000002';
   v_op3   uuid := 'd2500000-0000-4000-8000-000000000003';
+  v_op4   uuid := 'd2500000-0000-4000-8000-000000000004';
 begin
   if not public.is_scheduler() then
     raise exception 'This session (%) is not one the schedule runs as, so the checks below would be refused.', session_user;
@@ -2347,14 +2410,22 @@ begin
       perform set_config('request.jwt.claims', null, true);
       raise exception 'after changing their login email to a colleague''s, an operator is named % in the audit', coalesce(v_s, 'nobody');
     end if;
-    v_res := public.request_pii_unmask('ticket', 'ZZ-SELFCHECK-T1', 'field',
-                                       'Checking who raised this ticket', 15, 'support_tickets', 'opened_by');
-    perform set_config('request.jwt.claims', null, true);
-    if (select g.requested_by_name from public.pii_unmask_grants g where g.id = (v_res ->> 'id')::uuid) is distinct from 'ZZ Self-check One'
-       or (select a.actor from public.operator_audit_log a
-            where a.object = 'pii_unmask_grants:' || (v_res ->> 'id') order by a.when_ts desc limit 1)
-          is distinct from 'ZZ Self-check One' then
-      raise exception 'after changing their login email to a colleague''s, an operator''s request or its audit row carries another name';
+    /* The request half needs a tagged field to ask about; if the operator
+       has untagged it, that half is skipped, by name. */
+    if not exists (select 1 from public.pii_columns pc
+                    where pc.table_name = 'support_tickets' and pc.column_name = 'opened_by') then
+      perform set_config('request.jwt.claims', null, true);
+      raise notice 'PII SELF-CHECK: support_tickets.opened_by is no longer tagged, so the request-name check did not run.';
+    else
+      v_res := public.request_pii_unmask('ticket', 'ZZ-SELFCHECK-T1', 'field',
+                                         'Checking who raised this ticket', 15, 'support_tickets', 'opened_by');
+      perform set_config('request.jwt.claims', null, true);
+      v_s := (select g.requested_by_name from public.pii_unmask_grants g where g.id = (v_res ->> 'id')::uuid);
+      v_val := (select a.actor from public.operator_audit_log a
+                 where a.object = 'pii_unmask_grants:' || (v_res ->> 'id') order by a.when_ts desc limit 1);
+      if v_s is distinct from 'ZZ Self-check One' or v_val is distinct from 'ZZ Self-check One' then
+        raise exception 'after changing their login email to a colleague''s, an operator''s request or its audit row carries another name';
+      end if;
     end if;
     update auth.users set email = 'pii-check-1@selfcheck.invalid' where id = v_op1;
     insert into auth.users (instance_id, id, aud, role, email, encrypted_password,
@@ -2727,6 +2798,35 @@ begin
      where ns.nspname = 'public' and p.proname = 'bill_account_orders' and not p.prosecdef;
     if v_n > 0 then
       raise exception 'bill_account_orders is not security definer, so invoicing would hit the narrowed grants';
+    end if;
+
+    /* 8: the bootstrap. With nobody holding Roles and Access linked, the one
+          such live row whose email is one operator login's is linked, even
+          though that login's email was never confirmed. Rolled back. */
+    perform set_config('request.jwt.claims', null, true);
+    insert into auth.users (instance_id, id, aud, role, email, encrypted_password,
+                            email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data,
+                            confirmation_token, recovery_token, email_change, email_change_token_new)
+    values ('00000000-0000-0000-0000-000000000000', v_op4, 'authenticated', 'authenticated', 'pii-check-5@selfcheck.invalid', '',
+            null, now(), now(), '{"persona":"operator","provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, '', '', '', '');
+    insert into public.profiles (id, persona) values (v_op4, 'operator')
+    on conflict (id) do update set persona = 'operator';
+    update public.operator_users ou set user_id = null
+     where ou.role_id in (select r.id from public.operator_roles r
+                           where coalesce(r.capabilities ->> 'roles', 'none') = 'full'
+                             and coalesce(r.capabilities ->> 'access', 'none') = 'full');
+    insert into public.operator_users (id, name, email, role_id, role_name, status, mfa_enabled, sort_order, user_id)
+    values ('ou-zz-pii-5', 'ZZ Self-check Five', 'pii-check-5@selfcheck.invalid', 'role-zz-pii-access',
+            'ZZ self-check access admin', 'active', false, -1000, null);
+    v_s := public.pii_bootstrap_operator_link();
+    if v_s is distinct from 'ou-zz-pii-5'
+       or (select ou.user_id from public.operator_users ou where ou.id = 'ou-zz-pii-5') is distinct from v_op4 then
+      raise exception 'with nobody able to link logins, the bootstrap did not link the first Roles and Access holder (it linked %)', coalesce(v_s, 'nobody');
+    end if;
+    /* And once one is linked, it does nothing. */
+    v_s := public.pii_bootstrap_operator_link();
+    if v_s is not null then
+      raise exception 'the bootstrap linked % although a Roles and Access holder was already linked', v_s;
     end if;
 
     raise exception using errcode = 'ZZ999', message = 'rolling the personal data check back';

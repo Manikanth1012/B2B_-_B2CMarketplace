@@ -192,10 +192,12 @@ describe('personal data migration', () => {
   })
 
   it('names operators by their linked login only, links only confirmed operator logins, and holds one live row per email at commit (round 3)', () => {
-    /* S1: no function names an operator by email. The one-off backfill and
-       its notice match by email on purpose, and are the only two places. */
+    /* S1: no function names an operator by email. The one-off backfill, its
+       notice and the bootstrap match by email on purpose, and are the only
+       places, all before the role lookup is defined. */
     const byEmail = /lower\(\s*(au|u)\.email\s*\)\s*=\s*lower\(\s*ou\.email\s*\)/g
-    expect((sql.match(byEmail) ?? []).length).toBeLessThanOrEqual(2)
+    expect((sql.match(byEmail) ?? []).length).toBeLessThanOrEqual(3)
+    expect(sql.slice(sql.indexOf('create or replace function public.current_operator_role_id()')).match(byEmail)).toBeNull()
     expect(sql.slice(sql.indexOf('<<backfill>>'), sql.indexOf('create or replace function public.current_operator_role_id()')))
       .toMatch(byEmail)
     expect(fn('operator_actor_name')).toContain('ou.user_id = auth.uid()')
@@ -213,6 +215,18 @@ describe('personal data migration', () => {
     /* S5. */
     expect(sql).toContain('create constraint trigger z_one_live_operator_per_email')
     expect(sql).toContain('deferrable initially deferred')
+    /* N1: only when a row takes an email or becomes live. */
+    expect(sql).toContain('when (lower(new.email) is distinct from lower(old.email) or new.status is distinct from old.status)')
+    /* The bootstrap: one Roles and Access holder is linked so Link login can be used. */
+    const boot = fn('pii_bootstrap_operator_link')
+    expect(boot).toContain("coalesce(r.capabilities ->> 'roles', 'none') = 'full'")
+    expect(boot).toContain("join public.profiles pr on pr.id = au.id and pr.persona = 'operator'")
+    expect(boot).not.toContain('email_confirmed_at')
+    expect(boot).toContain("raise notice 'bootstrap: linked % without a confirmed email so the console is not locked out")
+    expect(sql).toContain('select public.pii_bootstrap_operator_link();')
+    expect(sql).toContain("raise exception 'with nobody able to link logins, the bootstrap did not link")
+    /* N2. */
+    expect(sql).toContain("raise notice 'pii self-check: support_tickets.opened_by is no longer tagged")
     /* S4. */
     expect(sql).toContain('so the role that holds roles is changed only by another holder of roles, or by a migration')
   })
