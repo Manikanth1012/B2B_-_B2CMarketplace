@@ -111,15 +111,32 @@ comment on column public.operator_users.user_id is
 /* Linked once, here, where exactly one login carries the row's email and no
    other operator row does: the demo operator among them. A row with no login,
    or an ambiguous one, stays unlinked and holds no role until somebody with
-   Access links it. */
-update public.operator_users ou
-   set user_id = au.id
-  from auth.users au
- where ou.user_id is null
-   and lower(au.email) = lower(ou.email)
-   and (select count(*) from auth.users a2 where lower(a2.email) = lower(ou.email)) = 1
-   and (select count(*) from public.operator_users o2 where lower(o2.email) = lower(ou.email)) = 1
-   and not exists (select 1 from public.operator_users o3 where o3.user_id = au.id);
+   Access links it. Only a login that is an operator's (its profile says so)
+   and whose email was confirmed: signup is open, so a stranger may already
+   hold a staff address, and a later persona change must not hand them the
+   role. Every link made here is named. */
+do $$
+<<backfill>>
+declare
+  v_linked text;
+begin
+  with linked as (
+    update public.operator_users ou
+       set user_id = au.id
+      from auth.users au
+      join public.profiles pr on pr.id = au.id and pr.persona = 'operator'
+     where ou.user_id is null
+       and au.email_confirmed_at is not null
+       and lower(au.email) = lower(ou.email)
+       and (select count(*) from auth.users a2 where lower(a2.email) = lower(ou.email)) = 1
+       and (select count(*) from public.operator_users o2 where lower(o2.email) = lower(ou.email)) = 1
+       and not exists (select 1 from public.operator_users o3 where o3.user_id = au.id)
+    returning ou.id, ou.email)
+  select string_agg(l.id || ' -> ' || l.email, ', ' order by l.id) into v_linked from linked l;
+  if v_linked is not null then
+    raise notice 'PII: operator rows linked to their login: %.', v_linked;
+  end if;
+end $$;
 
 do $$
 <<link>>
@@ -131,7 +148,7 @@ begin
    where ou.user_id is null
      and exists (select 1 from auth.users au where lower(au.email) = lower(ou.email));
   if v_ambiguous is not null then
-    raise notice 'PII: these operator rows have a login but were not linked, because the email is not unique: %. Link them on the Access screen.', v_ambiguous;
+    raise notice 'PII: these operator rows have a login with their email but were not linked (the email is not unique, or the login is not a confirmed operator): %. Link them on the Access screen.', v_ambiguous;
   end if;
 end $$;
 
@@ -153,6 +170,31 @@ begin
   end if;
   execute 'create unique index if not exists operator_users_live_email_key on public.operator_users (lower(email)) where coalesce(status, ''active'') = ''active''';
 end $$;
+
+/* And whether or not the index exists, checked at commit: a single statement
+   that makes two rows with one email live at once passes any check that runs
+   before it, so this one runs after it, once the transaction's rows are
+   final. Rows already duplicated are not touched until somebody edits them. */
+create or replace function public.check_one_live_operator_per_email()
+returns trigger language plpgsql security definer set search_path = public as $$
+<<one>>
+begin
+  if coalesce(new.status, 'active') = 'active'
+     and (select count(*) from public.operator_users o
+           where coalesce(o.status, 'active') = 'active' and lower(o.email) = lower(new.email)) > 1 then
+    raise exception using errcode = '23505',
+      message = format('More than one live operator would use %s. Each live operator has their own email.', new.email);
+  end if;
+  return null;
+end $$;
+
+revoke all on function public.check_one_live_operator_per_email() from public, anon, authenticated;
+
+drop trigger if exists z_one_live_operator_per_email on public.operator_users;
+create constraint trigger z_one_live_operator_per_email
+  after insert or update of email, status on public.operator_users
+  deferrable initially deferred
+  for each row execute function public.check_one_live_operator_per_email();
 
 /* The current operator's role: their operator row, linked to the signed-in
    login by id, live, and only for the operator persona. */
@@ -365,7 +407,16 @@ begin
     raise exception using errcode = '22023',
       message = format('%s logins use %s, so it cannot be linked. It needs exactly one.', v_n, v_email);
   end if;
-  select au.id into v_uid from auth.users au where lower(au.email) = v_email;
+  /* Only an operator's login, with its email confirmed: signup is open, so a
+     stranger may hold a staff address. */
+  select au.id into v_uid
+    from auth.users au
+    join public.profiles pr on pr.id = au.id and pr.persona = 'operator'
+   where lower(au.email) = v_email and au.email_confirmed_at is not null;
+  if v_uid is null then
+    raise exception using errcode = '22023',
+      message = format('The login for %s is not a confirmed operator login, so it cannot be linked.', v_email);
+  end if;
   if exists (select 1 from public.operator_users ou where ou.user_id = v_uid and ou.id <> v_row.id) then
     raise exception using errcode = '23505', message = 'That login already belongs to another operator.';
   end if;
@@ -378,6 +429,250 @@ end $$;
 
 revoke all on function public.link_operator_login(text, text) from public, anon;
 grant execute on function public.link_operator_login(text, text) to authenticated;
+
+/* ------------------------------------------- who an operator is, by name */
+
+/* The name that goes on audit rows, approvals and the access log: the
+   operator row linked to the signed-in login, never a row found by the
+   login's email, which its owner can change to a colleague's. Null for
+   anybody with no linked row. */
+create or replace function public.operator_actor_name()
+returns text language sql stable security definer set search_path = public as $$
+  select ou.name from public.operator_users ou
+   where auth.uid() is not null and ou.user_id = auth.uid()
+$$;
+
+revoke all on function public.operator_actor_name() from public, anon, authenticated;
+
+/* Every function that named the operator by email, re-created from its latest
+   migration with only that lookup changed. */
+
+/* 20261113600000. */
+create or replace function public.risk_operator_name()
+returns text language sql stable security definer set search_path = public as $$
+  select coalesce(
+    public.operator_actor_name(),
+    case when auth.uid() is null then 'Marketplace schedule' else 'Marketplace operator' end)
+$$;
+
+revoke all on function public.risk_operator_name() from public, anon, authenticated;
+
+/* 20261105100000. */
+create or replace function enquiry_actor_name() returns text
+language sql stable security definer set search_path = public as $$
+  select case current_persona()
+    when 'enterprise' then coalesce(
+      (select u.name from enterprise_users u
+        where u.user_id = auth.uid() and u.account_id = current_account_id()
+        order by u.sort_order limit 1), 'A buyer')
+    when 'partner' then coalesce(
+      (select p.name from partners p where p.id = current_partner_id()), 'The seller')
+    when 'operator' then coalesce(public.operator_actor_name(), 'Enquiries desk')
+    else 'Marketplace' end
+$$;
+
+/* 20261201100000. The login's own email is no longer a fallback: it is
+   whatever its owner last typed. */
+create or replace function public.requirement_actor()
+returns text language sql stable security definer set search_path = public as $$
+  select coalesce(
+    public.operator_actor_name(),
+    case when auth.uid() is null then 'Database session' else 'Marketplace operator' end)
+$$;
+
+revoke all on function public.requirement_actor() from public;
+grant execute on function public.requirement_actor() to anon, authenticated;
+
+/* 20261127400000. */
+create or replace function public.guard_basket_settings() returns trigger
+language plpgsql security definer set search_path = public as $$
+<<gb>>
+begin
+  if tg_op = 'DELETE' then
+    if old.market = 'default' then
+      raise exception 'The default basket rules cannot be removed: every market without its own falls back to them.';
+    end if;
+    return old;
+  end if;
+  if tg_op = 'UPDATE' and new.market is distinct from old.market then
+    raise exception 'Basket rules belong to one market. Remove these and add rules for % instead.', new.market;
+  end if;
+  if new.market is null or (new.market <> 'default'
+                            and not exists (select 1 from public.markets m where m.code = new.market)) then
+    raise exception 'Basket rules are set for a market or as the default, and % is neither.', coalesce(new.market, 'nothing');
+  end if;
+  new.updated_at := now();
+  new.updated_by := coalesce(
+    public.operator_actor_name(),
+    case when auth.uid() is not null then 'Marketplace operator' end,
+    new.updated_by);
+  return new;
+end $$;
+
+/* 20261127400000. */
+create or replace function public.audit_basket_settings() returns trigger
+language plpgsql security definer set search_path = public as $$
+<<ab>>
+declare
+  v_actor  text;
+  v_before text;
+  v_after  text;
+  v_market text;
+begin
+  if coalesce(current_setting('aventa.seeding', true), '') = 'on' then
+    return null;
+  end if;
+  if tg_op = 'DELETE' then
+    v_market := old.market;
+  else
+    v_market := new.market;
+  end if;
+  if tg_op <> 'INSERT' then
+    v_before := format('pending %s, abandoned after %s, clear after %s days',
+                       old.pending_days, old.abandoned_after_days, old.clear_after_days);
+  end if;
+  if tg_op <> 'DELETE' then
+    v_after := format('pending %s, abandoned after %s, clear after %s days',
+                      new.pending_days, new.abandoned_after_days, new.clear_after_days);
+  end if;
+  if tg_op = 'UPDATE' and v_before = v_after then
+    return null;
+  end if;
+
+  v_actor := coalesce(
+    public.operator_actor_name(),
+    case when auth.uid() is not null then 'Marketplace operator' end,
+    'Database session');
+
+  insert into public.operator_audit_log
+    (id, when_ts, actor, role, action, object, category, severity, before_val, after_val, outcome)
+  values
+    ('AUD-BSK-' || replace(gen_random_uuid()::text, '-', ''), now(), v_actor, 'Marketplace operations',
+     case tg_op when 'INSERT' then 'Basket rules added'
+                when 'UPDATE' then 'Basket rules changed'
+                else 'Basket rules removed' end,
+     'basket_settings:' || ab.v_market, 'Configuration', 'info', v_before, v_after, 'success');
+  return null;
+end $$;
+
+/* 20261128200000. */
+create or replace function public.audit_invoice_section() returns trigger
+language plpgsql security definer set search_path = public as $$
+<<au>>
+declare
+  v_actor  text;
+  v_before text;
+  v_after  text;
+begin
+  if new.custom then
+    return null;
+  end if;
+  v_before := format('%s · %s · offered to %s · position %s · %s',
+                     old.label, old.rule, array_to_string(old.audiences, ', '), old.sort_order, old.note);
+  v_after  := format('%s · %s · offered to %s · position %s · %s',
+                     new.label, new.rule, array_to_string(new.audiences, ', '), new.sort_order, new.note);
+  if au.v_before = au.v_after then
+    return null;
+  end if;
+  v_actor := coalesce(
+    public.operator_actor_name(),
+    case when auth.uid() is not null then 'Marketplace operator' end,
+    'Database session');
+  insert into public.operator_audit_log
+    (id, when_ts, actor, role, action, object, category, severity, before_val, after_val, outcome)
+  values
+    ('AUD-BSEC-' || replace(gen_random_uuid()::text, '-', ''), now(), au.v_actor, 'Marketplace operations',
+     'Bill section changed', 'invoice_sections:' || new.id, 'Billing', 'info',
+     au.v_before, au.v_after, 'success');
+  return null;
+end $$;
+
+/* 20261128200000. */
+create or replace function public.save_bill_section(
+  p_section text, p_label text, p_note text, p_audiences text[], p_rule text,
+  p_add_to_templates boolean default false)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<sv>>
+declare
+  v_sec   public.invoice_sections;
+  v_added text[] := array[]::text[];
+  v_actor text;
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception 'Only the marketplace operator can change the bill sections.' using errcode = '42501';
+  end if;
+  select * into sv.v_sec from public.invoice_sections s where s.id = p_section for update;
+  if sv.v_sec.id is null then
+    raise exception '% is not a section.', p_section;
+  end if;
+  if sv.v_sec.custom then
+    raise exception 'That section belongs to one template. Edit it on the template.';
+  end if;
+  if p_rule is null then
+    raise exception 'Say whether the section is mandatory or optional. A rule cannot be left empty.';
+  end if;
+  if p_rule not in ('statutory', 'mandatory', 'optional') then
+    raise exception 'A section is required by law, mandatory or optional.';
+  end if;
+
+  if p_rule = 'mandatory' and coalesce(p_add_to_templates, false) then
+    sv.v_added := public.add_section_to_templates(p_section, p_audiences);
+  end if;
+
+  update public.invoice_sections s
+     set label = trim(p_label), note = coalesce(trim(p_note), ''),
+         audiences = p_audiences, rule = p_rule
+   where s.id = p_section;
+
+  if array_length(sv.v_added, 1) > 0 then
+    sv.v_actor := coalesce(public.operator_actor_name(), 'Marketplace operations');
+    insert into public.operator_audit_log
+      (id, when_ts, actor, role, action, object, category, severity, before_val, after_val, outcome)
+    values
+      ('AUD-BSEC-' || replace(gen_random_uuid()::text, '-', ''), now(), sv.v_actor, 'Marketplace operations',
+       'Bill section added to templates', 'invoice_sections:' || p_section, 'Billing', 'info',
+       null, format('Made mandatory and added to %s', array_to_string(sv.v_added, ', ')), 'success');
+  end if;
+
+  return jsonb_build_object('added', to_jsonb(sv.v_added));
+end $$;
+
+/* 20261128200000. */
+create or replace function public.guard_bill_advert() returns trigger
+language plpgsql security definer set search_path = public as $$
+<<ga>>
+declare
+  v_actor text;
+begin
+  if tg_op = 'DELETE' then
+    raise exception 'A placement is paused, not deleted, so the bills that carried it can still be explained.';
+  end if;
+  v_actor := coalesce(
+    public.operator_actor_name(),
+    case when auth.uid() is not null then 'Marketplace operator' end,
+    'Database session');
+  if tg_op = 'INSERT' then
+    new.created_by := ga.v_actor;
+    new.created_on := now();
+    new.edited_by := null;
+    new.edited_on := null;
+    return new;
+  end if;
+  if new.id is distinct from old.id then
+    raise exception 'A placement''s id cannot change.';
+  end if;
+  new.created_by := old.created_by;
+  new.created_on := old.created_on;
+  new.edited_by := ga.v_actor;
+  new.edited_on := now();
+  return new;
+end $$;
+
+/* 20261214200000 (spec 26), which this migration follows. */
+create or replace function public.notification_placeholder_actor()
+returns text language sql stable security definer set search_path = public as $$
+  select coalesce(public.operator_actor_name(), 'Marketplace operations')
+$$;
 
 /* ======================================================= 2. masking === */
 
@@ -1799,7 +2094,9 @@ begin
       jsonb_build_object('kind', 'prose', 'heading', 'Who sees what',
         'text', 'The database masks, not the screen. A role holding "See personal information" sees PI; "See sensitive personal data" sees PII. Everybody else gets the masked value, such as a•••@gmail.com or •••• 4821. Shoppers, business users and sellers always see their own data in full. Invoices, statements and the nightly jobs use the real values.'),
       jsonb_build_object('kind', 'prose', 'heading', 'Asking to see a value',
-        'text', 'Where a value is masked, Show asks for a reason of at least ten characters, this field or the whole record, and 15 minutes, an hour or a day. PI is shown at once. PII, and a whole record, waits until a second operator who sees PII approves it on the Access tab. Every request, approval and refusal is in the audit trail under Data protection, and every PII value read under a request is logged once.')
+        'text', 'Where a value is masked, Show asks for a reason of at least ten characters, this field or the whole record, and 15 minutes, an hour or a day. PI is shown at once. PII, and a whole record, waits until a second operator who sees PII approves it on the Access tab. Every request, approval and refusal is in the audit trail under Data protection, and every PII value read under a request is logged once.'),
+      jsonb_build_object('kind', 'prose', 'heading', 'Who can change roles and people',
+        'text', 'Roles are changed by a role that holds Roles in full, and people by a role that holds Access in full; anything that decides who sees personal data also needs a role that sees PII. Nobody changes the role they hold or their own row, so the role that holds Roles is changed only by another holder of Roles, or by a migration. Access follows the login a person''s row is linked to, never the email on it: link a new person''s login with Link login on Roles & Users.')
     ),
     'published', n_op, array['operator'], '', array[]::text[]);
 end $$;
@@ -2023,7 +2320,7 @@ begin
       ('00000000-0000-0000-0000-000000000000', v_op2, 'authenticated', 'authenticated', 'pii-check-2@selfcheck.invalid', '',
        now(), now(), now(), '{"persona":"operator","provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, '', '', '', '');
     insert into public.profiles (id, persona) values (v_op1, 'operator'), (v_op2, 'operator')
-    on conflict do nothing;
+    on conflict (id) do update set persona = 'operator';
     insert into public.operator_users (id, name, email, role_id, role_name, status, mfa_enabled, sort_order, user_id) values
       ('ou-zz-pii-1', 'ZZ Self-check One', 'pii-check-1@selfcheck.invalid', 'role-zz-pii-analyst', 'ZZ self-check analyst', 'active', false, 9991, v_op1),
       ('ou-zz-pii-2', 'ZZ Self-check Two', 'pii-check-2@selfcheck.invalid', 'role-zz-pii-officer', 'ZZ self-check officer', 'active', false, 9992, v_op2),
@@ -2041,13 +2338,32 @@ begin
     if v_s is distinct from 'role-zz-pii-analyst' then
       raise exception 'changing a login''s email moved it to role % (it holds role-zz-pii-analyst by its link)', coalesce(v_s, 'none');
     end if;
+
+    /* S1: nor does it borrow the colleague's name. The audit, a request's
+       name and its audit row still say who the login belongs to. */
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op1, 'role', 'authenticated')::text, true);
+    v_s := public.risk_operator_name();
+    if v_s is distinct from 'ZZ Self-check One' then
+      perform set_config('request.jwt.claims', null, true);
+      raise exception 'after changing their login email to a colleague''s, an operator is named % in the audit', coalesce(v_s, 'nobody');
+    end if;
+    v_res := public.request_pii_unmask('ticket', 'ZZ-SELFCHECK-T1', 'field',
+                                       'Checking who raised this ticket', 15, 'support_tickets', 'opened_by');
+    perform set_config('request.jwt.claims', null, true);
+    if (select g.requested_by_name from public.pii_unmask_grants g where g.id = (v_res ->> 'id')::uuid) is distinct from 'ZZ Self-check One'
+       or (select a.actor from public.operator_audit_log a
+            where a.object = 'pii_unmask_grants:' || (v_res ->> 'id') order by a.when_ts desc limit 1)
+          is distinct from 'ZZ Self-check One' then
+      raise exception 'after changing their login email to a colleague''s, an operator''s request or its audit row carries another name';
+    end if;
     update auth.users set email = 'pii-check-1@selfcheck.invalid' where id = v_op1;
     insert into auth.users (instance_id, id, aud, role, email, encrypted_password,
                             email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data,
                             confirmation_token, recovery_token, email_change, email_change_token_new)
     values ('00000000-0000-0000-0000-000000000000', v_op3, 'authenticated', 'authenticated', 'pii-check-4@selfcheck.invalid', '',
             now(), now(), now(), '{"persona":"operator","provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, '', '', '', '');
-    insert into public.profiles (id, persona) values (v_op3, 'operator') on conflict do nothing;
+    insert into public.profiles (id, persona) values (v_op3, 'operator')
+    on conflict (id) do update set persona = 'operator';
     perform set_config('request.jwt.claims', json_build_object('sub', v_op3, 'role', 'authenticated')::text, true);
     v_s := public.current_operator_role_id();
     perform set_config('request.jwt.claims', null, true);

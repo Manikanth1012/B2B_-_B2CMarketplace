@@ -174,7 +174,8 @@ describe('personal data migration', () => {
     /* R7, R8, R5. */
     expect(sql).toContain("raise exception 'an operator changed the role they hold'")
     expect(sql).toContain("raise exception 'an access holder re-emailed their own operator row'")
-    expect(sql).toContain("values (v_op1, 'operator'), (v_op2, 'operator')\n    on conflict do nothing;")
+    expect(sql).toContain("values (v_op1, 'operator'), (v_op2, 'operator')\n    on conflict (id) do update set persona = 'operator';")
+    expect(sql).not.toMatch(/insert into public\.profiles[^;]*on conflict do nothing/)
     expect(sql).toContain("execute format('select 1 from public.%i limit 0', v_t.v);")
     expect(sql).toContain("raise exception 'an analyst gave their own role pii.view_pii'")
     expect(sql).toContain("raise exception 'an analyst pointed their own operator row at another role'")
@@ -188,6 +189,32 @@ describe('personal data migration', () => {
     expect(cb).toContain("operator_capability_level('settlement') not in ('scoped', 'full')")
     expect(cb).toContain("errcode = '42501'")
     expect(cb).toContain("'bank.change.confirmed'")
+  })
+
+  it('names operators by their linked login only, links only confirmed operator logins, and holds one live row per email at commit (round 3)', () => {
+    /* S1: no function names an operator by email. The one-off backfill and
+       its notice match by email on purpose, and are the only two places. */
+    const byEmail = /lower\(\s*(au|u)\.email\s*\)\s*=\s*lower\(\s*ou\.email\s*\)/g
+    expect((sql.match(byEmail) ?? []).length).toBeLessThanOrEqual(2)
+    expect(sql.slice(sql.indexOf('<<backfill>>'), sql.indexOf('create or replace function public.current_operator_role_id()')))
+      .toMatch(byEmail)
+    expect(fn('operator_actor_name')).toContain('ou.user_id = auth.uid()')
+    for (const f of ['risk_operator_name', 'requirement_actor', 'guard_basket_settings', 'audit_basket_settings',
+      'audit_invoice_section', 'save_bill_section', 'guard_bill_advert', 'notification_placeholder_actor']) {
+      expect(fn(f), f).toContain('public.operator_actor_name()')
+    }
+    expect(sql).toContain("when 'operator' then coalesce(public.operator_actor_name(), 'enquiries desk')")
+    expect(sql).toContain("raise exception 'after changing their login email to a colleague''s, an operator is named % in the audit'")
+    /* S2. */
+    expect(sql).toContain("join public.profiles pr on pr.id = au.id and pr.persona = 'operator'")
+    expect(sql).toContain('and au.email_confirmed_at is not null')
+    expect(fn('link_operator_login')).toContain('au.email_confirmed_at is not null')
+    expect(sql).toContain("raise notice 'pii: operator rows linked to their login: %.'")
+    /* S5. */
+    expect(sql).toContain('create constraint trigger z_one_live_operator_per_email')
+    expect(sql).toContain('deferrable initially deferred')
+    /* S4. */
+    expect(sql).toContain('so the role that holds roles is changed only by another holder of roles, or by a migration')
   })
 
   it('has a help article for the screen', () => {
