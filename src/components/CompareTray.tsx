@@ -26,30 +26,18 @@ export function CompareTray({ picks, onRemove, onClear, onOpen }: TrayProps) {
   if (picks.length === 0) return null
 
   return (
-    <div style={{
-      position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 60,
-      background: 'var(--surface)', borderTop: '1px solid var(--border)',
-      boxShadow: '0 -4px 16px rgba(0,0,0,0.08)', padding: '12px 20px',
-    }}>
-      <div style={{
-        maxWidth: '1280px', margin: '0 auto', display: 'flex', gap: '14px',
-        alignItems: 'center', flexWrap: 'wrap',
-      }}>
+    <div className="cmp-tray">
+      <div className="cmp-tray__inner">
         <Scale size={18} style={{ color: 'var(--brand-navy)', flexShrink: 0 }} />
 
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', flex: 1, minWidth: '220px' }}>
+        <div className="c-cluster pd-score__bars">
           {picks.map(p => (
-            <span key={p.id} style={{
-              display: 'inline-flex', alignItems: 'center', gap: '6px',
-              padding: '4px 8px 4px 10px', borderRadius: 'var(--radius-full)',
-              background: 'var(--bg-alt)', border: '1px solid var(--border)',
-              fontSize: 'var(--text-xs)', maxWidth: '260px',
-            }}>
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <span key={p.id} className="cmp-pick">
+              <span className="c-ellipsis">
                 {p.name}
               </span>
               <button onClick={() => onRemove(p.id)} aria-label={`Remove ${p.name} from the comparison`}
-                      style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex' }}>
+                      className="cmp-iconbtn">
                 <X size={13} style={{ color: 'var(--text-tertiary)' }} />
               </button>
             </span>
@@ -57,7 +45,7 @@ export function CompareTray({ picks, onRemove, onClear, onOpen }: TrayProps) {
         </div>
 
         {/* Said here rather than only when the fourth pick is refused. */}
-        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+        <span className="c-text-xs c-text-muted">
           {capHint(picks.length)}
         </span>
 
@@ -101,58 +89,45 @@ export function CompareTable({
   return (
     <div
       onClick={onClose}
-      style={{
-        position: 'fixed', inset: 0, zIndex: 80, background: 'rgba(15,23,42,0.55)',
-        display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
-        padding: '32px 16px', overflowY: 'auto',
-      }}>
-      <div onClick={e => e.stopPropagation()} style={{
-        background: 'var(--surface)', borderRadius: 'var(--radius-md)', width: '100%',
-        maxWidth: '1080px', overflow: 'hidden',
-      }}>
-        <div style={{
-          padding: '16px 20px', borderBottom: '1px solid var(--border)',
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px',
-        }}>
+      className="cmp-scrim">
+      <div onClick={e => e.stopPropagation()} className="cmp-sheet">
+        <div className="cmp-sheet__head">
           <div>
-            <h2 style={{ fontSize: 'var(--text-lg)', fontWeight: 800, color: 'var(--text)' }}>
+            <h2 className="c-text-lg c-text-ink c-w-800">
               Comparing {picks.length}
             </h2>
-            <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>
+            <p className="cmp-note">
               {highlightNote(all)}
             </p>
           </div>
-          <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+          <div className="c-flex c-items-center c-gap-3">
             {same > 0 && (
-              <label style={{
-                display: 'flex', gap: '6px', alignItems: 'center',
-                fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', cursor: 'pointer',
-              }}>
+              <label className="cmp-toggle">
                 <input type="checkbox" checked={onlyDiffer} onChange={e => setOnlyDiffer(e.target.checked)} />
                 Only what differs ({same} the same)
               </label>
             )}
             <button onClick={onClose} aria-label="Close the comparison"
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex' }}>
+                    className="cmp-closebtn">
               <X size={20} style={{ color: 'var(--text-tertiary)' }} />
             </button>
           </div>
         </div>
 
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <div className="cmp-scroll">
+          <table className="cmp-table">
             <thead>
               <tr>
                 <th style={{ ...th, width: '160px' }} />
                 {picks.map(p => (
                   <th key={p.id} style={{ ...th, textAlign: 'left', minWidth: '200px' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                      <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
-                        <span style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text)', flex: 1 }}>
+                    <div className="c-vstack--tight">
+                      <div className="c-flex c-items-start c-gap-2">
+                        <span className="c-text-sm c-text-ink c-w-700 c-grow">
                           {p.name}
                         </span>
                         <button onClick={() => onRemove(p.id)} aria-label={`Remove ${p.name}`}
-                                style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex' }}>
+                                className="cmp-iconbtn">
                           <X size={14} style={{ color: 'var(--text-tertiary)' }} />
                         </button>
                       </div>
@@ -170,10 +145,10 @@ export function CompareTable({
             <tbody>
               {rows.map((row, ri) => (
                 <tr key={row.label} style={{ background: ri % 2 ? 'var(--bg-alt)' : 'var(--surface)' }}>
-                  <td style={{ ...td, fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  <td className="c-text-subtle c-w-600" style={{ ...td }}>
                     {row.label}
                     {row.note && (
-                      <div style={{ fontSize: 'var(--text-xs)', fontWeight: 400, color: 'var(--text-tertiary)', marginTop: '2px' }}>
+                      <div className="cmp-cellnote">
                         {row.note}
                       </div>
                     )}
@@ -187,7 +162,7 @@ export function CompareTable({
                         fontWeight: wins ? 700 : 400,
                         background: wins ? 'var(--success-bg)' : undefined,
                       }}>
-                        <span style={{ display: 'inline-flex', gap: '6px', alignItems: 'center' }}>
+                        <span className="cmp-win">
                           {wins && <Check size={13} style={{ color: 'var(--success)' }} />}
                           {/* Never a zero standing in for a blank. */}
                           {cell.text ?? 'Not stated'}

@@ -116,13 +116,7 @@ export function CartDrawer({ open, items, onClose, onUpdateQuantity, onRemove, o
       {open && (
         <div
           onClick={onClose}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,0.5)',
-            zIndex: 200,
-            animation: 'fadeIn 200ms ease',
-          }}
+          className="cd-backdrop"
         />
       )}
 
@@ -144,8 +138,8 @@ export function CartDrawer({ open, items, onClose, onUpdateQuantity, onRemove, o
           {items.length === 0 ? (
             <div className="drawer__empty">
               <ShoppingBag size={48} />
-              <p style={{ fontWeight: 500, marginBottom: '4px' }}>Your cart is empty</p>
-              <p style={{ fontSize: 'var(--text-sm)' }}>Browse the marketplace to add products.</p>
+              <p className="c-w-500 c-mb-1">Your cart is empty</p>
+              <p className="c-text-sm">Browse the marketplace to add products.</p>
             </div>
           ) : (
             groupBySelection(active).map((g) => g.selectionId ? bundleOf(g.lines, false) : g.lines.map((item) => (
@@ -233,20 +227,20 @@ export function CartDrawer({ open, items, onClose, onUpdateQuantity, onRemove, o
                     </div>
                     <div className="cart-line__info">
                       <div className="cart-line__seller">{item.product?.seller}</div>
-                      <h4 className="cart-line__name" style={{ fontWeight: 500, marginBottom: '4px' }}>
+                      <h4 className="cart-line__name c-w-500 c-mb-1" >
                         {item.product?.name}
                       </h4>
                       <div className="cart-line__row">
                         <button
                           onClick={() => onSetSaved(item.id, false)}
                           disabled={!returnable}
-                          className="btn btn-secondary btn-sm"
-                          style={{ display: 'flex', alignItems: 'center', gap: '5px', opacity: returnable ? 1 : 0.5, cursor: returnable ? 'pointer' : 'not-allowed' }}
+                          className="btn btn-secondary btn-sm cd-return"
+                          style={{ opacity: returnable ? 1 : 0.5, cursor: returnable ? 'pointer' : 'not-allowed' }}
                           title={returnable ? undefined : 'Out of stock'}
                         >
                           <Undo2 size={12} /> {returnable ? 'Move to basket' : 'Out of stock'}
                         </button>
-                        <span className="cart-line__price" style={{ fontWeight: 600 }}>
+                        <span className="cart-line__price c-w-600" >
                           {fmt((item.product?.price || 0) * item.quantity)}
                         </span>
                       </div>
@@ -285,7 +279,7 @@ export function CartDrawer({ open, items, onClose, onUpdateQuantity, onRemove, o
                   <span>Total</span>
                   <span>{fmt(money.total)}</span>
                 </div>
-                <div className="cart-totals cart-totals--note" style={{ marginBottom: '16px' }}>
+                <div className="cart-totals cart-totals--note c-mb-4" >
                   <span>
                     Includes {taxLabel}{market ? ` at ${market.tax_rate}%` : ''} — nothing is added at checkout
                   </span>
@@ -296,24 +290,24 @@ export function CartDrawer({ open, items, onClose, onUpdateQuantity, onRemove, o
               /* Something in the basket is quoted before tax, so the tax really
                  does go on top and the additive layout is the honest one. */
               <>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>Before {taxLabel.toLowerCase()}</span>
-                  <span style={{ fontWeight: 700 }}>{fmt(money.net)}</span>
+                <div className="c-spread c-mb-2">
+                  <span className="c-text-subtle">Before {taxLabel.toLowerCase()}</span>
+                  <span className="c-w-700">{fmt(money.net)}</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '16px' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>
+                <div className="c-spread c-mb-4">
+                  <span className="c-text-subtle">
                     {taxLabel}{market ? ` at ${market.tax_rate}%` : ''}
                   </span>
-                  <span style={{ fontWeight: 500 }}>{fmt(money.tax)}</span>
+                  <span className="c-w-500">{fmt(money.tax)}</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px', paddingTop: '12px', borderTop: '1px solid var(--border)' }}>
-                  <span style={{ fontWeight: 700, fontSize: 'var(--text-lg)' }}>Total</span>
-                  <span style={{ fontWeight: 800, fontSize: 'var(--text-lg)' }}>{fmt(money.total)}</span>
+                <div className="cd-total">
+                  <span className="c-text-lg c-w-700">Total</span>
+                  <span className="c-text-lg c-w-800">{fmt(money.total)}</span>
                 </div>
               </>
             )}
             {flagged && <p className="stock-flag-block" role="status">{flagged}</p>}
-            <button onClick={onCheckout} className="btn btn-cyan btn-lg" style={{ width: '100%' }} disabled={!!flagged}>
+            <button onClick={onCheckout} className="btn btn-cyan btn-lg c-w-full"  disabled={!!flagged}>
               Checkout
             </button>
           </div>

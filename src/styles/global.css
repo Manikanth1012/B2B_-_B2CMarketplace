@@ -47,6 +47,9 @@
   --on-dark-line: rgba(255,255,255,0.12);
   --on-dark-hairline: rgba(255,255,255,0.08);
   --scrim: rgba(0,0,0,0.5);
+  --scrim-strong: rgba(6,15,28,0.82);
+  --promo-shade: linear-gradient(90deg, rgba(6,15,28,0.92) 0%, rgba(6,15,28,0.78) 38%, rgba(6,15,28,0.35) 62%, rgba(6,15,28,0) 82%);
+  --shadow-tray: 0 -4px 16px rgba(15,23,42,0.08);
 
   /* ---- v1 palette names, re-pointed ---- */
   --brand-navy: #081F52;

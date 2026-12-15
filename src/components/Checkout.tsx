@@ -383,10 +383,10 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
 
   if (cartItems.length === 0 && step !== 'confirm') {
     return (
-      <section style={{ padding: '64px 0' }}>
-        <div className="container" style={{ textAlign: 'center', maxWidth: '400px', margin: '0 auto' }}>
-          <h2 style={{ marginBottom: '12px' }}>Your cart is empty</h2>
-          <p style={{ color: 'var(--text-secondary)', marginBottom: '24px' }}>
+      <section className="co-empty">
+        <div className="container co-narrow" >
+          <h2 className="c-mb-3">Your cart is empty</h2>
+          <p className="c-text-subtle c-mb-6">
             Add some products before checking out.
           </p>
           <button onClick={onComplete} className="btn btn-primary">Browse Marketplace</button>
@@ -400,9 +400,9 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
   }
 
   return (
-    <section style={{ padding: '32px 0 64px' }}>
+    <section className="co-page">
       <div className="container">
-        <h1 style={{ fontSize: 'var(--text-3xl)', fontWeight: 700, marginBottom: '24px' }}>Checkout</h1>
+        <h1 className="c-text-3xl c-w-700 c-mb-6">Checkout</h1>
 
         <div className="co">
           {/* Form */}
@@ -415,44 +415,36 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
             {step === 'details' && (
               <div className="fade-in">
                 {addresses.length > 0 && (
-                  <div style={{ marginBottom: '20px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div className="c-vstack--tight c-mb-5">
                     {orderedAddresses(addresses).map(a => (
                       <button
                         key={a.id}
                         onClick={() => pick(a)}
                         aria-pressed={chosen === a.id}
-                        style={{
-                          display: 'flex', alignItems: 'flex-start', gap: '10px', textAlign: 'left',
-                          padding: '12px 14px', borderRadius: 'var(--radius)', cursor: 'pointer',
-                          border: `1px solid ${chosen === a.id ? 'var(--brand-accent-dark)' : 'var(--border)'}`,
-                          /* Selection shows as an inset 2px ring, so it survives forced-colours mode and does not move the layout. */
-                          boxShadow: chosen === a.id ? 'inset 0 0 0 1px var(--brand-accent-dark)' : 'none',
-                          outline: chosen === a.id ? '2px solid transparent' : undefined, /* shows in forced-colours mode */
-                          background: chosen === a.id ? 'var(--bg-alt)' : 'var(--surface)',
-                        }}
+                        className="co-address" style={{ border: `1px solid ${chosen === a.id ? 'var(--brand-accent-dark)' : 'var(--border)'}`, boxShadow: chosen === a.id ? 'inset 0 0 0 1px var(--brand-accent-dark)' : 'none', outline: chosen === a.id ? '2px solid transparent' : undefined, background: chosen === a.id ? 'var(--bg-alt)' : 'var(--surface)' }}
                       >
                         <MapPin size={15} style={{ marginTop: '2px', color: chosen === a.id ? 'var(--brand-accent-dark)' : 'var(--text-tertiary)', flexShrink: 0 }} />
-                        <span style={{ minWidth: 0 }}>
-                          <span style={{ display: 'block', fontSize: 'var(--text-sm)', fontWeight: 700 }}>
-                            {a.label}{a.is_default && <span style={{ fontWeight: 500, color: 'var(--text-tertiary)' }}> · default</span>}
+                        <span className="c-min-0">
+                          <span className="c-text-sm c-w-700 c-block">
+                            {a.label}{a.is_default && <span className="c-text-muted c-w-500"> · default</span>}
                           </span>
-                          <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
+                          <span className="c-text-xs c-text-subtle c-block">
                             {formatAddress(a)}
                           </span>
                           {a.notes && (
-                            <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', fontStyle: 'italic' }}>
+                            <span className="co-note">
                               {a.notes}
                             </span>
                           )}
                         </span>
                       </button>
                     ))}
-                    <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', margin: '2px 0 0' }}>
+                    <p className="co-hint">
                       Or type a different address below. Manage saved addresses in My details.
                     </p>
                   </div>
                 )}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                <div className="co-grid2">
                   <Input label="Full name" value={name} onChange={setName} required />
                   <Input label="Email" value={email} onChange={setEmail} type="email" required />
                   <Input label="Address" value={address} onChange={(v) => { setAddress(v); setChosen(null) }} full />
@@ -482,8 +474,8 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
                 <button
                   onClick={() => setStep('payment')}
                   disabled={!name || !email}
-                  className="btn btn-primary btn-lg"
-                  style={{ marginTop: '24px' }}
+                  className="btn btn-primary btn-lg c-mt-6"
+                  
                 >
                   Continue to Payment
                 </button>
@@ -500,17 +492,14 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
             {step === 'payment' && (
               <div className="fade-in">
                 {!catalogue ? (
-                  <div style={{ textAlign: 'center', padding: '24px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
+                  <div className="c-spinner-block--sm"><div className="spinner c-auto-x"  /></div>
                 ) : offers.length === 0 ? (
-                  <div style={{
-                    padding: '14px', borderRadius: 'var(--radius)',
-                    background: 'var(--warning-bg)', color: 'var(--warning)', fontSize: 'var(--text-sm)',
-                  }}>
+                  <div className="co-warn">
                     No way to pay is set up for {market?.name ?? 'this market'} yet. Support can take the order
                     over the phone in the meantime.
                   </div>
                 ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <div className="c-col c-gap-3">
                     {offers.map(({ method: m, provider: who, min_amount, max_amount }) => {
                       const on = paymentMethod === m.id
                       /* A rail the basket is too big for is shown and disabled
@@ -529,39 +518,27 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
                           key={m.id}
                           onClick={() => !off && setPaymentMethod(m.id)}
                           disabled={off}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'flex-start',
-                            gap: '16px',
-                            padding: '16px',
-                            borderRadius: 'var(--radius)',
-                            border: on ? '2px solid var(--brand-accent)' : '1px solid var(--border)',
-                            background: on ? 'var(--bg-alt)' : 'var(--surface)',
-                            transition: 'all 150ms ease',
-                            textAlign: 'left',
-                            opacity: off ? 0.55 : 1,
-                            cursor: off ? 'not-allowed' : 'pointer',
-                          }}
+                          className="co-option" style={{ border: on ? '2px solid var(--brand-accent)' : '1px solid var(--border)', background: on ? 'var(--bg-alt)' : 'var(--surface)', opacity: off ? 0.55 : 1, cursor: off ? 'not-allowed' : 'pointer' }}
                         >
                           <div style={{ color: on ? 'var(--brand-accent-dark)' : 'var(--text-tertiary)', marginTop: '1px' }}>
                             <MethodIcon kind={m.kind} />
                           </div>
-                          <div style={{ flex: 1 }}>
-                            <div style={{ display: 'flex', gap: '8px', alignItems: 'baseline', flexWrap: 'wrap' }}>
-                              <span style={{ fontWeight: 600, fontSize: 'var(--text-sm)' }}>{m.label}</span>
-                              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                          <div className="c-grow">
+                            <div className="c-cluster c-items-baseline">
+                              <span className="c-text-sm c-w-600">{m.label}</span>
+                              <span className="c-text-xs c-text-muted">
                                 via {who} · {m.typical}
                               </span>
                               {/* The reason to choose it, on the row. A shopper
                                   who has to open the option to find out what it
                                   would cost a month does not open it. */}
                               {!off && each != null && months != null && (
-                                <span style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--brand-accent-dark)' }}>
+                                <span className="c-text-xs c-text-accent c-w-700">
                                   from {fmt(each)}/mo over {months} months
                                 </span>
                               )}
                             </div>
-                            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '2px' }}>
+                            <div className="cmp-note">
                               {credit
                                 ? credit
                                 : tooBig
@@ -571,18 +548,12 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
                             {/* Whose money it is, before they pick it rather
                                 than after they are on somebody else's page. */}
                             {!off && isFinanced(m) && (
-                              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '3px', fontStyle: 'italic' }}>
+                              <div className="co-indicative">
                                 Indicative — {who} sets the plan and states any interest before you confirm. You repay them, not Aventa.
                               </div>
                             )}
                           </div>
-                          <div style={{
-                            width: '20px',
-                            height: '20px',
-                            borderRadius: '50%',
-                            flexShrink: 0,
-                            border: on ? '6px solid var(--brand-accent)' : '2px solid var(--gray-300)',
-                          }} />
+                          <div className="co-radio" style={{ border: on ? '6px solid var(--brand-accent)' : '2px solid var(--gray-300)' }} />
                         </button>
                       )
                     })}
@@ -593,12 +564,8 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
                     at an unfamiliar provider's page with no warning is a
                     shopper who abandons the basket. */}
                 {method && handoff.ok && (
-                  <div style={{
-                    marginTop: '16px', padding: '12px 14px', borderRadius: 'var(--radius)',
-                    background: 'var(--info-bg)', fontSize: 'var(--text-xs)',
-                    color: 'var(--text-secondary)', lineHeight: 1.55,
-                  }}>
-                    <strong style={{ color: 'var(--info)' }}>Next: {provider}</strong><br />
+                  <div className="co-info">
+                    <strong className="co-next">Next: {provider}</strong><br />
                     {handoff.note}
                   </div>
                 )}
@@ -609,26 +576,19 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
                 {outcome && (() => {
                   const d = describeAttempt(outcome, fmt)
                   return (
-                    <div role="alert" style={{
-                      marginTop: '16px', padding: '12px 14px', borderRadius: 'var(--radius)',
-                      background: 'var(--danger-bg)', color: 'var(--danger)', fontSize: 'var(--text-sm)',
-                    }}>
-                      <strong style={{ display: 'block', marginBottom: '2px' }}>{d.headline}</strong>
-                      <span style={{ fontWeight: 400 }}>{d.detail} Your basket is untouched — try another way to pay.</span>
+                    <div role="alert" className="co-error">
+                      <strong className="co-block">{d.headline}</strong>
+                      <span className="c-w-400">{d.detail} Your basket is untouched — try another way to pay.</span>
                     </div>
                   )
                 })()}
 
                 {failure && (
-                  <div role="alert" style={{
-                    marginTop: '20px', padding: '12px 14px', borderRadius: 'var(--radius)',
-                    background: 'var(--danger-bg)', color: 'var(--danger)',
-                    fontSize: 'var(--text-sm)', fontWeight: 600,
-                  }}>
+                  <div role="alert" className="co-error--strong">
                     {failure}
                   </div>
                 )}
-                <div style={{ display: 'flex', gap: '12px', marginTop: '24px' }}>
+                <div className="c-flex c-gap-3 c-mt-6">
                   <button onClick={() => setStep('details')} className="btn btn-secondary btn-lg">
                     Back
                   </button>
@@ -641,7 +601,7 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
           {/* Order summary */}
           <div className="co__summary">
             <h3>Order Summary</h3>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
+            <div className="c-vstack--tight c-mb-4">
               {groupBySelection(cartItems).map((g) => g.selectionId ? (() => {
                 const info = g.lines[0].bundle ?? null
                 return (
@@ -673,11 +633,11 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
                 const f = lineFlag(item)
                 return (
                 <div key={item.id}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', fontSize: 'var(--text-sm)' }}>
-                  <span style={{ color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+                <div className="c-spread c-text-sm c-gap-3">
+                  <span className="c-ellipsis c-text-subtle c-min-0">
                     {item.product?.name} × {item.quantity}
                   </span>
-                  <span style={{ fontWeight: 500 }}>{fmt((item.product?.price || 0) * item.quantity)}</span>
+                  <span className="c-w-500">{fmt((item.product?.price || 0) * item.quantity)}</span>
                 </div>
                 {f && (
                   <StockFlag note={f.note} name={item.product?.name ?? item.product_id} from="your basket"
@@ -694,31 +654,31 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
             {/* Worded the same way as the cart drawer, and for the same reason:
                 a subtotal above a tax line above a larger total reads as tax
                 being added, whatever the arithmetic did. */}
-            <div style={{ borderTop: '1px solid var(--border)', paddingTop: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div className="co-totals">
               {inclusive ? (
                 <>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ fontWeight: 700 }}>Total</span>
-                    <span style={{ fontWeight: 800, fontSize: 'var(--text-lg)' }}>{fmt(total)}</span>
+                  <div className="c-spread">
+                    <span className="c-w-700">Total</span>
+                    <span className="c-text-lg c-w-800">{fmt(total)}</span>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+                  <div className="c-spread c-text-xs c-text-muted">
                     <span>Includes {taxLabel} ({taxRate}%) — the prices you were shown are the prices you pay</span>
                     <span>{fmt(tax)}</span>
                   </div>
                 </>
               ) : (
                 <>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--text-sm)' }}>
-                    <span style={{ color: 'var(--text-secondary)' }}>Before {taxLabel.toLowerCase()}</span>
+                  <div className="c-spread c-text-sm">
+                    <span className="c-text-subtle">Before {taxLabel.toLowerCase()}</span>
                     <span>{fmt(subtotal)}</span>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--text-sm)' }}>
-                    <span style={{ color: 'var(--text-secondary)' }}>{taxLabel} ({taxRate}%)</span>
+                  <div className="c-spread c-text-sm">
+                    <span className="c-text-subtle">{taxLabel} ({taxRate}%)</span>
                     <span>{fmt(tax)}</span>
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '8px', borderTop: '1px solid var(--border)', marginTop: '4px' }}>
-                    <span style={{ fontWeight: 700 }}>Total</span>
-                    <span style={{ fontWeight: 800, fontSize: 'var(--text-lg)' }}>{fmt(total)}</span>
+                  <div className="co-total-row">
+                    <span className="c-w-700">Total</span>
+                    <span className="c-text-lg c-w-800">{fmt(total)}</span>
                   </div>
                 </>
               )}
@@ -729,8 +689,8 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
               <button
                 onClick={handleSubmit}
                 disabled={processing || !handoff.ok || bundleBlocks.length > 0 || !!flagged}
-                className="btn btn-cyan btn-lg"
-                style={{ width: '100%', marginTop: '16px' }}
+                className="btn btn-cyan btn-lg c-w-full c-mt-4"
+                
               >
                 {processing ? 'Taking you to the provider…' : `Pay ${fmt(total)}`}
               </button>
@@ -777,40 +737,30 @@ export function OrderPlaced({ orderRef, email, held, onComplete }: {
   orderRef: string; email: string; held: boolean; onComplete: () => void
 }) {
   return (
-    <section style={{ padding: '64px 0' }}>
-      <div className="container" style={{ maxWidth: '480px', textAlign: 'center' }}>
-        <div style={{
-          width: '64px',
-          height: '64px',
-          borderRadius: '50%',
-          background: 'var(--success-bg)',
-          color: 'var(--success)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          margin: '0 auto 24px',
-        }}>
+    <section className="co-empty">
+      <div className="container co-done__inner" >
+        <div className="co-done__icon">
           <Check size={32} />
         </div>
-        <h1 style={{ fontSize: 'var(--text-3xl)', fontWeight: 700, marginBottom: '12px' }}>
+        <h1 className="c-text-3xl c-w-700 c-mb-3">
           Order confirmed!
         </h1>
         {/* Plural when the basket spanned sellers, because it produced one
             order each and both references are real. Saying "your order
             reference" and showing two is how somebody quotes the wrong one at
             support. */}
-        <p style={{ color: 'var(--text-secondary)', marginBottom: '8px' }}>
+        <p className="c-text-subtle c-mb-2">
           {orderRef.includes(' · ')
             ? 'Your basket covered more than one seller, so it was placed as separate orders'
             : 'Your order reference is'}
         </p>
-        <p style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--brand-accent-dark)', marginBottom: '24px' }}>
+        <p className="c-text-xl c-text-accent c-w-700 c-mb-6">
           {orderRef}
         </p>
         {held && (
-          <p role="status" style={{ color: 'var(--text)', fontWeight: 600, marginBottom: '16px' }}>{HELD_FOR_BUYER}</p>
+          <p role="status" className="c-text-ink c-w-600 c-mb-4">{HELD_FOR_BUYER}</p>
         )}
-        <p style={{ color: 'var(--text-secondary)', marginBottom: '32px' }}>
+        <p className="c-text-subtle c-mb-8">
           {/* A held order goes nowhere until it is checked, so it is not promised
               to activate or ship. */}
           We've sent a confirmation to {email}.
