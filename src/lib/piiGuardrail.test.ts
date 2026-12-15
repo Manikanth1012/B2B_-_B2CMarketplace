@@ -16,6 +16,18 @@
  * The tagged list is PII_TAGGED, which pii.test.ts holds to the migration seed.
  * Component and DOM tests are skipped (their supabase is a mock); integration
  * tests are checked, because they run against the real database.
+ *
+ * Detected: a table named in '…', "…" or `…` (no interpolation); the whole
+ * chain, however long, read by brackets to the end of the expression (blank
+ * lines inside an insert object included); `.select()` with a string in any
+ * of the three quotes, or with a constant or variable (refused outright on a
+ * tagged base table, because what it names cannot be checked here); filters in
+ * any quote; `.or(…)` / `.filter(…)` strings naming a tagged column.
+ *
+ * Not detected: a table name held in a variable or built by interpolation
+ * (which is what `piiSource` returns, on purpose); a select string built by
+ * concatenation inside the call; a chain assembled across statements
+ * (`let q = supabase.from('x'); q = q.select(…)`); raw `rpc` bodies.
  */
 import { describe, expect, it } from 'vitest'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
@@ -44,21 +56,58 @@ export function selectedColumns(sel: string): string[] {
   return s.split(',').map(x => x.trim().replace(/^[a-z_]+:/i, '').replace(/::.*$/, '')).filter(Boolean)
 }
 
+/**
+ * The rest of the expression a `from(…)` starts: read by brackets, skipping
+ * strings and comments, until it closes the call it sits in, meets a `,` or
+ * `;` at its own level, or a line at its own level that does not carry on
+ * with `.method`.
+ */
+export function chainAfter(src: string, start: number): string {
+  let depth = 0
+  let i = start
+  const limit = Math.min(src.length, start + 20000)
+  while (i < limit) {
+    const ch = src[i]
+    if (ch === '/' && src[i + 1] === '/') { while (i < limit && src[i] !== '\n') i++; continue }
+    if (ch === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); i = e < 0 ? limit : e + 2; continue }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      i++
+      while (i < limit && src[i] !== ch) { if (src[i] === '\\') i++; i++ }
+      i++
+      continue
+    }
+    if (ch === '(' || ch === '[' || ch === '{') depth++
+    else if (ch === ')' || ch === ']' || ch === '}') {
+      if (depth === 0) return src.slice(start, i)
+      depth--
+    } else if (depth === 0 && (ch === ',' || ch === ';')) return src.slice(start, i)
+    else if (depth === 0 && ch === '\n') {
+      const next = src.slice(i + 1).match(/^\s*(\S)/)
+      if (!next || next[1] !== '.') return src.slice(start, i)
+    }
+    i++
+  }
+  return src.slice(start, i)
+}
+
+const QUOTED = `(?:'([^']*)'|"([^"]*)"|\`([^\`]*)\`)`
+
 export function problemsIn(src: string): string[] {
   const out: string[] = []
-  const re = /from\('([a-z_]+)'\)/g
+  const re = /from\(\s*(['"`])([a-z_]+)\1\s*\)/g
   let m: RegExpExecArray | null
   while ((m = re.exec(src))) {
-    const table = m[1]
+    const table = m[2]
     const tagged = PII_TAGGED[table]
     if (!tagged) continue
-    /* The chain: up to the next statement or the next table. */
-    const rest = src.slice(m.index + m[0].length, m.index + m[0].length + 2500)
-    const stop = rest.search(/\n[ \t]*\n|\bsupabase\b|\bfrom\(|;[ \t]*(\/\/[^\n]*)?\n|\)\s*,\s*\n\s*(supabase|loadMy|load[A-Z])/)
-    const chain = stop >= 0 ? rest.slice(0, stop) : rest
+    const chain = chainAfter(src, m.index + m[0].length)
     const line = src.slice(0, m.index).split('\n').length
     const writes = /\.(insert|update|upsert)\(/.test(chain)
-    for (const sel of chain.matchAll(/\.select\(\s*(?:'([^']*)'|"([^"]*)"|`([^`]*)`)?\s*[,)]/g)) {
+    for (const sel of chain.matchAll(new RegExp(`\\.select\\(\\s*(?:${QUOTED}|([A-Za-z_$][\\w$.]*))?\\s*[,)]`, 'g'))) {
+      if (sel[4] !== undefined) {
+        out.push(`line ${line}: ${table} select of ${sel[4]}, which this guard cannot check; read the protected view`)
+        continue
+      }
       const text = sel[1] ?? sel[2] ?? sel[3]
       if (text === undefined || text.trim() === '*') {
         out.push(`line ${line}: ${table} ${writes ? 'write returns every column' : 'select of every column'}`)
@@ -67,8 +116,13 @@ export function problemsIn(src: string): string[] {
       const named = selectedColumns(text).filter(c => tagged.includes(c))
       if (named.length) out.push(`line ${line}: ${table} ${writes ? 'write returns' : 'reads'} ${named.join(', ')}`)
     }
-    for (const f of chain.matchAll(new RegExp(`\\.(${FILTERS.join('|')})\\(\\s*'([a-z_]+)'`, 'g'))) {
+    for (const f of chain.matchAll(new RegExp(`\\.(${FILTERS.join('|')})\\(\\s*['"\`]([a-z_]+)['"\`]`, 'g'))) {
       if (tagged.includes(f[2])) out.push(`line ${line}: ${table} filters or sorts on ${f[2]}`)
+    }
+    for (const f of chain.matchAll(new RegExp(`\\.(or|filter)\\(\\s*${QUOTED}`, 'g'))) {
+      const text = f[2] ?? f[3] ?? f[4] ?? ''
+      const named = tagged.filter(c => new RegExp(`(^|[,(\\s])${c}\\.`).test(text) || (f[1] === 'filter' && text === c))
+      if (named.length) out.push(`line ${line}: ${table} filters on ${named.join(', ')}`)
     }
   }
   return out
@@ -91,6 +145,28 @@ describe('the guard itself', () => {
       '',
     ].join('\n')
     expect(problemsIn(checkout)).toHaveLength(1)
+  })
+
+  it('catches the forms the first version missed (R11)', () => {
+    expect(problemsIn('supabase.from(`orders`).select(ORDER_COLS)')).toHaveLength(1)
+    expect(problemsIn('supabase.from("partner_users").select("id").or(\'email.eq.a@b.c,name.ilike.x\')')).toHaveLength(1)
+    expect(problemsIn("supabase.from('partner_users').select(\"id\").eq(\"email\", e)")).toHaveLength(1)
+    const blank = [
+      "await supabase.from('orders').insert({",
+      '  a: 1,',
+      '',
+      '  b: 2,',
+      ...Array.from({ length: 200 }, (_, i) => `  // a long comment line ${i} that makes the chain longer than the old window`),
+      '}).select()',
+    ].join('\n')
+    expect(problemsIn(blank)).toHaveLength(1)
+  })
+
+  it('stops at the end of the expression, not at the next one', () => {
+    const two = "const a = await supabase.from('orders').select('id')\nconst b = rows.select('*')"
+    expect(problemsIn(two)).toEqual([])
+    const inAll = "Promise.all([\n  supabase.from('orders').select('id, total'),\n  other.select('*'),\n])"
+    expect(problemsIn(inAll)).toEqual([])
   })
 
   it('lets untagged reads, id-returning writes, embeds and the protected view through', () => {
