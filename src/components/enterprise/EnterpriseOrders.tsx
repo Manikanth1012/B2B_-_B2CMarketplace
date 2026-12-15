@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { groupBySelection } from '../../lib/bundles'
 import { useBundleNames } from '../bundles/useBundleNames'
 import { supabase } from '../../lib/supabase'
+import { piiSource } from '../../lib/piiRepo'
 import { ShoppingCart, TriangleAlert as AlertTriangle, Package, Check } from 'lucide-react'
 import {
   SectionCard, Table, Td, StatusPill, fmtInt, Btn, EmptyState, PageHeader,
@@ -82,8 +83,9 @@ export function EnterpriseOrders() {
   const { fmtIn, book: moneyBook } = useMarket()
 
   const reload = useCallback(async () => {
+    const ordersSrc = await piiSource('orders')
     const [o, i, r, t, a] = await Promise.all([
-      supabase.from('orders').select('*').order('created_at', { ascending: false }),
+      supabase.from(ordersSrc).select('*').order('created_at', { ascending: false }),
       supabase.from('order_items').select('*'),
       supabase.from('refunds').select('id,order_ref,amount,state,reason'),
       supabase.from('support_tickets').select('id,ref,subject,status'),

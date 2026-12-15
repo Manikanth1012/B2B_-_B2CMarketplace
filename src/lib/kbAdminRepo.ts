@@ -6,6 +6,7 @@
  * questions people actually ask.
  */
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import { validateArticle, validateFaq, canLink, publishedTo } from './kb'
 import type { KbArticle, KbFaq, KbAsset, KbStatus } from './kb'
 
@@ -37,13 +38,16 @@ export interface KbAdminBook {
 
 /** Everything, across every audience — this is the console that owns it. */
 export async function loadKbAdmin(): Promise<KbAdminBook> {
+  const profilesSrc = await piiSource('consumer_profile')
   const [artRes, faqRes, assetRes, ptr, acc, cus] = await Promise.all([
     supabase.from('kb_articles').select('*').order('persona').order('sort_order'),
     supabase.from('kb_faqs').select('*').order('sort_order'),
     supabase.from('kb_assets').select('*').order('sort_order'),
     supabase.from('partners').select('id,name,type,country').order('name'),
     supabase.from('enterprise_accounts').select('id,company').order('company'),
-    supabase.from('consumer_profile').select('customer_id,name').order('name'),
+    /* Ordered by the customer number, not the name: for a role that sees
+       names masked, sorting by initials is no order at all (spec 25). */
+    supabase.from(profilesSrc).select('customer_id,name').order('customer_id'),
   ])
 
   const readers: KbReader[] = [

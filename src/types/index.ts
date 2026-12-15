@@ -674,6 +674,9 @@ export interface OperatorUser {
   mfa_enabled: boolean
   joined_at: string
   sort_order: number
+  /** The login this row belongs to (spec 25); access follows it, never the
+      email. Undefined before 20261215100000, null while not linked. */
+  user_id?: string | null
 }
 
 export interface OperatorPromotion {

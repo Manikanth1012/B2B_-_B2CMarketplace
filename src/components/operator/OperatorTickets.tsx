@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
+import { piiSource } from '../../lib/piiRepo'
+import { MaskedValue, subjectOf } from './MaskedValue'
 import { CONTENT_FEEDBACK_CATEGORY } from '../../lib/kbRepo'
 import type { OperatorTicket } from '../../types'
 import { SectionCard, Table, Td, StatusPill, PriorityPill, EmptyState, fmtDateTime, Btn, Modal, FormField, TextInput, TextArea, Select, toast, ConfirmDialog, FilterBar, PageHeader } from './shared'
@@ -52,10 +54,12 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
   const [now, setNow] = useState(() => new Date())
 
   useEffect(() => {
-    supabase.from('support_tickets').select('*').order('sort_order').then(({ data }) => {
-      if (data) setTickets(data as OperatorTicket[])
-      setLoading(false)
-    })
+    void piiSource('support_tickets')
+      .then(src => supabase.from(src).select('*').order('sort_order'))
+      .then(({ data }) => {
+        if (data) setTickets(data as OperatorTicket[])
+        setLoading(false)
+      })
     void loadSlaBook().then(setSlaBook).catch(() => setSlaBook(NO_SLA))
   }, [])
 
@@ -131,7 +135,7 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
   const breachedCount = service.filter(t => t.breached).length
 
   const refresh = async () => {
-    const { data } = await supabase.from('support_tickets').select('*').order('sort_order')
+    const { data } = await supabase.from(await piiSource('support_tickets')).select('*').order('sort_order')
     if (data) setTickets(data as OperatorTicket[])
     if (slaBook.available) setSlaBook(await loadSlaBook())
   }
@@ -366,7 +370,11 @@ export function OperatorTickets({ focus = null }: { focus?: string | null } = {}
                 <StatusPill status={selected.status} />
                 <span className="pill">{selected.category}</span>
               </div>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '12px' }}>Opened by {selected.opened_by} · {selected.org} · {fmtDateTime(selected.opened_at)}</div>
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '12px' }}>Opened by{' '}
+                <MaskedValue value={selected.opened_by} initials cls="pi"
+                  subject={subjectOf(selected as unknown as { account_id?: string | null; partner_id?: string | null; user_id?: string | null }, selected.id, selected.id)}
+                  field={{ table: 'support_tickets', column: 'opened_by', label: 'who raised it' }}
+                  onRevealed={() => { void refresh() }} /> ·{selected.org} · {fmtDateTime(selected.opened_at)}</div>
               {selected.owner && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: '4px' }}>Owner: {selected.owner}</div>}
               {selected.breached && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--danger)', fontWeight: 600, marginTop: '4px' }}>SLA breached</div>}
               {selected.waiting_on_customer && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--info)', fontWeight: 600, marginTop: '4px' }}><Clock size={12} style={{ display: 'inline' }} /> Waiting on customer</div>}

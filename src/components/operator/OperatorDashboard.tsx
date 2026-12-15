@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
+import { piiSource } from '../../lib/piiRepo'
 import type { OperatorProfile, OperatorTicket, SettlementStatement, Category, OperatorListing } from '../../types'
 import { SectionCard, Table, Td, StatusPill, PriorityPill, fmtInt, Btn, PageHeader, RowActions, toast } from './shared'
 import { Callout } from '../OnboardingJourney'
@@ -80,7 +81,7 @@ export function OperatorDashboard(
     let live = true
     Promise.all([
       supabase.from('operator_profile').select('*').maybeSingle(),
-      supabase.from('support_tickets').select('*').order('sort_order'),
+      piiSource('support_tickets').then(src => supabase.from(src).select('*').order('sort_order')),
       supabase.from('settlement_statements').select('*').eq('status', 'pending').order('sort_order'),
       supabase.from('operator_monthly').select('*').order('sort_order'),
       supabase.from('operator_vertical_stats').select('*').order('sort_order'),

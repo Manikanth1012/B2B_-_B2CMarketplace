@@ -6,6 +6,7 @@
  */
 
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import type {
   ResourceSystem, NumberRange, RangeUse, HeldNumber, EsimProfile,
   NumberKind, Purpose, EsimState, Check,
@@ -89,7 +90,9 @@ export async function ageCheck(userId: string): Promise<{
     .select('name,on_network,network_since').eq('user_id', userId).maybeSingle()
   if (!data) return null
   const s = data as { name: string; on_network: boolean; network_since: string | null }
-  const { data: p } = await supabase.from('consumer_profile')
+  /* An operator without pii.view_pii gets the date of birth masked; the
+     allocation itself is checked in the database against the real one. */
+  const { data: p } = await supabase.from(await piiSource('consumer_profile'))
     .select('dob,dob_source').eq('user_id', userId).maybeSingle()
   const d = (p ?? {}) as { dob?: string | null; dob_source?: string | null }
   return {

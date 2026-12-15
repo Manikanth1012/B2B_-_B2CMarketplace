@@ -2,6 +2,7 @@
    never the client directly, so the rules in onboarding.ts sit on exactly one
    read path and one write path. */
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import { techStatus, canClearGate, nextGate, gateIdFor, buildJourney } from './onboarding'
 import type {
   GateRow, TaskRow, Endpoint, TestCall, SandboxRun, TechStatus,
@@ -27,13 +28,14 @@ export interface OnboardingSnapshot {
 }
 
 export async function loadOnboarding(partnerId: string): Promise<OnboardingSnapshot> {
+  const docsSrc = await piiSource('onboarding_documents')
   const [gatesRes, tasksRes, epRes, partnerRes, subRes, docRes] = await Promise.all([
     supabase.from('onboarding_gates').select('*').eq('partner_id', partnerId).order('gate_order'),
     supabase.from('onboarding_tasks').select('*').eq('partner_id', partnerId),
     supabase.from('partner_endpoints').select('*').eq('partner_id', partnerId).order('id'),
     supabase.from('partners').select('id,name').eq('id', partnerId).maybeSingle(),
     supabase.from('onboarding_submissions').select('*').eq('partner_id', partnerId),
-    supabase.from('onboarding_documents').select('*').eq('partner_id', partnerId).order('sort_order'),
+    supabase.from(docsSrc).select('*').eq('partner_id', partnerId).order('sort_order'),
   ])
 
   const errors: string[] = []
@@ -127,7 +129,7 @@ export async function clearGate(
      A state-changing write has to check what it actually changed, not
      just whether the request errored. */
   if (!next) {
-    const { data, error } = await supabase.from('partners').update({ status: 'live' }).eq('id', partnerId).select()
+    const { data, error } = await supabase.from('partners').update({ status: 'live' }).eq('id', partnerId).select('id')
     if (error) return { ok: false, reason: `Gate cleared, but the partner could not be published live: ${error.message}` }
     if (!data || data.length === 0) {
       return { ok: false, reason: 'Gate cleared, but the partner could not be published live: no row was updated (check that the partner exists and that write access is permitted).' }

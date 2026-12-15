@@ -12,6 +12,7 @@
  */
 
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import type { OrderRow, LineRow, PushRow } from './orderOps'
 
 const ORDER_NUM = ['total', 'subtotal', 'tax', 'discount', 'tax_rate', 'stage']
@@ -31,8 +32,9 @@ export interface OrderBook {
 }
 
 export async function loadOrderBook(): Promise<OrderBook> {
+  const ordersSrc = await piiSource('orders')
   const [o, l, c] = await Promise.all([
-    supabase.from('orders').select('*').order('created_at', { ascending: false }),
+    supabase.from(ordersSrc).select('*').order('created_at', { ascending: false }),
     supabase.from('order_items').select('*'),
     supabase.from('com_order').select('id,order_ref,product_name,state,failure_reason'),
   ])

@@ -5,6 +5,7 @@
  * and the translation of a database refusal into something a seller can act on.
  */
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import type { SellerOrder, SellerLine, DispatchRow, Check } from './fulfilment'
 import type { Part, PartState } from './orderParts'
 
@@ -28,8 +29,9 @@ export async function loadSellerOrders(partnerId: string): Promise<OrderBook> {
   /* RLS returns exactly the orders this seller supplies a line on, so there is
      no filter here to get wrong. `products` is asked separately because the
      seller needs to know which lines on a shared order are theirs. */
+  const ordersSrc = await piiSource('orders')
   const [o, mine] = await Promise.all([
-    supabase.from('orders').select('*').order('created_at', { ascending: false }),
+    supabase.from(ordersSrc).select('*').order('created_at', { ascending: false }),
     supabase.from('products').select('id').eq('partner_id', partnerId),
   ])
   if (o.error) return { ...EMPTY, loadError: `Your orders did not load (${o.error.message}).` }

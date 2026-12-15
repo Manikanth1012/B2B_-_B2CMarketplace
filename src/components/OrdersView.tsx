@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Package, Clock, Check, Truck, X, MapPin, CircleAlert as AlertCircle, LifeBuoy } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { piiSource } from '../lib/piiRepo'
 import { Dialog, StatusBadge } from './ui'
 import { Spinner } from './ui/Spinner'
 import { AccountPage } from './account/AccountPage'
@@ -70,7 +71,7 @@ export function OrdersView() {
 
   const loadOrders = useCallback(async () => {
     void loadPaymentCatalogue().then(c => setMethods(c.methods))
-    const { data } = await supabase.from('orders').select('*').order('created_at', { ascending: false })
+    const { data } = await supabase.from(await piiSource('orders')).select('*').order('created_at', { ascending: false })
     if (data) {
       const ords = data as Order[]
       setOrders(ords)

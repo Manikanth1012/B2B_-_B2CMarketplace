@@ -159,6 +159,32 @@ Still open:
 - **Follow-ups from 8b:** the seller Audit log entries, the shell's signed-in user ("Rajesh Kumar / Nimbus Sensors") and its search box are hard-coded; some Settlement figures hard-code "USD".
 - **Follow-up from 8a:** Partner Performance shows demo figures as the seller's own (`./data` and hard-coded numbers). Replace them with real data or "Couldn't load", as the dashboards do.
 
+## Spec 25 follow-ups: personal data (branch pii-masking, migration 20261215100000)
+
+- [ ] **Show is still missing on some operator screens.** Masked values show correctly there, but there is no Show beside them yet:
+  - Baskets (owner name and email);
+  - Numbers & SIMs: holder names, and the age check's date of birth, which reads `[hidden]` for a role without PII;
+  - Risk (buyer names);
+  - Disputes (buyer names);
+  - the Applications desk's documents and phone;
+  - Accounts' enterprise users.
+
+  Enterprise billing's account number is shown only on the business user's own profile, where they are the subject and always see it in full. No operator screen shows it.
+- [ ] **A hidden value comes back as null** (an audience set to Hidden), so the screen shows nothing and offers no Show. To fix it, return a marker the screen can recognise.
+- [ ] **Not tagged yet:**
+  - loyalty_members.name
+  - number_resource.holder_name
+  - support_tickets.messages
+  - enquiry_messages.author_name
+  - disputes.claimant
+  - application_answers.value
+  - enterprise_onboarding.document_paths (text[])
+  - operator_users (staff)
+  - api_applications.contact_*
+- [ ] **Speed.** Every tagged column of every row calls `pii_reveal` (volatile), plus one RLS check per row. Watch the Orders and Tickets lists as they grow.
+- [ ] **New columns.** After a migration adds a column to a tagged table, run `select public.pii_build_view('<table>')`, or the new column cannot be read through the API.
+- [ ] **Encryption at rest and right-to-erasure workflows**, from the spec's "Not changing" section.
+
 ## Paused 2026-12-01 (user asked to stop and save tokens for the week)
 
 Where everything stands; nothing half-merged on main:

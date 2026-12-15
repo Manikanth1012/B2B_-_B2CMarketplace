@@ -11,6 +11,7 @@
  * the status of the buyer's own orders.
  */
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import { isMissing } from './basketRepo'
 import type { Kept } from './basketRepo'
 import { DEFAULT_ACCOUNT_BANDS, DEFAULT_ORDER_BANDS } from './risk'
@@ -195,15 +196,16 @@ const flaggedAt = (r: FlaggedRow) => r.decided_at ?? r.scored_at
 export async function loadRiskBook(now: Date = new Date()): Promise<Kept<RiskBook>> {
   try {
     const since = new Date(now.getTime() - 30 * 86_400_000).toISOString()
+    const [ordersSrc, profilesSrc] = await Promise.all([piiSource('orders'), piiSource('consumer_profile')])
     const [heldOrders, flaggedScores, accounts, rules, settings, changes, profiles, companies] = await Promise.all([
-      supabase.from('orders').select(ORDER_COLS).eq('status', 'held'),
+      supabase.from(ordersSrc).select(ORDER_COLS).eq('status', 'held'),
       supabase.from('order_risk').select(SCORE_COLS).or(flaggedFilter(since)),
       supabase.from('account_risk').select('kind, id, score, band, reasons, scored_at').order('score', { ascending: false }),
       readEither(cols => supabase.from('risk_rules').select(cols).order('sort_order'), RULE_COLS_22, RULE_COLS),
       supabase.from('risk_settings').select('kind, review_at, hold_at'),
       readEither(cols => supabase.from('risk_rule_changes').select(cols).order('at', { ascending: false }).limit(50),
         `${CHANGE_COLS}, note`, CHANGE_COLS),
-      supabase.from('consumer_profile').select('user_id, name'),
+      supabase.from(profilesSrc).select('user_id, name'),
       supabase.from('enterprise_accounts').select('id, company'),
     ])
     const first = [heldOrders.error, flaggedScores.error, accounts.error, rules.error, settings.error, changes.error].find(Boolean)
@@ -237,7 +239,7 @@ export async function loadRiskBook(now: Date = new Date()): Promise<Kept<RiskBoo
     const fs = (flaggedScores.data ?? []) as Rec[]
     const flaggedIds = fs.map(s => String(s.order_id))
     const flaggedOrders = flaggedIds.length
-      ? await supabase.from('orders').select(ORDER_COLS).in('id', flaggedIds)
+      ? await supabase.from(ordersSrc).select(ORDER_COLS).in('id', flaggedIds)
       : { data: [] as Rec[], error: null }
     if (flaggedOrders.error) return fail(flaggedOrders.error)
     const orderOf = new Map(((flaggedOrders.data ?? []) as Rec[]).map(o => [String(o.id), o]))
@@ -253,7 +255,7 @@ export async function loadRiskBook(now: Date = new Date()): Promise<Kept<RiskBoo
       .eq('status', 'score_failed').gte('scored_at', since).order('scored_at', { ascending: false })
     if (!faults.error && (faults.data ?? []).length > 0) {
       const fr = (faults.data ?? []) as Rec[]
-      const fo = await supabase.from('orders').select(ORDER_COLS).in('id', fr.map(f => String(f.order_id)))
+      const fo = await supabase.from(ordersSrc).select(ORDER_COLS).in('id', fr.map(f => String(f.order_id)))
       const byId = new Map(((fo.data ?? []) as Rec[]).map(o => [String(o.id), o]))
       for (const f of fr) {
         const o = byId.get(String(f.order_id))

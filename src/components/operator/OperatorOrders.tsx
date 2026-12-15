@@ -5,6 +5,7 @@ import {
   Modal, FormField, TextInput, TextArea, Select, fmtInt, PageHeader, FilterBar, RowActions, fmtDateTime, ConfirmDialog,
 } from './shared'
 import { Tabs } from '../ui/Tabs'
+import { MaskedValue, subjectOf } from './MaskedValue'
 import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
 import { Pager, usePaging } from '../Pager'
@@ -250,7 +251,12 @@ function Exceptions({ book, today, onOpen }: {
               </Td>
               <Td style={{ maxWidth: '26ch' }}>
                 <div>{BUYER_LABEL[buyerKind(o)]}</div>
-                <div className="c-sub">{o.buyer_name ?? '—'}</div>
+                <div className="c-sub">
+                  <MaskedValue value={o.buyer_name} initials cls="pi" subject={subjectOf(o, o.order_ref)}
+                    field={{ table: 'orders', column: 'buyer_name', label: 'the buyer’s name' }}>
+                    {o.buyer_name ?? '—'}
+                  </MaskedValue>
+                </div>
                 {o.seller && <div className="c-sub">from {o.seller}</div>}
               </Td>
               <Td kind="num">

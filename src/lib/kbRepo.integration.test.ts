@@ -5,6 +5,7 @@
    operator ticket queue back both need a persona behind them. */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import { signIn, signOut } from './authRepo'
 import { loadKb, articleForView, raiseContentFeedback, CONTENT_FEEDBACK_CATEGORY } from './kbRepo'
 import type { KbArticle } from './kb'
@@ -81,7 +82,7 @@ describe('knowledge base round trip', () => {
   it('lands feedback in the operator queue under its own category', async () => {
     const res = await raiseContentFeedback({ article: testArticle, actor: 'test', org: ORG, note: 'Unclear' })
     expect(res.ok).toBe(true)
-    const { data } = await supabase.from('support_tickets').select('*').eq('org', ORG)
+    const { data } = await supabase.from(await piiSource('support_tickets')).select('*').eq('org', ORG)
     expect(data).toHaveLength(1)
     expect(data![0].category).toBe(CONTENT_FEEDBACK_CATEGORY)
     expect(data![0].subject).toContain('Test article')

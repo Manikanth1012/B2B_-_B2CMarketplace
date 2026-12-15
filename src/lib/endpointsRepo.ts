@@ -5,6 +5,7 @@
  * that really calls.
  */
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import type { Topic, Delivery } from './devPortal'
 import { nextCallId, nextEndpointId } from './endpoints'
 import type { Endpoint, TestCall, EndpointDraft, TestResult, Check } from './endpoints'
@@ -193,7 +194,8 @@ async function whoAmI(): Promise<string> {
   const { data } = await supabase.auth.getUser()
   const email = data.user?.email
   if (!email) return 'A seller'
-  const { data: rows } = await supabase.from('partner_users').select('name').eq('email', email).limit(1)
+  /* A seller reads their own users unmasked through the protected view. */
+  const { data: rows } = await supabase.from(await piiSource('partner_users')).select('name').eq('email', email).limit(1)
   return (rows?.[0] as { name: string } | undefined)?.name ?? email
 }
 

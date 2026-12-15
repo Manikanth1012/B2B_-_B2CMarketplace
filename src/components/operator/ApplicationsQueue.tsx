@@ -31,6 +31,7 @@ import { Check as CheckIcon, Clock, FileText, Inbox, X, CircleAlert as AlertIcon
 import {
   SectionCard, EmptyState, Btn, Modal, FormField, TextArea, StatusPill, toast,
 } from './shared'
+import { MaskedValue } from './MaskedValue'
 import { Callout } from '../OnboardingJourney'
 import { GATES } from '../../lib/onboarding'
 import {
@@ -262,7 +263,9 @@ function Detail({ app, fields, answers, kinds, documents, onDecide }: {
         <div>
           <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 800, color: 'var(--text)' }}>{app.company}</h3>
           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '3px' }}>
-            {app.id} · {app.contact_name} · {app.email} · {app.phone}
+            {app.id} · {app.contact_name} ·{' '}
+            <MaskedValue value={app.email} cls="pi" subject={{ kind: 'application', id: app.id, label: app.company }}
+              field={{ table: 'applications', column: 'email', label: 'the applicant’s email' }} /> · {app.phone}
           </div>
         </div>
         <StatusPill status={

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { MapPin, Plus, Trash2, Check } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { piiSource } from '../lib/piiRepo'
 import {
   orderedAddresses, validateAddress, canDelete, formatAddress,
   type Address, type AddressDraft,
@@ -20,7 +21,7 @@ export function AddressBookCard({ showToast }: { showToast: (m: string) => void 
   const [removingId, setRemovingId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
-    const { data } = await supabase.from('consumer_addresses').select('*')
+    const { data } = await supabase.from(await piiSource('consumer_addresses')).select('*')
     if (data) setAddresses(data as Address[])
   }, [])
 

@@ -6,6 +6,7 @@
  * `.env` — and CI is exactly that environment, on purpose.
  */
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import type { Currency, Market } from './money'
 import { issuerFor, advertQueryFor } from './billTemplate'
 import { pickBillAdvert } from './billAdvertRepo'
@@ -24,6 +25,7 @@ import type { BillBook } from './consumerBillDoc'
  * record would otherwise be seven identical reads of the same template.
  */
 export async function loadBillBook(bills: readonly ConsumerBill[] = []): Promise<BillBook> {
+  const [profileSrc, addressSrc] = await Promise.all([piiSource('consumer_profile'), piiSource('consumer_addresses')])
   const [secRes, tplRes, tsRes, asgRes, issRes, profRes, addrRes, memRes, ledRes, banRes, curRes, mktRes, clrRes, regRes] =
     await Promise.all([
       supabase.from('invoice_sections').select('*').order('sort_order'),
@@ -38,8 +40,8 @@ export async function loadBillBook(bills: readonly ConsumerBill[] = []): Promise
       /* Their own profile, whoever they are — RLS narrows it. The demo row's
          id was hard-coded here, so a registered shopper's bill carried Priya
          Raman's name and address. */
-      supabase.from('consumer_profile').select('*').maybeSingle(),
-      supabase.from('consumer_addresses').select('*').eq('is_default', true).maybeSingle(),
+      supabase.from(profileSrc).select('*').maybeSingle(),
+      supabase.from(addressSrc).select('*').eq('is_default', true).maybeSingle(),
       supabase.from('loyalty_members').select('*').eq('kind', 'consumer'),
       supabase.from('loyalty_ledger').select('*'),
       /* `public_banners`, not `operator_banners`. The second is operator-only,

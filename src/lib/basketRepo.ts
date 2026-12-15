@@ -10,6 +10,7 @@
  * the operator screen saying it is not set up yet. Rules live in baskets.ts.
  */
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import type { BasketLine } from './requisitionBasket'
 import { lineToSave, cartUnitPrice } from './baskets'
 import type { KeptBasket, KeptLine } from './baskets'
@@ -183,16 +184,17 @@ const num = (v: unknown): number | null => (v === null || v === undefined || !Nu
 /** Every kept basket, for the operator: business baskets with their owners, and shoppers' carts. */
 export async function loadWatchedBaskets(): Promise<Kept<WatchedBaskets>> {
   try {
+    const [usersSrc, profilesSrc] = await Promise.all([piiSource('enterprise_users'), piiSource('consumer_profile')])
     const [bk, members, accounts, cart, reminders, profiles] = await Promise.all([
       supabase.from('requisition_baskets')
         .select('id, account_id, user_id, currency, updated_at, reminded_at, lines:requisition_basket_lines(id, product_id, name, quantity, unit_price, stock_note, was_quantity, bundle_selection_id, sort_order)')
         .order('updated_at', { ascending: false }),
-      supabase.from('enterprise_users').select('user_id, account_id, name, email'),
+      supabase.from(usersSrc).select('user_id, account_id, name, email'),
       supabase.from('enterprise_accounts').select('id, company, market'),
       supabase.from('cart_items')
         .select('id, user_id, product_id, quantity, saved, created_at, updated_at, stock_note, was_quantity, bundle_selection_id, product:products(name, price, currency)'),
       supabase.from('cart_reminders').select('user_id, reminded_at'),
-      supabase.from('consumer_profile').select('user_id, name, email, currency, market'),
+      supabase.from(profilesSrc).select('user_id, name, email, currency, market'),
     ])
     const first = [bk.error, cart.error, reminders.error].find(Boolean)
     if (first) return fail(first)

@@ -14,6 +14,7 @@
  */
 
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import type { DisputeRow, DisputeOutcome, DisputeKind } from './disputes'
 
 const NUM = ['amount', 'sort_order']
@@ -45,9 +46,10 @@ export interface DisputeBook {
 }
 
 export async function loadDisputeBook(): Promise<DisputeBook> {
+  const ordersSrc = await piiSource('orders')
   const [d, o, i, s, n] = await Promise.all([
     supabase.from('disputes').select('*').order('raised', { ascending: false }),
-    supabase.from('orders').select('order_ref,buyer_name,seller,total,currency,status'),
+    supabase.from(ordersSrc).select('order_ref,buyer_name,seller,total,currency,status'),
     supabase.from('enterprise_invoices').select('id,account_id,period,total,currency,status,due'),
     supabase.from('settlement_statements').select('id,partner_name,period,net,currency,status,disputed'),
     supabase.from('settlement_note').select('id,partner_id,kind,reason_id,amount,currency,state,detail'),

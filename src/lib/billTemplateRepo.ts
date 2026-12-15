@@ -12,6 +12,7 @@
  * their seller documents have no reward figures to print, not from a customer.
  */
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import { markFor } from './money'
 import {
   type Section, type Template, type TemplateSection, type Assignment, type Issuer,
@@ -121,6 +122,7 @@ async function loadSamples(
   issuer: Issuer | null, templates: readonly Template[], assignments: readonly Assignment[],
   placed: { adverts: readonly BillAdvert[]; banners: readonly AdvertBanner[] } | null,
 ): Promise<Record<Audience, BillFacts | null>> {
+  const [profileSrc, addressSrc] = await Promise.all([piiSource('consumer_profile'), piiSource('consumer_addresses')])
   const [bills, invoices, lines, statements, banners, profile, address, account, member, ledger,
          clearance, regimes, taxLabels] =
     await Promise.all([
@@ -136,8 +138,8 @@ async function loadSamples(
          against — not whoever happens to be signed in, which for an operator is
          nobody. The other call sites of this table are the shopper's own row
          and do not filter. */
-      supabase.from('consumer_profile').select('*').eq('id', 'me').maybeSingle(),
-      supabase.from('consumer_addresses').select('*').eq('is_default', true).maybeSingle(),
+      supabase.from(profileSrc).select('*').eq('id', 'me').maybeSingle(),
+      supabase.from(addressSrc).select('*').eq('is_default', true).maybeSingle(),
       supabase.from('enterprise_accounts').select('*').eq('id', 'ENT-2007').maybeSingle(),
       supabase.from('loyalty_members').select('*').eq('kind', 'consumer'),
       supabase.from('loyalty_ledger').select('*'),

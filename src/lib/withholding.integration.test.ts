@@ -14,6 +14,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import { signIn, signOut } from './authRepo'
 import { loadWithholdingPositions } from './settlementCycleRepo'
 import {
@@ -35,7 +36,7 @@ beforeAll(async () => {
   expect(pos.loadError, pos.loadError ?? '').toBeUndefined()
   rules = pos.rules
   payees = pos.payees
-  const { data } = await supabase.from('partner_bank').select('*')
+  const { data } = await supabase.from(await piiSource('partner_bank')).select('*')
   banks = (data ?? []) as BankAccount[]
   expect(rules.length).toBeGreaterThan(0)
   expect(payees.length).toBeGreaterThan(0)

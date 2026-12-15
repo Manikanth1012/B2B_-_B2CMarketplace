@@ -7,6 +7,7 @@
 
 import { bundleColumns } from './bundleLines'
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import { loadPriceBook, loadCopyBook, describeIn } from './moneyRepo'
 import {
   needFor, policyNoteFor, validateDecision, validateRequisition, requisitionTotal, money,
@@ -119,9 +120,10 @@ export async function loadAccount(): Promise<AccountBook> {
   const { data: session } = await supabase.auth.getUser()
   const uid = session.user?.id ?? null
 
+  const usersSrc = await piiSource('enterprise_users')
   const [a, u, ro, c, p, r, l, s, i, il, mc, fx, cp, apr, abr, apf] = await Promise.all([
     supabase.from('enterprise_accounts').select('*').maybeSingle(),
-    supabase.from('enterprise_users').select('*').order('sort_order'),
+    supabase.from(usersSrc).select('*').order('sort_order'),
     supabase.from('enterprise_roles').select('*').order('sort_order'),
     supabase.from('enterprise_cost_centres').select('*').order('sort_order'),
     supabase.from('enterprise_approval_policy').select('*').maybeSingle(),

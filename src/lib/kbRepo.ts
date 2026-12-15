@@ -107,7 +107,7 @@ export async function raiseContentFeedback(
        `.messages.map(...)` (see OperatorTickets.handleReply, which writes this same column
        correctly and is the pattern to match). */
     messages: [{ who: actor, when: new Date().toISOString(), text: note }],
-  }).select()
+  }).select('id')
   if (error) return { ok: false, reason: `Could not send that: ${error.message}` }
   return { ok: true, ticketId: id }
 }

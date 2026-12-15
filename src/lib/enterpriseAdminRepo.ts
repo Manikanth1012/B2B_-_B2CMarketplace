@@ -8,6 +8,7 @@
    a refusal cannot be skipped by talking to the API directly. */
 
 import { supabase } from './supabase'
+import { piiSource } from './piiRepo'
 import {
   validateInvite, validateRoleChange, validateStatusChange, validateRole,
   validateRoleDelete, validateDelegate, roleName,
@@ -44,11 +45,12 @@ export async function loadAdmin(): Promise<AdminBook> {
   const { data: session } = await supabase.auth.getUser()
   const uid = session.user?.id ?? null
 
+  const [usersSrc, billingSrc] = await Promise.all([piiSource('enterprise_users'), piiSource('enterprise_billing')])
   const [u, r, s, b, o] = await Promise.all([
-    supabase.from('enterprise_users').select('*').order('sort_order'),
+    supabase.from(usersSrc).select('*').order('sort_order'),
     supabase.from('enterprise_roles').select('*').order('sort_order'),
     supabase.from('enterprise_sessions').select('*').order('sort_order'),
-    supabase.from('enterprise_billing').select('*').maybeSingle(),
+    supabase.from(billingSrc).select('*').maybeSingle(),
     supabase.from('enterprise_onboarding').select('*').order('sort_order'),
   ])
 

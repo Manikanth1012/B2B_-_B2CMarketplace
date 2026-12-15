@@ -5,6 +5,8 @@
    file is the only place that writes any of it. */
 
 import { supabase } from './supabase'
+import { isMissingObject, piiSource } from './piiRepo'
+import { isMasked } from './pii'
 import { currentEmail } from './authRepo'
 import {
   validateContact, canRemoveContact, validateBankChange, validateProfile,
@@ -54,11 +56,14 @@ export interface MyDetails {
 }
 
 export async function loadMyDetails(partnerId: string): Promise<MyDetails> {
+  const [usersSrc, contactsSrc, bankSrc] = await Promise.all([
+    piiSource('partner_users'), piiSource('partner_contacts'), piiSource('partner_bank'),
+  ])
   const [email, users, contacts, bankRes, gl] = await Promise.all([
     currentEmail(),
-    supabase.from('partner_users').select('*').eq('partner_id', partnerId).order('sort_order'),
-    supabase.from('partner_contacts').select('*').eq('partner_id', partnerId).order('sort_order'),
-    supabase.from('partner_bank').select('*').eq('partner_id', partnerId).maybeSingle(),
+    supabase.from(usersSrc).select('*').eq('partner_id', partnerId).order('sort_order'),
+    supabase.from(contactsSrc).select('*').eq('partner_id', partnerId).order('sort_order'),
+    supabase.from(bankSrc).select('*').eq('partner_id', partnerId).maybeSingle(),
     supabase.from('partner_golive').select('*').eq('partner_id', partnerId),
   ])
 
@@ -148,9 +153,10 @@ export async function restoreColleague(who: PartnerUser): Promise<Result> {
 }
 
 export async function loadPartnerSettlement(partnerId: string): Promise<PartnerSettlement> {
+  const [bankSrc, contactsSrc] = await Promise.all([piiSource('partner_bank'), piiSource('partner_contacts')])
   const [bankRes, contacts, gl] = await Promise.all([
-    supabase.from('partner_bank').select('*').eq('partner_id', partnerId).maybeSingle(),
-    supabase.from('partner_contacts').select('*').eq('partner_id', partnerId).order('sort_order'),
+    supabase.from(bankSrc).select('*').eq('partner_id', partnerId).maybeSingle(),
+    supabase.from(contactsSrc).select('*').eq('partner_id', partnerId).order('sort_order'),
     supabase.from('partner_golive').select('*').eq('partner_id', partnerId),
   ])
   const errors: string[] = []
@@ -392,6 +398,18 @@ export async function confirmBankChange(
 ): Promise<Result> {
   if (bank.pending_status !== 'submitted') {
     return { ok: false, reason: 'There is no change waiting on this account.' }
+  }
+  /* Spec 25: the database promotes the pending values itself, from the row.
+     What this screen read may be masked (`•••• 1234`), and must never be
+     written back as the account settlements pay to. */
+  const rpc = await supabase.rpc('confirm_partner_bank_change', { p_partner_id: bank.partner_id, p_by: by })
+  if (!rpc.error) return { ok: true, note: 'Confirmed. The next settlement run pays to the new account.' }
+  if (!isMissingObject(rpc.error)) return { ok: false, reason: `That was not confirmed: ${rpc.error.message}` }
+
+  /* Before 20261215100000 there is no function, and nothing is masked: the
+     values on screen are the real ones. */
+  if (isMasked(bank.pending_account) || isMasked(bank.pending_holder, { initials: true })) {
+    return { ok: false, reason: 'The requested details are masked for you, so they cannot be confirmed from here.' }
   }
   const today = new Date().toISOString().slice(0, 10)
   const { error } = await supabase.from('partner_bank').update({
