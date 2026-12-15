@@ -21,6 +21,10 @@ export function OperatorRoles() {
   const [removingUser, setRemovingUser] = useState<OperatorUser | null>(null)
   const [addUserModal, setAddUserModal] = useState(false)
   const [editUser, setEditUser] = useState<OperatorUser | null>(null)
+  /* Linking a person's row to their login, by the login's email: the row's
+     own email unless the login uses another. */
+  const [linking, setLinking] = useState<{ user: OperatorUser; email: string } | null>(null)
+  const [linkProblem, setLinkProblem] = useState<string | null>(null)
   /* What the console actually has. The form used to ask an operator to type
      these from memory into a comma-separated box, with nothing offering the
      values and nothing checking them. */
@@ -71,10 +75,15 @@ export function OperatorRoles() {
     await refreshRoles()
   }
 
-  const handleLinkUser = async (u: OperatorUser) => {
-    const { error } = await supabase.rpc('link_operator_login', { p_operator_user: u.id, p_email: null })
-    if (error) { toast(error.message, 'error'); return }
-    toast(`${u.name} is linked to the login for ${u.email}`)
+  const handleLinkUser = async () => {
+    if (!linking) return
+    const email = linking.email.trim()
+    if (!email.includes('@')) { setLinkProblem('Enter the email the login signs in with.'); return }
+    setLinkProblem(null)
+    const { error } = await supabase.rpc('link_operator_login', { p_operator_user: linking.user.id, p_email: email })
+    if (error) { setLinkProblem(error.message); return }
+    toast(`${linking.user.name} is linked to the login for ${email}`)
+    setLinking(null)
     await refreshUsers()
   }
 
@@ -131,7 +140,8 @@ export function OperatorRoles() {
 
       {tab === 'roles' && (
         <div role="tabpanel" id="roles-panel-roles" aria-labelledby="roles-panel-roles-tab">
-        <SectionCard title="Role Matrix" subtitle="13 roles · Built-ins can be edited but not deleted">
+        <SectionCard title="Role Matrix"
+          subtitle="Built-ins can be edited but not deleted. Changing a role needs Roles; nobody changes the role they hold, so the role holding Roles is changed only by another holder of Roles, or by a migration.">
           {roles.length === 0 ? <EmptyState message="No roles defined" /> : (
             <><Table headers={['Role', 'Description', 'Assigned', 'Audit Scope', 'Capabilities', 'Actions']}>
               {rolesPage.rows.map(r => {
@@ -184,7 +194,7 @@ export function OperatorRoles() {
                       { id: 'edit', label: 'Edit', variant: 'secondary', srOnly: u.name, onClick: () => setEditUser(u) },
                       /* Access follows the login this row is linked to, never
                          the email (spec 25): a row with no link holds no role. */
-                      u.user_id === null && { id: 'link', label: 'Link login', srOnly: u.name, onClick: () => { void handleLinkUser(u) } },
+                      u.user_id === null && { id: 'link', label: 'Link login', srOnly: u.name, onClick: () => { setLinkProblem(null); setLinking({ user: u, email: u.email }) } },
                       { id: 'remove', label: 'Remove', variant: 'danger', srOnly: u.name, onClick: () => setRemovingUser(u) },
                     ]} />
                   </Td>
@@ -208,6 +218,18 @@ export function OperatorRoles() {
         message={`${removingUser?.name ?? 'This user'} will be removed from the operator team. This can't be undone.`}
         confirmLabel="Remove user" danger />
       {(editRole || addRoleModal) && <RoleModal role={editRole} caps={caps} cats={cats} onClose={() => { setEditRole(null); setAddRoleModal(false) }} onSave={handleSaveRole} />}
+      <Modal open={linking !== null} onClose={() => setLinking(null)} title={`Link ${linking?.user.name ?? ''} to a login`}
+        footer={<>
+          <Btn variant="secondary" size="sm" onClick={() => setLinking(null)}>Cancel</Btn>
+          <Btn size="sm" onClick={() => { void handleLinkUser() }}>Link login</Btn>
+        </>}>
+        <FormField label="Login email" required
+          hint="The email the person signs in with. It must be one confirmed operator login; access then follows that login, not this email.">
+          <TextInput aria-label="Login email" type="email" value={linking?.email ?? ''}
+            onChange={e => setLinking(l => (l ? { ...l, email: e.target.value } : l))} />
+        </FormField>
+        {linkProblem && <p role="alert" className="c-masked__problem">{linkProblem}</p>}
+      </Modal>
       {(editUser || addUserModal) && <UserModal user={editUser} roles={roles} onClose={() => { setEditUser(null); setAddUserModal(false) }} onSave={handleSaveUser} />}
     </div>
   )
