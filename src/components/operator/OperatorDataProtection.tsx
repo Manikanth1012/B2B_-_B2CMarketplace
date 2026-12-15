@@ -357,7 +357,8 @@ function AccessTab({ snap, onSaid, onChanged }: {
      is the requester's own, once a pii grant is approved (it logs the reads,
      after which the masked screens show the values). */
   const mine = (g: UnmaskGrant) => !!snap.me?.id && g.requested_by === snap.me.id
-  const canDecide = (g: UnmaskGrant) => snap.me?.canPii !== false && !mine(g)
+  /* Only once the signed-in operator is known: unknown is not allowed. */
+  const canDecide = (g: UnmaskGrant) => !!snap.me?.id && snap.me.canPii && !mine(g)
   const open = async (g: UnmaskGrant) => {
     const res = await openGrant(g.id)
     onSaid(res.ok

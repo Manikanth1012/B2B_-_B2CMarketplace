@@ -5,7 +5,7 @@ import {
   MINUTES_LABEL, UNMASK_MINUTES, isMasked, needsApproval, unmaskProblem,
 } from '../../lib/pii'
 import type { PiiClass, SubjectKind, UnmaskMinutes, UnmaskScope } from '../../lib/pii'
-import { openGrant, requestUnmask } from '../../lib/piiRepo'
+import { grantStatus, openGrant, requestUnmask } from '../../lib/piiRepo'
 import type { PiiTable } from '../../lib/piiRepo'
 
 /* Spec 25. A value the database masked, with "Show" beside it: a reason, a
@@ -53,7 +53,8 @@ export function MaskedValue({ value, subject, field, cls, initials, cityOnly, on
   /* The pending pii request, which Open turns into a shown value once a
      second operator has approved it. */
   const [waiting, setWaiting] = useState<string | null>(null)
-  const [stillWaiting, setStillWaiting] = useState(false)
+  /* What Open found: still pending, refused, revoked, expired, or an error. */
+  const [outcome, setOutcome] = useState<{ tone: 'warning' | 'danger'; text: string } | null>(null)
   /* Granted where the screen has no way to read again: said, and shown on the next load. */
   const [granted, setGranted] = useState(false)
   const masked = isMasked(value, { initials, cityOnly })
@@ -65,20 +66,31 @@ export function MaskedValue({ value, subject, field, cls, initials, cityOnly, on
     if (onRevealed) onRevealed()
     else setGranted(true)
   }
+  /* Open asks where the request stands first, so a refusal or an expiry is
+     said as such and Show is offered again; only an active one is opened. */
   const tryOpen = async () => {
     if (!waiting) return
+    const st = await grantStatus(waiting)
+    if (!st.ok) { setOutcome({ tone: 'danger', text: st.reason }); return }
+    if (st.value === 'pending') { setOutcome({ tone: 'warning', text: 'Still waiting for approval' }); return }
+    if (st.value !== 'active') {
+      setWaiting(null)
+      setOutcome({ tone: 'danger', text: st.value === 'refused' ? 'Refused' : st.value === 'revoked' ? 'Revoked' : 'Expired' })
+      return
+    }
     const res = await openGrant(waiting)
-    if (res.ok) { setWaiting(null); setStillWaiting(false); revealed() }
-    else setStillWaiting(true)
+    if (res.ok) { setWaiting(null); setOutcome(null); revealed() }
+    else setOutcome({ tone: 'danger', text: res.reason })
   }
   const who = `${field?.label ?? 'this value'}${subject.label ? ` for ${subject.label}` : ''}`
 
   return (
     <span className="c-masked">
       <span className="c-masked__value">{shown}</span>
+      {outcome && <StatusBadge tone={outcome.tone}>{outcome.text}</StatusBadge>}
       {waiting && (
         <>
-          <StatusBadge tone="warning">{stillWaiting ? 'Still waiting for approval' : 'Waiting for approval'}</StatusBadge>
+          {!outcome && <StatusBadge tone="warning">Waiting for approval</StatusBadge>}
           <button type="button" className="c-masked__show" onClick={() => { void tryOpen() }} aria-label={`Open ${who}`}>
             Open
           </button>
@@ -95,6 +107,7 @@ export function MaskedValue({ value, subject, field, cls, initials, cityOnly, on
           onClose={() => setOpen(false)}
           onDone={(status, id) => {
             setOpen(false)
+            setOutcome(null)
             if (status === 'pending') setWaiting(id)
             else revealed()
           }} />

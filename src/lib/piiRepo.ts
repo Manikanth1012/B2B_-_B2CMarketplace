@@ -12,6 +12,7 @@
  * value: only a database with the migration can answer `[hidden]`.
  */
 import { supabase } from './supabase'
+import { grantState } from './pii'
 import type { PiiClass, PiiKind, PiiRule, SubjectKind, UnmaskScope, UnmaskMinutes } from './pii'
 
 export type PiiTable =
@@ -225,6 +226,15 @@ export async function requestUnmask(req: UnmaskRequest): Promise<Done<UnmaskResu
     if (opened.error) return fail(opened.error)
   }
   return { ok: true, value }
+}
+
+/** Where one request stands, read off the clock: pending, active, expired,
+    refused or revoked. */
+export async function grantStatus(id: string): Promise<Done<'pending' | 'active' | 'expired' | 'refused' | 'revoked'>> {
+  const { data, error } = await supabase.from('pii_unmask_grants').select('status, expires_at').eq('id', id).maybeSingle()
+  if (error) return fail(error)
+  if (!data) return { ok: false, reason: 'That request is no longer on record.' }
+  return { ok: true, value: grantState(data as { status: 'pending' | 'active' | 'refused' | 'revoked'; expires_at: string | null }) }
 }
 
 /** Open an approved pii grant of one's own, so its values show. */

@@ -71,6 +71,13 @@ export function OperatorRoles() {
     await refreshRoles()
   }
 
+  const handleLinkUser = async (u: OperatorUser) => {
+    const { error } = await supabase.rpc('link_operator_login', { p_operator_user: u.id, p_email: null })
+    if (error) { toast(error.message, 'error'); return }
+    toast(`${u.name} is linked to the login for ${u.email}`)
+    await refreshUsers()
+  }
+
   const handleDeleteUser = async (id: string) => {
     const { error } = await supabase.from('operator_users').delete().eq('id', id)
     if (error) { toast(error.message, 'error'); return }
@@ -164,7 +171,10 @@ export function OperatorRoles() {
               {usersPage.rows.map(u => (
                 <tr key={u.id}>
                   <Td kind="text" clamp={2} title={u.name}>{u.name}</Td>
-                  <Td kind="text" clamp={2} title={u.email}>{u.email}</Td>
+                  <Td kind="text" clamp={2} title={u.email}>
+                    {u.email}
+                    {u.user_id === null && <div><StatusBadge tone="warning">No login linked</StatusBadge></div>}
+                  </Td>
                   <Td kind="text" nowrap>{u.role_name}</Td>
                   <Td kind="status">{u.mfa_enabled ? <StatusBadge tone="success">Enabled</StatusBadge> : <StatusBadge tone="neutral">Off</StatusBadge>}</Td>
                   <Td kind="status"><StatusPill status={u.status} /></Td>
@@ -172,6 +182,9 @@ export function OperatorRoles() {
                   <Td>
                     <RowActions label={u.name} actions={[
                       { id: 'edit', label: 'Edit', variant: 'secondary', srOnly: u.name, onClick: () => setEditUser(u) },
+                      /* Access follows the login this row is linked to, never
+                         the email (spec 25): a row with no link holds no role. */
+                      u.user_id === null && { id: 'link', label: 'Link login', srOnly: u.name, onClick: () => { void handleLinkUser(u) } },
                       { id: 'remove', label: 'Remove', variant: 'danger', srOnly: u.name, onClick: () => setRemovingUser(u) },
                     ]} />
                   </Td>

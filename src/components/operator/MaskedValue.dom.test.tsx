@@ -6,35 +6,62 @@ import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 vi.mock('../../lib/supabase', () => ({ supabase: {} }))
-const repo = vi.hoisted(() => ({ requestUnmask: vi.fn(), openGrant: vi.fn() }))
+const repo = vi.hoisted(() => ({ requestUnmask: vi.fn(), openGrant: vi.fn(), grantStatus: vi.fn() }))
 vi.mock('../../lib/piiRepo', () => repo)
 
 import { MaskedValue, subjectOf } from './MaskedValue'
 import { chooseOption } from '../ui/Dropdown.testing'
 
-afterEach(() => { cleanup(); repo.requestUnmask.mockReset(); repo.openGrant.mockReset() })
+afterEach(() => { cleanup(); repo.requestUnmask.mockReset(); repo.openGrant.mockReset(); repo.grantStatus.mockReset() })
 
 const field = { table: 'orders' as const, column: 'buyer_email', label: 'the email' }
 
+async function askForIban(onRevealed?: () => void) {
+  repo.requestUnmask.mockResolvedValue({ ok: true, value: { id: 'g7', status: 'pending', class: 'pii', expires_at: null, existing: false } })
+  const user = userEvent.setup()
+  render(<MaskedValue value="•••• 6819" cls="pii" subject={{ kind: 'seller', id: 'P-1' }} onRevealed={onRevealed}
+    field={{ table: 'partner_bank', column: 'iban', label: 'the IBAN' }} />)
+  await user.click(screen.getByRole('button', { name: /show the iban/i }))
+  await user.type(screen.getByLabelText('Reason'), 'Payout bounced, checking the account')
+  await user.click(screen.getByRole('button', { name: 'Ask for approval' }))
+  return user
+}
+
 describe('an approved PII request', () => {
   it('is opened from the value itself: still waiting until approved, then shown', async () => {
-    repo.requestUnmask.mockResolvedValue({ ok: true, value: { id: 'g7', status: 'pending', class: 'pii', expires_at: null, existing: false } })
-    repo.openGrant
-      .mockResolvedValueOnce({ ok: false, reason: 'This grant is not active.' })
-      .mockResolvedValueOnce({ ok: true, value: undefined })
+    repo.grantStatus
+      .mockResolvedValueOnce({ ok: true, value: 'pending' })
+      .mockResolvedValueOnce({ ok: true, value: 'active' })
+    repo.openGrant.mockResolvedValue({ ok: true, value: undefined })
     const onRevealed = vi.fn()
-    const user = userEvent.setup()
-    render(<MaskedValue value="•••• 6819" cls="pii" subject={{ kind: 'seller', id: 'P-1' }} onRevealed={onRevealed}
-      field={{ table: 'partner_bank', column: 'iban', label: 'the IBAN' }} />)
-    await user.click(screen.getByRole('button', { name: /show the iban/i }))
-    await user.type(screen.getByLabelText('Reason'), 'Payout bounced, checking the account')
-    await user.click(screen.getByRole('button', { name: 'Ask for approval' }))
+    const user = await askForIban(onRevealed)
     await user.click(await screen.findByRole('button', { name: /open the iban/i }))
-    expect(repo.openGrant).toHaveBeenLastCalledWith('g7')
     expect(await screen.findByText('Still waiting for approval')).toBeTruthy()
+    expect(repo.openGrant).not.toHaveBeenCalled()
     expect(onRevealed).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: /open the iban/i }))
+    expect(repo.openGrant).toHaveBeenLastCalledWith('g7')
     expect(onRevealed).toHaveBeenCalled()
+  })
+
+  it('says Refused or Expired, and offers Show again', async () => {
+    repo.grantStatus.mockResolvedValueOnce({ ok: true, value: 'refused' })
+    const user = await askForIban()
+    await user.click(await screen.findByRole('button', { name: /open the iban/i }))
+    expect(await screen.findByText('Refused')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /show the iban/i })).toBeTruthy()
+    cleanup()
+    repo.grantStatus.mockResolvedValueOnce({ ok: true, value: 'expired' })
+    const again = await askForIban()
+    await again.click(await screen.findByRole('button', { name: /open the iban/i }))
+    expect(await screen.findByText('Expired')).toBeTruthy()
+  })
+
+  it('says what went wrong when the status cannot be read', async () => {
+    repo.grantStatus.mockResolvedValueOnce({ ok: false, reason: 'That request is no longer on record.' })
+    const user = await askForIban()
+    await user.click(await screen.findByRole('button', { name: /open the iban/i }))
+    expect(await screen.findByText('That request is no longer on record.')).toBeTruthy()
   })
 
   it('offers Show on an address cut down to its city, and on a ticket with nobody behind it', () => {

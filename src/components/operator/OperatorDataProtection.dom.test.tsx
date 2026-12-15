@@ -63,7 +63,7 @@ describe('Data protection', () => {
   })
 
   it('approves a waiting request on the Access tab, and shows the access log', async () => {
-    repo.loadDataProtection.mockResolvedValue(SNAP)
+    repo.loadDataProtection.mockResolvedValue({ ...SNAP, me: { id: 'u-1', canPii: true } })
     repo.approveUnmask.mockResolvedValue({ ok: true, value: undefined })
     const user = userEvent.setup()
     render(<OperatorDataProtection />)
@@ -77,8 +77,16 @@ describe('Data protection', () => {
     expect(await screen.findByRole('status')).toBeTruthy()
   })
 
-  it('shows what the database refused', async () => {
+  it('hides Approve and Refuse until the signed-in operator is known', async () => {
     repo.loadDataProtection.mockResolvedValue(SNAP)
+    const user = userEvent.setup()
+    render(<OperatorDataProtection />)
+    await user.click(await screen.findByRole('tab', { name: /Access/ }))
+    expect(within(screen.getByRole('region', { name: 'Waiting for approval' })).queryByRole('button', { name: /Approve/ })).toBeNull()
+  })
+
+  it('shows what the database refused', async () => {
+    repo.loadDataProtection.mockResolvedValue({ ...SNAP, me: { id: 'u-1', canPii: true } })
     repo.approveUnmask.mockResolvedValue({ ok: false, reason: 'A second operator has to approve your own request.' })
     const user = userEvent.setup()
     render(<OperatorDataProtection />)
