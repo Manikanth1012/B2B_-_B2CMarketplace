@@ -1,15 +1,15 @@
 import { useState, useEffect, useCallback } from 'react'
-import { TriangleAlert as AlertTriangle, Mail, Phone } from 'lucide-react'
-import { Modal, FormField, TextArea, Btn, toast, fmtDate } from './shared'
+import { Eye, Lock, TriangleAlert as AlertTriangle, Mail, Phone } from 'lucide-react'
+import { Modal, FormField, TextArea, TextInput, Btn, toast, fmtDate } from './shared'
 import { Callout } from '../OnboardingJourney'
 import { MaskedValue } from './MaskedValue'
 import { isMasked } from '../../lib/pii'
 import {
-  loadPartnerSettlement, confirmBankChange, rejectBankChange,
+  loadPartnerSettlement, logBankReveal, confirmBankChange, rejectBankChange,
 } from '../../lib/partnerDetailsRepo'
 import type { PartnerSettlement } from '../../lib/partnerDetailsRepo'
 import {
-  maskAccount, maskTaxId, showLocalCode, taxPosition, pendingChange, contactGaps,
+  maskAccount, maskIban, maskTaxId, showLocalCode, taxPosition, pendingChange, contactGaps,
   groupByPurpose, PURPOSE_SPEC,
 } from '../../lib/partnerDetails'
 
@@ -30,9 +30,14 @@ export function PartnerSettlementTab({ partnerId, partnerName, country }: {
 }) {
   const [snap, setSnap] = useState<PartnerSettlement | null>(null)
   const [refusing, setRefusing] = useState(false)
+  /* The account number and IBAN stay masked on screen even for a role that
+     may see them; "Show in full" reveals them for this visit, with a logged
+     reason (spec 25, R10: the behaviour this screen always had). */
+  const [revealed, setRevealed] = useState(false)
+  const [asking, setAsking] = useState(false)
 
   const reload = useCallback(async () => setSnap(await loadPartnerSettlement(partnerId)), [partnerId])
-  useEffect(() => { void reload() }, [reload])
+  useEffect(() => { setRevealed(false); void reload() }, [reload])
 
   /* Spec 25: the database masks the bank and tax fields for a role that may
      not see them, and "Show" asks for them with a reason (PII waits for a
@@ -45,6 +50,12 @@ export function PartnerSettlementTab({ partnerId, partnerName, country }: {
   /* A short form for a sentence, whatever the reader may see. */
   const brief = (v: string | null | undefined, short: (x: string | null) => string | null) =>
     (v && isMasked(v) ? v : short(v ?? null)) ?? '—'
+  /* A number the database masked offers Show (a grant); one it sent in full
+     is masked here until "Show in full". */
+  const number = (value: string | null | undefined, column: string, label: string, short: (x: string | null) => string | null) =>
+    value && isMasked(value)
+      ? masked(value, column, label, 'pii')
+      : (revealed ? (value ?? '—') : (short(value ?? null) ?? '—'))
 
   if (!snap) return <div style={{ padding: '24px', textAlign: 'center' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
 
@@ -114,16 +125,27 @@ export function PartnerSettlementTab({ partnerId, partnerName, country }: {
         <Facts rows={[
           ['Account holder', masked(bank.holder, 'holder', 'the account holder', 'pi')],
           ['Bank', bank.branch ? `${bank.bank} — ${bank.branch}` : bank.bank],
-          ['Account number', masked(bank.account, 'account', 'the account number', 'pii')],
+          ['Account number', number(bank.account, 'account', 'the account number', maskAccount)],
           [bank.local_label, showLocalCode(country, bank.local_code)],
           ['SWIFT / BIC', bank.swift],
-          ['IBAN', bank.iban ? masked(bank.iban, 'iban', 'the IBAN', 'pii') : `Not used in ${bank.residency}`],
+          ['IBAN', bank.iban ? number(bank.iban, 'iban', 'the IBAN', maskIban) : `Not used in ${bank.residency}`],
           ['Settlement currency', bank.currency],
         ]} />
-        <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', lineHeight: 1.5, margin: '14px 0 0' }}>
-          Shown as your role allows. To make a payment, take the number from the payment file rather than from a
-          screen somebody can photograph.
-        </p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '14px', flexWrap: 'wrap' }}>
+          <span style={{ flex: 1, minWidth: '220px', fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', lineHeight: 1.5 }}>
+            Masked everywhere. If you need the number to make a payment, take it from the payment file rather
+            than from a screen somebody can photograph.
+          </span>
+          {!isMasked(bank.account) && (revealed ? (
+            <Btn variant="secondary" size="sm" onClick={() => setRevealed(false)}>
+              <Lock size={13} /> Hide it again
+            </Btn>
+          ) : (
+            <Btn variant="secondary" size="sm" onClick={() => setAsking(true)}>
+              <Eye size={13} /> Show in full
+            </Btn>
+          ))}
+        </div>
       </Section>
 
       <Section title="Tax position" sub={`${bank.residency} · ${bank.tax_label} ${brief(bank.tax_id, maskTaxId)}`}>
@@ -133,7 +155,7 @@ export function PartnerSettlementTab({ partnerId, partnerName, country }: {
         </div>
         <Facts rows={[
           ['Tax residency', bank.residency],
-          [bank.tax_label, masked(bank.tax_id, 'tax_id', 'the tax number', 'pii')],
+          [bank.tax_label, number(bank.tax_id, 'tax_id', 'the tax number', maskTaxId)],
           ['Treaty certificate', bank.treaty_on_file && bank.treaty_expires
             ? `On file, valid to ${fmtDate(bank.treaty_expires)}` : 'Not supplied'],
           ['Withholding applied', bank.withholding],
@@ -178,6 +200,11 @@ export function PartnerSettlementTab({ partnerId, partnerName, country }: {
         </p>
       </Section>
 
+      {asking && (
+        <RevealDialog partnerId={partnerId} partnerName={partnerName} country={country}
+                      onClose={() => setAsking(false)} onGranted={() => { setRevealed(true); setAsking(false) }} />
+      )}
+
       {refusing && (
         <RefuseDialog partnerName={partnerName}
                       onClose={() => setRefusing(false)}
@@ -189,6 +216,40 @@ export function PartnerSettlementTab({ partnerId, partnerName, country }: {
                       }} />
       )}
     </div>
+  )
+}
+
+function RevealDialog({ partnerId, partnerName, country, onClose, onGranted }: {
+  partnerId: string; partnerName: string; country: string
+  onClose: () => void; onGranted: () => void
+}) {
+  const [why, setWhy] = useState('')
+  const [err, setErr] = useState('')
+
+  return (
+    <Modal open onClose={onClose} title={`Show ${partnerName}'s settlement detail in full`}
+           footer={<>
+             <Btn variant="secondary" onClick={onClose}>Cancel</Btn>
+             <Btn variant="primary" onClick={async () => {
+               setErr('')
+               const r = await logBankReveal({ partnerId, partnerName, why, by: ACTOR })
+               if (!r.ok) { setErr(r.reason); return }
+               toast(r.note ?? 'Recorded')
+               onGranted()
+             }}>Show it once</Btn>
+           </>}>
+      <div style={{ marginBottom: '16px' }}>
+        <Callout tone="warning" title="This is logged with your name against it">
+          The record exists so the platform can pay a seller in {country || 'their country'}, not so it can be
+          read. Closing the record hides it again — nothing is copied anywhere.
+        </Callout>
+      </div>
+      <FormField label="Why you need it" required>
+        <TextInput value={why} onChange={e => setWhy(e.target.value)}
+                   placeholder="Reconciling a returned payment on SET-2026-07" />
+      </FormField>
+      {err && <div style={{ fontSize: 'var(--text-sm)', color: 'var(--danger)', fontWeight: 600 }}>{err}</div>}
+    </Modal>
   )
 }
 
