@@ -27,66 +27,56 @@ export function CategoryShowcase({ title, subtitle, categories, products, counts
   if (categories.length === 0) return <></>
 
   return (
-    <section className="container" style={{ paddingTop: '40px', paddingBottom: '40px' }} aria-labelledby={headingId}>
-      <h2 id={headingId} style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--text)' }}>{title}</h2>
-      {subtitle && <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', marginTop: '4px' }}>{subtitle}</p>}
+    <section className="container cs-section"  aria-labelledby={headingId}>
+      <h2 id={headingId} className="c-text-2xl c-text-ink c-w-800">{title}</h2>
+      {subtitle && <p className="c-text-sm c-text-subtle c-mt-1">{subtitle}</p>}
 
-      <div style={{
-        display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
-        gap: '20px', marginTop: '24px',
-      }}>
+      <div className="cs-grid">
         {categories.map(cat => {
           const examples = exampleProducts(products, cat.id)
           return (
-            <article key={cat.id} className="card" style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-              <div style={{ position: 'relative', height: '120px' }}>
+            <article key={cat.id} className="card cs-card" >
+              <div className="cs-media">
                 <img
                   src={getCategoryImage(cat.id)}
                   alt=""
                   loading="lazy"
-                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  className="cs-media__img"
                 />
-                <span style={{
-                  position: 'absolute', top: '10px', left: '10px', padding: '3px 8px',
-                  borderRadius: 'var(--radius-full)', background: 'rgba(6,15,28,0.82)', color: 'var(--surface)',
-                  fontSize: 'var(--text-xs)', fontWeight: 600,
-                }}>
+                <span className="cs-tag">
                   {cat.audience}
                 </span>
               </div>
 
-              <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', flex: 1 }}>
-                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '8px' }}>
-                  <h3 style={{ fontSize: 'var(--text-base)', fontWeight: 700, color: 'var(--text)', margin: 0 }}>
+              <div className="c-col c-grow c-p-4">
+                <div className="c-spread c-items-baseline c-gap-2">
+                  <h3 className="c-text-base c-text-ink c-w-700 c-m-0">
                     {cat.name}
                   </h3>
                   {counts[cat.id] > 0 && (
-                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                    <span className="cs-meta">
                       {counts[cat.id]} listed
                     </span>
                   )}
                 </div>
 
-                <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', margin: '6px 0 0', lineHeight: 1.5 }}>
+                <p className="cs-blurb">
                   {cat.blurb}
                 </p>
 
                 {examples.length > 0 && (
-                  <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border)' }}>
-                    <div style={{
-                      fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text-secondary)',
-                      textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '8px',
-                    }}>
+                  <div className="cs-more">
+                    <div className="cs-more__title">
                       Selling now
                     </div>
-                    <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <ul className="cs-list">
                       {examples.map(p => (
-                        <li key={p.id} style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', fontSize: 'var(--text-xs)' }}>
-                          <span style={{ color: 'var(--text)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <li key={p.id} className="c-spread c-text-xs c-gap-3">
+                          <span className="c-ellipsis c-text-ink c-min-0">
                             {p.name}
-                            <span style={{ color: 'var(--text-tertiary)' }}> · {p.seller}</span>
+                            <span className="c-text-muted"> · {p.seller}</span>
                           </span>
-                          <span style={{ color: 'var(--text)', fontWeight: 700, whiteSpace: 'nowrap' }}>{money(p.price)}</span>
+                          <span className="cs-strong">{money(p.price)}</span>
                         </li>
                       ))}
                     </ul>
