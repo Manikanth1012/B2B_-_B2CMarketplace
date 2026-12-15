@@ -1,0 +1,95 @@
+/* The shape of a report (spec 28). A report is a definition: what it answers,
+   who may run it, its filters, where its rows come from, its columns and an
+   optional chart. The shared report page renders any definition; nothing here
+   knows React or Supabase. */
+import type { Persona } from '../../types/view'
+
+/** The filters a report may offer. `dateRange` is from and to; `asOf` is one day (the `to`). */
+export type FilterKey = 'dateRange' | 'asOf' | 'market' | 'currency' | 'seller' | 'account' | 'category' | 'status'
+
+/** Filter values as the page holds them: ISO dates, ids and codes, '' for "all". */
+export interface ReportFilters {
+  from?: string
+  to?: string
+  market?: string
+  currency?: string
+  seller?: string
+  account?: string
+  category?: string
+  status?: string
+}
+
+/** Filters as sent to a `report_<id>(filters jsonb)` function and kept in a saved view. */
+export type SerialisedFilters = Partial<Record<'from' | 'to' | 'market' | 'currency' | 'seller' | 'account' | 'category' | 'status', string>>
+
+/**
+ *   text     a name or a label
+ *   id       a short reference or a code
+ *   status   a state, shown as a badge
+ *   date     an ISO date
+ *   month    the first day of a month, shown as "Jul 2026"
+ *   int      a count
+ *   money    an amount, in the currency named by `currencyKey` (default `currency`)
+ *   percent  a rate
+ */
+export type ColumnKind = 'text' | 'id' | 'status' | 'date' | 'month' | 'int' | 'money' | 'percent'
+
+export interface ReportColumn {
+  key: string
+  label: string
+  kind: ColumnKind
+  /** For money: the row field holding its currency. */
+  currencyKey?: string
+  /** Shown as a headline figure over the table (money grouped by currency). */
+  kpi?: boolean
+}
+
+export interface ReportChart {
+  type: 'column' | 'bar' | 'donut'
+  /** The field each mark is labelled by. Rows sharing a label are added (within one currency). */
+  label: string
+  /** The field plotted: a money or int column. */
+  value: string
+  title: string
+  /** Rows arrive newest first: plot them oldest first. */
+  reverse?: boolean
+}
+
+export type ReportRow = Record<string, string | number | null>
+
+export type ReportLoad =
+  | { ok: true; rows: ReportRow[]; capped: boolean }
+  | { ok: false; missing: boolean; error: string }
+
+export interface ReportDef {
+  /** Also the SQL function's suffix: `report_<id>`. */
+  id: string
+  title: string
+  /** One line: the question it answers. */
+  answers: string
+  section: 'finance' | 'operations' | 'sales' | 'spend'
+  personas: Persona[]
+  filters: FilterKey[]
+  /** The choices for the status filter, when it has one. */
+  statuses?: { value: string; label: string }[]
+  /** What the status filter is called, when it is not "Status". */
+  statusLabel?: string
+  columns: ReportColumn[]
+  chart?: ReportChart
+  defaultSort?: { key: string; dir: 'asc' | 'desc' }
+  /** The aggregation function it reads (default `report_<id>`). */
+  rpc?: string
+  /** A loader of its own, for a report read from a repo rather than a function. */
+  load?: (filters: SerialisedFilters) => Promise<ReportLoad>
+}
+
+export interface Option { value: string; label: string }
+
+/** The choices the filters offer, loaded once per page. */
+export interface ReportOptions {
+  markets: Option[]
+  currencies: Option[]
+  sellers: Option[]
+  accounts: Option[]
+  categories: Option[]
+}
