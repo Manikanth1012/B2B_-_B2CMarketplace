@@ -140,12 +140,12 @@ export function ProductGrid({ categoryFilter, onNavigate, onAddToCart, onNotifyM
      somebody else's. */
   if (categoryFilter && !activeCategory && categories.length > 0) {
     return (
-      <section style={{ padding: '48px 0' }}>
-        <div className="container" style={{ maxWidth: '600px', textAlign: 'center' }}>
-          <h1 style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, marginBottom: '8px' }}>
+      <section className="sf-section">
+        <div className="container sf-notice" >
+          <h1 className="pg-title">
             That marketplace is not part of the retail shop
           </h1>
-          <p style={{ color: 'var(--text-secondary)', marginBottom: '20px' }}>
+          <p className="pg-lede">
             Some of our marketplaces sell to businesses and resellers rather than to retail customers —
             wholesale connectivity, white-label storefronts and the partner API are bought through a
             partner or enterprise account, not from here.
@@ -209,8 +209,8 @@ export function ProductGrid({ categoryFilter, onNavigate, onAddToCart, onNotifyM
             onClear={clearFilters}
           >
             {loading ? (
-              <div style={{ textAlign: 'center', padding: '64px' }}>
-                <div className="spinner" style={{ margin: '0 auto' }} />
+              <div className="c-spinner-block">
+                <div className="spinner c-auto-x"  />
               </div>
             ) : priceError ? (
               <EmptyListing title="We couldn't load prices just now." text="Please check your connection and try again."
@@ -225,8 +225,8 @@ export function ProductGrid({ categoryFilter, onNavigate, onAddToCart, onNotifyM
           <div className="container">
             <SectionHeader title="Featured products" />
             {loading ? (
-              <div style={{ textAlign: 'center', padding: '64px' }}>
-                <div className="spinner" style={{ margin: '0 auto' }} />
+              <div className="c-spinner-block">
+                <div className="spinner c-auto-x"  />
               </div>
             ) : priceError ? (
               <EmptyListing title="We couldn't load prices just now." text="Please check your connection and try again."
