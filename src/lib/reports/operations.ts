@@ -9,7 +9,7 @@ export const ORDERS_BY_STATUS: ReportDef = {
   id: 'orders_by_status',
   title: 'Orders by status and stage',
   answers: 'How many orders were placed, where each stands, and how long they took to fulfil, by month, market and currency.',
-  note: 'An order is fulfilled when every part of it is delivered or active; time to fulfil runs from placing it to the last delivery.',
+  note: 'An order is fulfilled when every part of it is delivered or active. Time to fulfil runs from placing it to the last delivery, so it counts only orders with a delivery date; an order of digital parts only has no days. An order with no currency is shown with none.',
   section: 'operations',
   personas: ['operator'],
   filters: ['dateRange', 'market', 'currency', 'seller', 'status'],
@@ -23,7 +23,7 @@ export const ORDERS_BY_STATUS: ReportDef = {
     { key: 'orders', label: 'Orders', kind: 'int' },
     { key: 'value', label: 'Value', kind: 'money' },
     { key: 'fulfilled', label: 'Fulfilled', kind: 'int' },
-    { key: 'median_days_to_fulfil', label: 'Median days to fulfil', kind: 'number' },
+    { key: 'median_days_to_fulfil', label: 'Median days to fulfil (delivered)', kind: 'number' },
     { key: 'most_days_to_fulfil', label: 'Most days to fulfil', kind: 'int' },
   ],
   kpis: [
@@ -77,7 +77,7 @@ export const ONBOARDING_FUNNEL: ReportDef = {
   section: 'operations',
   personas: ['operator'],
   filters: ['dateRange', 'market', 'status'],
-  statuses: opts('draft', 'submitted', 'accepted', 'withdrawn', 'pending', 'current', 'cleared', 'rejected', 'failed'),
+  statuses: opts('draft', 'submitted', 'accepted', 'withdrawn', 'pending', 'current', 'cleared', 'failed'),
   columns: [
     { key: 'stage', label: 'Stage', kind: 'text' },
     { key: 'kind', label: 'Applicant', kind: 'id' },
@@ -105,7 +105,7 @@ export const RISK: ReportDef = {
   statusLabel: 'Band',
   statuses: opts('review', 'hold', 'low', 'high'),
   columns: [
-    { key: 'month', label: 'Month', kind: 'month' },
+    { key: 'month', label: 'Last scored', kind: 'month' },
     { key: 'subject', label: 'Subject', kind: 'id' },
     { key: 'band', label: 'Band', kind: 'status' },
     { key: 'outcome', label: 'Outcome', kind: 'status' },

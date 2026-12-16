@@ -95,11 +95,11 @@ export const SELLER_REPORTS: readonly ReportDef[] = [SALES_BY_CATEGORY, SELLER_S
 export const SPEND_AGAINST_BUDGET: ReportDef = {
   id: 'spend_against_budget',
   title: 'Spend against budget',
-  answers: 'What your account spent by cost centre, category and seller, set against each cost centre\'s budget, in your account\'s currencies.',
-  note: 'Budget is the cost centre\'s quarterly cap, in your account\'s currency. It is set beside spend in that currency only: spend in another currency is shown apart and never added to it.',
+  answers: 'What your account spent by cost centre, category and seller in the range, and how each cost centre stands against its budget for the budget\'s own quarter, in your account\'s currency.',
+  note: 'A budget is a cost centre\'s cap for one quarter, so it is set against that cost centre\'s spend in that quarter alone, whatever date range you choose. Quarter, budget, quarter spend and share are the cost centre\'s and repeat on each of its rows: do not add them up. Spend in another currency, and orders with no cost centre, are shown apart with no budget and never added to it. Orders held for a risk review are not counted.',
   section: 'spend',
   personas: ['enterprise'],
-  filters: ['dateRange', 'currency', 'category', 'seller'],
+  filters: ['dateRange', 'currency', 'category'],
   columns: [
     { key: 'cost_centre', label: 'Cost centre', kind: 'text' },
     { key: 'category', label: 'Category', kind: 'text' },
@@ -108,7 +108,9 @@ export const SPEND_AGAINST_BUDGET: ReportDef = {
     { key: 'lines', label: 'Lines', kind: 'int' },
     { key: 'spend', label: 'Spend', kind: 'money' },
     { key: 'budget_currency', label: 'Budget currency', kind: 'id' },
+    { key: 'quarter', label: 'Budget quarter', kind: 'id' },
     { key: 'budget', label: 'Cost centre budget', kind: 'money', currencyKey: 'budget_currency' },
+    { key: 'quarter_spend', label: 'Spend in the quarter', kind: 'money', currencyKey: 'budget_currency' },
     { key: 'share_of_budget', label: 'Share of budget', kind: 'percent' },
   ],
   kpis: [

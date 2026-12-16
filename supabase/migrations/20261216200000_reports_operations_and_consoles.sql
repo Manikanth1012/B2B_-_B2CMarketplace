@@ -79,12 +79,11 @@ begin
                o.status,
                coalesce(o.stages[o.stage + 1], 'Stage ' || o.stage) as stage,
                o.stage as stage_order,
-               coalesce(o.currency, m.currency) as cur,
+               o.currency as cur,
                o.total,
                coalesce(f.done, false) as done,
-               (case when f.done then f.last_delivered - o.created_at::date end) as days
+               (case when f.done and f.last_delivered is not null then f.last_delivered - o.created_at::date end) as days
           from public.orders o
-          left join public.markets m on m.code = o.market
           left join lateral (
             select bool_and(op.state in ('delivered', 'active')) as done, max(op.delivered_on) as last_delivered
               from public.order_part op where op.order_id = o.id) f on true
@@ -165,7 +164,7 @@ returns table (stage_order integer, stage text, kind text, market text, status t
                cases bigint, median_days numeric, most_days integer)
 language plpgsql stable security invoker set search_path = public as $$
 #variable_conflict use_column
-<<of>>
+<<ofn>>
 declare
   v_from   date;
   v_to     date;
@@ -195,7 +194,7 @@ begin
        and (v_status is null or x.status = v_status)
      group by x.stage_order, x.stage, x.kind, x.market, x.status
      order by x.stage_order, x.stage, x.kind, x.market, x.status;
-end of $$;
+end ofn $$;
 
 revoke all on function public.report_onboarding_funnel(jsonb) from public, anon;
 grant execute on function public.report_onboarding_funnel(jsonb) to authenticated;
@@ -223,10 +222,9 @@ begin
       from (
         select date_trunc('month', r.scored_at)::date as month, 'order'::text as subject, r.band,
                coalesce(r.decision, (case when r.band = 'hold' then 'held' else 'flagged' end)) as outcome,
-               coalesce(o.currency, m.currency) as cur, o.total as amount, o.market, r.scored_at::date as on_day
+               o.currency as cur, o.total as amount, o.market, r.scored_at::date as on_day
           from public.order_risk r
           join public.orders o on o.id = r.order_id
-          left join public.markets m on m.code = o.market
          where r.band in ('review', 'hold')
         union all
         select date_trunc('month', a.scored_at)::date, a.kind, a.band, null::text, null::text, null::numeric,
@@ -309,7 +307,7 @@ begin
       from public.order_part op
       join public.orders o on o.id = op.order_id
      where o.created_at::date between v_from and v_to
-       and (not v_is_pt or op.partner_id is not distinct from v_partner)
+       and (not v_is_pt or op.partner_id = v_partner)
        and (v_seller is null or op.partner_id = v_seller)
        and (v_status is null or op.state = v_status)
      group by 1, op.kind, op.state
@@ -321,17 +319,22 @@ grant execute on function public.report_fulfilment_times(jsonb) to authenticated
 
 /* ===================================== 3. the business buyer's reports === */
 
-/* ---- Spend by category, cost centre and seller against budget ----------------
+/* ---- Spend by category and cost centre against budget -------------------------
    Order lines of the account's orders placed in the range (not failed,
-   cancelled, refunded or unpaid), by cost centre, category, seller and the
-   order's currency. Budget is the cost centre's quarterly cap, in the account's
-   currency; it is set beside spend in that currency only, and spend in another
-   currency is shown apart and never added to it. RLS gives an account its own
-   orders only. */
+   cancelled, refunded, unpaid or held by a risk review), by cost centre,
+   category, seller and the order's currency. The budget is a cost centre's cap
+   for one quarter (`cap_quarter`, in the account's currency), so it is set
+   against that cost centre's spend inside that quarter alone, whatever range is
+   chosen: `quarter`, `budget`, `quarter_spend` and `share_of_budget` are the
+   cost centre's, repeated on each of its rows in the account's currency and
+   never added up; a row in another currency, or with no cost centre, carries
+   none. `spend` and `lines` follow the range and the filters. The account's own
+   orders only: an explicit predicate beside RLS. */
 drop function if exists public.report_spend_against_budget(jsonb);
 create function public.report_spend_against_budget(filters jsonb default '{}'::jsonb)
 returns table (cost_centre_id text, cost_centre text, category text, seller text, currency text,
-               lines bigint, spend numeric, budget_currency text, budget numeric, share_of_budget numeric)
+               lines bigint, spend numeric, budget_currency text, quarter text, budget numeric,
+               quarter_spend numeric, share_of_budget numeric)
 language plpgsql stable security invoker set search_path = public as $$
 #variable_conflict use_column
 <<sb>>
@@ -340,16 +343,30 @@ declare
   v_to       date;
   v_currency text := public.report_filter(filters, 'currency');
   v_category text := public.report_filter(filters, 'category');
-  v_seller   text := public.report_filter(filters, 'seller');
 begin
   select g.r_from, g.r_to into v_from, v_to from public.report_range(filters) g;
   return query
     select x.cc_id, coalesce(max(x.cc_name), 'No cost centre'), x.category, x.seller, x.cur,
            count(*)::bigint, sum(x.amount), max(x.acct_cur),
+           (case when x.cur = max(x.acct_cur) then max(x.q_label) end),
            (case when x.cur = max(x.acct_cur) then max(x.cap) end),
-           (case when x.cur = max(x.acct_cur) and max(x.cap) > 0 then round(100 * sum(x.amount) / max(x.cap), 1) end)
+           (case when x.cur = max(x.acct_cur) and max(x.q_label) is not null then coalesce(max(x.q_spend), 0) end),
+           (case when x.cur = max(x.acct_cur) and max(x.cap) > 0 and max(x.q_label) is not null
+                 then round(100 * coalesce(max(x.q_spend), 0) / max(x.cap), 1) end)
       from (
         select o.cost_centre as cc_id, cc.name as cc_name, cc.cap_quarter as cap,
+               (case when q.q_start is not null then cc.quarter end) as q_label,
+               (select sum(i2.price * i2.quantity)
+                  from public.order_items i2
+                  join public.orders o2 on o2.id = i2.order_id
+                 where o2.cost_centre = cc.id
+                   and (public.current_persona() = 'operator' or o2.account_id = public.current_account_id())
+                   and q.q_start is not null
+                   and o2.created_at::date >= q.q_start
+                   and o2.created_at::date < (q.q_start + interval '3 months')::date
+                   and not coalesce(o2.failed, false)
+                   and o2.status not in ('cancelled', 'refunded', 'awaiting_payment', 'failed', 'held')
+                   and coalesce(o2.currency, a.currency) = a.currency) as q_spend,
                coalesce(c.name, pr.category_id, 'Uncategorised') as category,
                coalesce(pa.name, pr.seller, '—') as seller,
                coalesce(o.currency, a.currency) as cur, a.currency as acct_cur,
@@ -358,15 +375,19 @@ begin
           join public.orders o on o.id = i.order_id
           left join public.enterprise_accounts a on a.id = o.account_id
           left join public.enterprise_cost_centres cc on cc.id = o.cost_centre
+          left join lateral (
+            select (case when cc.quarter ~ '^[0-9]{4}-Q[1-4]$'
+                         then make_date(substr(cc.quarter, 1, 4)::integer, (substr(cc.quarter, 7, 1)::integer - 1) * 3 + 1, 1)
+                    end) as q_start) q on true
           left join public.products pr on pr.id = i.product_id
           left join public.categories c on c.id = pr.category_id
           left join public.partners pa on pa.id = pr.partner_id
          where o.account_id is not null
+           and (public.current_persona() = 'operator' or o.account_id = public.current_account_id())
            and o.created_at::date between v_from and v_to
            and not coalesce(o.failed, false)
-           and o.status not in ('cancelled', 'refunded', 'awaiting_payment', 'failed')
+           and o.status not in ('cancelled', 'refunded', 'awaiting_payment', 'failed', 'held')
            and (v_category is null or pr.category_id = v_category)
-           and (v_seller is null or pr.partner_id = v_seller)
       ) x
      where (v_currency is null or x.cur = v_currency)
      group by x.cc_id, x.category, x.seller, x.cur
@@ -562,6 +583,7 @@ declare
   v_got    jsonb;
   v_want   jsonb;
   v_ccs    text[];
+  v_lines  numeric;
 begin
   if not public.is_scheduler() then
     raise exception 'This session (%) is not one the schedule runs as, so the checks below would be refused.', session_user;
@@ -583,7 +605,11 @@ begin
     if not has_function_privilege('authenticated', 'public.' || v_fn || '(jsonb)', 'execute') then
       raise exception 'a signed-in caller cannot run %', v_fn;
     end if;
-    /* Spec 25: never a personal-data column. */
+    /* Spec 25: never a personal-data column. This text match covers only
+       alias-qualified names and a partial list, so it is a tripwire, not the
+       proof. The proof is the operator run below: it plans every function under
+       `authenticated`, and spec 25's column grants make a read of any column
+       tagged in `pii_columns` fail there with 42501, which aborts this check. */
     if pg_get_functiondef(to_regprocedure('public.' || v_fn || '(jsonb)')) ~*
        '\.(buyer_name|buyer_email|shipping_address|opened_by|contact_name|email|phone|contact|owner|raised_by|decided_by)\M' then
       raise exception '% reads a personal-data column', v_fn;
@@ -636,7 +662,7 @@ begin
       set local role authenticated;
       begin
         select count(*) into v_n from public.report_orders_by_status(v_filter) r where r.currency is null;
-        if v_n > 0 then raise notice 'REPORTS SELF-CHECK: % order rows have no currency (orders with neither a currency nor a market).', v_n; end if;
+        if v_n > 0 then raise notice 'REPORTS SELF-CHECK: % order rows have no currency (an order that carries no currency is shown with none, not with a guess).', v_n; end if;
         select count(*) into v_n from public.report_ticket_sla(v_filter);
         select count(*) into v_n from public.report_onboarding_funnel(v_filter);
         select count(*) into v_n from public.report_risk(v_filter) r where r.subject = 'order' and r.currency is null;
@@ -666,7 +692,7 @@ begin
     end if;
 
     /* 2: a seller sees only their own: their sales are exactly their own lines,
-          and their fulfilment report counts no more parts than are theirs. */
+          and their fulfilment report counts exactly their own parts. */
     if v_pt is null then
       raise notice 'REPORTS SELF-CHECK: no seller profile, so the seller scoping check did not run.';
     else
@@ -691,16 +717,20 @@ begin
       if v_got <> v_want then
         raise exception 'a seller''s sales report (%) is not exactly their own lines (%)', v_got, v_want;
       end if;
+      /* Their own parts, on the orders the seller policy lets them see
+         (partner_read_own_orders: not held, not fraud-cancelled). */
       select count(*) into v_n
         from public.order_part op join public.orders o on o.id = op.order_id
-       where op.partner_id = v_ptid and o.created_at::date between v_from and current_date;
-      if v_m > v_n then
-        raise exception 'a seller''s fulfilment report counts % parts; only % are theirs', v_m, v_n;
+       where op.partner_id = v_ptid and o.created_at::date between v_from and current_date
+         and o.status <> 'held' and not public.order_fraud_cancelled(o.id);
+      if v_m <> v_n then
+        raise exception 'a seller''s fulfilment report counts % parts; exactly % are theirs', v_m, v_n;
       end if;
     end if;
 
     /* 3: a business account sees only its own: every cost centre in its spend
-          report is its own, and its requisitions are exactly its own. */
+          report is its own, its spend lines (cost centre or none) and its
+          requisitions are exactly its own. */
     if v_en is null then
       raise notice 'REPORTS SELF-CHECK: no business profile, so the business scoping check did not run.';
     else
@@ -710,6 +740,10 @@ begin
         select coalesce(array_agg(distinct r.cost_centre_id) filter (where r.cost_centre_id is not null), array[]::text[])
           into v_ccs from public.report_spend_against_budget(v_filter) r;
         select coalesce(sum(r.requisitions), 0) into v_m from public.report_requisition_approvals(v_filter) r;
+        select coalesce(sum(r.lines), 0) into v_lines from public.report_spend_against_budget(v_filter) r;
+        select count(*) into v_n from public.report_spend_against_budget(v_filter) r
+         where r.share_of_budget is not null and (r.quarter is null or r.budget is null);
+        if v_n > 0 then raise exception '% spend rows show a share of budget with no budget quarter', v_n; end if;
         select count(*) into v_n from public.report_spend_against_budget(v_filter) r
          where r.budget is not null and r.currency is distinct from r.budget_currency;
         if v_n > 0 then raise exception 'a budget was set beside spend in another currency in % rows', v_n; end if;
@@ -723,6 +757,16 @@ begin
        where cc.id = any (v_ccs) and cc.account_id is distinct from v_acct;
       if v_n > 0 then
         raise exception 'a business account''s spend report shows % cost centres of other accounts', v_n;
+      end if;
+      /* Exactly the account's own order lines in range, with the report's own
+         exclusions, including those with no cost centre. */
+      select count(*) into v_n
+        from public.order_items i join public.orders o on o.id = i.order_id
+       where o.account_id = v_acct and o.created_at::date between v_from and current_date
+         and not coalesce(o.failed, false)
+         and o.status not in ('cancelled', 'refunded', 'awaiting_payment', 'failed', 'held');
+      if v_lines <> v_n then
+        raise exception 'a business account''s spend report counts % lines; it has exactly % of its own', v_lines, v_n;
       end if;
       select count(*) into v_n from public.enterprise_requisitions r
        where r.account_id = v_acct and r.raised_on between v_from and current_date;

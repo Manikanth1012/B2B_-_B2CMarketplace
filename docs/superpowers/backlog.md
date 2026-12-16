@@ -448,3 +448,5 @@ Still open (worked on 2026-11-13 on branch `loose-ends-iii`; migration `20261113
 
 - [ ] Beacon IoT Care (SKU-7011) has no INR price — confirm that is intended (seller not approved in India).
 - [x] **Contracts and requisitionScope fixed 2026-11-12** (migration `20261112400000`: Meridian Foods renewed as CTR-2012-02 to 2027-11-11, test debris CTR-2012-03 removed; the contracts tests no longer depend on today's date; all 44 pass). - [x] **The other drifted live tests, re-checked 2026-11-12.** Most failures were Supabase sign-in throttling on a full run (run files with pauses). Real faults fixed: the settlement run could not write a statement (`note` column, then two ambiguous names), a won dispute could not void its note after 30 days (`20261112500000`, `20261112600000`); test leftovers cleaned (a dunning ladder, SmartBuild's 20,000 points); help coverage (CRLF), credit and withholding tests no longer depend on the date. All pass except the Beacon reserve item above.
+
+- [ ] Account risk history table, so the account-bands report can show bands over time (spec 28 m9).

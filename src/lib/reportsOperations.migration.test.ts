@@ -78,13 +78,42 @@ describe('reports migration, task 2', () => {
   it('holds a seller to their own parts as well as by RLS', () => {
     const body = fn('report_fulfilment_times')
     expect(body).toContain("public.current_persona() = 'partner' then public.current_partner_id()")
-    expect(body).toContain('(not v_is_pt or op.partner_id is not distinct from v_partner)')
+    expect(body).toContain('(not v_is_pt or op.partner_id = v_partner)')
   })
 
   it('sets a budget beside spend in the account\'s currency only', () => {
     const body = fn('report_spend_against_budget')
     expect(body).toContain('(case when x.cur = max(x.acct_cur) then max(x.cap) end)')
     expect(body).toContain('a.currency as acct_cur')
+  })
+
+  it('sets the quarterly budget against spend inside that quarter, never against the range (spec 28 I1)', () => {
+    const body = fn('report_spend_against_budget')
+    /* The quarter's own dates come from cc.quarter, and q_spend is limited to them. */
+    expect(body).toContain("cc.quarter ~ '^[0-9]{4}-q[1-4]$'")
+    expect(body).toContain('o2.created_at::date >= q.q_start')
+    expect(body).toContain("o2.created_at::date < (q.q_start + interval '3 months')::date")
+    /* The share is the quarter's spend over the cap, not the range's spend. */
+    expect(body).toContain('round(100 * coalesce(max(x.q_spend), 0) / max(x.cap), 1)')
+    expect(body).not.toContain('sum(x.amount) / max(x.cap)')
+    expect(body).toMatch(/returns table \([^)]*quarter text, budget numeric,\s*quarter_spend numeric, share_of_budget numeric\)/)
+  })
+
+  it('scopes business spend to the account by an explicit predicate, not RLS alone (spec 28 I2)', () => {
+    const body = fn('report_spend_against_budget')
+    expect(body.split("(public.current_persona() = 'operator' or o.account_id = public.current_account_id())").length - 1).toBe(1)
+    expect(body).toContain("(public.current_persona() = 'operator' or o2.account_id = public.current_account_id())")
+    expect(body).toContain("'held'")
+    const chk = sql.slice(sql.indexOf('<<chk>>'))
+    expect(chk).toContain("a business account''s spend report counts % lines; it has exactly % of its own")
+    expect(chk).toContain('where o.account_id = v_acct and o.created_at::date between v_from and current_date')
+  })
+
+  it("proves a seller's fulfilment count exactly and reads no null-partner parts (spec 28 m6, m7, m10)", () => {
+    const chk = sql.slice(sql.indexOf('<<chk>>'))
+    expect(chk).toContain("a seller''s fulfilment report counts % parts; exactly % are theirs")
+    expect(fn('report_fulfilment_times')).not.toContain('is not distinct from v_partner')
+    expect(sql).not.toContain('<<of>>')
   })
 
   it('replaces report_totals from its latest definition, changing only the list', () => {
