@@ -66,7 +66,14 @@ describe('reports migration', () => {
     expect(body).toContain("v_name  constant text := '^[a-z][a-z0-9_]{0,62}$'")
     expect(body).toContain("format('t.%i::text', v_cur)")
     expect(body).toContain("'report_' || p_report")
-    expect(body).toContain('return query execute v_sql using filters, v_exv, v_onv')
+    /* R3: at most 20, answered in one query over one run of the report. */
+    expect(body).toContain('jsonb_array_length(p_spec) > 20')
+    expect(body).toContain("format('with t as materialized (select * from public.%i($1)) ', 'report_' || p_report)")
+    expect(body).toContain("array_to_string(v_parts, ' union all ')")
+    expect(body.match(/return query execute/g)).toHaveLength(1)
+    /* R4: a null in the excluded field is kept, not dropped. */
+    expect(body).toContain("coalesce(t.%i::text, '''') <> all (%l::text[])")
+    expect(sql).toContain('report_totals took 21 totals at once')
   })
 
   it('adds indexes on the dates the reports range over', () => {

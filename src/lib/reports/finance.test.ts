@@ -33,6 +33,8 @@ describe('the Finance reports', () => {
       if (r.chart) {
         expect(keys, r.id).toContain(r.chart.label)
         if (r.chart.labelWith) expect(keys, r.id).toContain(r.chart.labelWith)
+        for (const s of r.chart.series ?? []) expect(keys, r.id).toContain(s.only.key)
+        expect(r.chart.type === 'line', r.id).toBe(!!r.chart.series)
         expect(['money', 'int']).toContain(r.columns.find(c => c.key === r.chart!.value)?.kind)
       }
       if (r.defaultSort) expect(keys).toContain(r.defaultSort.key)
@@ -75,9 +77,14 @@ describe('the Finance reports', () => {
 
   it('3. settlements: paid out in its own currency, totals leave out open and void', () => {
     expect(shape(SETTLEMENTS)).toContain('withholding:money')
-    expect(SETTLEMENTS.columns.find(c => c.key === 'paid_out')).toEqual({ key: 'paid_out', label: 'Paid out', kind: 'money', currencyKey: 'payout_currency' })
+    expect(SETTLEMENTS.columns.find(c => c.key === 'paid_out')).toEqual({ key: 'paid_out', label: 'Payout (payout currency)', kind: 'money', currencyKey: 'payout_currency' })
     expect(SETTLEMENTS.columns.find(c => c.key === 'net')!.label).toBe('Statement net (statement currency)')
-    for (const k of SETTLEMENTS.kpis) expect(k.exclude).toEqual({ key: 'status', values: ['open', 'void'] })
+    const kpi = (id: string) => SETTLEMENTS.kpis.find(k => k.id === id)!
+    for (const id of ['statements', 'withholding']) expect(kpi(id).exclude).toEqual({ key: 'status', values: ['open', 'void'] })
+    expect(kpi('paid_out')).toMatchObject({ label: 'Paid out', key: 'paid_out', only: { key: 'status', values: ['paid'] } })
+    expect(kpi('payable')).toMatchObject({ label: 'Payable', key: 'paid_out', only: { key: 'status', values: ['pending', 'approved'] } })
+    expect(SETTLEMENTS.chart!.type).toBe('line')
+    expect(SETTLEMENTS.chart!.series!.map(s => [s.label, s.only.values])).toEqual([['Paid out', ['paid']], ['Payable', ['pending', 'approved']]])
     expect(SETTLEMENTS.kpiContext!.text(3)).toBe('Leaves out 3 open or void statements.')
     expect(SETTLEMENTS.statuses!.map(s => s.value)).toEqual(['open', 'pending', 'approved', 'paid', 'disputed', 'void'])
   })
@@ -95,6 +102,7 @@ describe('the Finance reports', () => {
     expect(shape(REFUNDS_DISPUTES)).toEqual(['kind:status', 'reason:text', 'outcome:status', 'currency:id', 'cases:int', 'requested:money', 'refunded:money'])
     expect(kpiKeys(REFUNDS_DISPUTES)).toEqual(['cases=cases', 'refunded_refunds=refunded', 'refunded_disputes=refunded'])
     expect(REFUNDS_DISPUTES.filters).toContain('market')
+    expect(REFUNDS_DISPUTES.note).toMatch(/partial counts as refunded in full/)
     expect(REFUNDS_DISPUTES.statusLabel).toBe('Outcome')
   })
 
@@ -110,7 +118,8 @@ describe('the Finance reports', () => {
     expect(totalsSpec(SETTLEMENTS)).toEqual([
       { id: 'statements', key: 'statements', exclude: { key: 'status', values: ['open', 'void'] } },
       { id: 'withholding', key: 'withholding', currency_key: 'currency', exclude: { key: 'status', values: ['open', 'void'] } },
-      { id: 'paid_out', key: 'paid_out', currency_key: 'payout_currency', exclude: { key: 'status', values: ['open', 'void'] } },
+      { id: 'paid_out', key: 'paid_out', currency_key: 'payout_currency', only: { key: 'status', values: ['paid'] } },
+      { id: 'payable', key: 'paid_out', currency_key: 'payout_currency', only: { key: 'status', values: ['pending', 'approved'] } },
       { id: '__context', key: 'statements', only: { key: 'status', values: ['open', 'void'] } },
     ])
   })

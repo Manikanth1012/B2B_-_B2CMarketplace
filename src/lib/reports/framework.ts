@@ -294,6 +294,27 @@ export function chartSeries(
   return chart.reverse ? series.reverse() : series
 }
 
+/**
+ * A chart with named series (`chart.series`): the labels of every row in the
+ * currency, and for each series the same marks over only its rows, 0 where it
+ * has none, so the series line up label for label.
+ */
+export function chartLines(
+  def: Pick<ReportDef, 'chart' | 'columns'>, rows: readonly ReportRow[], currency: string | null,
+): { labels: string[]; series: { key: string; label: string; values: number[] }[] } {
+  const chart = def.chart
+  if (!chart?.series) return { labels: [], series: [] }
+  const all = chartSeries(def, rows, currency)
+  const labels = all.map(p => p.label)
+  return {
+    labels,
+    series: chart.series.map(s => {
+      const mine = new Map(chartSeries(def, rows.filter(r => picks(r, s.only, true)), currency).map(p => [p.label, p.value]))
+      return { key: s.key, label: s.label, values: labels.map(l => mine.get(l) ?? 0) }
+    }),
+  }
+}
+
 /** The reports a persona may run, in a section's order. */
 export function reportsFor<T extends Pick<ReportDef, 'personas'>>(all: readonly T[], persona: T['personas'][number]): T[] {
   return all.filter(r => r.personas.includes(persona))

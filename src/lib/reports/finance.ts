@@ -68,6 +68,9 @@ export const COMMISSION_BY_SELLER: ReportDef = {
 }
 
 const NOT_TOTALLED = ['open', 'void']
+/* Paid out is what was paid; payable is what is agreed and not yet paid. */
+const PAID = ['paid']
+const PAYABLE = ['pending', 'approved']
 
 export const SETTLEMENTS: ReportDef = {
   id: 'settlements',
@@ -90,19 +93,26 @@ export const SETTLEMENTS: ReportDef = {
     { key: 'withholding', label: 'Withholding', kind: 'money' },
     { key: 'net', label: 'Statement net (statement currency)', kind: 'money' },
     { key: 'payout_currency', label: 'Payout currency', kind: 'id' },
-    { key: 'paid_out', label: 'Paid out', kind: 'money', currencyKey: 'payout_currency' },
+    { key: 'paid_out', label: 'Payout (payout currency)', kind: 'money', currencyKey: 'payout_currency' },
   ],
   kpis: [
     { id: 'statements', label: 'Statements', key: 'statements', exclude: { key: 'status', values: NOT_TOTALLED } },
     { id: 'withholding', label: 'Withholding', key: 'withholding', exclude: { key: 'status', values: NOT_TOTALLED } },
-    { id: 'paid_out', label: 'Paid out', key: 'paid_out', exclude: { key: 'status', values: NOT_TOTALLED } },
+    { id: 'paid_out', label: 'Paid out', key: 'paid_out', only: { key: 'status', values: PAID } },
+    { id: 'payable', label: 'Payable', key: 'paid_out', only: { key: 'status', values: PAYABLE } },
   ],
   kpiContext: {
     key: 'statements',
     only: { key: 'status', values: NOT_TOTALLED },
     text: n => `Leaves out ${n.toLocaleString('en-US')} open or void ${n === 1 ? 'statement' : 'statements'}.`,
   },
-  chart: { type: 'column', label: 'period', value: 'paid_out', title: 'Paid out by period', reverse: true },
+  chart: {
+    type: 'line', label: 'period', value: 'paid_out', title: 'Paid out and payable by period', reverse: true,
+    series: [
+      { key: 'paid', label: 'Paid out', only: { key: 'status', values: PAID } },
+      { key: 'payable', label: 'Payable', only: { key: 'status', values: PAYABLE } },
+    ],
+  },
 }
 
 export const RECEIVABLES_AGEING: ReportDef = {
@@ -133,6 +143,7 @@ export const REFUNDS_DISPUTES: ReportDef = {
   id: 'refunds_disputes',
   title: 'Refunds and disputes',
   answers: 'How many refunds and disputes were raised, what was asked for and what went back, by reason and outcome.',
+  note: 'A dispute that ended partial counts as refunded in full: no refunded amount is recorded for a dispute.',
   section: 'finance',
   personas: ['operator'],
   filters: ['dateRange', 'market', 'currency', 'seller', 'account', 'category', 'status'],

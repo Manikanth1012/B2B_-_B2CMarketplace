@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  CONTEXT_ID, ROW_CAP, capRows, cellText, chartCurrencies, chartSeries, contextCount, countTotal, csvColumns, csvName,
+  CONTEXT_ID, ROW_CAP, capRows, cellText, chartCurrencies, chartLines, chartSeries, contextCount, countTotal, csvColumns, csvName,
   defaultFilters, kpisFromRows, kpisFromTotals, monthLabel, moneyTotals, parseFilters, rangeProblem, reportCsv, reportsFor,
   serialiseFilters, sortRows, totalsSpec,
 } from './framework'
@@ -135,6 +135,32 @@ describe('chart', () => {
     const def = { ...DEF, chart: { type: 'bar' as const, label: 'name', labelWith: 'id', value: 'lines', title: 'Lines' } }
     const rows: ReportRow[] = [{ name: 'Acme', id: 'P1', lines: 1 }, { name: 'Acme', id: 'P2', lines: 2 }, { name: 'Acme', id: 'P1', lines: 3 }]
     expect(chartSeries(def, rows, null)).toEqual([{ label: 'Acme (P1)', value: 4 }, { label: 'Acme (P2)', value: 2 }])
+  })
+})
+
+describe('named series', () => {
+  it('lines up each series label for label, 0 where it has none', () => {
+    const def = {
+      columns: [{ key: 'p', label: 'Period', kind: 'text' as const }, { key: 'v', label: 'V', kind: 'money' as const }],
+      chart: {
+        type: 'line' as const, label: 'p', value: 'v', title: 'T', reverse: true,
+        series: [
+          { key: 'paid', label: 'Paid', only: { key: 's', values: ['paid'] } },
+          { key: 'due', label: 'Due', only: { key: 's', values: ['pending', 'approved'] } },
+        ],
+      },
+    }
+    const rows: ReportRow[] = [
+      { p: 'Dec', s: 'pending', v: 5, currency: 'INR' },
+      { p: 'Nov', s: 'paid', v: 10, currency: 'INR' },
+      { p: 'Nov', s: 'approved', v: 2, currency: 'INR' },
+      { p: 'Nov', s: 'paid', v: 99, currency: 'AED' },
+    ]
+    expect(chartLines(def, rows, 'INR')).toEqual({
+      labels: ['Nov', 'Dec'],
+      series: [{ key: 'paid', label: 'Paid', values: [10, 0] }, { key: 'due', label: 'Due', values: [2, 5] }],
+    })
+    expect(chartLines({ ...def, chart: { ...def.chart, series: undefined } }, rows, 'INR')).toEqual({ labels: [], series: [] })
   })
 })
 

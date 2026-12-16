@@ -368,8 +368,11 @@ grant execute on function public.report_einvoice_clearance(jsonb) to authenticat
    values}}: the column to add up, the column holding its currency (none for a
    count), and the rows to leave out or keep. One row per id and currency; a
    count has a null currency. Only the reports listed here can be totalled, and
-   every name is quoted, so nothing a client sends becomes SQL. Task 2 adds its
-   reports to the list. */
+   every name and value is quoted, so nothing a client sends becomes SQL. At
+   most 20 items, all answered in one query: the report runs once (a
+   materialized CTE) and each item is one aggregate over it. A row whose
+   excluded field is null counts as '' and so is kept. Task 2 adds its reports
+   to the list. */
 create or replace function public.report_totals(p_report text, filters jsonb, p_spec jsonb)
 returns table (id text, currency text, total numeric)
 language plpgsql stable security invoker set search_path = public as $$
@@ -384,7 +387,8 @@ declare
   v_only  text;
   v_exv   text[];
   v_onv   text[];
-  v_sql   text;
+  v_part  text;
+  v_parts text[] := array[]::text[];
   v_name  constant text := '^[a-z][a-z0-9_]{0,62}$';
 begin
   if p_report is null or not (p_report = any (array['revenue_by_market', 'commission_by_seller', 'settlements',
@@ -393,6 +397,9 @@ begin
   end if;
   if jsonb_typeof(coalesce(p_spec, 'null'::jsonb)) is distinct from 'array' then
     raise exception using errcode = '22023', message = 'The totals asked for are not a list.';
+  end if;
+  if jsonb_array_length(p_spec) > 20 then
+    raise exception using errcode = '22023', message = 'At most 20 totals can be asked for at once.';
   end if;
   for v_item in select e.value from jsonb_array_elements(p_spec) e loop
     v_id   := v_item ->> 'id';
@@ -408,13 +415,20 @@ begin
     end if;
     v_exv := array(select jsonb_array_elements_text(coalesce(v_item #> '{exclude,values}', '[]'::jsonb)));
     v_onv := array(select jsonb_array_elements_text(coalesce(v_item #> '{only,values}', '[]'::jsonb)));
-    v_sql := format('select %L::text, %s, sum(t.%I)::numeric from public.%I($1) t where true',
-                    v_id, coalesce(format('t.%I::text', v_cur), 'null::text'), v_key, 'report_' || p_report);
-    if v_ex is not null then v_sql := v_sql || format(' and t.%I::text <> all ($2)', v_ex); end if;
-    if v_only is not null then v_sql := v_sql || format(' and t.%I::text = any ($3)', v_only); end if;
-    if v_cur is not null then v_sql := v_sql || ' group by 2'; end if;
-    return query execute v_sql using filters, v_exv, v_onv;
+    v_part := format('(select %L::text, %s, sum(t.%I)::numeric from t where true',
+                     v_id, coalesce(format('t.%I::text', v_cur), 'null::text'), v_key);
+    if v_ex is not null then v_part := v_part || format(' and coalesce(t.%I::text, '''') <> all (%L::text[])', v_ex, v_exv); end if;
+    if v_only is not null then v_part := v_part || format(' and t.%I::text = any (%L::text[])', v_only, v_onv); end if;
+    if v_cur is not null then v_part := v_part || ' group by 2'; end if;
+    v_parts := v_parts || (v_part || ')');
   end loop;
+  if cardinality(v_parts) = 0 then
+    return;
+  end if;
+  return query execute
+    format('with t as materialized (select * from public.%I($1)) ', 'report_' || p_report)
+    || array_to_string(v_parts, ' union all ')
+    using filters;
 end rt $$;
 
 revoke all on function public.report_totals(text, jsonb, jsonb) from public, anon;
@@ -572,6 +586,13 @@ begin
   begin
     perform public.report_totals('settlements', '{}'::jsonb, '[{"id":"x","key":"net; drop table x"}]'::jsonb);
     raise exception 'report_totals took a column name that is not one';
+  exception when sqlstate '22023' then
+    null;
+  end;
+  begin
+    perform public.report_totals('settlements', '{}'::jsonb,
+      (select jsonb_agg(jsonb_build_object('id', 'x' || g, 'key', 'net')) from generate_series(1, 21) g));
+    raise exception 'report_totals took 21 totals at once';
   exception when sqlstate '22023' then
     null;
   end;

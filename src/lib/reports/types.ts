@@ -62,7 +62,10 @@ export interface ReportKpi {
 export interface TotalRow { id: string; currency: string | null; total: number | string | null }
 
 export interface ReportChart {
-  type: 'column' | 'bar' | 'donut'
+  /** `line` draws `series`: one line per named set of rows. */
+  type: 'column' | 'bar' | 'donut' | 'line'
+  /** For `line`: the series, each the rows its `only` picks. */
+  series?: { key: string; label: string; only: RowSelect }[]
   /** The field each mark is labelled by. Rows sharing a label are added (within one currency). */
   label: string
   /** A second field shown after the label, so two things with one name stay apart. */

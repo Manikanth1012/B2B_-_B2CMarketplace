@@ -27,7 +27,8 @@ import { REVENUE_BY_MARKET, SETTLEMENTS } from '../../lib/reports/finance'
 const TODAY = '2026-12-15'
 
 /* The report's own table, not the data table each chart carries for a screen reader. */
-const rowsTable = () => screen.getAllByRole('table').find(t => within(t).queryByRole('columnheader', { name: /Net to sellers/ }))!
+const rowsTableBy = (header: RegExp) => screen.getAllByRole('table').find(t => within(t).queryByRole('columnheader', { name: header }))!
+const rowsTable = () => rowsTableBy(/Net to sellers/)
 const readBlob = (b: Blob) => new Promise<string>(ok => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.readAsText(b) })
 const card = (label: string) =>
   within(screen.getByRole('group', { name: /totals$/ })).getByText(label, { selector: '.kpi-card__label' }).closest('.kpi-card') as HTMLElement
@@ -116,11 +117,16 @@ describe('ReportPage', () => {
     repo.run.mockResolvedValue({ ok: true, capped: false, rows: [
       { period: 'Nov 2026', period_end: '2026-11-30', status: 'paid', currency: 'USD', statements: 2, gross: 0, commission: 0, fees: 0, refunds: 0, withholding: 3, net: 100, payout_currency: 'INR', paid_out: 8300 },
       { period: 'Dec 2026', period_end: '2026-12-31', status: 'open', currency: 'USD', statements: 5, gross: 0, commission: 0, fees: 0, refunds: 0, withholding: 9, net: 50, payout_currency: 'INR', paid_out: 4150 },
+      { period: 'Dec 2026', period_end: '2026-12-31', status: 'approved', currency: 'USD', statements: 1, gross: 0, commission: 0, fees: 0, refunds: 0, withholding: 1, net: 10, payout_currency: 'INR', paid_out: 830 },
     ] })
     render(<ReportPage def={SETTLEMENTS} options={OPTIONS} today={TODAY} />)
-    await screen.findByText('2 rows match the filters')
+    await screen.findByText('3 rows match the filters')
+    /* Paid out counts paid statements only; payable is pending and approved. */
     expect(within(card('Paid out')).getByText('INR 8300.00')).toBeTruthy()
-    expect(within(card('Statements')).getByText('2')).toBeTruthy()
+    expect(within(card('Payable')).getByText('INR 830.00')).toBeTruthy()
+    expect(within(card('Statements')).getByText('3')).toBeTruthy()
+    expect(within(rowsTableBy(/Payout \(payout currency\)/)).getAllByRole('row')).toHaveLength(4)
+    expect(screen.getByRole('heading', { name: 'Paid out and payable by period' })).toBeTruthy()
     expect(within(card('Statements')).getByText('Leaves out 5 open or void statements.')).toBeTruthy()
   })
 

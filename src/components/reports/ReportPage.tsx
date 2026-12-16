@@ -6,12 +6,12 @@ import {
 } from '../operator/shared'
 import type { Header, TdKind } from '../operator/shared'
 import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
-import { BarChart, ColumnChart, DonutChart } from '../ui/charts'
+import { BarChart, ColumnChart, DonutChart, LineChart } from '../ui/charts'
 import { Pager, usePaging } from '../Pager'
 import { useMarket } from '../../lib/MarketContext'
 import { saveBlob } from '../../lib/billPdf'
 import {
-  ROW_CAP, cellText, chartCurrencies, chartSeries, contextCount, csvName, defaultFilters, kpisFromRows, kpisFromTotals,
+  ROW_CAP, cellText, chartCurrencies, chartLines, chartSeries, contextCount, csvName, defaultFilters, kpisFromRows, kpisFromTotals,
   parseFilters, rangeProblem, reportCsv, serialiseFilters, sortRows,
 } from '../../lib/reports/framework'
 import type { KpiFigure } from '../../lib/reports/framework'
@@ -105,6 +105,7 @@ export function ReportPage({ def, options = NO_OPTIONS, onBack, today }: {
   const currencies = useMemo(() => chartCurrencies(def, rows), [def, rows])
   const plotCur = chartCur && currencies.includes(chartCur) ? chartCur : currencies[0] ?? null
   const series = useMemo(() => chartSeries(def, rows, plotCur), [def, rows, plotCur])
+  const lines = useMemo(() => chartLines(def, rows, plotCur), [def, rows, plotCur])
 
   const set = (patch: Partial<ReportFilters>) => { setViewId(''); setFilters(f => ({ ...f, ...patch })) }
 
@@ -250,6 +251,9 @@ export function ReportPage({ def, options = NO_OPTIONS, onBack, today }: {
               )}
               {def.chart.type === 'bar' && (
                 <BarChart data={series} label={def.chart.title} format={chartFmt} max={12} />
+              )}
+              {def.chart.type === 'line' && (
+                <LineChart labels={lines.labels} series={lines.series} label={def.chart.title} format={chartFmt} />
               )}
               {def.chart.type === 'donut' && (
                 <DonutChart data={series} label={def.chart.title} format={chartFmt}

@@ -69,6 +69,6 @@ describe('loadReportTotals', () => {
     expect(call.fn).toBe('report_totals')
     expect(call.args.p_report).toBe('settlements')
     expect(call.args.filters).toEqual({ from: '2026-01-01' })
-    expect(call.args.p_spec.map(s => s.id)).toEqual(['statements', 'withholding', 'paid_out', '__context'])
+    expect(call.args.p_spec.map(s => s.id)).toEqual(['statements', 'withholding', 'paid_out', 'payable', '__context'])
   })
 })
