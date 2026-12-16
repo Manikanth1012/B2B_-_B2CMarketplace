@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Building2, Users, Package, DollarSign, Warehouse, Ticket,
   Shield, Code, Megaphone, Tag, TrendingUp, Settings,
   Search, ChevronDown, Bell as BellIcon, LogOut, Menu, X, BookOpen, Store, Wallet as WalletIcon, MessageSquareWarning, RotateCcw, Gift, Scale, BookText, Radio, Receipt, LibraryBig, Globe,
-  User, KeyRound, Monitor, Smartphone, Layers, FileText, PackageSearch, Landmark, FileSignature, CalendarClock, MessagesSquare, BookMarked, Clock, ShoppingBasket, ShieldAlert, ShieldCheck } from 'lucide-react'
+  User, KeyRound, Monitor, Smartphone, Layers, FileText, PackageSearch, Landmark, FileSignature, CalendarClock, MessagesSquare, BookMarked, Clock, ShoppingBasket, ShieldAlert, ShieldCheck, BarChart3 } from 'lucide-react'
 import type { OperatorView } from '../../types/view'
 import { ContextualHelp } from '../ContextualHelp'
 import { AccountMenu } from '../AccountMenu'
@@ -75,6 +75,9 @@ const NAV_SECTIONS: { label: string; items: NavItem[] }[] = [
          read together when somebody is asking why a payout moved. */
       { id: 'op-notes', label: 'Credit & Debit Notes', icon: <FileText size={18} /> },
       { id: 'op-ledger', label: 'General Ledger', icon: <BookText size={18} /> },
+      /* After the ledger: the reports read the same money, summed and filtered
+         rather than posted. */
+      { id: 'op-reports', label: 'Reports', icon: <BarChart3 size={18} /> },
       { id: 'op-billtemplates', label: 'Bill Templates', icon: <Receipt size={18} /> },
       { id: 'op-markets', label: 'Markets & Currencies', icon: <Globe size={18} /> },
     ]
