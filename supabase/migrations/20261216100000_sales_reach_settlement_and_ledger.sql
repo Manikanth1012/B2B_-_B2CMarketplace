@@ -583,8 +583,8 @@ begin
       v_exists := v_it.written;
       if v_exists then
         update public.settlement_lines l set
-          partner_id      = case when wi.v_hold is null then wi.v_seller end,
-          held_for        = case when wi.v_hold is null then null else wi.v_seller end,
+          partner_id      = case when wi.v_hold is null then v_seller end,
+          held_for        = case when wi.v_hold is null then null else v_seller end,
           held_reason     = wi.v_hold,
           gross           = case when wi.v_hold is null then wi.v_gross else 0 end,
           tax             = case when wi.v_hold is null then wi.v_money.o_tax else 0 end,
