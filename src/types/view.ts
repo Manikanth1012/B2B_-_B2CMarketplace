@@ -72,6 +72,7 @@ export type PartnerView =
 export type EnterpriseView =
   | 'en-agreement'
   | 'en-pricebook'
+  | 'en-reorder'
   | 'en-dashboard'
   | 'en-browse'
   | 'en-iot'

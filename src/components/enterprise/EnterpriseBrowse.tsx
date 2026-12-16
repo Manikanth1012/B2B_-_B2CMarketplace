@@ -39,6 +39,8 @@ import { EnterpriseListingModal, ShelfBadges, shelfPriceTag } from './Enterprise
 import { CompareTray, CompareTable } from '../CompareTray'
 import { toggleCompare, COMPARE_CAP } from '../../lib/compare'
 import type { Comparable } from '../../lib/compare'
+import { may } from '../../lib/enterpriseAdmin'
+import { AddToListDialog } from './ReorderListDialogs'
 
 export function EnterpriseBrowse() {
   const [vertical, setVertical] = useState<string | null>(null)
@@ -90,6 +92,9 @@ export function EnterpriseBrowse() {
      twelve of these and four are idle" before somebody orders more. */
   const [subs, setSubs] = useState<Subscription[]>([])
   const [prefs, setPrefs] = useState<Preference[]>([])
+  /* Spec 29: a user who can raise requisitions may put a listing on a reorder list. */
+  const [canList, setCanList] = useState(false)
+  const [listing, setListing] = useState<{ id: string; name: string } | null>(null)
   /* The "Show" chips: preferred listings, or those on the account's price book. */
   const [show, setShow] = useState<string | null>(null)
   useEffect(() => {
@@ -100,6 +105,7 @@ export function EnterpriseBrowse() {
       setOffered(book.currencies)
       setSubs(book.subscriptions)
       setPrefs(book.preferences)
+      setCanList(may(book.me, book.roles, 'can_raise'))
     })()
   }, [])
 
@@ -348,7 +354,9 @@ export function EnterpriseBrowse() {
         money={money}
         onClose={() => setViewing(null)}
         onAdd={addToRequisition}
+        onAddToList={canList ? (l => setListing({ id: l.id, name: l.name })) : undefined}
       />
+      <AddToListDialog product={listing} onClose={() => setListing(null)} />
     </div>
   )
 }

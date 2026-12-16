@@ -16,6 +16,9 @@ import { useAccountMoney } from './money'
 import { loadAccount } from '../../lib/enterpriseRepo'
 import type { AccountBook } from '../../lib/enterpriseRepo'
 import { day } from '../../lib/enterprise'
+import { may } from '../../lib/enterpriseAdmin'
+import { linesFromOrder } from '../../lib/reorderLists'
+import { SaveAsListButton } from './ReorderListDialogs'
 
 /* Orders, as the middle of a chain rather than a list.
  *
@@ -237,6 +240,7 @@ function Detail({ order, items, account, refunds, tickets }: {
   const req = account.requisitions.find(r => r.id === order.requisition_id)
   const invoice = account.invoices.find(i => i.id === order.invoice_id)
   const centre = account.centres.find(c => c.id === order.cost_centre)
+  const asList = linesFromOrder(items, order.cost_centre)
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -288,6 +292,11 @@ function Detail({ order, items, account, refunds, tickets }: {
           {refunds.map(r => `${r.id} — ${money(Number(r.amount))}, ${r.reason.replace('-', ' ')}, ${r.state}`).join('; ')}.
         </Callout>
       )}
+
+      <div>
+        <SaveAsListButton canWrite={may(account.me, account.roles, 'can_raise')}
+          suggested={`Reorder of ${order.order_ref}`} lines={asList.lines} leftOut={asList.leftOut} />
+      </div>
 
       {tickets.length > 0 && (
         <Callout tone="info" title={`${tickets.length} support ticket${tickets.length === 1 ? '' : 's'} about it`}>

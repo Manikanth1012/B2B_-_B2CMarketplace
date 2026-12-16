@@ -25,6 +25,8 @@ import { may, roleName } from '../../lib/enterpriseAdmin'
 import { wouldBreach } from '../../lib/credit'
 import { showsOffContract } from '../../lib/accountPrices'
 import { OffContractMarker } from '../pricebooks/PriceTag'
+import { linesFromRequisition } from '../../lib/reorderLists'
+import { SaveAsListButton } from './ReorderListDialogs'
 
 /* Approvals, from the seat of the person who signs them.
  *
@@ -401,6 +403,8 @@ function RequisitionCard({ book, req, at, onDecide }: {
                 : `${allowed.reason} Nobody else on the account holds the right sign-off — the policy needs looking at.`}
           </span>
           <div style={{ display: 'flex', gap: '8px' }}>
+            <SaveAsListButton canWrite={may(me, book.roles, 'can_raise')} suggested={`Reorder of ${req.title}`}
+              lines={linesFromRequisition(lines, req.cost_centre)} />
             <Btn variant="danger" size="sm" disabled={!allowed.ok} onClick={() => onDecide(false)}>Decline</Btn>
             <Btn variant="success" size="sm" disabled={!allowed.ok} onClick={() => onDecide(true)}>
               {req.need === 'none' ? 'Confirm and order' : 'Approve and order'}

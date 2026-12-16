@@ -16,6 +16,7 @@ import { EnterpriseRefunds } from './EnterpriseRefunds'
 import { EnterpriseBilling } from './EnterpriseBilling'
 import { EnterpriseAgreement } from './EnterpriseAgreement'
 import { EnterprisePriceBook } from './EnterprisePriceBook'
+import { EnterpriseReorderLists } from './EnterpriseReorderLists'
 import { EnterpriseRewards } from './EnterpriseRewards'
 import { EnterpriseSupport } from './EnterpriseSupport'
 import { KnowledgeBase } from '../KnowledgeBase'
@@ -51,6 +52,7 @@ export function EnterpriseScreens({ view, anchor, onSetView }: {
       {view === 'en-billing' && <EnterpriseBilling />}
       {view === 'en-agreement' && <EnterpriseAgreement />}
       {view === 'en-pricebook' && <EnterprisePriceBook />}
+      {view === 'en-reorder' && <EnterpriseReorderLists />}
       {view === 'en-rewards' && <EnterpriseRewards />}
       {view === 'en-support' && <EnterpriseSupport />}
       {view === 'en-notifications' && <EnterpriseNotifications />}
