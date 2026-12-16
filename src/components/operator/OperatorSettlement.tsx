@@ -9,15 +9,19 @@ import { byCurrency, formatGroups, money } from '../../lib/money'
 import { payoutFor } from '../../lib/settlement'
 import { Pager, usePaging } from '../Pager'
 import { SettlementCycles, SettlementRuns, WithholdingPositions } from './OperatorSettlementCycles'
+import { NotYetSettled } from './NotYetSettled'
 
 /* `focus` is a statement id handed over from the dashboard. Opening it here
    rather than making the operator find the row again is the whole point of a
    dashboard listing work: the list says what needs doing and this is where it
    gets done. */
-type Tab = 'statements' | 'cycles' | 'runs' | 'tax'
+type Tab = 'statements' | 'unsettled' | 'cycles' | 'runs' | 'tax'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'statements', label: 'Statements' },
+  /* Sales written but not yet in a statement for a reason: held (no rate,
+     terms or plan) or late (sold in a period already settled). Spec 15. */
+  { id: 'unsettled', label: 'Not yet settled' },
   /* The contract, which is what the run follows. It sat in
      `commission_plans.cycle` as the string "Monthly, net 30" for every plan,
      so this screen could only ever show one cadence. */
@@ -121,6 +125,7 @@ export function OperatorSettlement({ focus = null }: { focus?: string | null } =
       {tab === 'cycles' && <SettlementCycles />}
       {tab === 'runs' && <SettlementRuns />}
       {tab === 'tax' && <WithholdingPositions />}
+      {tab === 'unsettled' && <NotYetSettled />}
 
       {tab === 'statements' && <>
       <FilterBar ariaLabel="Statement filters"

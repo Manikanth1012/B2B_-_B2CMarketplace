@@ -1,12 +1,12 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Pager, usePaging } from '../Pager'
 import { CircleCheck as CheckCircle, TriangleAlert as AlertTriangle, Download } from 'lucide-react'
-import { SectionCard, Table, Td, Btn, toast, fmtMoney, fmtInt } from '../operator/shared'
+import { SectionCard, Table, Td, Btn, StatusPill, toast, fmtMoney, fmtInt } from '../operator/shared'
 import { Callout } from '../OnboardingJourney'
 import { loadSellerStatements } from '../../lib/ledgerRepo'
 import type { SellerStatements } from '../../lib/ledgerRepo'
 import { reconcileStatement, revenueSplit, toCsv } from '../../lib/ledger'
-import type { Statement } from '../../lib/ledger'
+import type { Statement, SettlementLine } from '../../lib/ledger'
 import { adjustmentNoun } from '../../lib/wholesale'
 
 /* The seller's half of the reconciliation.
@@ -37,14 +37,19 @@ export function PartnerStatementLines({ partnerId }: { partnerId: string }) {
 
   if (!snap) return <div style={{ textAlign: 'center', padding: '30px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
 
+  const held = snap.lines.filter(l => l.held_reason)
+
   if (snap.statements.length === 0) {
     return (
+      <>
+      <HeldLines lines={held} />
       <SectionCard title="How it reconciles">
         <div style={{ padding: '20px', fontSize: 'var(--text-sm)', color: 'var(--text-tertiary)' }}>
           No statement has been raised against this account yet. When one is, every figure on it appears here
           with the order lines behind it.
         </div>
       </SectionCard>
+      </>
     )
   }
 
@@ -87,6 +92,8 @@ export function PartnerStatementLines({ partnerId }: { partnerId: string }) {
           hold the run until the missing orders are found. Raise it from Disputes and support.
         </Callout>
       )}
+
+      <HeldLines lines={held} />
 
       <SectionCard
         title="How it reconciles"
@@ -188,6 +195,31 @@ export function PartnerStatementLines({ partnerId }: { partnerId: string }) {
         </div>
       </SectionCard>
     </div>
+  )
+}
+
+/* Sales recorded for this seller that cannot be paid yet (spec 15): no USD
+   rate for the order's money on its date, no settlement terms, or no
+   commission plan for the category. They carry no figure until that is put
+   right, and then join the next statement like any other sale. */
+function HeldLines({ lines }: { lines: SettlementLine[] }) {
+  if (lines.length === 0) return null
+  return (
+    <SectionCard
+      title="Sold, not yet payable"
+      subtitle={`${lines.length} ${lines.length === 1 ? 'sale is' : 'sales are'} recorded but cannot be paid until the reason below is resolved. Nothing is lost: each joins your next statement once it is.`}>
+      <Table headers={['Order', 'Product', 'Sold', 'Amount', 'Why it is waiting']}>
+        {lines.map(l => (
+          <tr key={l.id}>
+            <Td kind="id">{l.order_ref}</Td>
+            <Td>{l.product_name}</Td>
+            <Td kind="date">{l.occurred_on}</Td>
+            <Td kind="num">{l.orig_gross == null ? '—' : `${fmtMoney(Number(l.orig_gross))} ${l.orig_currency ?? ''}`.trim()}</Td>
+            <Td><StatusPill status="degraded" label="waiting" /> <span className="c-sub">{l.held_reason}</span></Td>
+          </tr>
+        ))}
+      </Table>
+    </SectionCard>
   )
 }
 
