@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   round2, origGross, toUsd, lineMoney, paymentFee, lateDate, ledgerLegs, isBalanced, priceLine,
+  accountMovement, spreadFee,
 } from './settlementLines'
 
 describe('settlement line arithmetic', () => {
@@ -63,28 +64,63 @@ describe('the late-period rule', () => {
 })
 
 describe('the posting', () => {
-  it('balances a sale: clearing gross against payable, tax, commission and fees', () => {
+  it('balances a sale with no tax leg: the seller remits the tax, so payable is gross less commission and fees', () => {
     const legs = ledgerLegs({ gross: 343.15, tax: 52.34, commission: 42.89, fees: 6.72, refunds: 0 })
     expect(isBalanced(legs)).toBe(true)
-    expect(legs.find(g => g.account === '2010')?.credit).toBe(241.2)
+    expect(legs.some(g => g.account === '2200')).toBe(false)
+    expect(legs.find(g => g.account === '2010')?.credit).toBe(293.54)
     expect(legs.find(g => g.account === '1010')?.debit).toBe(343.15)
+  })
+
+  it('moves seller payable by exactly the line net, refunds included', () => {
+    const line = { gross: 100, tax: 13.79, commission: 10, fees: 2.1, refunds: 25 }
+    const net = lineMoney({ gross: 100, taxRate: 16, commissionRate: 10, fees: 2.1, refunds: 25 }).net
+    expect(accountMovement(ledgerLegs(line), '2010')).toBe(net)
+    expect(accountMovement(ledgerLegs(line), '1010')).toBe(-75)
   })
 
   it('balances a refund line as the reverse of cash and payable', () => {
     const legs = ledgerLegs({ gross: 0, tax: 0, commission: 0, fees: 0, refunds: 25 })
     expect(legs).toHaveLength(2)
     expect(isBalanced(legs)).toBe(true)
+    expect(accountMovement(legs, '2010')).toBe(-25)
   })
 
-  it('refuses an entry whose deductions exceed its gross', () => {
-    expect(isBalanced(ledgerLegs({ gross: 10, tax: 5, commission: 5, fees: 1, refunds: 0 }))).toBe(false)
+  it('refuses an entry whose commission and fees exceed its gross', () => {
+    expect(isBalanced(ledgerLegs({ gross: 10, commission: 8, fees: 3, refunds: 0 }))).toBe(false)
+    expect(isBalanced(ledgerLegs({ gross: 10, tax: 9, commission: 5, fees: 1, refunds: 0 }))).toBe(true)
   })
 
-  it('balances whatever the rounding, over many lines', () => {
+  it('balances whatever the rounding, and payable always equals net', () => {
     for (let i = 1; i < 400; i++) {
       const gross = round2(i * 3.37)
-      const m = lineMoney({ gross, taxRate: 16, commissionRate: 11.25, fees: paymentFee({ grossWritten: gross, pct: 1.9, flat: 0.2, firstForOrder: i % 2 === 0 }), refunds: 0 })
-      expect(isBalanced(ledgerLegs({ gross, tax: m.tax, commission: m.commission, fees: paymentFee({ grossWritten: gross, pct: 1.9, flat: 0.2, firstForOrder: i % 2 === 0 }), refunds: 0 }))).toBe(true)
+      const fees = paymentFee({ grossWritten: gross, pct: 1.9, flat: 0.2, firstForOrder: i % 2 === 0 })
+      const m = lineMoney({ gross, taxRate: 16, commissionRate: 11.25, fees, refunds: 0 })
+      const legs = ledgerLegs({ gross, tax: m.tax, commission: m.commission, fees, refunds: 0 })
+      expect(isBalanced(legs)).toBe(true)
+      expect(accountMovement(legs, '2010')).toBe(m.net)
     }
+  })
+})
+
+describe('the payment fee across lines', () => {
+  it('lands on the largest line first and never makes a line negative', () => {
+    const lines = [{ gross: 50, commission: 5 }, { gross: 2, commission: 0.2 }]
+    expect(spreadFee(1.15, lines)).toEqual([1.15, 0])
+    // a fee larger than the first line can bear moves on to the next
+    expect(spreadFee(46, lines)).toEqual([45, 1])
+    expect(spreadFee(0, lines)).toEqual([0, 0])
+  })
+})
+
+describe('a price quoted before tax', () => {
+  it('adds the tax the way the basket does: the shelf rounded, plus its tax rounded', () => {
+    for (let c = 1; c < 3000; c += 7) {
+      const unitPrice = c / 100
+      const shelf = round2(unitPrice * 3)
+      expect(origGross({ unitPrice, quantity: 3, inclusive: false, taxRate: 16 }))
+        .toBe(round2(shelf + round2(shelf * 0.16)))
+    }
+    expect(origGross({ unitPrice: 0.25, quantity: 1, inclusive: false, taxRate: 18 })).toBe(0.3)
   })
 })

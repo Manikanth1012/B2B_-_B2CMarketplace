@@ -13,14 +13,14 @@ export function round2(x: number): number {
 
 /** What the buyer paid for the line in the order's own money, tax included.
     A price is tax-inclusive unless the order is a shopper's and the product
-    is quoted before tax. */
+    is quoted before tax; then the tax is added as the basket adds it
+    (basketMoney: the shelf rounded, plus its tax rounded). */
 export function origGross(
   { unitPrice, quantity, inclusive, taxRate }:
   { unitPrice: number; quantity: number; inclusive: boolean; taxRate: number },
 ): number {
-  return inclusive
-    ? round2(unitPrice * quantity)
-    : round2(unitPrice * quantity * (1 + taxRate / 100))
+  const shelf = round2(unitPrice * quantity)
+  return inclusive ? shelf : round2(shelf + round2((shelf * taxRate) / 100))
 }
 
 /** USD, at the rate (quote units per USD) on the order's date. Null with no
@@ -66,17 +66,17 @@ export function lateDate(
 export interface Leg { account: string; debit: number; credit: number; what: string }
 
 /** The ledger entry for a line, through the default mapping: Dr clearing
-    (1010) gross; Cr seller payable (2010) gross less tax, commission and fees;
-    Cr tax (2200), commission (4010) and fees (4020). A refund is Dr 2010,
-    Cr 1010. */
+    (1010) gross; Cr seller payable (2010) gross less commission and fees;
+    Cr commission (4010) and fees (4020). A refund is Dr 2010, Cr 1010. No
+    tax leg: the seller remits the sales tax on their own goods, so it stays
+    in what they are paid. The 2010 movement equals the line's net. */
 export function ledgerLegs(
-  l: { gross: number; tax: number; commission: number; fees: number; refunds: number },
+  l: { gross: number; tax?: number; commission: number; fees: number; refunds: number },
 ): Leg[] {
   const legs: Leg[] = []
-  const payable = round2(l.gross - l.tax - l.commission - l.fees)
+  const payable = round2(l.gross - l.commission - l.fees)
   if (l.gross) legs.push({ account: '1010', debit: l.gross, credit: 0, what: 'Clearing — gross collected' })
   if (payable) legs.push({ account: '2010', debit: 0, credit: payable, what: 'Seller payable' })
-  if (l.tax) legs.push({ account: '2200', debit: 0, credit: l.tax, what: 'Tax payable' })
   if (l.commission) legs.push({ account: '4010', debit: 0, credit: l.commission, what: 'Commission revenue' })
   if (l.fees) legs.push({ account: '4020', debit: 0, credit: l.fees, what: 'Fee revenue' })
   if (l.refunds) {
@@ -84,6 +84,22 @@ export function ledgerLegs(
     legs.push({ account: '1010', debit: 0, credit: l.refunds, what: 'Refund paid to the buyer' })
   }
   return legs
+}
+
+/** How an account moved over a line's legs: credits less debits. */
+export function accountMovement(legs: readonly Leg[], account: string): number {
+  return round2(legs.filter(g => g.account === account).reduce((a, g) => a + g.credit - g.debit, 0))
+}
+
+/** The plan's fee spread over a seller's lines, largest first: each line
+    bears at most its gross less commission, and the rest moves on. */
+export function spreadFee(fee: number, lines: readonly { gross: number; commission: number }[]): number[] {
+  let left = round2(fee)
+  return lines.map(l => {
+    const take = Math.min(left, Math.max(round2(l.gross - l.commission), 0))
+    left = round2(left - take)
+    return round2(take)
+  })
 }
 
 /** Whether the entry balances: debits equal credits and no leg is negative
