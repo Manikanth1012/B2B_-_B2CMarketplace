@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Route, Package, MessageSquareQuote, ShoppingCart, ShoppingBag, Wallet, FileText,
   BarChart3, Plug, LifeBuoy, Users, History, User,
   Search, Bell as BellIcon, LogOut, Menu, X, Store, BookOpen, RotateCcw, Gift,
-  KeyRound, Monitor, Code2, CalendarClock,
+  KeyRound, Monitor, Code2, CalendarClock, FileBarChart,
 } from 'lucide-react'
 import type { PartnerView } from '../../types/view'
 import { ContextualHelp } from '../ContextualHelp'
@@ -54,6 +54,8 @@ const NAV_SECTIONS: { label: string; items: { id: PartnerView; label: string; ic
     label: 'Insight',
     items: [
       { id: 'pt-performance', label: 'Performance', icon: <BarChart3 size={18} /> },
+      /* Beside performance: the same business, as figures to filter and export. */
+      { id: 'pt-reports', label: 'Reports', icon: <FileBarChart size={18} /> },
       { id: 'pt-integrations', label: 'Integrations', icon: <Plug size={18} /> },
       { id: 'pt-developer', label: 'Developer', icon: <Code2 size={18} /> },
       { id: 'pt-reviews', label: 'Reviews', icon: <Star size={18} /> },

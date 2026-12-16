@@ -66,6 +66,7 @@ export type PartnerView =
   | 'pt-team'
   | 'pt-audit'
   | 'pt-reviews'
+  | 'pt-reports'
   | 'pt-profile'
   | 'pt-kb'
 
@@ -84,6 +85,7 @@ export type EnterpriseView =
   | 'en-numbers'
   | 'en-refunds'
   | 'en-billing'
+  | 'en-reports'
   | 'en-wallet'
   | 'en-rewards'
   | 'en-support'

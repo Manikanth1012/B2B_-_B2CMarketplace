@@ -216,13 +216,17 @@ describe('ReportPage', () => {
 })
 
 describe('OperatorReports', () => {
-  it('lists the Finance reports and opens one', async () => {
+  it('lists the Finance and Operations reports and opens one', async () => {
     repo.run.mockResolvedValue({ ok: true, rows: [], capped: false })
     const user = userEvent.setup()
     render(<OperatorReports />)
     expect(screen.getByRole('heading', { level: 1, name: 'Reports' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Finance' })).toBeTruthy()
-    expect(screen.getAllByRole('button', { name: /./ }).filter(b => b.className.includes('op-report__item'))).toHaveLength(6)
+    expect(screen.getByRole('heading', { name: 'Operations' })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: /./ }).filter(b => b.className.includes('op-report__item'))).toHaveLength(10)
+    /* No seller or business report on the operator's list. */
+    expect(screen.queryByRole('button', { name: /Spend against budget/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Fulfilment times/ })).toBeNull()
     await user.click(screen.getByRole('button', { name: /Accounts receivable ageing/ }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Accounts receivable ageing' })).toBeTruthy()
     expect(screen.getByLabelText('As of')).toBeTruthy()

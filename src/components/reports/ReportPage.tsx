@@ -31,7 +31,7 @@ type State =
   | { kind: 'error'; error: string }
 
 const TD_KIND: Record<ColumnKind, TdKind> = {
-  text: 'text', id: 'id', status: 'status', date: 'date', month: 'date', int: 'num', money: 'num', percent: 'num',
+  text: 'text', id: 'id', status: 'status', date: 'date', month: 'date', int: 'num', money: 'num', percent: 'num', number: 'num',
 }
 
 const SELECTS: { key: Exclude<FilterKey, 'dateRange' | 'asOf'>; label: string; all: string; from?: keyof ReportOptions }[] = [
@@ -143,7 +143,7 @@ export function ReportPage({ def, options = NO_OPTIONS, onBack, today }: {
     sort: {
       active: sort?.key === c.key,
       dir: sort?.key === c.key ? sort.dir : 'asc',
-      onSort: () => setSort(s => (s?.key === c.key ? { key: c.key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key: c.key, dir: c.kind === 'int' || c.kind === 'money' || c.kind === 'percent' ? 'desc' : 'asc' })),
+      onSort: () => setSort(s => (s?.key === c.key ? { key: c.key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key: c.key, dir: TD_KIND[c.kind] === 'num' ? 'desc' : 'asc' })),
     },
   })
 
@@ -250,7 +250,7 @@ export function ReportPage({ def, options = NO_OPTIONS, onBack, today }: {
                 <ColumnChart data={series} label={def.chart.title} format={chartFmt} />
               )}
               {def.chart.type === 'bar' && (
-                <BarChart data={series} label={def.chart.title} format={chartFmt} max={12} />
+                <BarChart data={series} label={def.chart.title} format={chartFmt} max={12} sort={def.chart.sort ?? true} />
               )}
               {def.chart.type === 'line' && (
                 <LineChart labels={lines.labels} series={lines.series} label={def.chart.title} format={chartFmt} />
