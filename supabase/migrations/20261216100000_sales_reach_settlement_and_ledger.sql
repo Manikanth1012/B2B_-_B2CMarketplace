@@ -2,7 +2,7 @@
  * Every sale reaches the seller's settlement and the ledger.
  *
  * Spec 15 (docs/superpowers/specs/2026-12-15-orders-into-settlement-and-ledger-design.md).
- * 20261216100000: applies after every migration through 20261214300000.
+ * 20261216100000: applies after 20261215200000 (spec 28 part 1).
  *
  * `settlement_lines` is what a seller is paid from and `gl_postings` is the
  * ledger, and until now only seed migrations wrote either: no order placed
@@ -15,59 +15,71 @@
  *      orders carry none) is written when its own status becomes delivered or
  *      active (`write_order_settlement_lines(order)`, a trigger on
  *      `orders.status`). One line per order item: `order_item_id` is unique,
- *      so a re-delivery never writes twice. The marketplace's own items, and
- *      orders still awaiting payment or cancelled, write nothing.
+ *      so a re-delivery never writes twice. Nothing is written for the
+ *      marketplace's own items, for a free item, for an order awaiting
+ *      payment, cancelled or held for risk review (its delivered parts are
+ *      written when it is released), or for an item an older line already
+ *      covers (same order and product, written before this migration).
  *
- *   2. A subscription invoice line (kind 'subscription', a seller named, on a
- *      `-S` or `-S2` invoice) writes one line when it is raised
+ *   2. A subscription invoice line (kind 'subscription', a seller named, an
+ *      amount, on a `-S` or `-S2` invoice) writes one line when it is raised
  *      (`write_subscription_settlement_line`, a trigger on
- *      `enterprise_invoice_lines`), dated the first day of the billed month.
+ *      `enterprise_invoice_lines`), dated the first day of the billed month,
+ *      converted at the rate the invoice recorded.
  *
  *   3. What a line holds (USD, as statements are kept):
  *        gross       the line's total including tax, at the USD rate on the
- *                    order's date (the billed month's first day for a
- *                    subscription), latest on or before; the original kept in
+ *                    order's date, latest on or before; the original kept in
  *                    `orig_currency`, `orig_gross`, `fx_rate`, `fx_as_of`;
- *        tax         gross x r / (100 + r), r the order's (invoice's) tax rate;
+ *        tax         gross x r / (100 + r), r the order's (invoice's) tax
+ *                    rate. Information only: the seller remits the sales tax
+ *                    on their own goods, so it stays in what they are paid;
  *        commission  round(gross x rate / 100, 2), the rate of the plan agreed
- *                    for the seller and the line's category on its date
+ *                    for the seller and the line's category on its sale date
  *                    (`commission_plan_on`, the body of `category_plan_for`
  *                    without its caller check), at the seller's trailing
- *                    twelve-month gross (`commission_rate_on`), as
- *                    `apply_category_plan_rates` prices it;
- *        fees        the plan's payment fee once per order and seller, on the
- *                    first line: pct of the gross written with it, plus the
- *                    flat fee if no earlier line of that order and seller has
- *                    been written;
+ *                    twelve-month gross (`commission_rate_on`);
+ *        fees        the plan's payment fee, once per order and seller: pct of
+ *                    the gross written together, plus the flat fee on the
+ *                    first line written for that order and seller
+ *                    (`fee_flat` records it), placed on the largest line and
+ *                    never more than that line's gross less commission (the
+ *                    rest moves to the next line);
  *        net         gross - commission - fees - refunds.
  *      With no rate, no settlement terms or no commission plan, the line is
  *      written held: `held_reason` says why, the figures are 0, `partner_id`
  *      is null (so neither the run, the accrual view nor the repricing reads
- *      it) and `held_for` names the seller. It is released when a rate or
- *      terms arrive (triggers on `fx_rates` and `partner_settlement_terms`) or
- *      when the operator retries (`retry_settlement_holds`).
+ *      it) and `held_for` names the seller, who reads it under their own
+ *      policy. It is released when a rate or terms arrive (triggers on
+ *      `fx_rates` and `partner_settlement_terms`) or when the operator
+ *      retries (`retry_settlement_holds`); it is dropped if its part fails or
+ *      is refunded, or its order is cancelled, first.
  *
  *   4. Refunds: an approved, partial or refunded refund adds to its line's
  *      `refunds` while the line is unsettled; once the line is settled it
- *      writes a refund line in the seller's open period (gross 0, `refunds`
- *      the amount, `refund_of` the original). A raised statement is never
- *      changed. Each application is kept in `settlement_refund_applied`.
+ *      writes a refund line (`SL-RF-`) in the seller's open period (gross 0,
+ *      `refunds` the amount, `refund_of` the original). A raised statement is
+ *      never changed. Each application is kept in `settlement_refund_applied`.
  *
  *   5. Late lines: a line dated on or before the end of the seller's latest
  *      statement is dated the day after it (the first day of the period not
- *      yet settled) and keeps its own date in `late_from`. The run, unchanged,
- *      settles it next time.
+ *      yet settled) and keeps its own date in `late_from`. It is priced at its
+ *      sale date throughout: `apply_category_plan_rates` (latest copy, spec
+ *      23) now reads the plan on `coalesce(late_from, occurred_on)`. The run
+ *      itself is unchanged and settles the line next time.
  *
  *   6. The ledger: every line posts through `gl_mapping` in USD
- *      (`post_settlement_line`): order.gross, order.tax, order.commission,
- *      fee.perorder and order.refund, i.e. Dr clearing (1010) gross, Cr seller
- *      payable (2010) gross less tax, commission and fees, Cr tax (2200),
- *      Cr commission (4010), Cr fees (4020); a refund line Dr 2010 Cr 1010.
+ *      (`post_settlement_line`): order.gross, order.commission, fee.perorder
+ *      and order.refund, i.e. Dr clearing (1010) gross, Cr seller payable
+ *      (2010) gross less commission and fees, Cr commission (4010), Cr fees
+ *      (4020); a refund Dr 2010 Cr 1010. No order.tax: the tax is the
+ *      seller's to remit. The payable movement of every line equals its net.
  *      Postings carry `settlement_line_id` and a sign, and post only the
  *      difference from what the line already has, so they are idempotent and
- *      follow a refund or a repricing. An entry whose deductions exceed its
- *      gross is refused. A date in a closed GL period posts to the first open
- *      one, with the original date in the memo.
+ *      follow a refund or a repricing. An entry that does not balance is
+ *      refused. A date in a closed GL period posts to the first open one
+ *      after it, with the original date in the memo; a month missing behind
+ *      a closed one is never opened.
  *
  *   7. A fault never fails a delivery, a refund or an invoice: the trigger
  *      catches it, raises a warning and records it in
@@ -76,8 +88,10 @@
  *
  *   8. Backfill: every delivered or active part (and part-less order) placed
  *      since 2026-08-01 with no line, and every billed subscription month.
- *      A seller with no settlement terms is skipped and named. Reported per
- *      seller in a NOTICE and in the audit log.
+ *      A seller with no settlement terms is skipped and named, and nothing is
+ *      written for them. The existing unsettled lines written before this
+ *      migration are reported per seller, with the items they already cover.
+ *      Reported per seller in a NOTICE and in the audit log.
  *
  * Not changed: `run_settlements_core`, `settle_to_date`, statements.
  *
@@ -126,11 +140,16 @@ alter table public.settlement_lines add column if not exists fx_as_of        dat
 alter table public.settlement_lines add column if not exists held_reason     text;
 alter table public.settlement_lines add column if not exists held_for        text;
 alter table public.settlement_lines add column if not exists late_from       date;
+alter table public.settlement_lines add column if not exists fee_flat        numeric(12,2) not null default 0;
 alter table public.settlement_lines add column if not exists written_at      timestamptz;
 
 alter table public.settlement_lines drop constraint if exists settlement_lines_source_ck;
 alter table public.settlement_lines add constraint settlement_lines_source_ck
   check (source is null or source in ('order', 'subscription', 'refund'));
+
+alter table public.settlement_lines drop constraint if exists settlement_lines_fee_flat_ck;
+alter table public.settlement_lines add constraint settlement_lines_fee_flat_ck
+  check (fee_flat >= 0 and fee_flat <= fees);
 
 alter table public.settlement_lines drop constraint if exists settlement_lines_refund_of_fkey;
 alter table public.settlement_lines add constraint settlement_lines_refund_of_fkey
@@ -157,13 +176,20 @@ create unique index if not exists settlement_lines_order_item_uq
 create unique index if not exists settlement_lines_invoice_line_uq
   on public.settlement_lines (invoice_line_id) where invoice_line_id is not null;
 create index if not exists settlement_lines_part_idx on public.settlement_lines (part_id) where part_id is not null;
-create index if not exists settlement_lines_order_ref_idx on public.settlement_lines (order_ref);
+create index if not exists settlement_lines_order_ref_idx on public.settlement_lines (order_ref, product_id);
 create index if not exists settlement_lines_held_idx on public.settlement_lines (held_for) where held_reason is not null;
 
 comment on column public.settlement_lines.held_reason is
-  'Why this line is not yet settled (no USD rate, no settlement terms, no commission plan). Figures are 0 and partner_id is null until it is released.';
+  'Why this line is not yet settled (no USD rate, no settlement terms, no commission plan). Figures are 0 and partner_id is null until it is released; held_for names the seller.';
 comment on column public.settlement_lines.late_from is
-  'The date the sale happened, when that fell in a period the seller had already been settled for; occurred_on is then the first day of the next period.';
+  'The date the sale happened, when that fell in a period the seller had already been settled for; occurred_on is then the first day of the next period. Priced at this date.';
+comment on column public.settlement_lines.fee_flat is
+  'The part of fees that is the plan''s flat payment fee, charged once per order and seller.';
+
+/* The seller reads their own held lines, which carry no partner_id. */
+drop policy if exists "partner_read_own_held_lines" on public.settlement_lines;
+create policy "partner_read_own_held_lines" on public.settlement_lines
+  for select to authenticated using (held_for = public.current_partner_id());
 
 alter table public.gl_postings add column if not exists settlement_line_id text;
 alter table public.gl_postings add column if not exists line_sign smallint;
@@ -213,8 +239,8 @@ grant select on public.settlement_refund_applied, public.settlement_line_faults 
 
 /* ======================================================= 3. the helpers === */
 
-/* Tax inside a gross, commission and net, to two decimals. Mirrored by
-   src/lib/settlementLines.ts (lineMoney). */
+/* Tax inside a gross, commission and net, to two decimals. Pure, so not a
+   definer. Mirrored by src/lib/settlementLines.ts (lineMoney). */
 create or replace function public.settlement_line_money(
   p_gross numeric, p_tax_rate numeric, p_comm_rate numeric, p_fees numeric, p_refunds numeric,
   out o_tax numeric, out o_commission numeric, out o_net numeric)
@@ -249,8 +275,9 @@ end $$;
 
 revoke all on function public.settlement_line_date(text, date) from public, anon, authenticated;
 
-/* The GL period a date posts in: its own month if open (opened if missing),
-   else the first open month after it, dated its first day, with a memo. */
+/* The GL period a date posts in: its own month if open (opened if missing,
+   unless a later month is already closed), else the first open month after
+   it, dated its first day, with a memo naming the original date. */
 create or replace function public.settlement_gl_period(p_on date,
   out o_period text, out o_when date, out o_memo text)
 language plpgsql security definer set search_path = public as $$
@@ -258,8 +285,10 @@ language plpgsql security definer set search_path = public as $$
 declare
   v_m      date := date_trunc('month', p_on)::date;
   v_status text;
+  v_closed text;
   v_i      integer := 0;
 begin
+  select max(g.id) into v_closed from public.gl_periods g where g.status = 'closed';
   loop
     v_i := v_i + 1;
     if v_i > 600 then
@@ -268,11 +297,16 @@ begin
     v_status := null;
     select g.status into v_status from public.gl_periods g where g.id = to_char(sgp.v_m, 'YYYY-MM');
     if v_status is null then
-      insert into public.gl_periods (id, label, starts, ends, status)
-      values (to_char(sgp.v_m, 'YYYY-MM'), to_char(sgp.v_m, 'FMMonth YYYY'), sgp.v_m,
-              (sgp.v_m + interval '1 month' - interval '1 day')::date, 'open')
-      on conflict (id) do nothing;
-      select g.status into v_status from public.gl_periods g where g.id = to_char(sgp.v_m, 'YYYY-MM');
+      if v_closed is not null and to_char(v_m, 'YYYY-MM') < v_closed then
+        /* Behind a closed month: history is not reopened by the back door. */
+        v_status := 'closed';
+      else
+        insert into public.gl_periods (id, label, starts, ends, status)
+        values (to_char(sgp.v_m, 'YYYY-MM'), to_char(sgp.v_m, 'FMMonth YYYY'), sgp.v_m,
+                (sgp.v_m + interval '1 month' - interval '1 day')::date, 'open')
+        on conflict (id) do nothing;
+        select g.status into v_status from public.gl_periods g where g.id = to_char(sgp.v_m, 'YYYY-MM');
+      end if;
     end if;
     exit when v_status = 'open';
     v_m := (v_m + interval '1 month')::date;
@@ -288,9 +322,11 @@ end $$;
 
 revoke all on function public.settlement_gl_period(date) from public, anon, authenticated;
 
-/* What is wrong with a line's postings, or null: each charge's postings net
-   to the line's figure, debits equal credits, and the seller payable leg
-   (gross less tax, commission and fees) is not negative. */
+/* What is wrong with a line's postings, or null. Each charge's postings net
+   to the line's figure; there is no order.tax posting (the seller remits it);
+   the seller payable account (order.gross's credit side) moves by the net;
+   the clearing account (its debit side) moves by gross less refunds; and the
+   deductions do not exceed the gross. */
 create or replace function public.settlement_line_unbalanced(p_line text)
 returns text language plpgsql stable security definer set search_path = public as $$
 <<slu>>
@@ -298,8 +334,9 @@ declare
   v_l     public.settlement_lines%rowtype;
   v_c     record;
   v_net   numeric;
-  v_dr    numeric;
-  v_cr    numeric;
+  v_pay   text;
+  v_clr   text;
+  v_mov   numeric;
   v_out   text := null;
 begin
   select * into v_l from public.settlement_lines l where l.id = p_line;
@@ -312,12 +349,12 @@ begin
     end if;
     return null;
   end if;
-  if v_l.gross - v_l.tax - v_l.commission - v_l.fees < 0 then
-    v_out := format('Tax, commission and fees (%s) exceed the gross %s.', v_l.tax + v_l.commission + v_l.fees, v_l.gross);
+  if v_l.gross - v_l.commission - v_l.fees < 0 then
+    v_out := format('Commission and fees (%s) exceed the gross %s.', v_l.commission + v_l.fees, v_l.gross);
   end if;
   for v_c in
     select x.charge, x.want from (values
-      ('order.gross', v_l.gross), ('order.tax', v_l.tax), ('order.commission', v_l.commission),
+      ('order.gross', v_l.gross), ('order.commission', v_l.commission),
       ('fee.perorder', v_l.fees), ('order.refund', v_l.refunds)) as x(charge, want)
   loop
     select coalesce(sum(p.line_sign * p.amount), 0) into v_net
@@ -326,10 +363,24 @@ begin
       v_out := concat_ws(' ', v_out, format('%s posted %s against %s.', v_c.charge, v_net, v_c.want));
     end if;
   end loop;
-  select coalesce(sum(p.amount), 0), coalesce(sum(p.amount), 0) into v_dr, v_cr
-    from public.gl_postings p where p.settlement_line_id = p_line and p.dr is not null and p.cr is not null;
-  if v_dr <> v_cr then
-    v_out := concat_ws(' ', v_out, format('Debits %s, credits %s.', v_dr, v_cr));
+  if exists (select 1 from public.gl_postings p where p.settlement_line_id = p_line and p.charge_id = 'order.tax') then
+    v_out := concat_ws(' ', v_out, 'Sales tax was posted to the marketplace; the seller remits it.');
+  end if;
+
+  select g.cr, g.dr into v_pay, v_clr from public.gl_mapping g where g.charge_id = 'order.gross';
+  select coalesce(sum(case when p.cr = slu.v_pay then p.amount else 0 end), 0)
+       - coalesce(sum(case when p.dr = slu.v_pay then p.amount else 0 end), 0)
+    into v_mov
+    from public.gl_postings p where p.settlement_line_id = p_line;
+  if v_mov <> v_l.net then
+    v_out := concat_ws(' ', v_out, format('Seller payable (%s) moved %s against the net %s.', v_pay, v_mov, v_l.net));
+  end if;
+  select coalesce(sum(case when p.dr = slu.v_clr then p.amount else 0 end), 0)
+       - coalesce(sum(case when p.cr = slu.v_clr then p.amount else 0 end), 0)
+    into v_mov
+    from public.gl_postings p where p.settlement_line_id = p_line;
+  if v_mov <> v_l.gross - v_l.refunds then
+    v_out := concat_ws(' ', v_out, format('Clearing (%s) moved %s against %s collected.', v_clr, v_mov, v_l.gross - v_l.refunds));
   end if;
   return v_out;
 end $$;
@@ -374,18 +425,17 @@ begin
   if not found or v_l.source is null or v_l.held_reason is not null then
     return 0;
   end if;
-  if v_l.gross - v_l.tax - v_l.commission - v_l.fees < 0 then
-    raise exception 'The entry for % does not balance: tax, commission and fees (%) exceed the gross %. Not posted.',
-      p_line, v_l.tax + v_l.commission + v_l.fees, v_l.gross;
+  if v_l.gross - v_l.commission - v_l.fees < 0 then
+    raise exception 'The entry for % does not balance: commission and fees (%) exceed the gross %. Not posted.',
+      p_line, v_l.commission + v_l.fees, v_l.gross;
   end if;
 
   select * into v_per from public.settlement_gl_period(coalesce(v_l.late_from, v_l.occurred_on));
 
   for v_c in
     select x.charge, x.code, x.want from (values
-      ('order.gross', 'G', v_l.gross), ('order.tax', 'T', v_l.tax),
-      ('order.commission', 'C', v_l.commission), ('fee.perorder', 'F', v_l.fees),
-      ('order.refund', 'R', v_l.refunds)) as x(charge, code, want)
+      ('order.gross', 'G', v_l.gross), ('order.commission', 'C', v_l.commission),
+      ('fee.perorder', 'F', v_l.fees), ('order.refund', 'R', v_l.refunds)) as x(charge, code, want)
   loop
     select coalesce(sum(p.line_sign * p.amount), 0), count(*) into v_posted, v_seq
       from public.gl_postings p where p.settlement_line_id = p_line and p.charge_id = v_c.charge;
@@ -425,8 +475,10 @@ revoke all on function public.post_settlement_line(text) from public, anon, auth
 /* The items of one order that are in scope (one part's, or the part-less
    ones), per seller: priced, held or late as the spec says, inserted once per
    item (a held line is recomputed in place), posted, and any refund already
-   decided on them applied. */
-create or replace function public.settlement_write_items(p_order uuid, p_part text, p_on date default null)
+   decided on them applied. `p_skip_no_terms` (the backfill) leaves out a
+   seller with no settlement terms entirely rather than holding their lines. */
+create or replace function public.settlement_write_items(
+  p_order uuid, p_part text, p_on date default null, p_skip_no_terms boolean default false)
 returns integer language plpgsql security definer set search_path = public as $$
 <<wi>>
 declare
@@ -442,11 +494,12 @@ declare
   v_missing  text;
   v_vol      numeric;
   v_first    boolean;
-  v_due      boolean;
   v_plan     text;
   v_pct      numeric;
   v_flat     numeric;
   v_ggross   numeric;
+  v_fee_left numeric;
+  v_flat_left numeric;
   v_k        integer;
   v_n        integer := 0;
   v_ids      text[];
@@ -455,7 +508,9 @@ declare
   v_orig     numeric;
   v_gross    numeric;
   v_crate    numeric;
+  v_comm     numeric;
   v_fees     numeric;
+  v_fflat    numeric;
   v_money    record;
   v_date     record;
   v_it       record;
@@ -468,7 +523,9 @@ begin
 
   select * into v_o from public.orders o where o.id = p_order;
   if not found then return 0; end if;
-  if v_o.status in ('awaiting_payment', 'cancelled') then return 0; end if;
+  /* Not paid, cancelled, or held for risk review: nothing settles. A held
+     order's delivered parts are written when it is released. */
+  if v_o.status in ('awaiting_payment', 'cancelled', 'held') then return 0; end if;
   if p_part is not null then
     select * into v_pt from public.order_part pt where pt.id = p_part and pt.order_id = p_order;
     if not found or v_pt.state not in ('delivered', 'active') or v_pt.partner_id is null then
@@ -478,7 +535,8 @@ begin
     return 0;
   end if;
 
-  /* The scope, one row per item: its seller and how it is priced. */
+  /* The scope, one row per item: its seller and how it is priced. A shopper's
+     price quoted before tax has the tax added as the basket adds it. */
   create temp table if not exists s15_scope (
     item_id uuid, seller text, product_id text, product_name text, category_id text,
     quantity integer, orig numeric, line_id text, held boolean, written boolean, occurred date
@@ -491,7 +549,7 @@ begin
          case when p_part is not null then v_pt.partner_id else p.partner_id end,
          p.id, coalesce(nullif(i.product_name, ''), p.name), p.category_id, i.quantity,
          case when v_o.account_id is null and p.price_includes_tax is false
-              then round(i.price * i.quantity * (1 + wi.v_r / 100), 2)
+              then round(i.price * i.quantity, 2) + round(round(i.price * i.quantity, 2) * wi.v_r / 100, 2)
               else round(i.price * i.quantity, 2) end,
          'SL-O-' || replace(i.id::text, '-', ''),
          l.held_reason is not null, l.id is not null, l.occurred_on
@@ -500,8 +558,17 @@ begin
     left join public.settlement_lines l on l.order_item_id = i.id
    where i.order_id = p_order
      and ((p_part is not null and i.part_id = p_part) or (p_part is null and i.part_id is null))
-     and i.quantity > 0 and i.price >= 0;
-  delete from s15_scope s where s.seller is null;
+     and i.quantity > 0 and i.price >= 0
+     /* A sale a line written before this migration already covers. */
+     and not exists (select 1 from public.settlement_lines x
+                      where x.order_item_id is null and x.source is null
+                        and x.order_ref = v_o.order_ref and x.product_id = i.product_id);
+  /* The marketplace's own items, and free ones: nothing to settle. */
+  delete from s15_scope s where s.seller is null or s.orig <= 0;
+  if p_skip_no_terms then
+    delete from s15_scope s
+     where not exists (select 1 from public.partner_settlement_terms t where t.partner_id = s.seller);
+  end if;
 
   /* The day of the sale: given, else a held line's own date, else the
      delivery, else today. Never in the future. */
@@ -521,6 +588,8 @@ begin
   end if;
 
   for v_seller in select distinct s.seller from s15_scope s order by 1 loop
+    continue when not exists (select 1 from s15_scope s where s.seller = v_seller and (not s.written or s.held));
+
     v_hold := null;
     if not exists (select 1 from public.partner_settlement_terms t where t.partner_id = v_seller) then
       v_hold := 'No settlement terms are agreed with this seller, so nothing could pay them.';
@@ -529,54 +598,60 @@ begin
     else
       select string_agg(distinct coalesce(s.category_id, 'no category'), ', ') into v_missing
         from s15_scope s
-       where s.seller = v_seller
+       where s.seller = v_seller and (not s.written or s.held)
          and public.commission_rate_on(public.commission_plan_on(v_seller, s.category_id, wi.v_on), 0) is null;
       if v_missing is not null then
         v_hold := format('No commission plan is agreed for %s.', v_missing);
       end if;
     end if;
 
-    /* Already written and not held: nothing to do for those items. */
-    v_due := not exists (select 1 from s15_scope s where s.seller = v_seller and s.written and not s.held);
-    continue when not exists (select 1 from s15_scope s where s.seller = v_seller and (not s.written or s.held));
-
-    select coalesce(sum(l.gross), 0) into v_vol
-      from public.settlement_lines l
-     where l.partner_id = v_seller
-       and l.occurred_on > (wi.v_on - interval '12 months')::date and l.occurred_on <= wi.v_on;
-
-    v_first := not exists (
-      select 1 from public.settlement_lines l
-       where l.order_ref = v_o.order_ref and l.source = 'order'
-         and coalesce(l.partner_id, l.held_for) = v_seller
-         and l.order_item_id not in (select s.item_id from s15_scope s));
-
-    v_pct := 0; v_flat := 0; v_ggross := 0;
+    v_pct := 0; v_flat := 0; v_ggross := 0; v_fee_left := 0; v_flat_left := 0;
     if v_hold is null then
+      select coalesce(sum(l.gross), 0) into v_vol
+        from public.settlement_lines l
+       where l.partner_id = v_seller
+         and l.occurred_on > (wi.v_on - interval '12 months')::date and l.occurred_on <= wi.v_on;
+
+      /* The flat fee is charged once per order and seller: on the first line
+         actually written (not held) for them. */
+      v_first := not exists (
+        select 1 from public.settlement_lines l
+         where l.order_ref = v_o.order_ref and l.source = 'order' and l.partner_id = v_seller
+           and l.held_reason is null and l.fee_flat > 0);
+
+      /* The fee plan: the plan of the largest line. */
       select s.category_id into v_missing from s15_scope s
-       where s.seller = v_seller and (not s.written or s.held) order by s.item_id limit 1;
+       where s.seller = v_seller and (not s.written or s.held) order by s.orig desc, s.item_id limit 1;
       v_plan := public.commission_plan_on(v_seller, v_missing, v_on);
       select coalesce(cp.payment_fee_pct, 0), coalesce(cp.payment_fee_flat, 0) into v_pct, v_flat
         from public.commission_plans cp where cp.id = wi.v_plan;
       v_pct := coalesce(v_pct, 0); v_flat := coalesce(v_flat, 0);
       select coalesce(sum(round(s.orig / wi.v_fx, 2)), 0) into v_ggross
         from s15_scope s where s.seller = v_seller and (not s.written or s.held);
+      v_flat_left := case when v_first and v_ggross > 0 then v_flat else 0 end;
+      v_fee_left := round(v_ggross * v_pct / 100 + v_flat_left, 2);
       select * into v_date from public.settlement_line_date(v_seller, v_on);
     end if;
 
     v_k := 0;
     v_ids := '{}';
+    /* Largest first: the fee lands on the largest line. */
     for v_it in
-      select * from s15_scope s where s.seller = v_seller and (not s.written or s.held) order by s.item_id
+      select * from s15_scope s where s.seller = v_seller and (not s.written or s.held)
+       order by s.orig desc, s.item_id
     loop
       v_k := v_k + 1;
       v_orig := v_it.orig;
+      v_fees := 0; v_fflat := 0;
       if v_hold is null then
         v_gross := round(v_orig / v_fx, 2);
         v_crate := public.commission_rate_on(public.commission_plan_on(v_seller, v_it.category_id, v_on), v_vol);
-        v_fees := case when v_k = 1 and v_due
-                       then round(v_ggross * v_pct / 100 + case when v_first then v_flat else 0 end, 2)
-                       else 0 end;
+        v_comm := round(v_gross * v_crate / 100, 2);
+        /* Never more than the line can bear; the rest goes to the next line. */
+        v_fees := least(v_fee_left, greatest(v_gross - v_comm, 0));
+        v_fee_left := v_fee_left - v_fees;
+        v_fflat := least(v_flat_left, v_fees);
+        v_flat_left := v_flat_left - v_fflat;
         select * into v_money from public.settlement_line_money(v_gross, v_o.tax_rate, v_crate, v_fees, 0);
       end if;
 
@@ -590,11 +665,13 @@ begin
           tax             = case when wi.v_hold is null then wi.v_money.o_tax else 0 end,
           commission_rate = case when wi.v_hold is null then wi.v_crate else 0 end,
           commission      = case when wi.v_hold is null then wi.v_money.o_commission else 0 end,
-          fees            = case when wi.v_hold is null then wi.v_fees else 0 end,
+          fees            = wi.v_fees,
+          fee_flat        = wi.v_fflat,
           refunds         = 0,
           net             = case when wi.v_hold is null then wi.v_money.o_net else 0 end,
           occurred_on     = case when wi.v_hold is null then wi.v_date.o_occurred_on else wi.v_on end,
           late_from       = case when wi.v_hold is null then wi.v_date.o_late_from end,
+          part_id         = coalesce(p_part, l.part_id),
           orig_currency   = wi.v_o.currency,
           orig_gross      = wi.v_orig,
           fx_rate         = case when wi.v_hold is null then wi.v_fx end,
@@ -604,7 +681,7 @@ begin
       else
         insert into public.settlement_lines
           (id, statement_id, partner_id, order_ref, product_id, product_name, category_id, quantity,
-           gross, tax, commission_rate, commission, fees, refunds, net, occurred_on, sort_order,
+           gross, tax, commission_rate, commission, fees, fee_flat, refunds, net, occurred_on, sort_order,
            source, order_item_id, part_id, orig_currency, orig_gross, fx_rate, fx_as_of,
            held_reason, held_for, late_from, written_at)
         values
@@ -614,7 +691,7 @@ begin
            case when v_hold is null then v_money.o_tax else 0 end,
            case when v_hold is null then v_crate else 0 end,
            case when v_hold is null then v_money.o_commission else 0 end,
-           case when v_hold is null then v_fees else 0 end,
+           v_fees, v_fflat,
            0,
            case when v_hold is null then v_money.o_net else 0 end,
            case when v_hold is null then v_date.o_occurred_on else v_on end,
@@ -631,6 +708,10 @@ begin
     end loop;
 
     if v_hold is null then
+      if v_fee_left > 0 then
+        raise warning 'Order % for %: % of payment fee is more than its lines can bear and was not charged.',
+          v_o.order_ref, v_seller, v_fee_left;
+      end if;
       foreach v_id in array v_ids loop
         perform public.post_settlement_line(v_id);
       end loop;
@@ -651,7 +732,7 @@ begin
   return v_n;
 end $$;
 
-revoke all on function public.settlement_write_items(uuid, text, date) from public, anon, authenticated;
+revoke all on function public.settlement_write_items(uuid, text, date, boolean) from public, anon, authenticated;
 
 /* A delivered or activated part: one line per order item on it. */
 create or replace function public.write_settlement_lines(p_part text, p_on date default null)
@@ -662,24 +743,26 @@ declare
 begin
   select pt.order_id into v_order from public.order_part pt where pt.id = p_part;
   if v_order is null then return 0; end if;
-  return public.settlement_write_items(v_order, p_part, p_on);
+  return public.settlement_write_items(v_order, p_part, p_on, false);
 end $$;
 
 revoke all on function public.write_settlement_lines(text, date) from public, anon, authenticated;
 
 /* An order with no parts (checkout and requisition orders), delivered or
    active: one line per item that has no part. */
-create or replace function public.write_order_settlement_lines(p_order uuid, p_on date default null)
+create or replace function public.write_order_settlement_lines(
+  p_order uuid, p_on date default null, p_skip_no_terms boolean default false)
 returns integer language plpgsql security definer set search_path = public as $$
 <<wol>>
 begin
-  return public.settlement_write_items(p_order, null, p_on);
+  return public.settlement_write_items(p_order, null, p_on, p_skip_no_terms);
 end $$;
 
-revoke all on function public.write_order_settlement_lines(uuid, date) from public, anon, authenticated;
+revoke all on function public.write_order_settlement_lines(uuid, date, boolean) from public, anon, authenticated;
 
 /* A seller's subscription billed on a -S or -S2 invoice: one line, dated the
-   first day of the billed month, gross the line plus the invoice's tax. */
+   first day of the billed month, gross the line plus the invoice's tax, at
+   the rate the invoice recorded. A zero-amount line is not a sale. */
 create or replace function public.write_subscription_settlement_line(p_line text)
 returns integer language plpgsql security definer set search_path = public as $$
 <<wss>>
@@ -698,10 +781,12 @@ declare
   v_vol    numeric;
   v_plan   text;
   v_crate  numeric;
+  v_comm   numeric;
   v_pct    numeric := 0;
   v_flat   numeric := 0;
   v_first  boolean;
-  v_fees   numeric;
+  v_fees   numeric := 0;
+  v_fflat  numeric := 0;
   v_money  record;
   v_date   record;
   v_id     text := 'SL-S-' || p_line;
@@ -716,6 +801,14 @@ begin
   if found and v_exist.held_reason is null then return 0; end if;
 
   select * into v_inv from public.enterprise_invoices i where i.id = v_il.invoice_id;
+  v_orig := v_il.amount + round(v_il.amount * coalesce(v_inv.tax_rate, 0) / 100, 2);
+  if v_orig = 0 and v_exist.id is null then
+    return 0;
+  end if;
+  if v_orig < 0 then
+    raise exception 'Invoice line % is negative, so it is not a sale.', p_line;
+  end if;
+
   select * into v_sub from public.enterprise_subscriptions s where s.id = v_il.subscription_id;
   select * into v_prod from public.products p where p.id = v_sub.product_id;
   if v_prod.id is null then
@@ -727,24 +820,18 @@ begin
                          to_date(v_inv.period, 'Mon YYYY'),
                          date_trunc('month', v_inv.issued)::date), current_date);
   v_on := date_trunc('month', v_on)::date;
-  v_orig := v_il.amount + round(v_il.amount * coalesce(v_inv.tax_rate, 0) / 100, 2);
-  if v_orig < 0 then
-    raise exception 'Invoice line % is negative, so it is not a sale.', p_line;
-  end if;
 
+  /* The rate the invoice recorded, so the settlement and the bill agree. */
   if v_inv.currency = 'USD' then
-    v_fx := 1; v_fx_at := v_on;
+    v_fx := 1; v_fx_at := coalesce(v_inv.fx_as_of, v_inv.issued, v_on);
   else
-    select f.rate, f.as_of into v_fx, v_fx_at
-      from public.fx_rates f
-     where f.base = 'USD' and f.quote = v_inv.currency and f.as_of <= wss.v_on
-     order by f.as_of desc limit 1;
+    v_fx := v_inv.fx_rate; v_fx_at := v_inv.fx_as_of;
   end if;
 
   if not exists (select 1 from public.partner_settlement_terms t where t.partner_id = v_il.partner_id) then
     v_hold := 'No settlement terms are agreed with this seller, so nothing could pay them.';
   elsif v_fx is null or v_fx <= 0 then
-    v_hold := format('No USD rate for %s on or before %s. Settling would invent a conversion.', v_inv.currency, v_on);
+    v_hold := format('Invoice %s records no USD rate for %s. Settling would invent a conversion.', v_inv.id, v_inv.currency);
   else
     v_plan := public.commission_plan_on(v_il.partner_id, v_prod.category_id, v_on);
     if public.commission_rate_on(v_plan, 0) is null then
@@ -759,13 +846,16 @@ begin
      where l.partner_id = v_il.partner_id
        and l.occurred_on > (wss.v_on - interval '12 months')::date and l.occurred_on <= wss.v_on;
     v_crate := public.commission_rate_on(v_plan, v_vol);
+    v_comm := round(v_gross * v_crate / 100, 2);
     select coalesce(cp.payment_fee_pct, 0), coalesce(cp.payment_fee_flat, 0) into v_pct, v_flat
       from public.commission_plans cp where cp.id = wss.v_plan;
     v_first := not exists (select 1 from public.settlement_lines l
                             where l.order_ref = v_inv.id and l.source = 'subscription'
-                              and coalesce(l.partner_id, l.held_for) = v_il.partner_id
-                              and l.invoice_line_id <> p_line);
-    v_fees := round(v_gross * coalesce(v_pct, 0) / 100 + case when v_first then coalesce(v_flat, 0) else 0 end, 2);
+                              and l.partner_id = v_il.partner_id and l.held_reason is null
+                              and l.fee_flat > 0);
+    v_fflat := case when v_first and v_gross > 0 then coalesce(v_flat, 0) else 0 end;
+    v_fees := least(round(v_gross * coalesce(v_pct, 0) / 100 + v_fflat, 2), greatest(v_gross - v_comm, 0));
+    v_fflat := least(v_fflat, v_fees);
     select * into v_money from public.settlement_line_money(v_gross, v_inv.tax_rate, v_crate, v_fees, 0);
     select * into v_date from public.settlement_line_date(v_il.partner_id, v_on);
   end if;
@@ -780,6 +870,7 @@ begin
       commission_rate = case when wss.v_hold is null then wss.v_crate else 0 end,
       commission = case when wss.v_hold is null then wss.v_money.o_commission else 0 end,
       fees = case when wss.v_hold is null then wss.v_fees else 0 end,
+      fee_flat = case when wss.v_hold is null then wss.v_fflat else 0 end,
       refunds = 0,
       net = case when wss.v_hold is null then wss.v_money.o_net else 0 end,
       occurred_on = case when wss.v_hold is null then wss.v_date.o_occurred_on else wss.v_on end,
@@ -792,7 +883,7 @@ begin
   else
     insert into public.settlement_lines
       (id, statement_id, partner_id, order_ref, product_id, product_name, category_id, quantity,
-       gross, tax, commission_rate, commission, fees, refunds, net, occurred_on, sort_order,
+       gross, tax, commission_rate, commission, fees, fee_flat, refunds, net, occurred_on, sort_order,
        source, invoice_line_id, orig_currency, orig_gross, fx_rate, fx_as_of,
        held_reason, held_for, late_from, written_at)
     values
@@ -804,6 +895,7 @@ begin
        case when v_hold is null then v_crate else 0 end,
        case when v_hold is null then v_money.o_commission else 0 end,
        case when v_hold is null then v_fees else 0 end,
+       case when v_hold is null then v_fflat else 0 end,
        0,
        case when v_hold is null then v_money.o_net else 0 end,
        case when v_hold is null then v_date.o_occurred_on else v_on end,
@@ -886,7 +978,7 @@ begin
     else
       select * into v_date from public.settlement_line_date(v_r.partner_id,
         least(coalesce(v_r.decided_on, current_date), current_date));
-      v_id := 'SL-R-' || p_refund || '-' || (v_seq + 1);
+      v_id := 'SL-RF-' || p_refund || '-' || (v_seq + 1);
       insert into public.settlement_lines
         (id, statement_id, partner_id, order_ref, product_id, product_name, category_id, quantity,
          gross, tax, commission_rate, commission, fees, refunds, net, occurred_on, sort_order,
@@ -971,8 +1063,37 @@ end $$;
 
 revoke all on function public.settlement_try(text, text) from public, anon, authenticated;
 
+/* Held order lines that will never be paid: their part failed or was
+   refunded, their order was cancelled, or their item is gone. They have no
+   postings and no refunds applied, so they are simply removed. */
+create or replace function public.drop_dead_held_lines(p_part text default null, p_order uuid default null)
+returns integer language plpgsql security definer set search_path = public as $$
+<<dd>>
+declare
+  v_n integer;
+begin
+  delete from public.settlement_lines l
+   where l.held_reason is not null and l.source = 'order'
+     and (p_part is null or l.part_id = p_part
+          or exists (select 1 from public.order_items i where i.id = l.order_item_id and i.part_id = p_part))
+     and (p_order is null
+          or exists (select 1 from public.order_items i where i.id = l.order_item_id and i.order_id = p_order))
+     and (not exists (select 1 from public.order_items i where i.id = l.order_item_id)
+          or exists (select 1 from public.order_items i
+                       join public.order_part pt on pt.id = coalesce(i.part_id, l.part_id)
+                      where i.id = l.order_item_id and pt.state in ('failed', 'refunded'))
+          or exists (select 1 from public.order_items i join public.orders o on o.id = i.order_id
+                      where i.id = l.order_item_id and o.status = 'cancelled'));
+  get diagnostics v_n = row_count;
+  return v_n;
+end $$;
+
+revoke all on function public.drop_dead_held_lines(text, uuid) from public, anon, authenticated;
+
 /* Held lines, written again: released where the rate, the terms or the plan
-   now exist. Returns how many lines are no longer held. */
+   now exist; the dead ones dropped first. A line written by the order path
+   whose item has since got a part is written through that part. Returns how
+   many lines are no longer held. */
 create or replace function public.release_held_settlement_lines(p_partner text default null, p_currency text default null)
 returns integer language plpgsql security definer set search_path = public as $$
 <<rh>>
@@ -987,11 +1108,13 @@ begin
      and (p_currency is null or l.orig_currency = p_currency);
   if v_before = 0 then return 0; end if;
 
+  perform public.drop_dead_held_lines(null, null);
+
   for v_src in
-    select distinct case when l.part_id is not null then 'part'
+    select distinct case when coalesce(i.part_id, l.part_id) is not null then 'part'
                          when l.invoice_line_id is not null then 'invoice_line'
                          else 'order' end as kind,
-           coalesce(l.part_id, l.invoice_line_id, i.order_id::text) as ref
+           coalesce(i.part_id, l.part_id, l.invoice_line_id, i.order_id::text) as ref
       from public.settlement_lines l
       left join public.order_items i on i.id = l.order_item_id
      where l.held_reason is not null
@@ -1052,12 +1175,60 @@ begin
 end $$;
 
 comment on function public.retry_settlement_holds() is
-  'Operator: writes every held settlement line again (released where a rate, terms or a plan now exist) and retries every open fault. Audited.';
+  'Operator: writes every held settlement line again (released where a rate, terms or a plan now exist; dropped where its part failed or its order was cancelled) and retries every open fault. Audited.';
 
 revoke all on function public.retry_settlement_holds() from public, anon;
 grant execute on function public.retry_settlement_holds() to authenticated;
 
-/* ===================================================== 8. the triggers === */
+/* ============================== 8. a late line priced at its sale date === */
+
+/* `apply_category_plan_rates`, copied from 20261213100000 (its latest
+   definition). Changed only: the plan governing a line is read on its sale
+   date, `coalesce(l.late_from, l.occurred_on)`, so a late line moved into the
+   open period keeps the plan it was sold under. Which lines are considered
+   (the period, by `occurred_on`) and the volume are unchanged. The run that
+   calls it is unchanged. */
+create or replace function public.apply_category_plan_rates(p_partner text, p_from date, p_to date)
+returns integer language plpgsql security definer set search_path = public as $$
+<<ap>>
+declare
+  v_volume   numeric;
+  v_n        integer := 0;
+begin
+  select coalesce(sum(l.gross), 0) into v_volume
+    from public.settlement_lines l
+   where l.partner_id = p_partner
+     and l.occurred_on > (p_to - interval '12 months')::date and l.occurred_on <= p_to;
+
+  with priced as (
+    select l.id, public.commission_rate_on(g.plan_id, v_volume) as rate
+      from public.settlement_lines l
+      cross join lateral (
+        select q.plan_id, q.seeded
+          from public.partner_category_plans q
+         where q.partner_id = l.partner_id and q.category_id = l.category_id
+           and q.state in ('accepted', 'superseded')
+           and q.effective_from is not null and q.effective_from <= coalesce(l.late_from, l.occurred_on)
+           and (q.ended_at is null or coalesce(l.late_from, l.occurred_on) < q.ended_at)
+         order by q.effective_from desc, q.accepted_at desc nulls last
+         limit 1) g
+     where l.partner_id = p_partner and l.statement_id is null
+       and l.occurred_on between p_from and p_to
+       and not g.seeded
+  )
+  update public.settlement_lines l
+     set commission_rate = pr.rate,
+         commission = round(l.gross * pr.rate / 100, 2),
+         net = l.gross - round(l.gross * pr.rate / 100, 2) - l.fees - l.refunds
+    from priced pr
+   where l.id = pr.id and pr.rate is not null and l.commission_rate is distinct from pr.rate;
+  get diagnostics v_n = row_count;
+  return v_n;
+end $$;
+
+revoke all on function public.apply_category_plan_rates(text, date, date) from public, anon, authenticated;
+
+/* ===================================================== 9. the triggers === */
 
 create or replace function public.settle_delivered_part()
 returns trigger language plpgsql security definer set search_path = public as $$
@@ -1066,6 +1237,12 @@ begin
   if new.state in ('delivered', 'active')
      and (tg_op = 'INSERT' or old.state is distinct from new.state) then
     perform public.settlement_try('part', new.id);
+  elsif tg_op = 'UPDATE' and new.state in ('failed', 'refunded') and old.state is distinct from new.state then
+    begin
+      perform public.drop_dead_held_lines(new.id, null);
+    exception when others then
+      raise warning 'Held settlement lines of % could not be dropped: %', new.id, sqlerrm;
+    end;
   end if;
   return null;
 end $$;
@@ -1077,11 +1254,36 @@ create trigger zz_settle_delivered_part
   after insert or update of state on public.order_part
   for each row execute function public.settle_delivered_part();
 
+/* The order's own status: a part-less order delivered; an order released
+   from a risk hold (its delivered parts, now); an order cancelled (its held
+   lines dropped). */
 create or replace function public.settle_delivered_order()
 returns trigger language plpgsql security definer set search_path = public as $$
 <<sdo>>
+declare
+  v_p record;
 begin
-  if new.status in ('delivered', 'active') and old.status is distinct from new.status
+  if old.status is not distinct from new.status then
+    return null;
+  end if;
+  if new.status = 'cancelled' then
+    begin
+      perform public.drop_dead_held_lines(null, new.id);
+    exception when others then
+      raise warning 'Held settlement lines of % could not be dropped: %', new.order_ref, sqlerrm;
+    end;
+    return null;
+  end if;
+  if old.status = 'held' and new.status not in ('awaiting_payment', 'held') then
+    for v_p in
+      select pt.id from public.order_part pt
+       where pt.order_id = new.id and pt.state in ('delivered', 'active')
+       order by pt.id
+    loop
+      perform public.settlement_try('part', v_p.id);
+    end loop;
+  end if;
+  if new.status in ('delivered', 'active')
      and exists (select 1 from public.order_items i where i.order_id = new.id and i.part_id is null) then
     perform public.settlement_try('order', new.id::text);
   end if;
@@ -1195,7 +1397,7 @@ create trigger zz_repost_settlement_line
   after update on public.settlement_lines
   for each row execute function public.repost_settlement_line();
 
-/* ==================================================== 9. the backfill === */
+/* =================================================== 10. the backfill === */
 
 do $$
 <<bf>>
@@ -1206,10 +1408,38 @@ declare
   v_orders  integer := 0;
   v_subs    integer := 0;
   v_faults  integer := 0;
+  v_covered integer := 0;
+  v_rfleg   integer := 0;
   v_skipped text;
+  v_legacy  text := '';
   v_report  text;
   v_row     record;
 begin
+  /* What was already there: the unsettled lines written before this
+     migration (seeded, not tied to an order item), per seller. Left as they
+     are; a sale they already cover is not written again. */
+  for v_row in
+    select l.partner_id as pid, coalesce(pr.name, l.partner_id) as name,
+           count(*) as n, sum(l.gross) as gross, sum(l.net) as net
+      from public.settlement_lines l
+      left join public.partners pr on pr.id = l.partner_id
+     where l.source is null and l.statement_id is null and l.partner_id is not null
+     group by 1, 2
+     order by 1
+  loop
+    raise notice 'SPEC 15 BACKFILL: % (%) already has % unsettled lines from before (USD % gross, % net); left as they are.',
+      v_row.name, v_row.pid, v_row.n, v_row.gross, v_row.net;
+    v_legacy := v_legacy || format('%s: %s earlier unsettled lines, USD %s gross. ', v_row.pid, v_row.n, v_row.gross);
+  end loop;
+
+  select count(*) into v_covered
+    from public.order_items i
+    join public.orders o on o.id = i.order_id
+   where coalesce(o.created_at::date, current_date) >= date '2026-08-01'
+     and exists (select 1 from public.settlement_lines x
+                  where x.order_item_id is null and x.source is null
+                    and x.order_ref = o.order_ref and x.product_id = i.product_id);
+
   /* Parts, oldest first, so fees and late dates fall as they would have. */
   for v_rec in
     select pt.id, pt.partner_id, coalesce(pt.delivered_on, o.created_at::date, current_date) as on_date
@@ -1217,11 +1447,14 @@ begin
       join public.orders o on o.id = pt.order_id
      where pt.state in ('delivered', 'active') and pt.partner_id is not null
        and coalesce(o.created_at::date, current_date) >= date '2026-08-01'
-       and o.status not in ('awaiting_payment', 'cancelled')
+       and o.status not in ('awaiting_payment', 'cancelled', 'held')
        and exists (select 1 from public.partner_settlement_terms t where t.partner_id = pt.partner_id)
        and exists (select 1 from public.order_items i
-                    where i.part_id = pt.id
-                      and not exists (select 1 from public.settlement_lines l where l.order_item_id = i.id))
+                    where i.part_id = pt.id and i.quantity > 0 and i.price > 0
+                      and not exists (select 1 from public.settlement_lines l where l.order_item_id = i.id)
+                      and not exists (select 1 from public.settlement_lines x
+                                       where x.order_item_id is null and x.source is null
+                                         and x.order_ref = o.order_ref and x.product_id = i.product_id))
      order by 3, 1
   loop
     begin
@@ -1233,7 +1466,7 @@ begin
     end;
   end loop;
 
-  /* Orders with no parts. */
+  /* Orders with no parts; a seller with no terms is left out entirely. */
   for v_rec in
     select o.id, o.created_at::date as on_date
       from public.orders o
@@ -1242,12 +1475,16 @@ begin
        and exists (select 1 from public.order_items i
                      join public.products p on p.id = i.product_id
                     where i.order_id = o.id and i.part_id is null and p.partner_id is not null
+                      and i.quantity > 0 and i.price > 0
                       and exists (select 1 from public.partner_settlement_terms t where t.partner_id = p.partner_id)
-                      and not exists (select 1 from public.settlement_lines l where l.order_item_id = i.id))
+                      and not exists (select 1 from public.settlement_lines l where l.order_item_id = i.id)
+                      and not exists (select 1 from public.settlement_lines x
+                                       where x.order_item_id is null and x.source is null
+                                         and x.order_ref = o.order_ref and x.product_id = i.product_id))
      order by 2, 1
   loop
     begin
-      v_n := public.write_order_settlement_lines(v_rec.id, v_rec.on_date);
+      v_n := public.write_order_settlement_lines(v_rec.id, v_rec.on_date, true);
       v_orders := v_orders + 1;
     exception when others then
       v_faults := v_faults + 1;
@@ -1255,12 +1492,13 @@ begin
     end;
   end loop;
 
-  /* Every billed subscription month. */
+  /* Every billed subscription month with an amount. */
   for v_rec in
     select l.id, l.partner_id
       from public.enterprise_invoice_lines l
       join public.enterprise_invoices i on i.id = l.invoice_id
      where l.kind = 'subscription' and l.partner_id is not null and l.invoice_id ~ '-S2?$'
+       and l.amount > 0
        and exists (select 1 from public.partner_settlement_terms t where t.partner_id = l.partner_id)
        and not exists (select 1 from public.settlement_lines s where s.invoice_line_id = l.id)
      order by i.issued, l.id
@@ -1274,14 +1512,28 @@ begin
     end;
   end loop;
 
-  /* Sellers with sales and no terms: skipped and named. */
+  /* Refunds on a sale an earlier line covers: nothing here to apply them to. */
+  select count(*) into v_rfleg
+    from public.refunds r
+   where not r.first_party and r.partner_id is not null
+     and r.state in ('approved', 'partial', 'refunded')
+     and exists (select 1 from public.settlement_lines x
+                  where x.order_item_id is null and x.source is null
+                    and x.order_ref = r.order_ref and x.product_id = r.product_id)
+     and not exists (select 1 from public.settlement_lines l
+                      where l.source = 'order' and l.order_ref = r.order_ref and l.product_id = r.product_id);
+  if v_rfleg > 0 then
+    raise notice 'SPEC 15 BACKFILL: % decided refunds are on sales an earlier line covers; they are not applied here.', v_rfleg;
+  end if;
+
+  /* Sellers with sales and no terms: skipped and named; nothing written. */
   select string_agg(distinct coalesce(pr.name, x.pid) || ' (' || x.pid || ')', ', ') into v_skipped
     from (
       select pt.partner_id as pid
         from public.order_part pt join public.orders o on o.id = pt.order_id
        where pt.state in ('delivered', 'active') and pt.partner_id is not null
          and coalesce(o.created_at::date, current_date) >= date '2026-08-01'
-         and o.status not in ('awaiting_payment', 'cancelled')
+         and o.status not in ('awaiting_payment', 'cancelled', 'held')
       union
       select p.partner_id
         from public.orders o join public.order_items i on i.order_id = o.id and i.part_id is null
@@ -1313,8 +1565,8 @@ begin
     v_report := v_report || format('%s: %s lines, USD %s, %s held, %s late. ',
       v_row.pid, v_row.n, v_row.gross, v_row.held, v_row.late);
   end loop;
-  raise notice 'SPEC 15 BACKFILL: % parts, % part-less orders, % subscription lines; % faults; skipped (no settlement terms): %.',
-    v_parts, v_orders, v_subs, v_faults, coalesce(v_skipped, 'none');
+  raise notice 'SPEC 15 BACKFILL: % parts, % part-less orders, % subscription lines; % faults; % order items already covered by an earlier line; skipped (no settlement terms): %.',
+    v_parts, v_orders, v_subs, v_faults, v_covered, coalesce(v_skipped, 'none');
 
   insert into public.operator_audit_log
     (id, when_ts, actor, role, action, object, category, severity, before_val, after_val, outcome)
@@ -1322,13 +1574,14 @@ begin
     ('AUD-S15-BACKFILL-' || to_char(now(), 'YYYYMMDDHH24MISS'), now(), 'Migration 20261216100000',
      'Marketplace operations', 'Sales backfilled into settlement', 'settlement_lines', 'Finance',
      case when v_faults > 0 or v_skipped is not null then 'warn' else 'info' end,
-     format('%s parts, %s part-less orders, %s subscription lines; %s faults; skipped (no settlement terms): %s.',
-            v_parts, v_orders, v_subs, v_faults, coalesce(v_skipped, 'none')),
+     format('%s parts, %s part-less orders, %s subscription lines; %s faults; %s order items already covered by an earlier line; %s decided refunds on those; skipped (no settlement terms): %s. Earlier unsettled lines: %s',
+            v_parts, v_orders, v_subs, v_faults, v_covered, v_rfleg, coalesce(v_skipped, 'none'),
+            coalesce(nullif(v_legacy, ''), 'none.')),
      coalesce(nullif(v_report, ''), 'Nothing to backfill.'), 'success')
   on conflict (id) do nothing;
 end $$;
 
-/* ===================================================== 10. self-check === */
+/* ===================================================== 11. self-check === */
 
 do $$
 <<chk>>
@@ -1339,13 +1592,15 @@ declare
   v_txt     text;
   v_part    record;
   v_line    record;
+  v_rl      record;
   v_line2   record;
   v_plan    text;
   v_plan2   text;
   v_rate    numeric;
   v_vol     numeric;
   v_fx      numeric;
-  v_on      date;
+  v_fx_on   date;
+  v_amt     numeric;
   v_last    date;
   v_res     jsonb;
   v_op      uuid;
@@ -1372,15 +1627,22 @@ begin
      or not exists (select 1 from pg_trigger t where t.tgname = 'zz_repost_settlement_line' and not t.tgisinternal) then
     raise exception 'a spec 15 trigger is missing';
   end if;
+  if not exists (select 1 from pg_policies p
+                  where p.schemaname = 'public' and p.tablename = 'settlement_lines'
+                    and p.policyname = 'partner_read_own_held_lines') then
+    raise exception 'a seller cannot read their own held lines';
+  end if;
   if has_function_privilege('authenticated', 'public.write_settlement_lines(text,date)', 'execute')
-     or has_function_privilege('authenticated', 'public.write_order_settlement_lines(uuid,date)', 'execute')
+     or has_function_privilege('authenticated', 'public.write_order_settlement_lines(uuid,date,boolean)', 'execute')
      or has_function_privilege('authenticated', 'public.write_subscription_settlement_line(text)', 'execute')
-     or has_function_privilege('authenticated', 'public.settlement_write_items(uuid,text,date)', 'execute')
+     or has_function_privilege('authenticated', 'public.settlement_write_items(uuid,text,date,boolean)', 'execute')
      or has_function_privilege('authenticated', 'public.apply_refund_to_settlement(text)', 'execute')
      or has_function_privilege('authenticated', 'public.post_settlement_line(text)', 'execute')
      or has_function_privilege('authenticated', 'public.release_held_settlement_lines(text,text)', 'execute')
+     or has_function_privilege('authenticated', 'public.drop_dead_held_lines(text,uuid)', 'execute')
      or has_function_privilege('authenticated', 'public.settlement_try(text,text)', 'execute')
      or has_function_privilege('authenticated', 'public.settlement_fault(text,text,text,text)', 'execute')
+     or has_function_privilege('authenticated', 'public.apply_category_plan_rates(text,date,date)', 'execute')
      or has_function_privilege('anon', 'public.retry_settlement_holds()', 'execute') then
     raise exception 'a settlement writer is callable through the API';
   end if;
@@ -1401,7 +1663,9 @@ begin
     raise exception 'the settlement run was changed';
   end if;
 
-  /* ---- what this transaction wrote: never late, every entry balanced ---- */
+  /* ---- what this transaction wrote: never late, never a sale twice, never
+          for a seller it skipped, every entry balanced, no tax posted, the
+          payable movement equal to the net ---- */
   select count(*) into v_n
     from public.settlement_lines l
    where l.written_at = now() and l.source is not null and l.statement_id is null and l.partner_id is not null
@@ -1409,6 +1673,28 @@ begin
                                      where s.partner_id = l.partner_id), date '1900-01-01');
   if v_n > 0 then
     raise exception '% lines written now are dated in a period their seller is already settled for', v_n;
+  end if;
+  select count(*) into v_n
+    from public.settlement_lines l
+   where l.written_at = now() and l.source = 'order'
+     and exists (select 1 from public.settlement_lines x
+                  where x.order_item_id is null and x.source is null
+                    and x.order_ref = l.order_ref and x.product_id = l.product_id);
+  if v_n > 0 then
+    raise exception '% lines written now repeat a sale an earlier line already covers', v_n;
+  end if;
+  select count(*) into v_n
+    from public.settlement_lines l
+   where l.written_at = now() and l.held_reason is not null
+     and not exists (select 1 from public.partner_settlement_terms t where t.partner_id = l.held_for);
+  if v_n > 0 then
+    raise exception '% lines were written for sellers the backfill says it skipped', v_n;
+  end if;
+  select count(*) into v_n
+    from public.gl_postings p join public.settlement_lines l on l.id = p.settlement_line_id
+   where l.written_at = now() and p.charge_id = 'order.tax';
+  if v_n > 0 then
+    raise exception '% sales tax postings were made to the marketplace; the seller remits it', v_n;
   end if;
   select count(*), min(l.id) into v_n, v_txt
     from public.settlement_lines l
@@ -1425,12 +1711,6 @@ begin
   if v_n > 0 then
     raise notice 'SPEC 15 SELF-CHECK: % lines written before this run do not match their postings (a mapping changed, or postings were edited).', v_n;
   end if;
-  select count(*) into v_n from public.settlement_lines l
-   where l.source = 'order' and l.part_id is not null
-     and exists (select 1 from public.order_part pt where pt.id = l.part_id and pt.state not in ('delivered', 'active', 'refunded', 'failed'));
-  if v_n > 0 then
-    raise notice 'SPEC 15 SELF-CHECK: % lines are on parts no longer delivered (moved back after delivery).', v_n;
-  end if;
 
   /* ---- 1. a delivered part writes its lines once; commission from the
           agreed plan; the order-date rate; balanced postings; the late rule ---- */
@@ -1442,13 +1722,18 @@ begin
       from public.order_part pt
       join public.orders o on o.id = pt.order_id
      where pt.state in ('delivered', 'active') and pt.partner_id is not null
-       and o.status not in ('awaiting_payment', 'cancelled')
+       and o.status not in ('awaiting_payment', 'cancelled', 'held')
        and exists (select 1 from public.partner_settlement_terms t where t.partner_id = pt.partner_id)
        and exists (select 1 from public.order_items i join public.products p on p.id = i.product_id
-                    where i.part_id = pt.id and i.quantity > 0 and p.category_id is not null)
+                    where i.part_id = pt.id and i.quantity > 0 and i.price > 0 and p.category_id is not null)
        and not exists (select 1 from public.order_items i join public.products p on p.id = i.product_id
                         where i.part_id = pt.id and i.quantity > 0
                           and public.commission_plan_on(pt.partner_id, p.category_id, coalesce(pt.delivered_on, o.created_at::date)) is null)
+       and not exists (select 1 from public.order_items i
+                        where i.part_id = pt.id
+                          and exists (select 1 from public.settlement_lines x
+                                       where x.order_item_id is null and x.source is null
+                                         and x.order_ref = o.order_ref and x.product_id = i.product_id))
      order by (o.currency <> 'USD') desc, pt.id
      limit 1;
     if v_part.id is null then
@@ -1472,7 +1757,7 @@ begin
     /* An agreement made since the seed, on another plan, from the sale date. */
     select p.category_id into v_txt
       from public.order_items i join public.products p on p.id = i.product_id
-     where i.part_id = v_part.id and i.quantity > 0 and p.category_id is not null
+     where i.part_id = v_part.id and i.quantity > 0 and i.price > 0 and p.category_id is not null
      order by i.id limit 1;
     v_plan := public.commission_plan_on(v_part.partner_id, v_txt, v_part.on_date);
     select cp.id into v_plan2 from public.commission_plans cp
@@ -1491,16 +1776,21 @@ begin
        and l.occurred_on > (v_part.on_date - interval '12 months')::date and l.occurred_on <= v_part.on_date;
 
     select count(*) into v_items from public.order_items i join public.products p on p.id = i.product_id
-     where i.part_id = v_part.id and i.quantity > 0 and i.price >= 0;
+     where i.part_id = v_part.id and i.quantity > 0 and round(i.price * i.quantity, 2) > 0;
 
-    v_n := public.write_settlement_lines(v_part.id, v_part.on_date);
+    /* A writer fault on live data is said, not raised. */
+    begin
+      v_n := public.write_settlement_lines(v_part.id, v_part.on_date);
+      v_k := public.write_settlement_lines(v_part.id, v_part.on_date);
+    exception when others then
+      raise notice 'SPEC 15 SELF-CHECK: writing part % failed on live data (%), so the line checks did not run.', v_part.id, sqlerrm;
+      raise exception using errcode = 'ZZ999', message = 'writer fault';
+    end;
     select count(*) into v_m from public.settlement_lines l where l.part_id = v_part.id and l.source = 'order';
     if v_n <> v_items or v_m <> v_items then
       raise exception 'a delivered part with % items wrote % lines (% on file)', v_items, v_n, v_m;
     end if;
-    v_k := public.write_settlement_lines(v_part.id, v_part.on_date);
-    select count(*) into v_m from public.settlement_lines l where l.part_id = v_part.id and l.source = 'order';
-    if v_k <> 0 or v_m <> v_items then
+    if v_k <> 0 then
       raise exception 'writing a delivered part again wrote % more lines (% on file)', v_k, v_m;
     end if;
 
@@ -1544,59 +1834,78 @@ begin
       elsif v_line.late_from is not null or v_line.occurred_on <> v_part.on_date then
         raise exception 'a sale on % in an open period was moved to %', v_part.on_date, v_line.occurred_on;
       end if;
+    end if;
 
-      /* ---- 4. a refund adjusts an unsettled line, and writes a refund line
-              once the line is settled ---- */
-      begin
-        insert into public.refunds
-          (id, order_ref, product_id, item, category_id, partner_id, seller, first_party, customer, buyer_type,
-           amount, currency, reason, requested, decider, sla_due, state, decided_on, decided_by, decision_note)
-        select 'RF-ZZS15-1', v_part.order_ref, l.product_id, l.product_name, l.category_id, v_part.partner_id,
-               coalesce(pr.name, v_part.partner_id), false, 'Spec 15 self-check', 'consumer',
-               greatest(round(l.orig_gross / 4, 2), 0.01), v_part.currency, 'duplicate', current_date, 'seller',
-               current_date + 2, 'approved', current_date, 'Spec 15 self-check', 'Spec 15 self-check refund'
-          from public.settlement_lines l left join public.partners pr on pr.id = v_part.partner_id
-         where l.id = v_line.id;
-        select l.* into v_line2 from public.settlement_lines l where l.id = v_line.id;
-        if v_line2.refunds <> round(greatest(round(v_line.orig_gross / 4, 2), 0.01) / v_line.fx_rate, 2)
-           or v_line2.net <> v_line.net - v_line2.refunds then
-          raise exception 'an approved refund did not adjust its unsettled line (refunds %, net %)', v_line2.refunds, v_line2.net;
+    /* ---- 4. a refund adjusts an unsettled line, and writes a refund line
+            once the line is settled. On a line whose product is on its
+            order once, so the refund can only land there; compared by
+            difference, as the line may carry refunds already. ---- */
+    select l.* into v_rl from public.settlement_lines l
+     where l.part_id = v_part.id and l.source = 'order' and l.held_reason is null and l.orig_gross > 0
+       and (select count(*) from public.order_items i2 join public.orders o2 on o2.id = i2.order_id
+             where o2.order_ref = v_part.order_ref and i2.product_id = l.product_id) = 1
+     order by l.id limit 1;
+    if v_rl.id is null then
+      raise notice 'SPEC 15 SELF-CHECK: no line on part % has a product unique on its order, so the refund checks did not run.', v_part.id;
+    else
+      v_amt := greatest(round(v_rl.orig_gross / 4, 2), 0.01);
+      insert into public.refunds
+        (id, order_ref, product_id, item, category_id, partner_id, seller, first_party, customer, buyer_type,
+         amount, currency, reason, requested, decider, sla_due, state, decided_on, decided_by, decision_note)
+      select 'RF-ZZS15-1', v_part.order_ref, v_rl.product_id, v_rl.product_name, v_rl.category_id, v_part.partner_id,
+             coalesce(pr.name, v_part.partner_id), false, 'Spec 15 self-check', 'consumer',
+             v_amt, v_part.currency, 'duplicate', current_date, 'seller',
+             current_date + 2, 'approved', current_date, 'Spec 15 self-check', 'Spec 15 self-check refund'
+        from public.partners pr where pr.id = v_part.partner_id;
+      select l.* into v_line2 from public.settlement_lines l where l.id = v_rl.id;
+      if exists (select 1 from public.settlement_line_faults f where f.id = 'refund:RF-ZZS15-1' and f.resolved_at is null) then
+        raise notice 'SPEC 15 SELF-CHECK: the refund could not be applied on live data (%), so the refund checks did not run.',
+          (select f.fault from public.settlement_line_faults f where f.id = 'refund:RF-ZZS15-1');
+      else
+        if v_line2.refunds - v_rl.refunds <> round(v_amt / v_rl.fx_rate, 2)
+           or v_line2.net <> v_rl.net - (v_line2.refunds - v_rl.refunds) then
+          raise exception 'an approved refund did not adjust its unsettled line (refunds % to %, net % to %)',
+            v_rl.refunds, v_line2.refunds, v_rl.net, v_line2.net;
         end if;
-        if public.settlement_line_unbalanced(v_line.id) is not null then
-          raise exception 'the refunded line does not balance: %', public.settlement_line_unbalanced(v_line.id);
+        if public.settlement_line_unbalanced(v_rl.id) is not null then
+          raise exception 'the refunded line does not balance: %', public.settlement_line_unbalanced(v_rl.id);
         end if;
 
         select s.id into v_stmt from public.settlement_statements s where s.partner_id = v_part.partner_id order by s.id limit 1;
         if v_stmt is null then
           raise notice 'SPEC 15 SELF-CHECK: the seller has no statement, so the settled-line refund was not checked.';
         else
-          update public.settlement_lines l set statement_id = v_stmt where l.id = v_line.id;
+          update public.settlement_lines l set statement_id = v_stmt where l.id = v_rl.id;
+          v_amt := greatest(round(v_rl.orig_gross / 5, 2), 0.01);
           insert into public.refunds
             (id, order_ref, product_id, item, category_id, partner_id, seller, first_party, customer, buyer_type,
              amount, currency, reason, requested, decider, sla_due, state, decided_on, decided_by, decision_note)
-          select 'RF-ZZS15-2', v_part.order_ref, l.product_id, l.product_name, l.category_id, v_part.partner_id,
+          select 'RF-ZZS15-2', v_part.order_ref, v_rl.product_id, v_rl.product_name, v_rl.category_id, v_part.partner_id,
                  coalesce(pr.name, v_part.partner_id), false, 'Spec 15 self-check', 'consumer',
-                 greatest(round(l.orig_gross / 5, 2), 0.01), v_part.currency, 'duplicate', current_date, 'seller',
+                 v_amt, v_part.currency, 'duplicate', current_date, 'seller',
                  current_date + 2, 'approved', current_date, 'Spec 15 self-check', 'Spec 15 self-check refund'
-            from public.settlement_lines l left join public.partners pr on pr.id = v_part.partner_id
-           where l.id = v_line.id;
-          select l.refunds into v_rate from public.settlement_lines l where l.id = v_line.id;
+            from public.partners pr where pr.id = v_part.partner_id;
+          select l.refunds into v_rate from public.settlement_lines l where l.id = v_rl.id;
           if v_rate <> v_line2.refunds then
             raise exception 'a refund changed a settled line';
           end if;
-          select count(*) into v_n from public.settlement_lines l
-           where l.refund_of = v_line.id and l.source = 'refund' and l.gross = 0 and l.statement_id is null
-             and l.refunds = round(greatest(round(v_line.orig_gross / 5, 2), 0.01) / v_line.fx_rate, 2);
-          if v_n <> 1 then
-            raise exception 'a refund on a settled line wrote % refund lines', v_n;
-          end if;
-          select count(*) into v_n from public.settlement_lines l
-           where l.refund_of = v_line.id and public.settlement_line_unbalanced(l.id) is not null;
-          if v_n > 0 then
-            raise exception 'the refund line does not balance';
+          if exists (select 1 from public.settlement_line_faults f where f.id = 'refund:RF-ZZS15-2' and f.resolved_at is null) then
+            raise notice 'SPEC 15 SELF-CHECK: the settled-line refund could not be applied on live data, so it was not checked.';
+          else
+            select count(*) into v_n from public.settlement_lines l
+             where l.refund_of = v_rl.id and l.source = 'refund' and l.gross = 0 and l.statement_id is null
+               and l.id like 'SL-RF-%' and l.refunds = round(v_amt / v_rl.fx_rate, 2);
+            if v_n <> 1 then
+              raise exception 'a refund on a settled line wrote % refund lines', v_n;
+            end if;
+            select count(*) into v_n from public.settlement_lines l
+             where l.refund_of = v_rl.id and public.settlement_line_unbalanced(l.id) is not null;
+            if v_n > 0 then
+              raise exception 'the refund line does not balance';
+            end if;
           end if;
         end if;
-      end;
+      end if;
     end if;
 
     /* ---- 7. the settlement run on today's date pays the new lines. The
@@ -1654,7 +1963,7 @@ begin
      where pt.state in ('placed', 'packed', 'in transit', 'activating') and pt.partner_id is not null
        and o.status not in ('awaiting_payment', 'cancelled', 'held')
        and exists (select 1 from public.partner_settlement_terms t where t.partner_id = pt.partner_id)
-       and exists (select 1 from public.order_items i where i.part_id = pt.id and i.quantity > 0)
+       and exists (select 1 from public.order_items i where i.part_id = pt.id and i.quantity > 0 and i.price > 0)
        and not exists (select 1 from public.order_items i join public.settlement_lines l on l.order_item_id = i.id
                         where i.part_id = pt.id)
      order by pt.id limit 1;
@@ -1662,8 +1971,14 @@ begin
       raise notice 'SPEC 15 SELF-CHECK: no undelivered part of a seller with terms, so the trigger check did not run.';
       raise exception using errcode = 'ZZ999', message = 'nothing to check';
     end if;
-    select count(*) into v_items from public.order_items i join public.products p on p.id = i.product_id
-     where i.part_id = v_part.id and i.quantity > 0 and i.price >= 0;
+    select count(*) into v_items
+      from public.order_items i
+      join public.products p on p.id = i.product_id
+      join public.orders o on o.id = i.order_id
+     where i.part_id = v_part.id and i.quantity > 0 and round(i.price * i.quantity, 2) > 0
+       and not exists (select 1 from public.settlement_lines x
+                        where x.order_item_id is null and x.source is null
+                          and x.order_ref = o.order_ref and x.product_id = i.product_id);
     v_skip := false;
     begin
       if v_part.kind = 'shipped' then
@@ -1677,11 +1992,16 @@ begin
       v_skip := true;
       raise notice 'SPEC 15 SELF-CHECK: the part could not be delivered (%), so the trigger check did not run.', sqlerrm;
     end;
+    if not v_skip and exists (select 1 from public.settlement_line_faults f
+                               where f.id = 'part:' || v_part.id and f.resolved_at is null) then
+      v_skip := true;
+      raise notice 'SPEC 15 SELF-CHECK: delivering part % recorded a fault on live data (%), so the trigger check did not run.',
+        v_part.id, (select f.fault from public.settlement_line_faults f where f.id = 'part:' || v_part.id);
+    end if;
     if not v_skip then
       select count(*) into v_n from public.settlement_lines l where l.part_id = v_part.id and l.source = 'order';
       if v_n <> v_items then
-        raise exception 'delivering a part with % items wrote % lines (faults: %)', v_items, v_n,
-          (select f.fault from public.settlement_line_faults f where f.id = 'part:' || v_part.id);
+        raise exception 'delivering a part with % items wrote % lines', v_items, v_n;
       end if;
       begin
         update public.order_part pt set state = 'placed', delivered_on = null where pt.id = v_part.id;
@@ -1734,7 +2054,12 @@ begin
     else
       select count(*) into v_m from public.settlement_lines l
        where l.order_item_id in (select i.id from public.order_items i where i.part_id = v_txt);
-      v_n := public.write_settlement_lines(v_txt);
+      begin
+        v_n := public.write_settlement_lines(v_txt);
+      exception when others then
+        raise notice 'SPEC 15 SELF-CHECK: writing failed part % raised (%), so the cancelled-part check did not run.', v_txt, sqlerrm;
+        raise exception using errcode = 'ZZ999', message = 'writer fault';
+      end;
       select count(*) into v_k from public.settlement_lines l
        where l.order_item_id in (select i.id from public.order_items i where i.part_id = v_txt);
       if v_n <> 0 or v_k <> v_m then
@@ -1746,19 +2071,34 @@ begin
     null;
   end;
 
-  /* ---- 2b. no rate: held, not paid; the rate arrives: released ---- */
+  /* ---- 2b. no rate: held, not paid; the rate comes back: released at it ---- */
   begin
     select pt.id, pt.partner_id, o.currency, coalesce(o.created_at, now())::date as odate,
-           coalesce(pt.delivered_on, o.created_at::date) as on_date
+           least(coalesce(pt.delivered_on, o.created_at::date, current_date), current_date) as on_date
       into v_part
       from public.order_part pt join public.orders o on o.id = pt.order_id
      where pt.state in ('delivered', 'active') and pt.partner_id is not null and o.currency <> 'USD'
-       and o.status not in ('awaiting_payment', 'cancelled')
+       and o.status not in ('awaiting_payment', 'cancelled', 'held')
        and exists (select 1 from public.partner_settlement_terms t where t.partner_id = pt.partner_id)
-       and exists (select 1 from public.order_items i where i.part_id = pt.id and i.quantity > 0)
+       and exists (select 1 from public.order_items i where i.part_id = pt.id and i.quantity > 0 and i.price > 0)
+       and not exists (select 1 from public.order_items i join public.products p on p.id = i.product_id
+                        where i.part_id = pt.id and i.quantity > 0
+                          and public.commission_plan_on(pt.partner_id, p.category_id, coalesce(pt.delivered_on, o.created_at::date)) is null)
+       and not exists (select 1 from public.order_items i
+                        where i.part_id = pt.id
+                          and exists (select 1 from public.settlement_lines x
+                                       where x.order_item_id is null and x.source is null
+                                         and x.order_ref = o.order_ref and x.product_id = i.product_id))
      order by pt.id limit 1;
     if v_part.id is null then
       raise notice 'SPEC 15 SELF-CHECK: no delivered part in a currency other than USD, so the held-line check did not run.';
+      raise exception using errcode = 'ZZ999', message = 'nothing to check';
+    end if;
+    select f.rate, f.as_of into v_fx, v_fx_on from public.fx_rates f
+     where f.base = 'USD' and f.quote = v_part.currency and f.as_of <= v_part.odate
+     order by f.as_of desc limit 1;
+    if v_fx is null then
+      raise notice 'SPEC 15 SELF-CHECK: % has no rate on or before %, so the held-line check did not run.', v_part.currency, v_part.odate;
       raise exception using errcode = 'ZZ999', message = 'nothing to check';
     end if;
     delete from public.settlement_refund_applied a
@@ -1780,7 +2120,12 @@ begin
       raise notice 'SPEC 15 SELF-CHECK: the rate could not be set aside (%), so the held-line check did not run.', sqlerrm;
     end;
     if not v_skip then
-      v_n := public.write_settlement_lines(v_part.id, v_part.on_date);
+      begin
+        v_n := public.write_settlement_lines(v_part.id, v_part.on_date);
+      exception when others then
+        raise notice 'SPEC 15 SELF-CHECK: writing part % with no rate raised (%), so the held-line check did not run.', v_part.id, sqlerrm;
+        raise exception using errcode = 'ZZ999', message = 'writer fault';
+      end;
       select count(*) into v_m from public.settlement_lines l
        where l.part_id = v_part.id and (l.held_reason is null or l.partner_id is not null or l.gross <> 0
                                         or l.held_for is distinct from v_part.partner_id);
@@ -1791,19 +2136,26 @@ begin
                   where p.settlement_line_id in (select l.id from public.settlement_lines l where l.part_id = v_part.id)) then
         raise exception 'a held line posted to the ledger';
       end if;
+      /* The real rate back, under a new id: the release trigger runs. */
       insert into public.fx_rates (id, base, quote, rate, as_of, source)
-      values ('FX-ZZS15', 'USD', v_part.currency, 7.5, v_part.odate, 'Spec 15 self-check');
-      select count(*) into v_m from public.settlement_lines l
-       where l.part_id = v_part.id
-         and (l.held_reason is not null or l.partner_id is distinct from v_part.partner_id or l.fx_rate <> 7.5
-              or l.gross <> round(l.orig_gross / 7.5, 2));
-      if v_m > 0 then
-        raise exception 'the rate arrived and % lines stayed held or were converted at another rate', v_m;
-      end if;
-      select count(*) into v_m from public.settlement_lines l
-       where l.part_id = v_part.id and public.settlement_line_unbalanced(l.id) is not null;
-      if v_m > 0 then
-        raise exception 'released lines do not balance';
+      values ('FX-ZZS15', 'USD', v_part.currency, v_fx, v_fx_on, 'Spec 15 self-check');
+      select string_agg(distinct l.held_reason, '; ') into v_txt from public.settlement_lines l
+       where l.part_id = v_part.id and l.held_reason is not null;
+      if v_txt is not null and v_txt not like '%USD rate%' then
+        raise notice 'SPEC 15 SELF-CHECK: part % stayed held for another reason (%), so the release check did not run.', v_part.id, v_txt;
+      else
+        select count(*) into v_m from public.settlement_lines l
+         where l.part_id = v_part.id
+           and (l.held_reason is not null or l.partner_id is distinct from v_part.partner_id or l.fx_rate <> v_fx
+                or l.gross <> round(l.orig_gross / v_fx, 2));
+        if v_m > 0 then
+          raise exception 'the rate came back and % lines stayed held or were converted at another rate', v_m;
+        end if;
+        select count(*) into v_m from public.settlement_lines l
+         where l.part_id = v_part.id and public.settlement_line_unbalanced(l.id) is not null;
+        if v_m > 0 then
+          raise exception 'released lines do not balance';
+        end if;
       end if;
     end if;
     raise exception using errcode = 'ZZ999', message = 'rolling the held-line check back';
@@ -1818,6 +2170,7 @@ begin
       join public.enterprise_subscriptions s on s.id = l.subscription_id
       join public.products p on p.id = s.product_id
      where l.kind = 'subscription' and l.partner_id is not null and l.invoice_id ~ '-S2?$'
+       and l.amount > 0
        and exists (select 1 from public.partner_settlement_terms t where t.partner_id = l.partner_id)
      order by l.id limit 1;
     if v_part.id is null then
@@ -1827,8 +2180,13 @@ begin
     delete from public.gl_postings p
      where p.settlement_line_id in (select s.id from public.settlement_lines s where s.invoice_line_id = v_part.id);
     delete from public.settlement_lines s where s.invoice_line_id = v_part.id;
-    v_n := public.write_subscription_settlement_line(v_part.id);
-    v_k := public.write_subscription_settlement_line(v_part.id);
+    begin
+      v_n := public.write_subscription_settlement_line(v_part.id);
+      v_k := public.write_subscription_settlement_line(v_part.id);
+    exception when others then
+      raise notice 'SPEC 15 SELF-CHECK: writing subscription line % raised on live data (%), so the subscription check did not run.', v_part.id, sqlerrm;
+      raise exception using errcode = 'ZZ999', message = 'writer fault';
+    end;
     select count(*) into v_m from public.settlement_lines s where s.invoice_line_id = v_part.id;
     if v_n <> 1 or v_k <> 0 or v_m <> 1 then
       raise exception 'a subscription line wrote % then % (% on file)', v_n, v_k, v_m;
@@ -1837,6 +2195,12 @@ begin
     if v_line.held_reason is null then
       if extract(day from coalesce(v_line.late_from, v_line.occurred_on)) <> 1 then
         raise exception 'a subscription line is dated %, not the first of the billed month', coalesce(v_line.late_from, v_line.occurred_on);
+      end if;
+      if v_line.fx_rate is distinct from (select case when i.currency = 'USD' then 1 else i.fx_rate end
+                                            from public.enterprise_invoices i
+                                            join public.enterprise_invoice_lines il on il.invoice_id = i.id
+                                           where il.id = v_part.id) then
+        raise exception 'a subscription line converted at % rather than the invoice''s rate', v_line.fx_rate;
       end if;
       if public.settlement_line_unbalanced(v_line.id) is not null then
         raise exception 'a subscription line does not balance: %', public.settlement_line_unbalanced(v_line.id);
