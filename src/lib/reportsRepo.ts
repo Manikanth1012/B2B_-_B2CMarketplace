@@ -9,7 +9,7 @@
  */
 import { supabase } from './supabase'
 import { isMissing } from './priceBookPayload'
-import { PAGE_ROWS, ROW_CAP, capRows, totalsSpec } from './reports/framework'
+import { PAGE_ROWS, ROW_CAP, capRows, totalsReportOf, totalsSpec } from './reports/framework'
 import type { Option, ReportDef, ReportLoad, ReportOptions, ReportRow, SerialisedFilters, TotalRow } from './reports/types'
 
 type Wire = { code?: string | null; message?: string | null } | null
@@ -42,7 +42,7 @@ export async function runReport(def: ReportDef, filters: SerialisedFilters): Pro
 export async function loadReportTotals(def: ReportDef, filters: SerialisedFilters):
   Promise<{ ok: true; value: TotalRow[] } | { ok: false; missing: boolean; error: string }> {
   try {
-    const { data, error, status } = await supabase.rpc('report_totals', { p_report: def.id, filters, p_spec: totalsSpec(def) })
+    const { data, error, status } = await supabase.rpc('report_totals', { p_report: totalsReportOf(def), filters, p_spec: totalsSpec(def) })
     if (error) return { ok: false, missing: isMissing(error as Wire, status), error: error.message ?? 'The totals could not be read.' }
     return { ok: true, value: (data ?? []) as TotalRow[] }
   } catch (e) {

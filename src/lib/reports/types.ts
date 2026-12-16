@@ -31,8 +31,9 @@ export type SerialisedFilters = Partial<Record<'from' | 'to' | 'market' | 'curre
  *   int      a count
  *   money    an amount, in the currency named by `currencyKey` (default `currency`)
  *   percent  a rate
+ *   number   a measure that is not money or a count (a median of days), one decimal
  */
-export type ColumnKind = 'text' | 'id' | 'status' | 'date' | 'month' | 'int' | 'money' | 'percent'
+export type ColumnKind = 'text' | 'id' | 'status' | 'date' | 'month' | 'int' | 'money' | 'percent' | 'number'
 
 export interface ReportColumn {
   key: string
@@ -64,8 +65,11 @@ export interface TotalRow { id: string; currency: string | null; total: number |
 export interface ReportChart {
   /** `line` draws `series`: one line per named set of rows. */
   type: 'column' | 'bar' | 'donut' | 'line'
-  /** For `line`: the series, each the rows its `only` picks. */
-  series?: { key: string; label: string; only: RowSelect }[]
+  /** For `line`: the series, each the rows its `only` picks, plotting its own
+      `value` field when it names one (else the chart's). */
+  series?: { key: string; label: string; only?: RowSelect; value?: string }[]
+  /** For `bar`: false keeps the rows' order rather than largest first. */
+  sort?: boolean
   /** The field each mark is labelled by. Rows sharing a label are added (within one currency). */
   label: string
   /** A second field shown after the label, so two things with one name stay apart. */
