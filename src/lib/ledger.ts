@@ -77,6 +77,13 @@ export interface SettlementLine {
   net: number
   occurred_on: string
   sort_order: number
+  /* Spec 15 (20261216100000): a line written but not yet payable says why,
+     and names its seller in held_for while partner_id is empty. */
+  held_reason?: string | null
+  held_for?: string | null
+  late_from?: string | null
+  orig_currency?: string | null
+  orig_gross?: number | null
 }
 
 export interface Statement {

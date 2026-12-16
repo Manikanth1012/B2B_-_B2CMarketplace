@@ -19,7 +19,7 @@ const WRITERS = [
   'write_settlement_lines', 'write_order_settlement_lines', 'write_subscription_settlement_line',
   'settlement_write_items', 'apply_refund_to_settlement', 'post_settlement_line',
   'release_held_settlement_lines', 'settlement_try', 'retry_settlement_holds', 'run_settlements_core',
-  'settlement_gl_period', 'settlement_fault',
+  'settlement_gl_period', 'settlement_fault', 'drop_dead_held_lines', 'apply_category_plan_rates',
 ]
 
 describe('sales reach settlement migration', () => {
@@ -36,7 +36,6 @@ describe('sales reach settlement migration', () => {
     expect(sql).not.toMatch(/create (or replace )?function public\.run_settlements_core\(/)
     expect(sql).not.toMatch(/create (or replace )?function public\.run_settlements\(/)
     expect(sql).not.toMatch(/create (or replace )?function public\.settle_to_date\(/)
-    expect(sql).not.toMatch(/create (or replace )?function public\.apply_category_plan_rates\(/)
     expect(sql).not.toMatch(/alter function public\.run_settlements/)
     // and proves it: the definitions are fingerprinted before and compared after
     expect(sql).toContain("'run_core', md5(pg_get_functiondef('public.run_settlements_core(date,text,text,text)'")
@@ -69,8 +68,19 @@ describe('sales reach settlement migration', () => {
     expect(wi).toMatch(/f\.as_of <= wi\.v_odate\s+order by f\.as_of desc limit 1/)
     expect(wi).toContain('public.commission_rate_on(public.commission_plan_on(v_seller, v_it.category_id, v_on), v_vol)')
     expect(wi).toContain("(wi.v_on - interval '12 months')::date")
-    expect(wi).toContain('case when v_k = 1 and v_due')
-    expect(wi).toContain('case when v_first then v_flat else 0 end')
+    // the fee: on the largest line, never more than it bears, the flat fee once
+    expect(wi).toContain('order by s.orig desc, s.item_id')
+    expect(wi).toContain('v_fees := least(v_fee_left, greatest(v_gross - v_comm, 0))')
+    expect(wi).toMatch(/l\.held_reason is null and l\.fee_flat > 0/)
+    // free items and risk-held orders write nothing
+    expect(wi).toContain('s.orig <= 0')
+    expect(wi).toContain("v_o.status in ('awaiting_payment', 'cancelled', 'held')")
+    // an exclusive price taxed as the basket taxes it
+    expect(wi).toContain('round(i.price * i.quantity, 2) + round(round(i.price * i.quantity, 2) * wi.v_r / 100, 2)')
+    // subscriptions convert at the invoice's own rate, and a zero line is not a sale
+    const sub = fn('write_subscription_settlement_line')
+    expect(sub).toContain('v_fx := v_inv.fx_rate')
+    expect(sub).toContain('if v_orig = 0 and v_exist.id is null then')
     const money = fn('settlement_line_money')
     expect(money).toContain('round(coalesce(p_gross, 0) * coalesce(p_comm_rate, 0) / 100, 2)')
     expect(money).toContain('- coalesce(p_fees, 0) - coalesce(p_refunds, 0)')
@@ -83,19 +93,68 @@ describe('sales reach settlement migration', () => {
     expect(d).toContain('o_late_from := p_on')
   })
 
-  it('posts through gl_mapping, by difference, and refuses an unbalanced entry', () => {
+  it('posts through gl_mapping, by difference, with no sales tax (the seller remits it)', () => {
     const p = fn('post_settlement_line')
-    for (const c of ["'order.gross'", "'order.tax'", "'order.commission'", "'fee.perorder'", "'order.refund'"]) expect(p).toContain(c)
+    for (const c of ["'order.gross'", "'order.commission'", "'fee.perorder'", "'order.refund'"]) expect(p).toContain(c)
+    expect(p).not.toContain("'order.tax'")
+    expect(p).toContain('v_l.gross - v_l.commission - v_l.fees < 0')
     expect(p).toContain('from public.gl_mapping g where g.charge_id = v_c.charge')
     expect(p).toContain('v_delta := v_c.want - v_posted')
     expect(p).toContain('does not balance')
-    expect(fn('settlement_gl_period')).toContain("exit when v_status = 'open'")
+  })
+
+  it('checks a real balance: payable moves by the net, clearing by gross less refunds, no tax posted', () => {
+    const u = fn('settlement_line_unbalanced')
+    expect(u).not.toMatch(/\('order\.tax', v_l\.tax\)/)
+    expect(u).toContain("p.charge_id = 'order.tax'")
+    expect(u).toContain('if v_mov <> v_l.net then')
+    expect(u).toContain('if v_mov <> v_l.gross - v_l.refunds then')
+    expect(u).not.toMatch(/sum\(p\.amount\), 0\), coalesce\(sum\(p\.amount\), 0\)/)
+    const chk = sql.slice(sql.indexOf('<<chk>>'))
+    expect(chk).toContain("sales tax postings were made to the marketplace")
+  })
+
+  it('never opens a ledger month behind a closed one', () => {
+    const g = fn('settlement_gl_period')
+    expect(g).toContain("exit when v_status = 'open'")
+    expect(g).toContain("to_char(v_m, 'yyyy-mm') < v_closed")
+  })
+
+  it('prices a late line at its sale date in the run too (apply_category_plan_rates, latest copy)', () => {
+    const a = fn('apply_category_plan_rates')
+    expect(a).toContain('q.effective_from <= coalesce(l.late_from, l.occurred_on)')
+    expect(a).toContain('coalesce(l.late_from, l.occurred_on) < q.ended_at')
+    // the rest as spec 23 wrote it
+    expect(a).toContain('l.occurred_on between p_from and p_to')
+    expect(a).toContain("l.occurred_on > (p_to - interval '12 months')::date and l.occurred_on <= p_to")
+    expect(a).toContain('and not g.seeded')
+  })
+
+  it('never writes a sale an earlier line already covers', () => {
+    const legacy = /x\.order_item_id is null and x\.source is null\s+and x\.order_ref = [\w.]+ and x\.product_id = i\.product_id/
+    expect(fn('settlement_write_items')).toMatch(legacy)
+    const bf = sql.slice(sql.indexOf('<<bf>>'), sql.indexOf('<<chk>>'))
+    expect(bf.match(new RegExp(legacy.source, 'g'))?.length).toBeGreaterThanOrEqual(3)
+    expect(bf).toContain('unsettled lines from before')
+    expect(sql.slice(sql.indexOf('<<chk>>'))).toContain('repeat a sale an earlier line already covers')
+  })
+
+  it('lets the seller read their own held lines', () => {
+    expect(sql).toMatch(/create policy "partner_read_own_held_lines" on public\.settlement_lines\s+for select to authenticated using \(held_for = public\.current_partner_id\(\)\)/)
+  })
+
+  it('rewrites a held line through the part its item now has, and drops one that will never pay', () => {
+    expect(fn('release_held_settlement_lines')).toContain('coalesce(i.part_id, l.part_id, l.invoice_line_id, i.order_id::text)')
+    expect(fn('drop_dead_held_lines')).toContain("pt.state in ('failed', 'refunded')")
+    expect(fn('settle_delivered_order')).toContain("old.status = 'held'")
   })
 
   it('never changes a raised statement: a refund on a settled line writes a refund line', () => {
     const r = fn('apply_refund_to_settlement')
     expect(r).toContain('if v_line.statement_id is null then')
     expect(r).toContain("'refund', v_line.part_id, v_line.id")
+    expect(r).toContain("v_id := 'sl-rf-'")
+    expect(sql).not.toContain("'sl-r-'")
     expect(r).toMatch(/v_target\.statement_id is not null/)
   })
 
@@ -116,10 +175,13 @@ describe('sales reach settlement migration', () => {
   it('writers are definers with a search path, hidden from the API; retry is operator-only', () => {
     for (const name of ['settlement_write_items', 'write_settlement_lines', 'write_order_settlement_lines',
       'write_subscription_settlement_line', 'apply_refund_to_settlement', 'post_settlement_line',
-      'release_held_settlement_lines', 'settlement_try', 'retry_settlement_holds']) {
+      'release_held_settlement_lines', 'settlement_try', 'retry_settlement_holds', 'drop_dead_held_lines',
+      'apply_category_plan_rates']) {
       expect(fn(name)).toContain('security definer set search_path = public')
     }
-    for (const sig of ['settlement_write_items(uuid, text, date)', 'write_settlement_lines(text, date)',
+    for (const sig of ['settlement_write_items(uuid, text, date, boolean)', 'write_settlement_lines(text, date)',
+      'write_order_settlement_lines(uuid, date, boolean)', 'drop_dead_held_lines(text, uuid)',
+      'apply_category_plan_rates(text, date, date)',
       'apply_refund_to_settlement(text)', 'post_settlement_line(text)', 'settlement_try(text, text)']) {
       expect(sql).toContain(`revoke all on function public.${sig} from public, anon, authenticated;`)
     }
@@ -144,9 +206,29 @@ describe('sales reach settlement migration', () => {
     expect(chk.indexOf('public.is_scheduler()')).toBeLessThan(chk.indexOf('raise exception using errcode'))
     for (const s of ['writing a delivered part again', 'agreed plan', 'order-date rate', 'adjust its unsettled line',
       'refund lines', 'in a settled period', 'do not balance', 'a failed part wrote', 'run left',
-      'a settlement statement changed', 'the lines under a settlement statement changed', 'a shopper retried settlement']) {
+      'a settlement statement changed', 'the lines under a settlement statement changed', 'a shopper retried settlement',
+      'for sellers the backfill says it skipped', 'a seller cannot read their own held lines',
+      'converted at % rather than the invoice', 'the rate came back']) {
       expect(chk).toContain(s)
     }
+  })
+
+  it('self-check never aborts on legitimate live data: writer calls and live faults are said, not raised', () => {
+    const chk = sql.slice(sql.indexOf('<<chk>>'))
+    // every direct writer call sits in a block that turns a fault into a notice
+    const calls = [...chk.matchAll(/v_[nk] := public\.(write_settlement_lines|write_subscription_settlement_line)\(/g)]
+    expect(calls.length).toBeGreaterThanOrEqual(6)
+    for (const c of calls) {
+      const after = chk.slice(c.index!, c.index! + 700)
+      expect(after, `unguarded writer call at ${c.index}`).toMatch(/exception when others then\s+raise notice/)
+    }
+    expect(chk).toContain("f.id = 'part:' || v_part.id and f.resolved_at is null")
+    expect(chk).toContain("f.id = 'refund:rf-zzs15-1' and f.resolved_at is null")
+    // refunds compared by difference, on a product unique on its order
+    expect(chk).toContain('v_line2.refunds - v_rl.refunds <> round(v_amt / v_rl.fx_rate, 2)')
+    // the rate set aside comes back as itself, not an invented one
+    expect(chk).toContain("values ('fx-zzs15', 'usd', v_part.currency, v_fx, v_fx_on")
+    expect(chk).toContain('and l.amount > 0')
     expect(chk).toContain("errcode = 'zz999'")
     expect(chk).toContain('set local role authenticated')
     expect(chk).toContain('reset role')

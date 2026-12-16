@@ -2,6 +2,7 @@
    Rules live in ledger.ts so the arithmetic can be tested without a network. */
 
 import { supabase } from './supabase'
+import { isMissing } from './basketRepo'
 import { validateMapping, validateJournal, canClosePeriod, trialBalance, openPeriod } from './ledger'
 import type {
   Account, Charge, Mapping, Period, Posting, SettlementLine, Statement,
@@ -57,10 +58,17 @@ export interface SellerStatements {
     seller's half of the reconciliation: the same rows the marketplace reads,
     under the seller's own row-level security. */
 export async function loadSellerStatements(partnerId: string): Promise<SellerStatements> {
-  const [st, ln] = await Promise.all([
+  /* A held line (spec 15) names its seller in held_for, not partner_id, so it
+     is read too. Before 20261216100000 there is no held_for column, and the
+     read falls back to the lines it always read. */
+  const [st, first] = await Promise.all([
     supabase.from('settlement_statements').select('*').eq('partner_id', partnerId).order('sort_order', { ascending: false }),
-    supabase.from('settlement_lines').select('*').eq('partner_id', partnerId).order('sort_order'),
+    supabase.from('settlement_lines').select('*')
+      .or(`partner_id.eq.${partnerId},held_for.eq.${partnerId}`).order('sort_order'),
   ])
+  const ln = first.error && isMissing(first.error)
+    ? await supabase.from('settlement_lines').select('*').eq('partner_id', partnerId).order('sort_order')
+    : first
   const errors: string[] = []
   if (st.error) errors.push(`statements: ${st.error.message}`)
   if (ln.error) errors.push(`lines: ${ln.error.message}`)
