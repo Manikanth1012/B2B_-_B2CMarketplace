@@ -30,9 +30,9 @@ describe('sales reach settlement migration', () => {
     expect(sql.lastIndexOf("notify pgrst, 'reload schema';")).toBeGreaterThan(sql.lastIndexOf('<<chk>>'))
   })
 
-  it('is the latest migration and leaves the settlement run alone', () => {
+  it('applies after spec 28 part 1 and leaves the settlement run alone', () => {
     const files = readdirSync(dir).filter(f => f.endsWith('.sql')).sort()
-    expect(files[files.length - 1]).toBe(FILE)
+    expect(files.indexOf(FILE)).toBeGreaterThan(files.indexOf('20261215200000_reports.sql'))
     expect(sql).not.toMatch(/create (or replace )?function public\.run_settlements_core\(/)
     expect(sql).not.toMatch(/create (or replace )?function public\.run_settlements\(/)
     expect(sql).not.toMatch(/create (or replace )?function public\.settle_to_date\(/)
