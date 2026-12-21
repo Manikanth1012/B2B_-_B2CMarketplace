@@ -33,6 +33,12 @@ describe('sales reach settlement migration', () => {
   it('applies after spec 28 part 1 and leaves the settlement run alone', () => {
     const files = readdirSync(dir).filter(f => f.endsWith('.sql')).sort()
     expect(files.indexOf(FILE)).toBeGreaterThan(files.indexOf('20261215200000_reports.sql'))
+    // nothing after it (spec 30 replaces post_settlement_line and settlement_line_unbalanced) redefines the run
+    for (const later of files.filter(f => f > FILE)) {
+      const t = readFileSync(new URL(later, dir), 'utf8').toLowerCase()
+      expect(t, later).not.toMatch(/create (or replace )?function public\.run_settlements_core\(/)
+      expect(t, later).not.toMatch(/create (or replace )?function public\.settle_to_date\(/)
+    }
     expect(sql).not.toMatch(/create (or replace )?function public\.run_settlements_core\(/)
     expect(sql).not.toMatch(/create (or replace )?function public\.run_settlements\(/)
     expect(sql).not.toMatch(/create (or replace )?function public\.settle_to_date\(/)
