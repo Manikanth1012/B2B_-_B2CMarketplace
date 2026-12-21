@@ -454,3 +454,27 @@ Still open (worked on 2026-11-13 on branch `loose-ends-iii`; migration `20261113
 - [x] **Contracts and requisitionScope fixed 2026-11-12** (migration `20261112400000`: Meridian Foods renewed as CTR-2012-02 to 2027-11-11, test debris CTR-2012-03 removed; the contracts tests no longer depend on today's date; all 44 pass). - [x] **The other drifted live tests, re-checked 2026-11-12.** Most failures were Supabase sign-in throttling on a full run (run files with pauses). Real faults fixed: the settlement run could not write a statement (`note` column, then two ambiguous names), a won dispute could not void its note after 30 days (`20261112500000`, `20261112600000`); test leftovers cleaned (a dunning ladder, SmartBuild's 20,000 points); help coverage (CRLF), credit and withholding tests no longer depend on the date. All pass except the Beacon reserve item above.
 
 - [ ] Account risk history table, so the account-bands report can show bands over time (spec 28 m9).
+
+## Persona data audit (2026-12-22, read-only) and the demo data pass
+
+Signed in as each of the seven demo logins (shopper IN/KE, seller IN Nimbus PTR-1004, seller KE Beacon PTR-1009, buyer IN SmartBuild ENT-2007, buyer KE Harbourpoint ENT-2014, operator), reading what each screen reads. No RLS or permission bugs; base personal-data tables refuse `select *` as intended. Scripts and raw counts: scratchpad/persona-audit/.
+
+Code bugs (fixed in code, no data needed):
+- [ ] B3 (urgent): one seller's negative statement (ss-1002-202611, PTR-1002, −2,905.77 USD) aborts the whole nightly settlement run (failing since 19 Dec); the run only settles the current period, so Sep–Oct were never caught up.
+- [ ] B1: seller Performance renders static Nimbus data (partner/data.ts) to every seller.
+- [ ] B2: seller Team says "People at Nimbus Sensors" for every seller; seller Audit is a hard-coded July list.
+- [ ] B4: storefront and business catalogue don't filter by product/partner markets, and the business catalogue falls back to USD (Beacon SKU-7009/7010/7011 on Indian shelves).
+- [ ] B5: `settlement_run.finished_at` is never set.
+
+Data gaps (blank first):
+- Seller KE Beacon: Orders, Enquiries, Integrations, Support, Refunds, Rewards, Reviews, Notifications blank; dashboard 0; team of 1; live SKUs have no product_markets rows.
+- Buyer KE Harbourpoint: Enquiries, Numbers, pending approvals, price book, notifications blank; team of 1; 5 of 9 orders without a cost centre.
+- Shopper KE: My number / eSIM blank.
+- Operator Risk: no order scores.
+- The calendar stops mid-November: no orders after 11 Nov; 13 active subscriptions with a past renewal; every open refund, dispute and ticket deadline past.
+- Statements end in August; consumer bills stop Jul/Aug (73 subscription charges unbilled); 31 business invoices Sep–Dec have no e-invoice clearance.
+- No despatch/delivery dates or tracking on any of 138 order parts (fulfilment medians blank).
+- Onboarding requirements: only default sets; no regional sets published or linked.
+- Test leftovers: loyalty loops (222 rows LM-4001 RDM-01; 209 rows LM-4104 RDM-02), 6 stub shopper-IN orders.
+- Cosmetic: 10 KB articles held (B03, B04, O05, O07, O08, O10, P05, P06, P10, P11); no operator FAQs; Beacon's paid statements have no approver; tax-deducted rows without certificates; Nimbus persona card says "Paid in $".
+- No reorder lists seeded (spec 29).
