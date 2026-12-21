@@ -9,7 +9,7 @@ vi.mock('../../lib/supabase', () => ({ supabase: {} }))
 
 const h = vi.hoisted(() => ({
   load: vi.fn(), names: vi.fn(), products: vi.fn(), save: vi.fn(), del: vi.fn(), add: vi.fn(),
-  account: vi.fn(), sync: vi.fn(), setOpen: vi.fn(),
+  account: vi.fn(), sync: vi.fn(), setOpen: vi.fn(), keeping: vi.fn(() => true), suggest: vi.fn(), order: [] as string[],
 }))
 vi.mock('../../lib/reorderListsRepo', async orig => ({
   ...(await orig<object>()),
@@ -22,7 +22,7 @@ vi.mock('../../lib/reorderListsRepo', async orig => ({
 }))
 vi.mock('../../lib/enterpriseRepo', () => ({ loadAccount: () => h.account() }))
 vi.mock('../../lib/RequisitionContext', () => ({
-  useRequisition: () => ({ sync: h.sync, setOpen: h.setOpen }),
+  useRequisition: () => ({ sync: h.sync, setOpen: h.setOpen, keeping: h.keeping, suggestCostCentre: h.suggest }),
 }))
 
 import { EnterpriseReorderLists } from './EnterpriseReorderLists'
@@ -36,6 +36,7 @@ const list = (over: Record<string, unknown> = {}) => ({
   ], ...over,
 })
 const book = (canRaise: boolean) => ({
+  account: { id: 'A', market: 'KE' },
   me: { id: 'U1', role: 'buyer' },
   roles: [{ id: 'buyer', can_raise: canRaise }],
   centres: [{ id: 'CC-1', name: 'Operations' }],
@@ -46,7 +47,9 @@ function seed(canRaise = true, lists: unknown[] = [list()]) {
   h.names.mockResolvedValue({ ok: true, value: [{ id: 'P1', name: 'Nitrile gloves', live: true }, { id: 'P2', name: 'Safety vests', live: false }] })
   h.products.mockResolvedValue({ ok: true, value: [{ id: 'P1', name: 'Nitrile gloves' }, { id: 'P3', name: 'Hard hats' }] })
   h.account.mockResolvedValue(book(canRaise))
-  h.sync.mockResolvedValue(undefined)
+  h.sync.mockImplementation(async () => { h.order.push('sync') })
+  h.keeping.mockReturnValue(true)
+  h.order.length = 0
 }
 
 afterEach(() => { cleanup(); vi.clearAllMocks() })
@@ -66,7 +69,7 @@ describe('EnterpriseReorderLists', () => {
     h.add.mockResolvedValue({ ok: true, value: {
       added: [{ product_id: 'P1', name: 'Nitrile gloves', quantity: 10 }],
       skipped: [{ product_id: 'P2', name: 'Safety vests', reason: 'It is retired.' }],
-      flagged: [], currency: 'KES', cost_centres: ['CC-1'],
+      capped: [], flagged: [], currency: 'KES', cost_centres: [{ id: 'CC-1', name: 'Operations' }, { id: 'CC-2', name: 'Admin' }], cost_centre: null,
     } })
     const user = userEvent.setup()
     render(<EnterpriseReorderLists />)
@@ -76,12 +79,35 @@ describe('EnterpriseReorderLists', () => {
     expect(h.setOpen).toHaveBeenCalledWith(true)
     const note = await screen.findByText(/Left out: Safety vests \(It is retired\)/)
     expect(note).toBeTruthy()
-    expect(screen.getByText(/choose it when you raise the requisition/)).toBeTruthy()
+    expect(screen.getByText(/name Operations, Admin as cost centres/)).toBeTruthy()
+    expect(h.suggest).not.toHaveBeenCalled()
+  })
+
+  it('keeps a pending basket change first, then adds, then reads the basket back', async () => {
+    seed()
+    h.add.mockImplementation(async () => { h.order.push('add'); return { ok: true, value: { added: [{ product_id: 'P1', name: 'Nitrile gloves', quantity: 10 }], skipped: [], capped: [], flagged: [], currency: 'KES', cost_centres: [{ id: 'CC-1', name: 'Operations' }], cost_centre: 'CC-1' } } })
+    const user = userEvent.setup()
+    render(<EnterpriseReorderLists />)
+    await user.click(await screen.findByRole('button', { name: /Add to requisition/ }))
+    await waitFor(() => expect(h.setOpen).toHaveBeenCalledWith(true))
+    expect(h.order).toEqual(['sync', 'add', 'sync'])
+    expect(h.suggest).toHaveBeenCalledWith('CC-1')
+    expect(screen.getByText(/Operations is selected as the requisition's cost centre/)).toBeTruthy()
+  })
+
+  it('refuses to add when the basket is not being kept, without calling the database', async () => {
+    seed()
+    h.keeping.mockReturnValue(false)
+    const user = userEvent.setup()
+    render(<EnterpriseReorderLists />)
+    await user.click(await screen.findByRole('button', { name: /Add to requisition/ }))
+    await waitFor(() => expect(h.keeping).toHaveBeenCalled())
+    expect(h.add).not.toHaveBeenCalled()
   })
 
   it('does not open the panel when nothing could be added', async () => {
     seed()
-    h.add.mockResolvedValue({ ok: true, value: { added: [], skipped: [{ product_id: 'P1', name: 'Nitrile gloves', reason: 'It is retired.' }], flagged: [], currency: 'KES', cost_centres: [] } })
+    h.add.mockResolvedValue({ ok: true, value: { added: [], skipped: [{ product_id: 'P1', name: 'Nitrile gloves', reason: 'It is retired.' }], capped: [], flagged: [], currency: 'KES', cost_centres: [], cost_centre: null } })
     const user = userEvent.setup()
     render(<EnterpriseReorderLists />)
     await user.click(await screen.findByRole('button', { name: /Add to requisition/ }))
@@ -120,10 +146,38 @@ describe('EnterpriseReorderLists', () => {
     await user.type(qty, '12')
     await user.click(within(drawer).getByRole('button', { name: 'Save list' }))
     await waitFor(() => expect(h.save).toHaveBeenCalled())
-    const [id, name, lines] = h.save.mock.calls[0]
+    const [id, name, lines, expected] = h.save.mock.calls[0]
     expect(id).toBe('L1'); expect(name).toBe('Monthly site consumables')
+    expect(expected).toBe('2026-12-10T09:00:00Z')
     expect(lines[0]).toMatchObject({ product_id: 'P1', quantity: 12 })
     expect(lines[1]).toMatchObject({ product_id: 'P2', quantity: 2, cost_centre: 'CC-1', note: 'Blue ones' })
+  })
+
+  it('says a colleague changed the list when the save finds it changed, and reloads', async () => {
+    seed()
+    h.save.mockResolvedValue({ ok: false, missing: false, conflict: true, error: 'A colleague changed this list since you opened it.' })
+    const user = userEvent.setup()
+    render(<EnterpriseReorderLists />)
+    await user.click(await screen.findByRole('button', { name: /^Edit lines/ }))
+    const drawer = await screen.findByRole('dialog', { name: 'Monthly site consumables' })
+    await user.click(within(drawer).getByRole('button', { name: 'Save list' }))
+    await waitFor(() => expect(h.load.mock.calls.length).toBeGreaterThan(1))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+
+  it('renames without sending the stale lines', async () => {
+    seed()
+    h.save.mockResolvedValue({ ok: true, value: { id: 'L1', updated_at: null } })
+    const user = userEvent.setup()
+    render(<EnterpriseReorderLists />)
+    await user.click(await screen.findByRole('button', { name: 'More actions for Monthly site consumables' }))
+    await user.click(screen.getByRole('menuitem', { name: /Rename/ }))
+    const dialog = await screen.findByRole('dialog')
+    const input = within(dialog).getByLabelText(/List name/)
+    await user.clear(input)
+    await user.type(input, 'Site consumables')
+    await user.click(within(dialog).getByRole('button', { name: 'Rename' }))
+    await waitFor(() => expect(h.save).toHaveBeenCalledWith('L1', 'Site consumables', null))
   })
 
   it('refuses a bad quantity in the drawer without calling the database', async () => {

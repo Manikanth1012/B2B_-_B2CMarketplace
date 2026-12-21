@@ -28,13 +28,19 @@
  *
  *   Every call checks the caller is an active member of the account's business
  *   console and (writers) can raise requisitions: 42501 otherwise, and nobody
- *   can touch another account's list. The actor's name is stored as text
- *   (`enquiry_actor_name()`), never read back from enterprise_users, so the
- *   spec 25 masking is unaffected. Lists hold no personal data.
+ *   can touch another account's list (a missing list and another account's
+ *   answer the same). The last-changed-by name is stored as text the way other
+ *   actor names are (`enquiry_actor_name()`), never read back from
+ *   enterprise_users, so the spec 25 masking is unaffected.
  *
- * A basket line carries no cost centre (the requisition does), so a line's
- * cost centre stays on the list and is returned as `cost_centres` for the
- * screen to say; it is not forced onto the requisition.
+ *   A list is shared, so `save_reorder_list` takes the `updated_at` the caller
+ *   read and refuses (40001) if the list has changed since; lines null keeps
+ *   the stored lines (rename).
+ *
+ * A basket line carries no cost centre (the requisition does). The call returns
+ * the cost centres of the lines it added, by name (`cost_centres`), and the one
+ * they all share (`cost_centre`) when there is exactly one and every added line
+ * has it; the screen pre-selects it on the requisition.
  *
  * Idempotent, one transaction, self-check last (rolled back with ZZ999).
  */
@@ -144,7 +150,12 @@ revoke all on function public.reorder_caller(boolean) from public, anon, authent
 
 /* ===================================================== 3. save and delete === */
 
-create or replace function public.save_reorder_list(p_list_id text, p_name text, p_lines jsonb)
+/* One copy of the call, with the version it read (p_expected_updated_at) and
+   "keep the lines" (p_lines null). Re-runs replace the earlier three-argument one. */
+drop function if exists public.save_reorder_list(text, text, jsonb);
+
+create or replace function public.save_reorder_list(
+  p_list_id text, p_name text, p_lines jsonb, p_expected_updated_at timestamptz default null)
 returns jsonb language plpgsql security definer set search_path = public as $$
 <<sv>>
 declare
@@ -153,10 +164,10 @@ declare
   v_actor   text := public.enquiry_actor_name();
   v_name    text := btrim(coalesce(p_name, ''));
   v_id      text;
+  v_at      timestamptz;
   v_line    jsonb;
   v_n       integer := 0;
   v_pid     text;
-  v_pname   text;
   v_qty     integer;
   v_cc      text;
   v_note    text;
@@ -165,20 +176,26 @@ begin
   if char_length(v_name) < 1 or char_length(v_name) > 80 then
     raise exception 'A list needs a name of 1 to 80 characters.';
   end if;
-  if p_lines is null or jsonb_typeof(p_lines) <> 'array' then
+  if p_lines is null and p_list_id is null then
+    raise exception 'A new list needs its lines, even if there are none.';
+  end if;
+  if p_lines is not null and jsonb_typeof(p_lines) <> 'array' then
     raise exception 'The list''s lines must be a list.';
   end if;
-  if jsonb_array_length(p_lines) > 200 then
+  if p_lines is not null and jsonb_array_length(p_lines) > 200 then
     raise exception 'A reorder list holds at most 200 lines, not %.', jsonb_array_length(p_lines);
   end if;
 
   if p_list_id is not null then
-    select l.id into v_id from public.reorder_lists l where l.id = p_list_id for update;
+    /* Another account's list and a missing one answer the same. */
+    select l.id, l.updated_at into v_id, v_at
+      from public.reorder_lists l where l.id = p_list_id and l.account_id = v_account for update;
     if v_id is null then
       raise exception using errcode = 'P0002', message = 'There is no such reorder list. It may have been deleted.';
     end if;
-    if not exists (select 1 from public.reorder_lists l where l.id = p_list_id and l.account_id = v_account) then
-      raise exception using errcode = '42501', message = 'That reorder list belongs to another account.';
+    if p_expected_updated_at is not null and v_at is distinct from p_expected_updated_at then
+      raise exception using errcode = '40001',
+        message = 'A colleague changed this list since you opened it. Reload it and make your change again.';
     end if;
   end if;
 
@@ -192,72 +209,71 @@ begin
   if v_id is null then
     insert into public.reorder_lists (account_id, name, created_by, created_by_name, updated_by, updated_by_name)
     values (v_account, v_name, v_uid, v_actor, v_uid, v_actor)
-    returning id into v_id;
+    returning id, updated_at into v_id, v_at;
   else
     update public.reorder_lists l
        set name = v_name, updated_by = v_uid, updated_by_name = v_actor, updated_at = now()
-     where l.id = v_id;
-    delete from public.reorder_list_lines x where x.list_id = v_id;
+     where l.id = v_id
+    returning l.updated_at into v_at;
   end if;
 
-  for v_line in select value from jsonb_array_elements(p_lines) loop
-    v_n := v_n + 1;
-    if jsonb_typeof(v_line) <> 'object' then
-      raise exception 'Line % of the list is not a line.', v_n;
-    end if;
-    v_pid := nullif(btrim(v_line ->> 'product_id'), '');
-    if v_pid is null then
-      raise exception 'Line % of the list names no product.', v_n;
-    end if;
-    select p.name into v_pname from public.products p where p.id = v_pid;
-    if not found then
-      raise exception 'There is no listing % (line % of the list).', v_pid, v_n;
-    end if;
-    if v_pid = any (sv.v_seen) then
-      raise exception '% is on the list twice. Put it on once, with the quantity you want.', v_pname;
-    end if;
-    v_seen := v_seen || v_pid;
-    if coalesce(v_line ->> 'quantity', '') !~ '^\s*[0-9]{1,6}\s*$' then
-      raise exception 'Ask for a whole number of %, at least one and at most 100000.', v_pname;
-    end if;
-    v_qty := (v_line ->> 'quantity')::integer;
-    if v_qty < 1 or v_qty > 100000 then
-      raise exception 'Ask for a whole number of %, at least one and at most 100000.', v_pname;
-    end if;
-    v_cc := nullif(btrim(coalesce(v_line ->> 'cost_centre', '')), '');
-    if v_cc is not null and not exists (
-         select 1 from public.enterprise_cost_centres c where c.id = v_cc and c.account_id = v_account) then
-      raise exception 'Cost centre % is not one of your account''s (line for %).', v_cc, v_pname;
-    end if;
-    v_note := nullif(btrim(coalesce(v_line ->> 'note', '')), '');
-    if v_note is not null and char_length(v_note) > 200 then
-      raise exception 'A note is at most 200 characters (line for %).', v_pname;
-    end if;
-    insert into public.reorder_list_lines (list_id, product_id, quantity, cost_centre, note, sort_order)
-    values (v_id, v_pid, v_qty, v_cc, v_note, v_n);
-  end loop;
+  /* Lines are replaced only when they were sent: a rename keeps what is stored. */
+  if p_lines is not null then
+    delete from public.reorder_list_lines x where x.list_id = v_id;
+    for v_line in select value from jsonb_array_elements(p_lines) loop
+      v_n := v_n + 1;
+      if jsonb_typeof(v_line) <> 'object' then
+        raise exception 'Line % of the list is not a line.', v_n;
+      end if;
+      v_pid := nullif(btrim(v_line ->> 'product_id'), '');
+      if v_pid is null then
+        raise exception 'Line % of the list names no product.', v_n;
+      end if;
+      if not exists (select 1 from public.products p
+                      where p.id = v_pid and 'enterprise' = any (coalesce(p.audiences, array[]::text[]))) then
+        raise exception 'Line % of the list names a listing that is not sold to business accounts.', v_n;
+      end if;
+      if v_pid = any (sv.v_seen) then
+        raise exception 'Line % of the list repeats a product. Put it on once, with the quantity you want.', v_n;
+      end if;
+      v_seen := v_seen || v_pid;
+      if coalesce(v_line ->> 'quantity', '') !~ '^\s*[0-9]{1,6}\s*$' then
+        raise exception 'Line %: ask for a whole number, at least one and at most 100000.', v_n;
+      end if;
+      v_qty := (v_line ->> 'quantity')::integer;
+      if v_qty < 1 or v_qty > 100000 then
+        raise exception 'Line %: ask for a whole number, at least one and at most 100000.', v_n;
+      end if;
+      v_cc := nullif(btrim(coalesce(v_line ->> 'cost_centre', '')), '');
+      if v_cc is not null and not exists (
+           select 1 from public.enterprise_cost_centres c where c.id = v_cc and c.account_id = v_account) then
+        raise exception 'Line %: that cost centre is not one of your account''s.', v_n;
+      end if;
+      v_note := nullif(btrim(coalesce(v_line ->> 'note', '')), '');
+      if v_note is not null and char_length(v_note) > 200 then
+        raise exception 'Line %: a note is at most 200 characters.', v_n;
+      end if;
+      insert into public.reorder_list_lines (list_id, product_id, quantity, cost_centre, note, sort_order)
+      values (v_id, v_pid, v_qty, v_cc, v_note, v_n);
+    end loop;
+  else
+    select count(*)::integer into v_n from public.reorder_list_lines x where x.list_id = v_id;
+  end if;
 
-  return jsonb_build_object('id', v_id, 'name', v_name, 'lines', v_n);
+  return jsonb_build_object('id', v_id, 'name', v_name, 'lines', v_n, 'updated_at', v_at);
 end sv $$;
 
-revoke all on function public.save_reorder_list(text, text, jsonb) from public, anon;
-grant execute on function public.save_reorder_list(text, text, jsonb) to authenticated;
+revoke all on function public.save_reorder_list(text, text, jsonb, timestamptz) from public, anon;
+grant execute on function public.save_reorder_list(text, text, jsonb, timestamptz) to authenticated;
 
 create or replace function public.delete_reorder_list(p_list_id text)
 returns jsonb language plpgsql security definer set search_path = public as $$
 <<dl>>
 declare
   v_account text := public.reorder_caller(true);
-  v_owner   text;
   v_n       integer;
 begin
-  select l.account_id into v_owner from public.reorder_lists l where l.id = p_list_id;
-  if v_owner is null then
-    return jsonb_build_object('deleted', 0);
-  end if;
-  if v_owner is distinct from v_account then
-    raise exception using errcode = '42501', message = 'That reorder list belongs to another account.';
-  end if;
+  /* Another account's list and a missing one answer the same: nothing deleted. */
   delete from public.reorder_lists l where l.id = p_list_id and l.account_id = v_account;
   get diagnostics v_n = row_count;
   return jsonb_build_object('deleted', v_n);
@@ -274,35 +290,35 @@ returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   v_account text := public.reorder_caller(true);
   v_uid     uuid := auth.uid();
-  v_owner   text;
   v_market  text;
   v_acur    text;
   v_basket  text;
   v_cur     text;
   v_lines   jsonb := '[]'::jsonb;
+  v_before  jsonb := '{}'::jsonb;
   v_model   text;
   v_added   jsonb := '[]'::jsonb;
   v_skipped jsonb := '[]'::jsonb;
+  v_capped  jsonb := '[]'::jsonb;
   v_flagged jsonb := '[]'::jsonb;
   v_saved   jsonb;
   v_ccs     jsonb;
+  v_one     text;
+  v_nocc    integer;
   v_why     text;
   v_book    numeric;
   v_floor   numeric;
   v_ap      numeric;
   v_price   numeric;
   v_idx     integer;
-  v_pm      text;
   v_had     integer;
+  v_pm      text;
   r         record;
   pr        record;
 begin
-  select l.account_id into v_owner from public.reorder_lists l where l.id = p_list_id;
-  if v_owner is null then
+  /* Another account's list and a missing one answer the same. */
+  if not exists (select 1 from public.reorder_lists l where l.id = p_list_id and l.account_id = v_account) then
     raise exception using errcode = 'P0002', message = 'There is no such reorder list. It may have been deleted.';
-  end if;
-  if v_owner is distinct from v_account then
-    raise exception using errcode = '42501', message = 'That reorder list belongs to another account.';
   end if;
 
   select a.market, a.currency into v_market, v_acur from public.enterprise_accounts a where a.id = v_account;
@@ -311,6 +327,9 @@ begin
   if v_basket is not null then
     v_lines := coalesce(public.requisition_basket_json(v_basket) -> 'lines', '[]'::jsonb);
     v_model := v_lines -> 0 ->> 'model';
+    /* The stock flags already on the basket, so only new ones are reported. */
+    select coalesce(jsonb_object_agg(o.value ->> 'product_id', o.value ->> 'stock_note'), '{}'::jsonb) into v_before
+      from jsonb_array_elements(v_lines) o where (o.value ->> 'stock_note') is not null;
   end if;
   v_cur := coalesce(v_cur, v_acur);
 
@@ -338,6 +357,12 @@ begin
        and exists (select 1 from public.product_markets m where m.product_id = r.product_id)
        and not exists (select 1 from public.product_markets m where m.product_id = r.product_id and m.market_code = v_market) then
       v_why := 'It is not sold in your market.';
+    end if;
+    /* The panel's own rule: a quoted line is its own line at its own price. */
+    if v_why is null and exists (
+         select 1 from jsonb_array_elements(v_lines) o
+          where o.value ->> 'product_id' = r.product_id and (o.value ->> 'quote_line_id') is not null) then
+      v_why := 'It is in your requisition at a quoted price and quantity. Raise that first, or remove it.';
     end if;
 
     if v_why is null then
@@ -388,7 +413,14 @@ begin
        limit 1;
       if v_idx is not null then
         v_had := (v_lines -> v_idx ->> 'quantity')::integer;
-        v_lines := jsonb_set(v_lines, array[v_idx::text, 'quantity'], to_jsonb(v_had + r.quantity));
+        if v_had + r.quantity > 100000 then
+          /* The panel's own ceiling. */
+          v_capped := v_capped || jsonb_build_array(jsonb_build_object(
+            'product_id', r.product_id, 'name', pr.name, 'quantity', 100000));
+          v_lines := jsonb_set(v_lines, array[v_idx::text, 'quantity'], to_jsonb(100000));
+        else
+          v_lines := jsonb_set(v_lines, array[v_idx::text, 'quantity'], to_jsonb(v_had + r.quantity));
+        end if;
       else
         v_lines := v_lines || jsonb_build_array(jsonb_build_object(
           'product_id', r.product_id, 'name', pr.name, 'seller', coalesce(pr.seller, ''),
@@ -411,14 +443,29 @@ begin
       into v_flagged
       from jsonb_array_elements(coalesce(v_saved -> 'basket' -> 'lines', '[]'::jsonb)) as x(value)
      where (x.value ->> 'stock_note') is not null
+       and (v_before ->> (x.value ->> 'product_id')) is distinct from (x.value ->> 'stock_note')
        and exists (select 1 from jsonb_array_elements(v_added) a where a.value ->> 'product_id' = x.value ->> 'product_id');
   end if;
 
-  select coalesce(jsonb_agg(distinct ll.cost_centre), '[]'::jsonb) into v_ccs
-    from public.reorder_list_lines ll where ll.list_id = p_list_id and ll.cost_centre is not null;
+  /* The cost centres of the lines that went in, by name. One shared by every
+     added line is offered for the screen to pre-select; several are only named. */
+  select coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name) order by c.name), '[]'::jsonb) into v_ccs
+    from public.enterprise_cost_centres c
+   where c.account_id = v_account
+     and c.id in (select ll.cost_centre from public.reorder_list_lines ll
+                   where ll.list_id = p_list_id and ll.cost_centre is not null
+                     and ll.product_id in (select a.value ->> 'product_id' from jsonb_array_elements(v_added) a));
+  select count(*)::integer into v_nocc
+    from public.reorder_list_lines ll
+   where ll.list_id = p_list_id and ll.cost_centre is null
+     and ll.product_id in (select a.value ->> 'product_id' from jsonb_array_elements(v_added) a);
+  v_one := null;
+  if jsonb_array_length(v_ccs) = 1 and v_nocc = 0 then
+    v_one := v_ccs -> 0 ->> 'id';
+  end if;
 
-  return jsonb_build_object('added', v_added, 'skipped', v_skipped, 'flagged', v_flagged,
-                            'currency', v_cur, 'cost_centres', v_ccs);
+  return jsonb_build_object('added', v_added, 'skipped', v_skipped, 'capped', v_capped, 'flagged', v_flagged,
+                            'currency', v_cur, 'cost_centres', v_ccs, 'cost_centre', v_one);
 end al $$;
 
 revoke all on function public.add_list_to_requisition(text) from public, anon;
@@ -443,6 +490,12 @@ declare
   v_res     jsonb;
   v_n       integer;
   v_order_lines jsonb;
+  v_nm      text := 'ZZ self-check ' || left(gen_random_uuid()::text, 8);
+  v_euid    text;
+  v_vert    text;
+  v_price   numeric;
+  v_qty     integer;
+  v_err     text;
 begin
   if not public.is_scheduler() then
     raise exception 'This session (%) is not one the schedule runs as, so the checks below would be refused.', session_user;
@@ -461,7 +514,7 @@ begin
      or has_table_privilege('authenticated', 'public.reorder_list_lines', 'update') then
     raise exception 'a reorder list table is open to anonymous reads or to direct writes';
   end if;
-  if has_function_privilege('anon', 'public.save_reorder_list(text,text,jsonb)', 'execute')
+  if has_function_privilege('anon', 'public.save_reorder_list(text,text,jsonb,timestamptz)', 'execute')
      or has_function_privilege('anon', 'public.delete_reorder_list(text)', 'execute')
      or has_function_privilege('anon', 'public.add_list_to_requisition(text)', 'execute')
      or not has_function_privilege('authenticated', 'public.add_list_to_requisition(text)', 'execute') then
@@ -480,7 +533,8 @@ begin
   select u.user_id into v_reader
     from public.enterprise_users u join public.profiles pr on pr.id = u.user_id
    where pr.persona = 'enterprise' and pr.account_id = u.account_id and u.status = 'active' and not u.can_raise
-   order by u.account_id, u.sort_order limit 1;
+     and u.account_id = v_acc
+   order by u.sort_order limit 1;
   select u.user_id into v_other
     from public.enterprise_users u join public.profiles pr on pr.id = u.user_id
    where pr.persona = 'enterprise' and pr.account_id = u.account_id and u.status = 'active' and u.can_raise
@@ -507,7 +561,8 @@ begin
        and coalesce(public.basket_stock_left(p.id), 1000000) >= 5
        and p.id <> coalesce(v_good, '')
      order by p.id limit 1) x;
-  select p.id into v_dead from public.products p where p.status <> 'live' order by p.id limit 1;
+  select p.id into v_dead from public.products p
+   where p.status <> 'live' and 'enterprise' = any (p.audiences) order by p.id limit 1;
 
   begin
     perform set_config('request.jwt.claims', null, true);
@@ -520,7 +575,7 @@ begin
 
       /* Lines from an order of the account, when it has one (the app builds them the same way). */
       select jsonb_agg(jsonb_build_object('product_id', t.product_id, 'quantity', t.q)) into v_order_lines from (
-        select oi.product_id, sum(oi.quantity)::integer as q
+        select oi.product_id, least(sum(oi.quantity), 100000)::integer as q
           from public.order_items oi join public.orders o on o.id = oi.order_id
          where o.account_id = v_acc and oi.bundle_selection_id is null
            and oi.product_id in (v_good, coalesce(v_good2, v_good))
@@ -533,10 +588,10 @@ begin
       perform set_config('request.jwt.claims', json_build_object('sub', v_raiser, 'role', 'authenticated')::text, true);
       set local role authenticated;
       begin
-        v_res := public.save_reorder_list(null, 'ZZ self-check list', v_order_lines);
+        v_res := public.save_reorder_list(null, v_nm, v_order_lines);
         v_list := v_res ->> 'id';
         if v_dead is not null then
-          v_res := public.save_reorder_list(null, 'ZZ self-check retired',
+          v_res := public.save_reorder_list(null, v_nm || ' retired',
             jsonb_build_array(jsonb_build_object('product_id', v_good, 'quantity', 3),
                               jsonb_build_object('product_id', v_dead, 'quantity', 1)));
           v_list2 := v_res ->> 'id';
@@ -557,12 +612,35 @@ begin
       perform set_config('request.jwt.claims', json_build_object('sub', v_raiser, 'role', 'authenticated')::text, true);
       set local role authenticated;
       begin
-        perform public.save_reorder_list(null, 'zz SELF-CHECK list', '[]'::jsonb);
+        perform public.save_reorder_list(null, upper(v_nm), '[]'::jsonb);
         reset role;
         raise exception 'two lists with one name were accepted';
       exception when unique_violation then
         reset role;
       end;
+
+      /* A list changed since it was read is refused; a rename keeps the stored lines. */
+      select count(*) into v_qty from public.reorder_list_lines x where x.list_id = v_list;
+      perform set_config('request.jwt.claims', json_build_object('sub', v_raiser, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      begin
+        perform public.save_reorder_list(v_list, v_nm, '[]'::jsonb, now() - interval '1 day');
+        reset role;
+        raise exception 'a list changed since it was read was overwritten';
+      exception when serialization_failure then
+        reset role;
+      end;
+      set local role authenticated;
+      begin
+        perform public.save_reorder_list(v_list, v_nm || ' renamed', null);
+        perform public.save_reorder_list(v_list, v_nm, null);
+      exception when others then
+        reset role;
+        raise;
+      end;
+      reset role;
+      select count(*) into v_n from public.reorder_list_lines x where x.list_id = v_list;
+      if v_n <> v_qty then raise exception 'a rename changed the list''s lines (% before, % after)', v_qty, v_n; end if;
 
       /* 2: add to requisition goes through the basket path. */
       perform set_config('request.jwt.claims', json_build_object('sub', v_raiser, 'role', 'authenticated')::text, true);
@@ -583,6 +661,34 @@ begin
       if v_n <> 1 then raise exception 'the list''s product is not in the requisition basket once (%)', v_n; end if;
       select count(*) into v_n from public.reorder_lists l where l.id = v_list and l.last_used_at is not null;
       if v_n <> 1 then raise exception 'using a list did not stamp when it was last used'; end if;
+
+      /* The price put on the line is one the requisition's own price guard accepts. */
+      select bl.unit_price, bl.vertical into v_price, v_vert
+        from public.requisition_baskets b join public.requisition_basket_lines bl on bl.basket_id = b.id
+       where b.user_id = v_raiser and bl.product_id = v_good;
+      select u.id into v_euid from public.enterprise_users u
+       where u.user_id = v_raiser and u.account_id = v_acc order by u.sort_order limit 1;
+      perform set_config('request.jwt.claims', json_build_object('sub', v_raiser, 'role', 'authenticated')::text, true);
+      set local role authenticated;
+      begin
+        insert into public.enterprise_requisitions
+          (id, account_id, raised_by, raised_on, raised_at, title, vertical, cost_centre, amount, currency, model,
+           reason, need, policy_note, state, sort_order)
+        values ('REQ-ZZ29', v_acc, v_euid, current_date, 'Just now', 'ZZ reorder list self-check', v_vert, null,
+                round(v_price, 2), v_cur, 'oneoff', 'Self-check', 'none', 'Self-check', 'pending', 0);
+        insert into public.enterprise_requisition_lines
+          (id, requisition_id, product_id, name, seller, quantity, unit_price, line_total, sort_order)
+        select 'RL-ZZ29-1', 'REQ-ZZ29', p.id, p.name, coalesce(p.seller, ''), 1, round(v_price, 2), round(v_price, 2), 1
+          from public.products p where p.id = v_good;
+        reset role;
+      exception when others then
+        v_err := sqlerrm;
+        reset role;
+        if v_err like 'The price of%has changed%' then
+          raise exception 'the price a list puts on a line (%) is not the one the requisition price guard accepts: %', v_price, v_err;
+        end if;
+        raise notice 'REORDER LISTS SELF-CHECK: the price probe did not reach the price guard (%), so it did not run.', v_err;
+      end;
 
       /* 3: a retired product is skipped and named, and nothing takes its place. */
       if v_dead is null then
@@ -619,33 +725,41 @@ begin
           perform public.save_reorder_list(v_list, 'Taken over', '[]'::jsonb);
           reset role;
           raise exception 'another account changed this account''s list';
-        exception when insufficient_privilege then
+        exception when no_data_found then
           reset role;
         end;
         set local role authenticated;
         begin
-          perform public.delete_reorder_list(v_list);
+          v_res := public.delete_reorder_list(v_list);
           reset role;
-          raise exception 'another account deleted this account''s list';
-        exception when insufficient_privilege then
+        exception when others then
           reset role;
+          raise;
         end;
+        if (v_res ->> 'deleted')::integer <> 0
+           or not exists (select 1 from public.reorder_lists l where l.id = v_list) then
+          raise exception 'another account deleted this account''s list';
+        end if;
         set local role authenticated;
         begin
           perform public.add_list_to_requisition(v_list);
           reset role;
           raise exception 'another account used this account''s list';
-        exception when insufficient_privilege then
+        exception when no_data_found then
           reset role;
         end;
       end if;
 
-      /* 5: a read-only user reads but cannot write. */
+      /* 5: a read-only member of the same account reads, and cannot write or use. */
       if v_reader is null then
         raise notice 'REORDER LISTS SELF-CHECK: no member who cannot raise requisitions, so the read-only check did not run.';
       else
         perform set_config('request.jwt.claims', json_build_object('sub', v_reader, 'role', 'authenticated')::text, true);
         set local role authenticated;
+        select count(*) into v_n from public.reorder_lists l where l.id = v_list;
+        if v_n <> 1 then reset role; raise exception 'a read-only member could not read the account''s list'; end if;
+        select count(*) into v_n from public.reorder_list_lines x where x.list_id = v_list;
+        if v_n < 1 then reset role; raise exception 'a read-only member could not read the list''s lines'; end if;
         begin
           perform public.save_reorder_list(null, 'ZZ viewer list', '[]'::jsonb);
           reset role;
@@ -658,6 +772,14 @@ begin
           perform public.delete_reorder_list(v_list);
           reset role;
           raise exception 'a user who cannot raise requisitions deleted a list';
+        exception when insufficient_privilege then
+          reset role;
+        end;
+        set local role authenticated;
+        begin
+          perform public.add_list_to_requisition(v_list);
+          reset role;
+          raise exception 'a user who cannot raise requisitions used a list';
         exception when insufficient_privilege then
           reset role;
         end;

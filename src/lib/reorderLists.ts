@@ -35,13 +35,18 @@ export interface ReorderList {
 export interface AddResult {
   added: { product_id: string; name: string; quantity: number }[]
   skipped: { product_id: string; name: string; reason: string }[]
+  /** Lines whose merged quantity was held at the panel's ceiling. */
+  capped: { product_id: string; name: string; quantity: number }[]
   flagged: { product_id: string; name: string; note: string }[]
   currency: string
-  cost_centres: string[]
+  /** The cost centres of the lines that went in, by name. */
+  cost_centres: { id: string; name: string }[]
+  /** The one cost centre every added line names, when there is exactly one: the panel pre-selects it. */
+  cost_centre: string | null
 }
 
 interface OrderItemLike { product_id: string | null; quantity: number; bundle_selection_id?: string | null }
-interface ReqLineLike { product_id: string | null; quantity: number }
+interface ReqLineLike { product_id: string | null; quantity: number; bundle_selection_id?: string | null }
 
 /* A product ordered on two lines is one line on the list, with both quantities. */
 function gather(rows: { product_id: string | null; quantity: number }[], costCentre: string | null): ReorderLine[] {
@@ -69,9 +74,14 @@ export function linesFromOrder(items: readonly OrderItemLike[], costCentre: stri
   return { lines: gather(ordinary, costCentre), leftOut: items.length - ordinary.length }
 }
 
-/** The lines of a list made from a requisition, every line on the requisition's cost centre. */
-export function linesFromRequisition(lines: readonly ReqLineLike[], costCentre: string | null): ReorderLine[] {
-  return gather([...lines], costCentre)
+/**
+ * The lines of a list made from a requisition, every line on the requisition's cost centre.
+ * Bundle parts are left off, as they are from an order; `leftOut` says how many.
+ */
+export function linesFromRequisition(lines: readonly ReqLineLike[], costCentre: string | null):
+  { lines: ReorderLine[]; leftOut: number } {
+  const ordinary = lines.filter(l => !l.bundle_selection_id)
+  return { lines: gather(ordinary, costCentre), leftOut: lines.length - ordinary.length }
 }
 
 export interface LineProblem { index: number; problem: string }
@@ -126,6 +136,9 @@ export function addSummary(listName: string, r: AddResult): string {
     : `Added ${r.added.length} ${r.added.length === 1 ? 'line' : 'lines'} from ${listName} to your requisition.`)
   if (r.skipped.length) {
     parts.push(`Left out: ${r.skipped.map(s => `${s.name} (${s.reason.replace(/\.$/, '')})`).join('; ')}.`)
+  }
+  if (r.capped.length) {
+    parts.push(`Held at ${MAX_QUANTITY.toLocaleString('en-US')}, the most a requisition takes: ${r.capped.map(c => c.name).join(', ')}.`)
   }
   if (r.flagged.length) {
     parts.push(`Check stock: ${r.flagged.map(f => `${f.name}, ${f.note}`).join('; ')}.`)

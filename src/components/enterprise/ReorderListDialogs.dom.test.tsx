@@ -48,7 +48,7 @@ describe('SaveAsListButton', () => {
 
 describe('AddToListDialog', () => {
   it('puts a product on an existing list, adding to its lines', async () => {
-    h.load.mockResolvedValue({ ok: true, value: [{ id: 'L1', name: 'Monthly', lines: [{ product_id: 'P1', quantity: 4, cost_centre: null, note: null }] }] })
+    h.load.mockResolvedValue({ ok: true, value: [{ id: 'L1', name: 'Monthly', updated_at: '2026-12-10T09:00:00Z', lines: [{ product_id: 'P1', quantity: 4, cost_centre: null, note: null }] }] })
     h.save.mockResolvedValue({ ok: true, value: { id: 'L1' } })
     const user = userEvent.setup()
     render(<AddToListDialog product={{ id: 'P2', name: 'Hard hats' }} onClose={() => {}} />)
@@ -59,7 +59,7 @@ describe('AddToListDialog', () => {
     await waitFor(() => expect(h.save).toHaveBeenCalledWith('L1', 'Monthly', [
       { product_id: 'P1', quantity: 4, cost_centre: null, note: null },
       { product_id: 'P2', quantity: 6, cost_centre: null, note: null },
-    ]))
+    ], '2026-12-10T09:00:00Z'))
   })
 
   it('says reorder lists are not set up yet before the migration', async () => {

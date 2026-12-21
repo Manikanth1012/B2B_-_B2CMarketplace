@@ -33,9 +33,16 @@ describe('a list built from an order', () => {
 
 describe('a list built from a requisition', () => {
   it('uses the requisition\'s cost centre on every line', () => {
-    expect(linesFromRequisition([{ product_id: 'A', quantity: 4 }], 'CC-9')).toEqual([
+    expect(linesFromRequisition([{ product_id: 'A', quantity: 4 }], 'CC-9').lines).toEqual([
       { product_id: 'A', quantity: 4, cost_centre: 'CC-9', note: null },
     ])
+  })
+  it('leaves bundle parts off, as an order does, and says how many', () => {
+    const r = linesFromRequisition([
+      { product_id: 'A', quantity: 1 }, { product_id: 'P1', quantity: 1, bundle_selection_id: 'S1' },
+    ], null)
+    expect(r.lines.map(l => l.product_id)).toEqual(['A'])
+    expect(r.leftOut).toBe(1)
   })
 })
 
@@ -84,7 +91,7 @@ describe('putting a product on a list', () => {
 })
 
 describe('what Add to requisition says', () => {
-  const r = (over: Partial<AddResult>): AddResult => ({ added: [], skipped: [], flagged: [], currency: 'INR', cost_centres: [], ...over })
+  const r = (over: Partial<AddResult>): AddResult => ({ added: [], skipped: [], capped: [], flagged: [], currency: 'INR', cost_centres: [], cost_centre: null, ...over })
   it('names every skipped line with its reason', () => {
     const s = addSummary('Monthly', r({
       added: [{ product_id: 'A', name: 'Gateway', quantity: 2 }],
@@ -95,6 +102,10 @@ describe('what Add to requisition says', () => {
   })
   it('says plainly when nothing could be added', () => {
     expect(addSummary('Monthly', r({}))).toBe('Nothing from Monthly could be added to your requisition.')
+  })
+  it('names a line held at the requisition ceiling', () => {
+    expect(addSummary('M', r({ added: [{ product_id: 'A', name: 'Gloves', quantity: 5 }], capped: [{ product_id: 'A', name: 'Gloves', quantity: 100000 }] })))
+      .toContain('Held at 100,000, the most a requisition takes: Gloves.')
   })
   it('mentions a stock flag', () => {
     expect(addSummary('M', r({ added: [{ product_id: 'A', name: 'G', quantity: 5 }], flagged: [{ product_id: 'A', name: 'G', note: 'Only 3 left' }] })))

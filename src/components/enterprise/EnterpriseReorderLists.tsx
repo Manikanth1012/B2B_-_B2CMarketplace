@@ -63,11 +63,20 @@ export function EnterpriseReorderLists() {
   const others = useMemo(() => (lists ?? []).map(l => ({ id: l.id, name: l.name })), [lists])
 
   if (lists === null) {
-    return <div style={{ textAlign: 'center', padding: '40px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
+    return <div style={{ textAlign: 'center', padding: 'var(--space-10)' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
   }
 
   const addToRequisition = async (l: ReorderList) => {
     setBusy(l.id); setResult(null)
+    /* The panel keeps its basket from this page, so a change still waiting to be
+       kept would replace what the database is about to be given. Keep it first,
+       and refuse when the basket is not being kept at all. */
+    if (!req.keeping()) {
+      setBusy(null)
+      toast('Your requisition basket is not kept yet, so a list cannot be added to it. Try again in a moment.', 'error')
+      return
+    }
+    await req.sync()
     const r = await addListToRequisition(l.id)
     if (!r.ok) {
       setBusy(null)
@@ -78,16 +87,28 @@ export function EnterpriseReorderLists() {
     await req.sync()
     setBusy(null)
     setResult({ list: l.name, r: r.value })
-    if (r.value.added.length) req.setOpen(true)
+    if (r.value.added.length) {
+      if (r.value.cost_centre) req.suggestCostCentre(r.value.cost_centre)
+      req.setOpen(true)
+    }
     toast(addSummary(l.name, r.value), r.value.added.length ? 'success' : 'error')
     void reload()
   }
 
   const submitName = async (n: Naming, name: string): Promise<string | null> => {
+    /* A rename keeps the lines the database has; a copy takes them from a fresh read. */
+    let copyOf: ReorderList['lines'] = []
+    if (n.kind === 'copy') {
+      const fresh = await loadReorderLists()
+      if (!fresh.ok) return fresh.missing ? NOT_SET_UP : fresh.error
+      const now = fresh.value.find(x => x.id === n.list.id)
+      if (!now) return 'That list is no longer there. It may have been deleted.'
+      copyOf = now.lines
+    }
     const r = n.kind === 'new' ? await saveReorderList(null, name, [])
-      : n.kind === 'rename' ? await saveReorderList(n.list.id, name, n.list.lines)
-      : await saveReorderList(null, name, n.list.lines)
-    if (!r.ok) return r.missing ? NOT_SET_UP : r.error
+      : n.kind === 'rename' ? await saveReorderList(n.list.id, name, null)
+      : await saveReorderList(null, name, copyOf)
+    if (!r.ok) { if (r.conflict) void reload(); return r.missing ? NOT_SET_UP : r.error }
     toast(n.kind === 'rename' ? `Renamed to ${name}.` : n.kind === 'copy' ? `Copied to ${name}.` : `${name} created.`)
     await reload()
     if (n.kind === 'new') {
@@ -110,7 +131,7 @@ export function EnterpriseReorderLists() {
     : { title: 'Duplicate list', initial: copyName(naming.list.name, others), selfId: null, confirmLabel: 'Duplicate' }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
       <PageHeader title="Reorder lists"
         description="What your account buys again and again. A list is shared with your colleagues and keeps no prices: you pay your account's price on the day you use it."
         actions={canWrite && !missing ? <Btn onClick={() => setNaming({ kind: 'new' })}>New list</Btn> : undefined} />
@@ -124,8 +145,11 @@ export function EnterpriseReorderLists() {
       {result && (
         <Callout tone={result.r.skipped.length || !result.r.added.length ? 'warning' : 'success'} title={`From ${result.list}`}>
           <div>{addSummary(result.list, result.r)}</div>
-          {result.r.cost_centres.length > 0 && (
-            <div>This list names {result.r.cost_centres.join(', ')} as the cost centre; choose it when you raise the requisition.</div>
+          {result.r.cost_centre && result.r.cost_centres.length === 1 && (
+            <div>{result.r.cost_centres[0].name} is selected as the requisition's cost centre, as every line you added names it.</div>
+          )}
+          {!result.r.cost_centre && result.r.cost_centres.length > 0 && (
+            <div>These lines name {result.r.cost_centres.map(c => c.name).join(', ')} as cost centres. Choose the one this requisition belongs to.</div>
           )}
         </Callout>
       )}
@@ -168,9 +192,13 @@ export function EnterpriseReorderLists() {
       )}
 
       {opened && (
-        <ListDrawer key={opened.id} list={opened} names={names} nameOf={nameOf} canWrite={canWrite} centres={book?.centres ?? []}
+        <ListDrawer key={opened.id} list={opened} names={names} nameOf={nameOf} canWrite={canWrite} centres={book?.centres ?? []} market={book?.account?.market ?? null}
           onClose={() => setOpened(null)}
-          onSaved={async () => { setOpened(null); await reload() }} />
+          onSaved={async () => { setOpened(null); await reload() }}
+          onConflict={async () => {
+            setOpened(null); await reload()
+            toast('A colleague changed this list while you had it open. It has been reloaded, so make your change again.', 'error')
+          }} />
       )}
 
       {namingProps && naming && (
@@ -187,14 +215,16 @@ export function EnterpriseReorderLists() {
   )
 }
 
-function ListDrawer({ list, names, nameOf, canWrite, centres, onClose, onSaved }: {
+function ListDrawer({ list, names, nameOf, canWrite, centres, market, onClose, onSaved, onConflict }: {
   list: ReorderList
   names: Map<string, ProductName>
   nameOf: (id: string) => string
   canWrite: boolean
   centres: { id: string; name: string }[]
+  market: string | null
   onClose: () => void
   onSaved: () => Promise<void>
+  onConflict: () => Promise<void>
 }) {
   const [draft, setDraft] = useState<Draft[]>(() => list.lines.map(l => ({
     product_id: l.product_id, qty: String(l.quantity), cost_centre: l.cost_centre ?? '', note: l.note ?? '',
@@ -205,8 +235,8 @@ function ListDrawer({ list, names, nameOf, canWrite, centres, onClose, onSaved }
   const [saving, setSaving] = useState(false)
   useEffect(() => {
     if (!canWrite) return
-    void loadBuyableProducts().then(r => { if (r.ok) setProducts(r.value) })
-  }, [canWrite])
+    void loadBuyableProducts(market).then(r => { if (r.ok) setProducts(r.value) })
+  }, [canWrite, market])
 
   const label = (id: string) => names.get(id)?.name ?? products.find(p => p.id === id)?.name ?? id
   const set = (i: number, patch: Partial<Draft>) => setDraft(d => d.map((x, j) => j === i ? { ...x, ...patch } : x))
@@ -223,9 +253,13 @@ function ListDrawer({ list, names, nameOf, canWrite, centres, onClose, onSaved }
     const bad = lineProblems(lines, label)
     if (bad.length) { setProblem(bad[0].problem); return }
     setSaving(true); setProblem(null)
-    const r = await saveReorderList(list.id, list.name, lines)
+    const r = await saveReorderList(list.id, list.name, lines, list.updated_at)
     setSaving(false)
-    if (!r.ok) { setProblem(r.missing ? NOT_SET_UP : r.error); return }
+    if (!r.ok) {
+      if (r.conflict) { await onConflict(); return }
+      setProblem(r.missing ? NOT_SET_UP : r.error)
+      return
+    }
     toast(`${list.name} saved.`)
     await onSaved()
   }
@@ -250,7 +284,7 @@ function ListDrawer({ list, names, nameOf, canWrite, centres, onClose, onSaved }
               </Td>
               <Td kind="num">
                 {canWrite
-                  ? <TextInput aria-label={`Quantity of ${label(d.product_id)}`} inputMode="numeric" value={d.qty} style={{ width: '96px', textAlign: 'right' }}
+                  ? <TextInput aria-label={`Quantity of ${label(d.product_id)}`} inputMode="numeric" value={d.qty} style={{ width: 'calc(var(--space-20) + var(--space-4))', textAlign: 'right' }}
                       onChange={e => set(i, { qty: e.target.value })} />
                   : d.qty}
               </Td>
@@ -278,7 +312,7 @@ function ListDrawer({ list, names, nameOf, canWrite, centres, onClose, onSaved }
         </Table>
       )}
       {canWrite && (
-        <div style={{ marginTop: '16px' }}>
+        <div style={{ marginTop: 'var(--space-4)' }}>
           <FieldRow className="c-field-row--form">
             <FormField label="Add a product">
               <Select value={pick} onChange={e => setPick(e.target.value)}>
@@ -291,7 +325,7 @@ function ListDrawer({ list, names, nameOf, canWrite, centres, onClose, onSaved }
         </div>
       )}
       {list.updated_by_name && (
-        <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '12px' }}>
+        <p style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: 'var(--space-3)' }}>
           Last changed by {list.updated_by_name} on {fmtDate(list.updated_at)}.
         </p>
       )}

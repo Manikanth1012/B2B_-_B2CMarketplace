@@ -92,6 +92,11 @@ export interface RequisitionState {
   acceptFlag: (lineId: string) => Promise<{ ok: true } | { ok: false; reason: string }>
   /** A requisition was raised from this basket: empty it and clear the kept copy. */
   raised: () => Promise<void>
+  /** Whether the basket is being kept in the database (false before the baskets migration, or before its first read). */
+  keeping: () => boolean
+  /** A cost centre the panel should pre-select (a reorder list's, spec 29); it never replaces one already chosen. */
+  costCentreHint: { id: string; at: number } | null
+  suggestCostCentre: (id: string | null) => void
 }
 
 /* Said once per page, not on every save: the tables are simply not there yet. */
@@ -128,6 +133,9 @@ export function RequisitionProvider({ children }: { children: ReactNode }) {
   const live = useRef<Basket>(EMPTY_BASKET)
   const [restored, setRestored] = useState<RequisitionState['restored']>(null)
   const [keepError, setKeepError] = useState<string | null>(null)
+  const [costCentreHint, setCostCentreHint] = useState<{ id: string; at: number } | null>(null)
+  const suggestCostCentre = useCallback((id: string | null) => setCostCentreHint(id ? { id, at: Date.now() } : null), [])
+  const keeping = useCallback(() => enabled.current, [])
 
   /* Keeping it. `enabled` is on once the signed-in buyer's kept basket has
      loaded: before that a save could replace a basket nobody has read yet. */
@@ -325,6 +333,7 @@ export function RequisitionProvider({ children }: { children: ReactNode }) {
     await settle()
     show(EMPTY_BASKET)
     setRestored(null)
+    setCostCentreHint(null)
     if (!enabled.current) return
     const r = await clearRequisitionBasket()
     if (!r.ok) {
@@ -411,9 +420,9 @@ export function RequisitionProvider({ children }: { children: ReactNode }) {
     count: basketCount(basket),
     total: basketTotal(basket),
     open, setOpen, add, setQuantity, remove, setReason, addBundle, removeBundle, empty, reprice, applyChanges,
-    restored, dismissRestored, keepError, sync, acceptFlag, raised,
+    restored, dismissRestored, keepError, sync, acceptFlag, raised, keeping, costCentreHint, suggestCostCentre,
   }), [basket, open, add, setQuantity, remove, setReason, addBundle, removeBundle, empty, reprice, applyChanges,
-    restored, dismissRestored, keepError, sync, acceptFlag, raised])
+    restored, dismissRestored, keepError, sync, acceptFlag, raised, keeping, costCentreHint, suggestCostCentre])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

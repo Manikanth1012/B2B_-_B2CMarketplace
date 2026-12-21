@@ -120,7 +120,7 @@ export function AddToListDialog({ product, onClose }: { product: { id: string; n
     let name: string
     if (chosen) {
       name = chosen.name
-      r = await saveReorderList(chosen.id, chosen.name, addProductToLines(chosen.lines, product.id, q))
+      r = await saveReorderList(chosen.id, chosen.name, addProductToLines(chosen.lines, product.id, q), chosen.updated_at)
     } else {
       const bad = nameProblem(fresh, lists ?? [])
       if (bad) { setBusy(false); setProblem(bad); return }
@@ -128,7 +128,12 @@ export function AddToListDialog({ product, onClose }: { product: { id: string; n
       r = await saveReorderList(null, name, addProductToLines([], product.id, q))
     }
     setBusy(false)
-    if (!r.ok) { setProblem(r.missing ? NOT_SET_UP : r.error); return }
+    if (!r.ok) {
+      setProblem(r.missing ? NOT_SET_UP : r.error)
+      /* A colleague changed the list: read it again, so the next try adds to what is there now. */
+      if (r.conflict) { const again = await loadReorderLists(); if (again.ok) setLists(again.value) }
+      return
+    }
     toast(`${product.name} added to ${name}.`)
     onClose()
   }

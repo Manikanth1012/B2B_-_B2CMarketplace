@@ -63,10 +63,32 @@ describe('reorder lists, as a migration', () => {
     expect(caller).toContain("current_persona() is distinct from 'enterprise'")
     expect(caller).toContain('u.can_raise')
     expect(code).toContain('revoke all on function public.reorder_caller(boolean) from public, anon, authenticated;')
-    expect(code).toContain('revoke all on function public.save_reorder_list(text, text, jsonb) from public, anon;')
+    expect(code).toContain('revoke all on function public.save_reorder_list(text, text, jsonb, timestamptz) from public, anon;')
     expect(code).toContain('grant execute on function public.add_list_to_requisition(text) to authenticated;')
-    expect(fn('save_reorder_list')).toContain('belongs to another account')
-    expect(fn('delete_reorder_list')).toContain('belongs to another account')
+    /* A missing list and another account's answer the same: the lookup is by id and account. */
+    expect(fn('save_reorder_list')).toContain('l.id = p_list_id and l.account_id = v_account for update')
+    expect(fn('delete_reorder_list')).toContain('l.id = p_list_id and l.account_id = v_account')
+    expect(fn('add_list_to_requisition')).toContain('l.id = p_list_id and l.account_id = v_account')
+    expect(code).not.toContain('belongs to another account')
+  })
+
+  it('refuses a list changed since it was read, keeps lines on a rename, and echoes no product names', () => {
+    const body = fn('save_reorder_list')
+    expect(body).toContain('p_expected_updated_at timestamptz default null')
+    expect(body).toContain("errcode = '40001'")
+    expect(body).toContain('if p_lines is not null then')
+    expect(body).toContain("'enterprise' = any (coalesce(p.audiences, array[]::text[]))")
+    expect(body).not.toMatch(/\bp\.name\b|v_pname/)
+  })
+
+  it('skips a product held at a quoted price, caps merged quantities, reports only new flags, names cost centres', () => {
+    const body = fn('add_list_to_requisition')
+    expect(body).toContain("(o.value ->> 'quote_line_id') is not null")
+    expect(body).toContain('it is in your requisition at a quoted price and quantity.')
+    expect(body).toContain('if v_had + r.quantity > 100000 then')
+    expect(body).toContain("v_before ->> (x.value ->> 'product_id')) is distinct from")
+    expect(body).toContain("'cost_centre', v_one")
+    expect(body).toContain("jsonb_build_object('id', c.id, 'name', c.name)")
   })
 
   it('adds to the requisition through save_requisition_basket, and names what it skips', () => {
@@ -102,5 +124,14 @@ describe('reorder lists, as a migration', () => {
     expect(last).toContain("another account changed this account''s list")
     expect(last).toContain('a user who cannot raise requisitions saved a list')
     expect(last).toContain('raise notice')
+    /* The price a list puts on a line is proved against the requisition price guard itself. */
+    expect(last).toContain('insert into public.enterprise_requisition_lines')
+    expect(last).toContain("v_err like 'the price of%has changed%'")
+    /* Never aborts on a quantity or a name that live data can already hold. */
+    expect(last).toContain('least(sum(oi.quantity), 100000)')
+    expect(last).toContain("'zz self-check ' || left(gen_random_uuid()::text, 8)")
+    expect(last).not.toContain("'zz self-check list'")
+    expect(last).toContain('and u.account_id = v_acc')
+    expect(last).toContain('a user who cannot raise requisitions used a list')
   })
 })
