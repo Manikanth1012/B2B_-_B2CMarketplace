@@ -146,7 +146,7 @@ export function EnterpriseReorderLists() {
         <Callout tone={result.r.skipped.length || !result.r.added.length ? 'warning' : 'success'} title={`From ${result.list}`}>
           <div>{addSummary(result.list, result.r)}</div>
           {result.r.cost_centre && result.r.cost_centres.length === 1 && (
-            <div>{result.r.cost_centres[0].name} is selected as the requisition's cost centre, as every line you added names it.</div>
+            <div>{result.r.cost_centres[0].name} is suggested as the requisition's cost centre, as every line you added names it. A cost centre you had already chosen is kept.</div>
           )}
           {!result.r.cost_centre && result.r.cost_centres.length > 0 && (
             <div>These lines name {result.r.cost_centres.map(c => c.name).join(', ')} as cost centres. Choose the one this requisition belongs to.</div>

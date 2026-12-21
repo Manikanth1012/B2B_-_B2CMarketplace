@@ -92,7 +92,7 @@ describe('EnterpriseReorderLists', () => {
     await waitFor(() => expect(h.setOpen).toHaveBeenCalledWith(true))
     expect(h.order).toEqual(['sync', 'add', 'sync'])
     expect(h.suggest).toHaveBeenCalledWith('CC-1')
-    expect(screen.getByText(/Operations is selected as the requisition's cost centre/)).toBeTruthy()
+    expect(screen.getByText(/Operations is suggested as the requisition's cost centre/)).toBeTruthy()
   })
 
   it('refuses to add when the basket is not being kept, without calling the database', async () => {
