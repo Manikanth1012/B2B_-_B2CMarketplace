@@ -33,7 +33,16 @@ From any of these:
 - approvals;
 - budget.
 
-A line that can no longer be bought is skipped and named in the result: the product is retired, not sold in the account's market, or the account can't buy it. Nothing is added silently in its place.
+A line that can no longer be bought is skipped and named in the result: the product is retired, not sold in the account's market, the account can't buy it, it has no price in the requisition's currency, it is held in the requisition at a quoted price, or it is bought differently (one-off or monthly) from what is already there. Nothing is added silently in its place.
+
+**Cost centre.** A basket line has no cost centre; the requisition has one. So a line's cost centre is carried like this, and nothing else about the basket changes:
+
+- if every line that was added names the same cost centre, the requisition panel pre-selects it (never over one the buyer has already chosen);
+- if the added lines name several, the result names them (by name, not id) and the buyer chooses.
+
+**Quantities.** A product already in the requisition has the list's quantity added, up to the panel's ceiling of 100,000; a line held at the ceiling is named. Only new stock flags are reported.
+
+**The panel's own save.** The panel keeps the basket from the page. Before the list is added, any change still waiting to be kept is kept first; afterwards the basket is read back from the database. If the basket is not being kept, the list is not added.
 
 ### 4. Screen
 
@@ -48,8 +57,9 @@ Business console › **Reorder lists**. It is built from the shared design syste
 - `reorder_lists` (id, account_id, name, created_by, created_at, updated_by, updated_at, last_used_at). The name is unique per account.
 - `reorder_list_lines` (list_id, product_id, quantity > 0, cost_centre, note, sort_order).
 - RLS: members of the account read the lists, and requisition-raisers write them. Operators read, for support.
-- Writes go through definer RPCs (`save_reorder_list`, `delete_reorder_list`, `add_list_to_requisition`). Every RPC checks membership and role, so nobody can write to another account's list.
-- Spec 25 is unaffected: lists hold no personal data.
+- Writes go through definer RPCs (`save_reorder_list`, `delete_reorder_list`, `add_list_to_requisition`). Every RPC checks membership and role, so nobody can write to another account's list; a missing list and another account's list get the same answer.
+- Lists are shared, so a save carries the `updated_at` the screen read and is refused if the list has changed since (the screen reloads and says a colleague changed it). Rename keeps the lines the database has.
+- Spec 25: lines hold no personal data. The last-changed-by name is stored as text the way other actor names are (`enquiry_actor_name()`), never read from `enterprise_users`.
 
 ## Not changing
 

@@ -25,6 +25,8 @@ import { may, roleName } from '../../lib/enterpriseAdmin'
 import { wouldBreach } from '../../lib/credit'
 import { showsOffContract } from '../../lib/accountPrices'
 import { OffContractMarker } from '../pricebooks/PriceTag'
+import { linesFromRequisition } from '../../lib/reorderLists'
+import { SaveAsListButton } from './ReorderListDialogs'
 
 /* Approvals, from the seat of the person who signs them.
  *
@@ -293,6 +295,7 @@ function RequisitionCard({ book, req, at, onDecide }: {
   const others = policy ? whoCanDecide(req, book.members, policy, at) : []
   const dupes = policy?.duplicate_flag ? duplicatesOf(lines, book.subscriptions) : []
   const centre = book.centres.find(c => c.id === req.cost_centre)
+  const asList = linesFromRequisition(lines as { product_id: string | null; quantity: number; bundle_selection_id?: string | null }[], req.cost_centre)
   const Icon = VICON[req.vertical] ?? Cpu
   /* What the buyer saw on each line: their account's price, or off it with
      their reason. Read from what the database stored on the line, so a rule
@@ -401,6 +404,8 @@ function RequisitionCard({ book, req, at, onDecide }: {
                 : `${allowed.reason} Nobody else on the account holds the right sign-off — the policy needs looking at.`}
           </span>
           <div style={{ display: 'flex', gap: '8px' }}>
+            <SaveAsListButton canWrite={may(me, book.roles, 'can_raise')} suggested={`Reorder of ${req.title}`}
+              lines={asList.lines} leftOut={asList.leftOut} />
             <Btn variant="danger" size="sm" disabled={!allowed.ok} onClick={() => onDecide(false)}>Decline</Btn>
             <Btn variant="success" size="sm" disabled={!allowed.ok} onClick={() => onDecide(true)}>
               {req.need === 'none' ? 'Confirm and order' : 'Approve and order'}

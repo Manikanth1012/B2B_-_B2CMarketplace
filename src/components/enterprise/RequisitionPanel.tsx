@@ -74,7 +74,7 @@ export function RequisitionPanel({ onRaised, onQuoteRequested }: {
   const [quoting, setQuoting] = useState(false)
   const {
     basket, open, setOpen, setQuantity, remove, setReason, removeBundle, empty, total, count, applyChanges,
-    restored, keepError, sync, acceptFlag, raised,
+    restored, keepError, sync, acceptFlag, raised, costCentreHint,
   } = useRequisition()
   /* A refused Accept, said under its line. */
   const [flagProblem, setFlagProblem] = useState<{ id: string; text: string } | null>(null)
@@ -105,6 +105,11 @@ export function RequisitionPanel({ onRaised, onQuoteRequested }: {
   /* Cleared once it has actually been raised, not on every close — a buyer who
      shuts the panel to go and check a budget should not lose their reasoning. */
   useEffect(() => { if (!basket.lines.length) { setDraft(BLANK); setAttempted(false); setMoved([]) } }, [basket.lines.length])
+
+  /* A reorder list's cost centre (spec 29) is pre-selected, never over one the buyer chose. */
+  useEffect(() => {
+    if (costCentreHint) setDraft(d => (d.cost_centre ? d : { ...d, cost_centre: costCentreHint.id }))
+  }, [costCentreHint])
 
   /* The lines Raise last stopped on because today's prices moved them, as they were and are. */
   const [moved, setMoved] = useState<ContractChange[]>([])

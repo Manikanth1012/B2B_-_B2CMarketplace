@@ -63,7 +63,7 @@ interface Extra {
 const NOTHING: Extra = { media: [], specs: {}, fulfil: null, rules: [] }
 
 export function EnterpriseListingModal(
-  { listing, held, money, onClose, onAdd }: {
+  { listing, held, money, onClose, onAdd, onAddToList }: {
     listing: EnterpriseListing | null
     /* Subscriptions the account already holds for this listing. The whole
        reason a buyer opens this before adding it. */
@@ -71,6 +71,8 @@ export function EnterpriseListingModal(
     money: (n: number) => string
     onClose: () => void
     onAdd: (l: EnterpriseListing) => void
+    /* Present for a buyer who can raise requisitions: puts the listing on a reorder list (spec 29). */
+    onAddToList?: (l: EnterpriseListing) => void
   },
 ) {
   const [extra, setExtra] = useState<Extra>(NOTHING)
@@ -182,6 +184,9 @@ export function EnterpriseListingModal(
             {/* Asking before buying: a price for a volume, or seeing it work.
                 Who answers is the listing's seller. */}
             <div className="enq-ask">
+              {onAddToList && (
+                <Btn variant="secondary" onClick={() => { onAddToList(listing); onClose() }}>Add to list…</Btn>
+              )}
               <Btn variant="secondary" onClick={() => setAsking('quote')}>Request a quote</Btn>
               {demoOffered(listing) && (
                 <Btn variant="secondary" onClick={() => setAsking('demo')}>Book a demo</Btn>
