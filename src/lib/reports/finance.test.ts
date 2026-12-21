@@ -22,18 +22,21 @@ describe('the Finance reports', () => {
       expect(r.personas).toEqual(['operator'])
       expect(r.answers.length).toBeGreaterThan(20)
     }
-    expect(reportsForPersona('operator')).toHaveLength(6)
-    expect(reportsForPersona('partner')).toHaveLength(0)
+    expect(reportsForPersona('operator').filter(r => r.section === 'finance')).toHaveLength(6)
+    expect(reportsForPersona('partner').filter(r => r.section === 'finance')).toHaveLength(0)
   })
 
-  it('show a currency beside every amount, total only columns they have, and chart one they have', () => {
-    for (const r of FINANCE_REPORTS) {
+  it('every report: a currency beside every amount, totals and chart on columns it has', () => {
+    for (const r of REPORTS) {
       const keys = r.columns.map(c => c.key)
       for (const c of r.columns.filter(x => x.kind === 'money')) expect(keys, `${r.id}.${c.key}`).toContain(currencyKeyOf(c))
       if (r.chart) {
         expect(keys, r.id).toContain(r.chart.label)
         if (r.chart.labelWith) expect(keys, r.id).toContain(r.chart.labelWith)
-        for (const s of r.chart.series ?? []) expect(keys, r.id).toContain(s.only.key)
+        for (const s of r.chart.series ?? []) {
+          if (s.only) expect(keys, r.id).toContain(s.only.key)
+          if (s.value) expect(keys, r.id).toContain(s.value)
+        }
         expect(r.chart.type === 'line', r.id).toBe(!!r.chart.series)
         expect(['money', 'int']).toContain(r.columns.find(c => c.key === r.chart!.value)?.kind)
       }
@@ -84,7 +87,7 @@ describe('the Finance reports', () => {
     expect(kpi('paid_out')).toMatchObject({ label: 'Paid out', key: 'paid_out', only: { key: 'status', values: ['paid'] } })
     expect(kpi('payable')).toMatchObject({ label: 'Payable', key: 'paid_out', only: { key: 'status', values: ['pending', 'approved'] } })
     expect(SETTLEMENTS.chart!.type).toBe('line')
-    expect(SETTLEMENTS.chart!.series!.map(s => [s.label, s.only.values])).toEqual([['Paid out', ['paid']], ['Payable', ['pending', 'approved']]])
+    expect(SETTLEMENTS.chart!.series!.map(s => [s.label, s.only?.values])).toEqual([['Paid out', ['paid']], ['Payable', ['pending', 'approved']]])
     expect(SETTLEMENTS.kpiContext!.text(3)).toBe('Leaves out 3 open or void statements.')
     expect(SETTLEMENTS.statuses!.map(s => s.value)).toEqual(['open', 'pending', 'approved', 'paid', 'disputed', 'void'])
   })

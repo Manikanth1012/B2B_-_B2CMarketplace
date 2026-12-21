@@ -18,6 +18,7 @@ import { EnterpriseAgreement } from './EnterpriseAgreement'
 import { EnterprisePriceBook } from './EnterprisePriceBook'
 import { EnterpriseRewards } from './EnterpriseRewards'
 import { EnterpriseSupport } from './EnterpriseSupport'
+import { EnterpriseReports } from './EnterpriseReports'
 import { KnowledgeBase } from '../KnowledgeBase'
 
 /* The business console's screens, one per view, and the requisition panel
@@ -49,6 +50,7 @@ export function EnterpriseScreens({ view, anchor, onSetView }: {
       {view === 'en-numbers' && <EnterpriseNumbers />}
       {view === 'en-refunds' && <EnterpriseRefunds />}
       {view === 'en-billing' && <EnterpriseBilling />}
+      {view === 'en-reports' && <EnterpriseReports />}
       {view === 'en-agreement' && <EnterpriseAgreement />}
       {view === 'en-pricebook' && <EnterprisePriceBook />}
       {view === 'en-rewards' && <EnterpriseRewards />}

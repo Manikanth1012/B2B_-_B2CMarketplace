@@ -19,6 +19,7 @@ import { PartnerNotifications } from './PartnerNotifications'
 import { PartnerRefunds } from './PartnerRefunds'
 import { PartnerRewards } from './PartnerRewards'
 import { PartnerReviews } from './PartnerReviews'
+import { PartnerReports } from './PartnerReports'
 import { KnowledgeBase } from '../KnowledgeBase'
 
 /* The seller console's screens, one per view. Its own module so App can load
@@ -46,6 +47,7 @@ export function PartnerScreens({ view, partnerId, anchor, onSetView }: {
       {view === 'pt-settlement' && <PartnerSettlement partnerId={id} />}
       {view === 'pt-plan' && <PartnerSettlementPlan partnerId={id} />}
       {view === 'pt-performance' && <PartnerPerformance />}
+      {view === 'pt-reports' && <PartnerReports />}
       {view === 'pt-integrations' && <PartnerIntegrations partnerId={id} />}
       {view === 'pt-developer' && <PartnerDeveloper partnerId={id} />}
       {view === 'pt-reviews' && <PartnerReviews partnerId={partnerId ?? ''} />}

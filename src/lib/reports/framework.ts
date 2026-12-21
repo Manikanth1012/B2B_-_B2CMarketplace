@@ -95,7 +95,7 @@ const num = (v: unknown): number | null => {
   return Number.isFinite(n) ? n : null
 }
 
-const NUMERIC = new Set(['int', 'money', 'percent'])
+const NUMERIC = new Set(['int', 'money', 'percent', 'number'])
 
 /** Rows in a column's order; empty values last whichever way. */
 export function sortRows(rows: readonly ReportRow[], col: ReportColumn, dir: 'asc' | 'desc'): ReportRow[] {
@@ -127,6 +127,12 @@ export function moneyTotals(rows: readonly ReportRow[], col: ReportColumn): { cu
 export function countTotal(rows: readonly ReportRow[], col: ReportColumn): number {
   return rows.reduce((s, r) => s + (num(r[col.key]) ?? 0), 0)
 }
+
+/** The function a report reads: its own `report_<id>`, or the one it reuses (`rpc`). */
+export const rpcOf = (def: Pick<ReportDef, 'id' | 'rpc'>): string => def.rpc ?? `report_${def.id}`
+
+/** The report name `report_totals` is asked about: the function's, so a reused report totals like its source. */
+export const totalsReportOf = (def: Pick<ReportDef, 'id' | 'rpc'>): string => rpcOf(def).replace(/^report_/, '')
 
 /** The id `report_totals` answers the context count under. */
 export const CONTEXT_ID = '__context'
@@ -219,6 +225,7 @@ export function cellText(col: ReportColumn, row: ReportRow, fmtMoney: (n: number
     }
     case 'int': { const n = num(v); return n === null ? '—' : n.toLocaleString('en-US') }
     case 'percent': { const n = num(v); return n === null ? '—' : `${n.toFixed(2)}%` }
+    case 'number': { const n = num(v); return n === null ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }
     case 'month': return monthLabel(String(v))
     case 'date': return dayLabel(String(v))
     default: return String(v)
@@ -309,7 +316,8 @@ export function chartLines(
   return {
     labels,
     series: chart.series.map(s => {
-      const mine = new Map(chartSeries(def, rows.filter(r => picks(r, s.only, true)), currency).map(p => [p.label, p.value]))
+      const own = s.value ? { ...def, chart: { ...chart, value: s.value } } : def
+      const mine = new Map(chartSeries(own, rows.filter(r => picks(r, s.only, true)), currency).map(p => [p.label, p.value]))
       return { key: s.key, label: s.label, values: labels.map(l => mine.get(l) ?? 0) }
     }),
   }
