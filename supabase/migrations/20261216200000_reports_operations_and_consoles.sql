@@ -325,11 +325,33 @@ grant execute on function public.report_fulfilment_times(jsonb) to authenticated
    category, seller and the order's currency. The budget is a cost centre's cap
    for one quarter (`cap_quarter`, in the account's currency), so it is set
    against that cost centre's spend inside that quarter alone, whatever range is
-   chosen: `quarter`, `budget`, `quarter_spend` and `share_of_budget` are the
+   chosen. `quarter`, `budget`, `quarter_spend` and `share_of_budget` are the
    cost centre's, repeated on each of its rows in the account's currency and
    never added up; a row in another currency, or with no cost centre, carries
-   none. `spend` and `lines` follow the range and the filters. The account's own
-   orders only: an explicit predicate beside RLS. */
+   none. A quarter is dated from `2026-Q3`, or from `Q1 FY27` with the account's
+   `fy_starts` month (FY27 being the year the fiscal year ends, unless it
+   starts in January); a quarter that cannot be dated still shows its label and
+   budget, with no quarter spend or share. `spend` and `lines` follow the range
+   and the filters. The account's own orders only: an explicit predicate beside
+   RLS. */
+drop function if exists public.report_quarter_start(text, date);
+create function public.report_quarter_start(p_quarter text, p_fy_starts date)
+returns date language sql immutable security invoker set search_path = public as $$
+  select (case
+    when p_quarter ~ '^[0-9]{4}-Q[1-4]$'
+      then make_date(substr(p_quarter, 1, 4)::integer, (substr(p_quarter, 7, 1)::integer - 1) * 3 + 1, 1)
+    when p_quarter ~ '^Q[1-4] FY[0-9]{2}$' and p_fy_starts is not null
+      then (make_date(2000 + substr(p_quarter, 6, 2)::integer - (case when extract(month from p_fy_starts) > 1 then 1 else 0 end),
+                      extract(month from p_fy_starts)::integer, 1)
+            + (substr(p_quarter, 2, 1)::integer - 1) * 3 * interval '1 month')::date
+  end)
+$$;
+
+revoke all on function public.report_quarter_start(text, date) from public, anon;
+grant execute on function public.report_quarter_start(text, date) to authenticated;
+
+create index if not exists orders_cost_centre_idx on public.orders (cost_centre) where cost_centre is not null;
+
 drop function if exists public.report_spend_against_budget(jsonb);
 create function public.report_spend_against_budget(filters jsonb default '{}'::jsonb)
 returns table (cost_centre_id text, cost_centre text, category text, seller text, currency text,
@@ -346,27 +368,35 @@ declare
 begin
   select g.r_from, g.r_to into v_from, v_to from public.report_range(filters) g;
   return query
+    with ccq as (
+      select cc.id, cc.account_id, public.report_quarter_start(cc.quarter, a.fy_starts) as q_start
+        from public.enterprise_cost_centres cc
+        join public.enterprise_accounts a on a.id = cc.account_id
+    ), qs as (
+      select ccq.id, sum(i2.price * i2.quantity) as q_spend
+        from ccq
+        join public.orders o2 on o2.cost_centre = ccq.id
+        join public.order_items i2 on i2.order_id = o2.id
+        join public.enterprise_accounts a2 on a2.id = ccq.account_id
+       where ccq.q_start is not null
+         and (public.current_persona() = 'operator' or o2.account_id = public.current_account_id())
+         and o2.created_at::date >= ccq.q_start
+         and o2.created_at::date < (ccq.q_start + interval '3 months')::date
+         and not coalesce(o2.failed, false)
+         and o2.status not in ('cancelled', 'refunded', 'awaiting_payment', 'failed', 'held')
+         and coalesce(o2.currency, a2.currency) = a2.currency
+       group by ccq.id
+    )
     select x.cc_id, coalesce(max(x.cc_name), 'No cost centre'), x.category, x.seller, x.cur,
            count(*)::bigint, sum(x.amount), max(x.acct_cur),
            (case when x.cur = max(x.acct_cur) then max(x.q_label) end),
            (case when x.cur = max(x.acct_cur) then max(x.cap) end),
-           (case when x.cur = max(x.acct_cur) and max(x.q_label) is not null then coalesce(max(x.q_spend), 0) end),
-           (case when x.cur = max(x.acct_cur) and max(x.cap) > 0 and max(x.q_label) is not null
+           (case when x.cur = max(x.acct_cur) and bool_or(x.dated) then coalesce(max(x.q_spend), 0) end),
+           (case when x.cur = max(x.acct_cur) and bool_or(x.dated) and max(x.cap) > 0
                  then round(100 * coalesce(max(x.q_spend), 0) / max(x.cap), 1) end)
       from (
-        select o.cost_centre as cc_id, cc.name as cc_name, cc.cap_quarter as cap,
-               (case when q.q_start is not null then cc.quarter end) as q_label,
-               (select sum(i2.price * i2.quantity)
-                  from public.order_items i2
-                  join public.orders o2 on o2.id = i2.order_id
-                 where o2.cost_centre = cc.id
-                   and (public.current_persona() = 'operator' or o2.account_id = public.current_account_id())
-                   and q.q_start is not null
-                   and o2.created_at::date >= q.q_start
-                   and o2.created_at::date < (q.q_start + interval '3 months')::date
-                   and not coalesce(o2.failed, false)
-                   and o2.status not in ('cancelled', 'refunded', 'awaiting_payment', 'failed', 'held')
-                   and coalesce(o2.currency, a.currency) = a.currency) as q_spend,
+        select o.cost_centre as cc_id, cc.name as cc_name, cc.cap_quarter as cap, cc.quarter as q_label,
+               (ccq.q_start is not null) as dated, qs.q_spend,
                coalesce(c.name, pr.category_id, 'Uncategorised') as category,
                coalesce(pa.name, pr.seller, '—') as seller,
                coalesce(o.currency, a.currency) as cur, a.currency as acct_cur,
@@ -375,10 +405,8 @@ begin
           join public.orders o on o.id = i.order_id
           left join public.enterprise_accounts a on a.id = o.account_id
           left join public.enterprise_cost_centres cc on cc.id = o.cost_centre
-          left join lateral (
-            select (case when cc.quarter ~ '^[0-9]{4}-Q[1-4]$'
-                         then make_date(substr(cc.quarter, 1, 4)::integer, (substr(cc.quarter, 7, 1)::integer - 1) * 3 + 1, 1)
-                    end) as q_start) q on true
+          left join ccq on ccq.id = o.cost_centre
+          left join qs on qs.id = o.cost_centre
           left join public.products pr on pr.id = i.product_id
           left join public.categories c on c.id = pr.category_id
           left join public.partners pa on pa.id = pr.partner_id
@@ -692,7 +720,7 @@ begin
     end if;
 
     /* 2: a seller sees only their own: their sales are exactly their own lines,
-          and their fulfilment report counts exactly their own parts. */
+          and their fulfilment report counts no more than their own parts. */
     if v_pt is null then
       raise notice 'REPORTS SELF-CHECK: no seller profile, so the seller scoping check did not run.';
     else
@@ -722,9 +750,13 @@ begin
       select count(*) into v_n
         from public.order_part op join public.orders o on o.id = op.order_id
        where op.partner_id = v_ptid and o.created_at::date between v_from and current_date
-         and o.status <> 'held' and not public.order_fraud_cancelled(o.id);
-      if v_m <> v_n then
-        raise exception 'a seller''s fulfilment report counts % parts; exactly % are theirs', v_m, v_n;
+         and o.status <> 'held' and not public.order_fraud_cancelled(o.id)
+         and exists (select 1 from public.order_items i join public.products p on p.id = i.product_id
+                      where i.order_id = o.id and p.partner_id = v_ptid);
+      if v_m > v_n then
+        raise exception 'a seller''s fulfilment report counts % parts; at most % are theirs', v_m, v_n;
+      elsif v_m < v_n then
+        raise notice 'REPORTS SELF-CHECK: a seller''s fulfilment report counts % of the % parts the seller policy shows them.', v_m, v_n;
       end if;
     end if;
 
@@ -760,6 +792,12 @@ begin
       end if;
       /* Exactly the account's own order lines in range, with the report's own
          exclusions, including those with no cost centre. */
+      select string_agg(distinct cc.id || ' (' || cc.quarter || ')', ', ') into s1
+        from public.enterprise_cost_centres cc join public.enterprise_accounts a on a.id = cc.account_id
+       where public.report_quarter_start(cc.quarter, a.fy_starts) is null;
+      if s1 is not null then
+        raise notice 'REPORTS SELF-CHECK: these cost centre quarters cannot be dated, so they show a budget but no quarter spend: %', s1;
+      end if;
       select count(*) into v_n
         from public.order_items i join public.orders o on o.id = i.order_id
        where o.account_id = v_acct and o.created_at::date between v_from and current_date

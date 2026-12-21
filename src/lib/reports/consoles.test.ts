@@ -83,7 +83,7 @@ describe('the business buyer\'s reports', () => {
 
   it('spend: the budget in the account\'s currency beside spend, never mixed', () => {
     expect(SPEND_AGAINST_BUDGET.columns.find(c => c.key === 'budget')).toEqual({
-      key: 'budget', label: 'Cost centre budget', kind: 'money', currencyKey: 'budget_currency',
+      key: 'budget', label: 'Cost centre budget (repeats)', kind: 'money', currencyKey: 'budget_currency',
     })
     expect(SPEND_AGAINST_BUDGET.kpis.map(k => k.key)).not.toContain('budget')
     expect(SPEND_AGAINST_BUDGET.kpis.map(k => k.key)).not.toContain('quarter_spend')
@@ -93,6 +93,7 @@ describe('the business buyer\'s reports', () => {
   it("spend: the budget is a quarter's, set against that quarter's spend, and has no seller filter", () => {
     expect(SPEND_AGAINST_BUDGET.columns.map(c => c.key)).toEqual(expect.arrayContaining(['quarter', 'budget', 'quarter_spend', 'share_of_budget']))
     expect(SPEND_AGAINST_BUDGET.note).toMatch(/one quarter/)
+    expect(SPEND_AGAINST_BUDGET.note).toMatch(/not known/)
     expect(SPEND_AGAINST_BUDGET.filters).not.toContain('seller')
   })
 
