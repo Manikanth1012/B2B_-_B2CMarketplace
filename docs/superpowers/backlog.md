@@ -482,5 +482,5 @@ Data gaps (blank first):
 - Cosmetic: 10 KB articles held (B03, B04, O05, O07, O08, O10, P05, P06, P10, P11); no operator FAQs; Beacon's paid statements have no approver; tax-deducted rows without certificates; Nimbus persona card says "Paid in $".
 - No reorder lists seeded (spec 29).
 
-Scope approved by the user 2026-12-22: fill everything above and delete the test leftovers (the 431 repeated loyalty rows on LM-4001/RDM-01 and LM-4104/RDM-02, and the 6 stub shopper-IN orders). Code bugs B1–B5 are on branch `persona-fixes` (migration `20261216400000`); the data pass follows as its own migration.
+Scope approved by the user 2026-12-22: fill everything above and delete the test leftovers (the 431 repeated loyalty rows on LM-4001/RDM-01 and LM-4104/RDM-02, and the 6 stub shopper-IN orders). Code bugs B1–B5 are on branch `persona-fixes` (migration `20261217200000`); the data pass follows as its own migration.
 Data pass also (decided 2026-12-22 with spec 30's review): settle the stale overdue invoices on ENT-2011 to ENT-2014 and keep one overdue on purpose, so pay-on-account holds show without blocking every approval. Written after specs 30 and persona-fixes merge, against their triggers.

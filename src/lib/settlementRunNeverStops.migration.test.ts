@@ -1,11 +1,11 @@
-// 20261216400000, checked without a database: the settlement run carries a
+// 20261217200000, checked without a database: the settlement run carries a
 // shortfall, isolates each seller, catches up every closed period and records
 // when it finished.
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 
 const sql = readFileSync(
-  new URL('../../supabase/migrations/20261216400000_settlement_run_never_stops_for_one_seller.sql', import.meta.url),
+  new URL('../../supabase/migrations/20261217200000_settlement_run_never_stops_for_one_seller.sql', import.meta.url),
   'utf8',
 ).replace(/\r\n/g, '\n')
 const code = sql.replace(/\/\*[\s\S]*?\*\//g, '').replace(/--[^\n]*/g, '').toLowerCase()
