@@ -66,7 +66,7 @@ export function EnterpriseTeam() {
     const [a, b] = await Promise.all([loadAdmin(), loadAccount()])
     setBook(a)
     setAccount(b)
-    if (b.units) void loadOrderScopes().then(setOrderScopes)
+    if (b.units && b.account) void loadOrderScopes(b.account.id).then(setOrderScopes)
     return a
   }, [])
   useEffect(() => { void reload() }, [reload])
@@ -199,7 +199,7 @@ export function EnterpriseTeam() {
                   {r ? summariseRole(r, cur) : '—'}
                 </Td>
                 <Td kind="text" clamp>
-                  {centres.find(c => c.id === p.cost_centre)?.name ?? p.cost_centre ?? '—'}
+                  {centres.find(c => c.id === p.cost_centre)?.name ?? (p.cost_centre ? (units ? 'a cost centre outside your units' : p.cost_centre) : '—')}
                 </Td>
                 <Td kind="date">{when(p.last_sign_in)}</Td>
                 <Td kind="status">

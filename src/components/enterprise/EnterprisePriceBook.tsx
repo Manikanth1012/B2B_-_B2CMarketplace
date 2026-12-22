@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { SectionCard, Table, Td, StatusPill, Btn, toast, fmtDate, FormField, TextArea, Select, EmptyState, PageHeader, FieldRow } from '../operator/shared'
-import { tighteningUnits } from '../../lib/businessUnits'
+import { atRoot, tighteningUnits } from '../../lib/businessUnits'
 import { Callout } from '../OnboardingJourney'
 import { PriceTag } from '../pricebooks/PriceTag'
 import { RuleCards } from '../pricebooks/RuleCards'
@@ -82,7 +82,8 @@ export function EnterprisePriceBook({ onOpenUnits }: { onOpenUnits?: () => void 
     return <Callout tone="danger" title="Your price book did not load">{book.loadError}</Callout>
   }
 
-  const editable = may(book.me, book.roles, 'can_set_policy')
+  /* The account's buying rules are the root's to change (spec 31, decision 3). */
+  const editable = may(book.me, book.roles, 'can_set_policy') && atRoot(book.me, book.units ?? null)
   /* Spec 31: units whose own rule is stricter than the account's. */
   const offTight = book.units ? tighteningUnits(book.unitRules ?? [], book.policy ?? null, book.rules.off_contract).offContract : 0
   const accountId = book.account?.id ?? book.rules.account_id

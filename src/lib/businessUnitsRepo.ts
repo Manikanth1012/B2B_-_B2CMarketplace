@@ -49,9 +49,9 @@ export async function loadUnits(accountId?: string): Promise<{ units: BusinessUn
 }
 
 /** The account's orders, cost centre and orderer only, for "what would they stop seeing". */
-export async function loadOrderScopes(): Promise<{ cost_centre: string | null; ordered_by: string | null }[]> {
+export async function loadOrderScopes(accountId: string): Promise<{ cost_centre: string | null; ordered_by: string | null }[]> {
   try {
-    const { data, error } = await supabase.from('orders').select('cost_centre,ordered_by').not('account_id', 'is', null)
+    const { data, error } = await supabase.from('orders').select('cost_centre,ordered_by').eq('account_id', accountId)
     if (error) return []
     return (data ?? []) as { cost_centre: string | null; ordered_by: string | null }[]
   } catch {

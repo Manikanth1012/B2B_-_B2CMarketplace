@@ -113,7 +113,8 @@ export function EnterpriseApprovals({ onOpenUnits }: { onOpenUnits?: () => void 
               : unitsLine(tightening)}</>
           )}
         </>}
-        actions={may(me, book.roles, 'can_set_policy') ? (
+        /* The account's policy is the root's to change (spec 31, decision 3). */
+        actions={may(me, book.roles, 'can_set_policy') && atRoot(me, book.units ?? null) ? (
           <Btn variant="secondary" onClick={() => setEditPolicy(true)}><Shield size={14} aria-hidden="true" /> Policy</Btn>
         ) : undefined} />
 
@@ -184,7 +185,7 @@ export function EnterpriseApprovals({ onOpenUnits }: { onOpenUnits?: () => void 
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{r.member.title}</div></Td>
               <Td kind="text">{roleName(r.member.role, book.roles)}</Td>
               <Td kind="text" clamp>
-                {book.centres.find(c => c.id === r.member.cost_centre)?.name ?? r.member.cost_centre ?? '—'}
+                {centreLabel(book, r.member.cost_centre)}
               </Td>
               <Td kind="num">{r.raised}</Td>
               <Td kind="num">{r.pending || '—'}</Td>
@@ -299,6 +300,13 @@ function lineStanding(l: ReqLine, shows: boolean): 'on' | 'off' | null {
   return null
 }
 
+/* A cost centre's name; one the reader's units do not hold is said so
+   rather than shown as a bare id (spec 31). */
+function centreLabel(book: AccountBook, id: string | null): string {
+  if (!id) return '—'
+  return book.centres.find(c => c.id === id)?.name ?? (book.units ? 'a cost centre outside your units' : id)
+}
+
 function nameOf(members: Member[], id: string | null): string {
   if (!id) return '—'
   return members.find(m => m.id === id)?.name ?? id
@@ -351,7 +359,7 @@ function RequisitionCard({ book, req, at, onDecide }: {
             <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
               <StatusPill status="pending" />
               <StatusBadge tone="neutral" icon={null}>{NEED_LABEL[req.need]}</StatusBadge>
-              {centre && <StatusBadge tone="neutral" icon={null}>{centre.name}</StatusBadge>}
+              {req.cost_centre && <StatusBadge tone="neutral" icon={null}>{centre?.name ?? centreLabel(book, req.cost_centre)}</StatusBadge>}
               {req.po_ref && (
                 <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{req.po_ref}</span>
               )}
