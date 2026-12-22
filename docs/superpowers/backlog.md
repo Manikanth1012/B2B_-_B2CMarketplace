@@ -107,7 +107,7 @@ Also worth considering:
 - [ ] Buyer-facing AI shopping assistant (M–L)
 - [ ] Procurement AI: renewal alerts, spend classification (S–M)
 - [ ] Delivery scheduling and consolidation (S)
-- [ ] **Ledger gap: reverse-charge and tax-exempt invoices** (S) — asked 2026-12-22. An order on account posts its gross including tax to the receivable (1100), but a reverse-charge or tax-exempt invoice bills the buyer without tax, so once it is paid the receivable is left short by that tax and never clears. Spec 30's self-check reports the size per currency. Wanted: post the receivable at what the invoice actually charges, and book the difference so the ledger and the invoice book agree. Queued after usage billing and the demo data pass.
+- [ ] **Ledger gap: reverse-charge and tax-exempt invoices** (S) — asked 2026-12-22. An order on account posts its gross including tax to the receivable (1100), but a reverse-charge or tax-exempt invoice bills the buyer without tax, so once it is paid the receivable is left short by that tax and never clears. Spec 30's self-check reports the size per currency. Wanted: post the receivable at what the invoice actually charges, and book the difference so the ledger and the invoice book agree. Queued after usage billing and the demo data pass. Spec committed 2026-12-22 (docs/superpowers/specs/2026-12-22-ledger-gap-reverse-charge-design.md, migration 20261220100000).
 
 ## Spec 10 — loose ends (2026-11-12)
 
