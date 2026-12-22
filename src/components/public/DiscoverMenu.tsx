@@ -7,6 +7,7 @@ import { categoryDestination } from '../../lib/storefront'
 import { tileCount } from '../../lib/home'
 import { categoryIcon } from '../ui/categoryIcons'
 import { hasOpenTrap } from '../ui/useFocusTrap'
+import { useMarket } from '../../lib/MarketContext'
 
 /* The header's category panel. Read on first open rather than on every page,
    because most visitors never open it. Empty categories hide the panel's
@@ -21,12 +22,26 @@ export function DiscoverMenu({ onNavigate, onDone }: {
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const panelId = useId()
+  const { market, ready } = useMarket()
+  /* The market through a ref and its code as the dependency: the object is
+     rebuilt on every context render. Nothing loads until the market is known,
+     so a shelf never shows another market's listings first. */
+  const marketRef = useRef(market)
+  marketRef.current = market
+  const marketCode = market?.code ?? null
 
   useEffect(() => {
     if (!open || categories) return
     loadCategories().then(setCategories)
-    loadCatalogue().then(setCatalogue)
   }, [open, categories])
+
+  /* Counted for the shopper's market: a tile does not count listings this market cannot buy. */
+  useEffect(() => {
+    if (!open || (!marketCode && !ready)) return
+    let live = true
+    loadCatalogue(marketRef.current).then(rows => { if (live) setCatalogue(rows) })
+    return () => { live = false }
+  }, [open, marketCode, ready])
 
   useEffect(() => {
     if (!open) return

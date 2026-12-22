@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { payableOf, owedFromEarlier } from '../../lib/settlementCycle'
 import { Pager, usePaging } from '../Pager'
 import { Wallet, Download, FileText, TriangleAlert as AlertTriangle } from 'lucide-react'
 import {
@@ -91,7 +92,7 @@ export function PartnerSettlement({ partnerId }: { partnerId: string }) {
   const statements = snap.statements
   const current = statements[0] ?? null
   const unpaid = statements.filter(s => s.status !== 'paid')
-  const due = unpaid.reduce((a, s) => a + Number(s.net), 0)
+  const due = unpaid.reduce((a, s) => a + payableOf(s), 0)
   const dueBy = byCurrency(unpaid.map(s => money(Number(s.payout_net), s.payout_currency)))
   const failing = statements.filter(s =>
     !reconcileStatement(s, snap.lines.filter(l => l.statement_id === s.id)).ok)
@@ -184,8 +185,8 @@ export function PartnerSettlement({ partnerId }: { partnerId: string }) {
             <div style={{ padding: '20px', display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '24px' }} className="op-grid-2col">
               <div>
                 <div style={{ display: 'flex', height: '28px', borderRadius: 'var(--radius)', overflow: 'hidden', marginBottom: '16px' }}>
-                  <Band width={Number(current!.net) / Number(current!.gross)} colour="var(--brand-navy)"
-                        label={`You ${book(current!.net)}`} />
+                  <Band width={payableOf(current!) / Number(current!.gross)} colour="var(--brand-navy)"
+                        label={`You ${book(payableOf(current!))}`} />
                   <Band width={Number(current!.commission) / Number(current!.gross)} colour="var(--chart-5)" label="Commission" />
                   <Band width={(Number(current!.fees) + Number(current!.refunds) + Number(current!.withholding)) / Number(current!.gross)}
                         colour="var(--chart-6)" label="" />
@@ -204,9 +205,17 @@ export function PartnerSettlement({ partnerId }: { partnerId: string }) {
                     <Row label="Withholding tax deducted at source"
                          value={`less ${book(current!.withholding)}`} />
                   )}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '8px', borderTop: '2px solid var(--border)', fontWeight: 700 }}>
+                  {/* What the period earned, then what it pays: the debt from
+                      earlier periods and the reserve come between the two. */}
+                  {payableOf(current!) !== Number(current!.net) && (
+                    <Row label="Net for the period" value={book(current!.net)} />
+                  )}
+                  {owedFromEarlier(current!) > 0 && (
+                    <Row label="Owed from earlier periods" value={`less ${book(owedFromEarlier(current!))}`} />
+                  )}
+                  <div className="c-spread c-w-700 dash__note">
                     <span>Net payout</span>
-                    <span style={{ fontSize: 'var(--text-lg)', fontWeight: 800 }}>{book(current!.net)}</span>
+                    <span className="c-text-lg">{book(payableOf(current!))}</span>
                   </div>
                   {/* The line the seller actually cares about, where their bank
                       takes something else. The rate is the one frozen on the
@@ -594,6 +603,11 @@ function MyCycle({ partnerId, planName, fees }: {
             )}
             {accrual.carried_in > 0 && (
               <Row label="Carried in from the last period" value={`+ ${fmtIn(accrual.carried_in, 'USD')}`} />
+            )}
+            {/* A period that came out short carries what it owed: it comes off
+                this payout, and any remainder off the next. */}
+            {accrual.carried_in < 0 && (
+              <Row label="Owed from earlier periods, deducted" value={`− ${fmtIn(-accrual.carried_in, 'USD')}`} />
             )}
             {/* Retained, not deducted. It is the seller's own money, held
                 against refunds that land after the returns window closes, and

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { PromoStrip } from './PromoStrip'
 import { PublicProductModal } from './PublicProductModal'
 import { HomeHero } from './home/HomeHero'
@@ -21,7 +21,13 @@ export function LandingPage({ onNavigate, onAddToBasket, onNotifyMe }: {
   onAddToBasket: (p: Product) => void
   onNotifyMe?: (p: Product) => void
 }) {
-  const { book, market, currency } = useMarket()
+  const { book, market, currency, ready } = useMarket()
+  /* The market through a ref and its code as the dependency: the object is
+     rebuilt on every context render. Nothing loads until the market is known,
+     so a shelf never shows another market's listings first. */
+  const marketRef = useRef(market)
+  marketRef.current = market
+  const marketCode = market?.code ?? null
   const markets = marketProse(book.markets)
   /* The chosen currency, not the market's default. Reading the default here
      while the formatter reads the choice is how a shilling price ends up under
@@ -41,14 +47,16 @@ export function LandingPage({ onNavigate, onAddToBasket, onNotifyMe }: {
     loadCategories().then(c => { if (live) setCategories(c) })
     /* Priced for the market too. A shopper who sees $18.00 before signing in
        and ₹1,599.00 after has been shown two different shops. */
-    Promise.all([loadCatalogue(), loadPriceBook(currencyCode), loadCopyBook()])
-      .then(([rows, prices, copy]) => {
-        if (live) setCatalogue(repriceAll(rows, prices, currencyCode, copy))
-      })
+    if (marketCode || ready) {
+      Promise.all([loadCatalogue(marketRef.current), loadPriceBook(currencyCode), loadCopyBook()])
+        .then(([rows, prices, copy]) => {
+          if (live) setCatalogue(repriceAll(rows, prices, currencyCode, copy))
+        })
+    }
     /* The currency is a dependency: without it this closes over the first one
        it saw and the page keeps showing that market's prices forever. */
     return () => { live = false }
-  }, [currencyCode])
+  }, [currencyCode, marketCode, ready])
 
   return (
     <>

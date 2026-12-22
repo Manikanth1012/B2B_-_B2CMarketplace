@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { payableOf } from '../../lib/settlementCycle'
 import { supabase } from '../../lib/supabase'
 import type { SettlementStatement } from '../../types'
 import { SectionCard, Table, Td, StatusPill, EmptyState, fmtDate, Btn, Modal, FormField, TextInput, TextArea, Select, toast, ConfirmDialog, FilterBar, PageHeader, RowActions } from './shared'
@@ -79,7 +80,7 @@ export function OperatorSettlement({ focus = null }: { focus?: string | null } =
      statement is computed in that one. What is remitted is not: six of fifteen
      sellers bank in rupees, dirhams or shillings, so that side is grouped. */
   const pending = statements.filter(s => s.status === 'pending')
-  const totalPending = pending.reduce((sum, s) => sum + Number(s.net), 0)
+  const totalPending = pending.reduce((sum, s) => sum + payableOf(s), 0)
   const payableBy = byCurrency(pending.map(s => money(Number(s.payout_net), s.payout_currency)))
 
   const refresh = async () => {

@@ -4,9 +4,11 @@ import {
   SectionCard, Table, Td, StatusPill, Btn, toast, fmtDate,
   Modal, FormField, TextInput, Select, ConfirmDialog, PageHeader, RowActions,
 } from '../operator/shared'
-import { StatusBadge } from '../ui/StatusBadge'
 import { Callout } from '../OnboardingJourney'
-import { PARTNER_PROFILE } from './data'
+import { Spinner } from '../ui/Spinner'
+import { KnowledgeBase } from '../KnowledgeBase'
+import { loadPartnerDetail } from '../../lib/partnerRepo'
+import { orderedHistory, type LifecycleEvent } from '../../lib/partnerLifecycle'
 import { loadMyDetails, inviteColleague, removeColleague, restoreColleague } from '../../lib/partnerDetailsRepo'
 import {
   ROLE_LABEL, ROLE_SCOPE, securityGaps, validateInvite, canRemove, blankInvite,
@@ -25,6 +27,7 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
   const [viewing, setViewing] = useState<PartnerUser | null>(null)
   const [removing, setRemoving] = useState<PartnerUser | null>(null)
   const [busy, setBusy] = useState(false)
+  const company = useCompanyName(partnerId)
 
   const reload = useCallback(async () => {
     const d = await loadMyDetails(partnerId)
@@ -67,20 +70,20 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
      early return runs on some renders and not others. */
   const teamPage = usePaging(team ?? [])
 
-  if (!team) return <div style={{ textAlign: 'center', padding: '40px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
+  if (!team) return <div className="dash__loading"><Spinner size={24} label="Loading your team" /></div>
 
   const gaps = securityGaps(team)
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div className="dash">
       <PageHeader title="Your Team"
-        description={`People at ${PARTNER_PROFILE.name}. Only the seller admin can publish listings and act on onboarding.`}
+        description={`People at ${company ?? 'your company'}. Only the seller admin can publish listings and act on onboarding.`}
         actions={<Btn variant="primary" onClick={() => setInviting(blankInvite())}>
           Invite a colleague
         </Btn>} />
 
       <Callout tone="info">
-        These are people at <strong>{PARTNER_PROFILE.name}</strong>, not marketplace staff. The marketplace never sees your team list; it only sees which of you acted on an order.
+        These are people at <strong>{company ?? 'your company'}</strong>, not marketplace staff. The marketplace never sees your team list; it only sees which of you acted on an order.
       </Callout>
 
       {gaps.length > 0 && (
@@ -96,8 +99,8 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
           {teamPage.rows.map(m => (
             <tr key={m.email}>
               <Td>
-                <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-                  <div aria-hidden="true" style={{ width: '32px', height: '32px', borderRadius: '50%', background: 'var(--brand-navy)', color: 'var(--text-inverse)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 'var(--text-xs)', flexShrink: 0 }}>
+                <div className="cpe-person">
+                  <div aria-hidden="true" className="cpe-person__avatar">
                     {m.name.split(' ').map(w => w[0]).join('')}
                   </div>
                   <div>
@@ -122,7 +125,7 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
             </tr>
           ))}
         </Table>
-        <div style={{ padding: '0 18px 12px' }}><Pager page={teamPage} noun="people" /></div></>
+        <div className="dash__foot"><Pager page={teamPage} noun="people" /></div></>
       </SectionCard>
 
       {/* ---------------------------------------------------------- invite */}
@@ -131,7 +134,7 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
         onClose={() => setInviting(null)}
         title="Invite a colleague"
         footer={
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div className="c-row">
             <Btn variant="secondary" onClick={() => setInviting(null)}>Cancel</Btn>
             <Btn variant="primary" disabled={busy} onClick={() => void send()}>
               {busy ? 'Sending…' : 'Send the invitation'}
@@ -139,7 +142,7 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
           </div>
         }>
         {inviting && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div className="c-vstack">
             <Callout tone="info">
               They join as <strong>invited</strong> and can do nothing until they set a password and sign in.
               The marketplace never sees your team list — only which of you acted on an order.
@@ -184,7 +187,7 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
         onClose={() => setViewing(null)}
         title={viewing ? viewing.name : ''}
         footer={
-          <div style={{ display: 'flex', gap: '8px', justifyContent: 'space-between', width: '100%' }}>
+          <div className="c-row c-justify-between c-w-full">
             <div>
               {viewing && viewing.id !== me?.id && team && (
                 viewing.status === 'removed'
@@ -196,8 +199,8 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
           </div>
         }>
         {viewing && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px 20px' }}>
+          <div className="c-vstack">
+            <div className="cpe-facts">
               <Fact label="Email" value={viewing.email} />
               <Fact label="Job title" value={viewing.job_title} />
               <Fact label="Role" value={ROLE_LABEL[viewing.role]} />
@@ -210,7 +213,7 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
               <Fact label="Time zone" value={viewing.timezone} />
             </div>
 
-            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+            <div className="c-text-sm c-text-subtle c-lh-body">
               {ROLE_SCOPE[viewing.role]}
             </div>
 
@@ -257,43 +260,88 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
 function Fact({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <div className="c-sub" style={{ fontSize: 'var(--text-xs)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em' }}>{label}</div>
-      <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text)', marginTop: '1px' }}>{value}</div>
+      <div className="cpe-fact__label">{label}</div>
+      <div className="cpe-fact__value">{value}</div>
     </div>
   )
 }
 
-export function PartnerAudit() {
-  const entries = [
-    { when: '28 Jul 2026, 07:58', who: 'Rajesh Kumar', action: 'Signed in', detail: 'Seller portal', sev: 'info' },
-    { when: '25 Jul 2026, 14:22', who: 'Rajesh Kumar', action: 'Submitted listing for review', detail: 'Nimbus VPN Gateway (SKU-NB-VPN1)', sev: 'high' },
-    { when: '22 Jul 2026, 11:05', who: 'Marketplace', action: 'Application submitted', detail: 'Security Marketplace onboarding — ONB-8842', sev: 'high' },
-    { when: '15 Jul 2026, 09:30', who: 'Arjun Mehta', action: 'Downloaded settlement statement', detail: 'STM-2026-06', sev: 'info' },
-    { when: '10 Jul 2026, 16:45', who: 'Priya Nair', action: 'Advanced order ORD-880487', detail: 'Marked as In transit', sev: 'normal' },
-  ]
+/* The seller's own name, from their own record. The page used to say
+   "People at Nimbus Sensors" to every seller. */
+function useCompanyName(partnerId: string): string | null {
+  const [name, setName] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    loadPartnerDetail(partnerId)
+      .then(d => { if (live) setName(d.partner?.name ?? null) })
+      .catch(() => { if (live) setName(null) })
+    return () => { live = false }
+  }, [partnerId])
+  return name
+}
+
+/* The seller's own account history: every change to their account's status,
+   who made it and why, from `partner_lifecycle_events` (which the seller may
+   read for their own account only). It used to be five invented July entries
+   for one seller, shown to every seller. Nothing else a seller does is logged
+   anywhere they can read yet, and the page says so rather than inventing it. */
+export function PartnerAudit({ partnerId }: { partnerId: string }) {
+  const [state, setState] = useState<{ name: string | null; events: LifecycleEvent[]; error?: string } | null>(null)
+  useEffect(() => {
+    let live = true
+    loadPartnerDetail(partnerId)
+      .then(d => { if (live) setState({ name: d.partner?.name ?? null, events: orderedHistory(d.history), error: d.loadError }) })
+      .catch(e => { if (live) setState({ name: null, events: [], error: e instanceof Error ? e.message : 'Your account history did not load.' }) })
+    return () => { live = false }
+  }, [partnerId])
+  const page = usePaging(state?.events ?? [])
+
+  if (!state) return <div className="dash__loading"><Spinner size={24} label="Loading your account history" /></div>
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div className="dash">
       <PageHeader title="Audit Log"
-        description={<><strong>Your account only.</strong> This is what happened on {PARTNER_PROFILE.name} — your people, your listings, your orders. Entries cannot be edited or deleted by anyone.</>} />
+        description={<><strong>Your account only.</strong> What has happened to {state.name ?? 'your account'}: each change to its status, who made it and why. Entries cannot be edited or deleted by anyone.</>} />
 
-      <SectionCard title="Recent Activity" subtitle={`${entries.length} entries`}>
-        <Table headers={['When', 'Who', 'Action', 'Detail', 'Severity']}>
-          {entries.map((e, i) => (
-            <tr key={i}>
-              <Td kind="date"><span className="c-sub">{e.when}</span></Td>
-              <Td>{e.who}</Td>
-              <Td>{e.action}</Td>
-              <Td><span className="c-sub">{e.detail}</span></Td>
-              <Td kind="status">
-                <StatusBadge tone={e.sev === 'high' ? 'danger' : e.sev === 'normal' ? 'info' : 'neutral'}>
-                  {e.sev}
-                </StatusBadge>
-              </Td>
-            </tr>
-          ))}
-        </Table>
+      {state.error && <Callout tone="warning" title="Some of your record did not load">{state.error}</Callout>}
+
+      <SectionCard level={2} title="Account history" subtitle={`${state.events.length} ${state.events.length === 1 ? 'entry' : 'entries'}`}>
+        {state.events.length === 0
+          ? <p className="c-sub dash__body">Nothing has been recorded against your account yet. Changes to its status appear here as they happen.</p>
+          : <>
+              <Table headers={['When', 'Who', 'Change', 'Reason']}>
+                {page.rows.map(e => (
+                  <tr key={e.id}>
+                    <Td kind="date"><span className="c-sub">{fmtDate(e.at)}</span></Td>
+                    <Td>{e.actor}</Td>
+                    <Td>{e.from_status ? `${e.from_status} to ${e.to_status}` : e.to_status}</Td>
+                    <Td><span className="c-sub">{e.reason}</span></Td>
+                  </tr>
+                ))}
+              </Table>
+              <div className="dash__foot"><Pager page={page} noun="entries" /></div>
+            </>}
       </SectionCard>
     </div>
+  )
+}
+
+/* The seller knowledge base. Feedback on an article is raised as the signed-in
+   person at their own company; it used to be raised as Rajesh Kumar of Nimbus
+   Sensors whoever was signed in. Until both are known, no feedback is offered
+   rather than feedback under somebody else's name. */
+export function PartnerKnowledgeBase({ partnerId }: { partnerId: string }) {
+  const company = useCompanyName(partnerId)
+  const [actor, setActor] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    loadMyDetails(partnerId)
+      .then(d => { if (live) setActor(d.me?.name ?? d.authEmail ?? null) })
+      .catch(() => { if (live) setActor(null) })
+    return () => { live = false }
+  }, [partnerId])
+  return (
+    <KnowledgeBase persona="partner" title="Knowledge base"
+      feedbackAs={actor && company ? { actor, org: company } : undefined} />
   )
 }

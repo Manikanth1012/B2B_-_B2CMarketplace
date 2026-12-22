@@ -1,9 +1,11 @@
-import { useState, useEffect, useId, type CSSProperties } from 'react'
+import { useState, useEffect, useId, useRef, type CSSProperties } from 'react'
 import { supabase } from '../lib/supabase'
 import type { Category, Product } from '../types'
 import { categoryVisual } from '../lib/home'
 import { SectionHeader, CategoryTile, categoryIcon } from './ui'
 import { categoriesFor } from '../lib/storefront'
+import { loadCatalogue, countByCategory } from '../lib/storefrontRepo'
+import { useMarket } from '../lib/MarketContext'
 
 import type { View } from '../types/view'
 
@@ -15,6 +17,10 @@ export function CategoryStrip({ onNavigate }: CategoryStripProps) {
   const [categories, setCategories] = useState<Category[]>([])
   const [counts, setCounts] = useState<Record<string, number>>({})
   const headingId = useId()
+  const { market, ready } = useMarket()
+  const marketRef = useRef(market)
+  marketRef.current = market
+  const marketCode = market?.code ?? null
 
   /* Only the shelves a retail customer can actually buy from. Partner sells
      white-label storefronts and wholesale packs of 500 lines to resellers; it
@@ -24,18 +30,16 @@ export function CategoryStrip({ onNavigate }: CategoryStripProps) {
     supabase.from('categories').select('*').order('sort_order').then(({ data }) => {
       if (data) setCategories(categoriesFor(data as Category[], 'consumer'))
     })
-    /* Live rows only. The count under a tile is a promise about what is behind
-       it, and drafts and delisted rows are not behind it. */
-    supabase.from('products').select('category_id').eq('status', 'live').then(({ data }) => {
-      if (data) {
-        const c: Record<string, number> = {}
-        ;(data as Pick<Product, 'category_id'>[]).forEach((p) => {
-          c[p.category_id] = (c[p.category_id] || 0) + 1
-        })
-        setCounts(c)
-      }
-    })
   }, [])
+
+  /* Live rows only, and only what this market may be sold: the count under a
+     tile is a promise about what is behind it. Not before the market is known. */
+  useEffect(() => {
+    if (!marketCode && !ready) return
+    let live = true
+    loadCatalogue(marketRef.current).then((rows: Product[]) => { if (live) setCounts(countByCategory(rows)) })
+    return () => { live = false }
+  }, [marketCode, ready])
 
   return (
     <section className="container home-band" aria-labelledby={headingId}>

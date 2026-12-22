@@ -14,7 +14,7 @@ import type { NoteBook } from '../../lib/creditNotesRepo'
 import {
   workQueue, exposure, line, nextId, reasonsFor, noteProblems, approvalNeeded,
   needsEvidence, canApprove, canVoid, whatIsMissing, signedAmount,
-  STATE_LABEL, STATE_TONE, STATE_MEANING,
+  STATE_LABEL, STATE_TONE, STATE_MEANING, latestStatement,
 } from '../../lib/creditNotes'
 import type { Note, NoteKind, NotePolicy } from '../../lib/creditNotes'
 import { useMarket } from '../../lib/MarketContext'
@@ -306,8 +306,17 @@ function Landing({ book, reload }: { book: NoteBook; reload: () => Promise<void>
   const [busy, setBusy] = useState<string | null>(null)
 
   const issuedFor = (partner: string) => book.notes.filter(n => n.state === 'issued' && n.partner_id === partner)
-  const candidates = book.open.filter(s => issuedFor(s.partner_id).length > 0)
-  if (candidates.length === 0) return null
+  /* Notes go on a seller's latest statement only: a later one has already read
+     what an earlier one carried. The database refuses any other. */
+  const waitingSellers = [...new Set(book.notes.filter(n => n.state === 'issued').map(n => n.partner_id))]
+  const latest = new Map(waitingSellers.map(p => [p, latestStatement(book.ends, p)]))
+  const candidates = book.open.filter(s => issuedFor(s.partner_id).length > 0 && latest.get(s.partner_id)?.id === s.id)
+  /* Sellers with notes waiting whose latest statement is signed off (or who
+     have none): said, so nobody looks for a button that cannot exist. */
+  const blocked = waitingSellers
+    .filter(p => !candidates.some(s => s.partner_id === p))
+    .map(p => ({ partner: p, name: book.sellers.find(x => x.id === p)?.name ?? p, latest: latest.get(p) ?? null }))
+  if (candidates.length === 0 && blocked.length === 0) return null
 
   const land = async (id: string) => {
     setBusy(id)
@@ -317,43 +326,54 @@ function Landing({ book, reload }: { book: NoteBook; reload: () => Promise<void>
           r.ok ? 'success' : 'error')
     if (r.ok) await reload()
   }
-
   return (
-    <div style={{ marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--border)' }}>
-      <div style={{ fontWeight: 700, marginBottom: '4px' }}>
-        Statements still open with notes waiting
-      </div>
-      <p className="c-sub" style={{ margin: '0 0 10px', maxWidth: '76ch' }}>
-        The settlement run applies notes by itself. Landing one here is for a statement that was cut
-        before the last signature arrived — a signed-off statement cannot take one at all.
+    <div className="dash__note">
+      <div className="c-w-700 c-mb-1">Statements with notes waiting</div>
+      <p className="c-sub c-mb-3">
+        The settlement run applies notes by itself. Landing them here is for a statement that was cut
+        before the last signature arrived. Notes only ever go on a seller's latest statement: a later one
+        has already read what an earlier one carried, and a signed-off statement cannot take one at all.
       </p>
-      <Table headers={['Statement', 'Seller', 'Period', 'Waiting', 'Actions']}>
-        {candidates.map(s => {
-          const waiting = issuedFor(s.partner_id)
-          const move = waiting.reduce((n, x) => n + signedAmount(x), 0)
-          return (
-            <tr key={s.id}>
-              <Td kind="id"><span className="c-mono">{s.id}</span></Td>
-              <Td kind="text">{s.partner_name}</Td>
-              <Td kind="date">{s.period}</Td>
-              <Td kind="num">
-                <strong style={{ color: move >= 0 ? 'var(--success)' : 'var(--danger)' }}>
-                  {move >= 0 ? '+' : '−'}{fmtIn(Math.abs(move), s.currency)}
-                </strong>
-                <div className="c-sub">
-                  {waiting.length} note{waiting.length === 1 ? '' : 's'}
-                </div>
-              </Td>
-              <Td>
-                <RowActions label={s.id} actions={[
-                  { id: 'apply', label: busy === s.id ? 'Landing…' : 'Apply now', variant: 'secondary', srOnly: s.id,
-                    disabled: busy === s.id, onClick: () => void land(s.id) },
-                ]} />
-              </Td>
-            </tr>
-          )
-        })}
-      </Table>
+      {candidates.length > 0 && (
+        <Table headers={['Statement', 'Seller', 'Period', 'Waiting', 'Actions']}>
+          {candidates.map(s => {
+            const waiting = issuedFor(s.partner_id)
+            const move = waiting.reduce((n, x) => n + signedAmount(x), 0)
+            return (
+              <tr key={s.id}>
+                <Td kind="id"><span className="c-mono">{s.id}</span></Td>
+                <Td kind="text">{s.partner_name}</Td>
+                <Td kind="date">{s.period}</Td>
+                <Td kind="num">
+                  <strong className={move >= 0 ? 'c-text-success' : 'c-text-danger'}>
+                    {move >= 0 ? '+' : '−'}{fmtIn(Math.abs(move), s.currency)}
+                  </strong>
+                  <div className="c-sub">
+                    {waiting.length} note{waiting.length === 1 ? '' : 's'}
+                  </div>
+                </Td>
+                <Td>
+                  <RowActions label={s.id} actions={[
+                    { id: 'apply', label: busy === s.id ? 'Landing…' : 'Apply now', variant: 'secondary', srOnly: s.id,
+                      disabled: busy === s.id, onClick: () => void land(s.id) },
+                  ]} />
+                </Td>
+              </tr>
+            )
+          })}
+        </Table>
+      )}
+      {blocked.length > 0 && (
+        <ul className="c-vstack--tight c-mt-3">
+          {blocked.map(b => (
+            <li key={b.partner} className="c-sub">
+              <strong>{b.name}</strong>: {b.latest
+                ? `notes go on the latest statement, ${b.latest.id}, which is ${b.latest.status}. They land on the next statement the run raises.`
+                : 'no statement yet. The notes land on the first statement the run raises.'}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }

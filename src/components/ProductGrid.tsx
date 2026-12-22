@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { Btn } from './ui/Btn'
 import { supabase } from '../lib/supabase'
 import type { Product, Category } from '../types'
@@ -6,6 +6,7 @@ import { categoriesFor, pricedFor, cardAction } from '../lib/storefront'
 import { filterProducts, SORT_OPTIONS } from '../lib/listing'
 import type { SortKey } from '../lib/listing'
 import { loadPriceBookResult, loadCopyBookResult, repriceAll } from '../lib/moneyRepo'
+import { offeredInMarket } from '../lib/storefrontRepo'
 import { useMarket } from '../lib/MarketContext'
 import { ProductCard, ListingLayout, ListingGrid, EmptyListing, SectionHeader } from './ui'
 import { CompareTray, CompareTable } from './CompareTray'
@@ -26,7 +27,12 @@ interface ProductGridProps {
 }
 
 export function ProductGrid({ categoryFilter, onNavigate, onAddToCart, onNotifyMe, watching }: ProductGridProps) {
-  const { market, currency, fmtIn } = useMarket()
+  const { market, currency, fmtIn, ready } = useMarket()
+  /* Read through a ref: the effect depends on the market's code, not on the
+     object, which is rebuilt on every context render. */
+  const marketRef = useRef(market)
+  marketRef.current = market
+  const marketCode = market?.code ?? null
   /* Named separately so the effect below depends on the code and not on the
      market object, which is rebuilt on every context render and would refetch
      the catalogue continuously. */
@@ -63,6 +69,9 @@ export function ProductGrid({ categoryFilter, onNavigate, onAddToCart, onNotifyM
      quietly serving it. */
   useEffect(() => {
     if (!categories.length) return
+    /* Not before the market is known: an unfiltered first paint would show
+       listings this market cannot buy, then take them away. */
+    if (!marketCode && !ready) return
     const mine = categories.map(c => c.id)
     setLoading(true)
 
@@ -85,12 +94,18 @@ export function ProductGrid({ categoryFilter, onNavigate, onAddToCart, onNotifyM
        converted where they are drawn. One place decides the currency; every
        card below just prints the price it was handed. */
     setPriceError(false)
-    Promise.all([query, loadPriceBookResult(currencyCode), loadCopyBookResult()]).then(([{ data }, book, copy]) => {
+    /* And only what this market may be sold (`offeredIn`): the listing's own
+       markets, the seller approved and not suspended here, a price in the
+       market's currency. */
+    Promise.all([query, loadPriceBookResult(currencyCode), loadCopyBookResult()]).then(async ([{ data }, book, copy]) => {
       setPriceError(!book.ok) /* copy only adds per-market wording; repriceAll falls back without it */
-      if (data) setProducts(repriceAll(data as Product[], book.ok ? book.value : new Map(), currencyCode, copy.ok ? copy.value : undefined))
+      if (data) {
+        const offered = await offeredInMarket(data as Product[], marketRef.current)
+        setProducts(repriceAll(offered, book.ok ? book.value : new Map(), currencyCode, copy.ok ? copy.value : undefined))
+      }
       setLoading(false)
     })
-  }, [categoryFilter, categories, currencyCode, reloadKey])
+  }, [categoryFilter, categories, currencyCode, reloadKey, marketCode, ready])
 
   /* Products the market does not price are not shown, here or in the counts. */
   const priced = useMemo(() => pricedFor(products, currencyCode), [products, currencyCode])

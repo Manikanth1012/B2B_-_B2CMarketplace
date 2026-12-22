@@ -332,3 +332,27 @@ export function noteProblems(
   }
   return out
 }
+
+/* ------------------------------------------------ where a note may land --- */
+
+/** A statement as far as deciding which one is a seller's latest. */
+export interface StatementEnd {
+  id: string
+  partner_id: string
+  period_end: string | null
+  status: string
+}
+
+/**
+ * The statement a seller's notes may land on: their latest, whatever its
+ * status (a running period's open statement included). The database
+ * (`apply_settlement_adjustments`) applies the same rule and refuses any
+ * other, because a later statement has already read what an earlier one
+ * carried, and changing the earlier one would pay the seller twice or never
+ * recover a debt. Void statements do not count.
+ */
+export function latestStatement(statements: readonly StatementEnd[], partnerId: string): StatementEnd | null {
+  return statements
+    .filter(s => s.partner_id === partnerId && s.status !== 'void' && s.period_end)
+    .reduce<StatementEnd | null>((best, s) => (!best || s.period_end! > best.period_end! ? s : best), null)
+}

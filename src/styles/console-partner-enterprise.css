@@ -84,3 +84,15 @@
 .onb-followups { margin: 4px 0 0 16px; padding: 0; font-size: var(--text-sm); }
 .onb-followups__late { color: var(--danger); }
 .onb-followups__note { margin: 6px 0 0; font-size: var(--text-xs); color: var(--text-secondary); }
+
+/* ---------- Seller team (PartnerTeam) ---------- */
+.cpe-person { display: flex; align-items: center; gap: var(--space-3); }
+.cpe-person__avatar {
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: var(--space-8); height: var(--space-8); border-radius: var(--radius-pill);
+  background: var(--brand-navy); color: var(--text-inverse); font-weight: 700; font-size: var(--text-xs);
+}
+.cpe-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3) var(--space-5); }
+.cpe-fact__label { font-size: var(--text-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-secondary); }
+.cpe-fact__value { font-size: var(--text-sm); color: var(--text); margin-top: var(--space-1); }
+@media (max-width: 640px) { .cpe-facts { grid-template-columns: minmax(0, 1fr); } }

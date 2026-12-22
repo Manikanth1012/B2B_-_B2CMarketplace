@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { PublicProductModal } from './PublicProductModal'
 import { CategoryShowcase } from './CategoryShowcase'
 import { BANNERS } from '../../lib/assets'
@@ -76,7 +76,13 @@ export function AudiencePage({ page, onSignIn, onApply, onResumeApplication, onR
   onAddToBasket: (p: Product) => void
   onNotifyMe?: (p: Product) => void
 }) {
-  const { market, currency } = useMarket()
+  const { market, currency, ready } = useMarket()
+  /* The market through a ref and its code as the dependency: the object is
+     rebuilt on every context render. Nothing loads until the market is known,
+     so a shelf never shows another market's listings first. */
+  const marketRef = useRef(market)
+  marketRef.current = market
+  const marketCode = market?.code ?? null
   /* The chosen currency, not the market's default. Reading the default here
      while the formatter reads the choice is how a shilling price ends up under
      a dollar sign — the same relabelling the bills migration had to undo. */
@@ -99,11 +105,12 @@ export function AudiencePage({ page, onSignIn, onApply, onResumeApplication, onR
   useEffect(() => {
     let live = true
     setLoaded(false)
+    if (!marketCode && !ready) return () => { live = false }
     /* Priced for the market too. A shopper who sees $18.00 before signing in
        and ₹1,599.00 after has been shown two different shops. */
     /* Categories are awaited too: the shelf is empty until both are in, and that
        must not flash "nothing here". */
-    Promise.all([loadCatalogue(), loadPriceBookResult(currencyCode), loadCopyBookResult(), loadCategories()])
+    Promise.all([loadCatalogue(marketRef.current), loadPriceBookResult(currencyCode), loadCopyBookResult(), loadCategories()])
       .then(([rows, book, copy, cats]) => {
         if (!live) return
         setPriceError(!book.ok) /* copy only adds per-market wording; repriceAll falls back without it */
@@ -117,7 +124,7 @@ export function AudiencePage({ page, onSignIn, onApply, onResumeApplication, onR
     /* The currency is a dependency: without it this closes over the first one
        it saw and the page keeps showing that market's prices forever. */
     return () => { live = false }
-  }, [currencyCode, reloadKey])
+  }, [currencyCode, reloadKey, marketCode, ready])
 
   /* The same rows the operator's catalogue holds — name, seller, price, rating —
      narrowed to the categories this page covers and to what is actually live. */

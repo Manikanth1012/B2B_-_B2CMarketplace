@@ -136,12 +136,16 @@ export function payoutAgrees(
        on a date. Optional because rows cut before it existed carry neither. */
     reserve_withheld?: number
     reserve_released?: number
+    /* A debt carried in from earlier periods comes off the payout, which is
+       never below zero (`settlement_payout_leg`). */
+    carried_in?: number
   },
   tolerance = 0.01,
 ): boolean {
-  const paid = Number(statement.net)
+  const paid = Math.max(0, Number(statement.net)
     - Number(statement.reserve_withheld ?? 0)
     + Number(statement.reserve_released ?? 0)
+    + Math.min(Number(statement.carried_in ?? 0), 0))
   const drift = Math.abs(
     Number(statement.payout_net) - round2(paid * Number(statement.fx_rate)))
   /* The epsilon is not slack in the tolerance — it is the tolerance surviving

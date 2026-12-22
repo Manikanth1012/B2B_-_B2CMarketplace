@@ -13,14 +13,13 @@ import { PartnerPerformance } from './PartnerPerformance'
 import { PartnerIntegrations } from './PartnerIntegrations'
 import { PartnerDeveloper } from './PartnerDeveloper'
 import { PartnerSupport } from './PartnerSupport'
-import { PartnerTeam, PartnerAudit } from './PartnerMisc'
+import { PartnerTeam, PartnerAudit, PartnerKnowledgeBase } from './PartnerMisc'
 import { PartnerDetails } from './PartnerDetails'
 import { PartnerNotifications } from './PartnerNotifications'
 import { PartnerRefunds } from './PartnerRefunds'
 import { PartnerRewards } from './PartnerRewards'
 import { PartnerReviews } from './PartnerReviews'
 import { PartnerReports } from './PartnerReports'
-import { KnowledgeBase } from '../KnowledgeBase'
 
 /* The seller console's screens, one per view. Its own module so App can load
    it lazily: nobody but a seller downloads the seller's console. The shell
@@ -46,7 +45,7 @@ export function PartnerScreens({ view, partnerId, anchor, onSetView }: {
       {view === 'pt-renewals' && <PartnerRenewals partnerId={id} />}
       {view === 'pt-settlement' && <PartnerSettlement partnerId={id} />}
       {view === 'pt-plan' && <PartnerSettlementPlan partnerId={id} />}
-      {view === 'pt-performance' && <PartnerPerformance />}
+      {view === 'pt-performance' && <PartnerPerformance partnerId={id} />}
       {view === 'pt-reports' && <PartnerReports />}
       {view === 'pt-integrations' && <PartnerIntegrations partnerId={id} />}
       {view === 'pt-developer' && <PartnerDeveloper partnerId={id} />}
@@ -56,9 +55,9 @@ export function PartnerScreens({ view, partnerId, anchor, onSetView }: {
       {view === 'pt-rewards' && <PartnerRewards partnerId={id} />}
       {view === 'pt-notifications' && <PartnerNotifications partnerId={id} />}
       {view === 'pt-team' && <PartnerTeam partnerId={id} />}
-      {view === 'pt-audit' && <PartnerAudit />}
+      {view === 'pt-audit' && <PartnerAudit partnerId={id} />}
       {view === 'pt-profile' && <PartnerDetails partnerId={id} anchor={anchor} />}
-      {view === 'pt-kb' && <KnowledgeBase persona="partner" title="Knowledge base" feedbackAs={{ actor: 'Rajesh Kumar', org: 'Nimbus Sensors' }} />}
+      {view === 'pt-kb' && <PartnerKnowledgeBase partnerId={id} />}
     </>
   )
 }

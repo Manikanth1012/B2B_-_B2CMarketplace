@@ -2,6 +2,9 @@ import { supabase } from './supabase'
 import type { Category, Product } from '../types'
 import type { PublicBanner } from './storefront'
 import { isSellable, soldTo } from './storefront'
+import { offeredIn } from './marketPricing'
+import { loadMarketReach } from './moneyRepo'
+import type { Market } from './money'
 import type { Shopper } from './storefront'
 
 /* Everything the signed-out storefront reads. Three tables, all of them readable
@@ -28,11 +31,29 @@ export async function loadCategories(): Promise<Category[]> {
 
 /** The catalogue rows the public pages show. The audience split and the live-row
     filter are applied in `storefront.ts`, so this stays a plain read. */
-export async function loadCatalogue(): Promise<Product[]> {
+/** The catalogue, and with a market only what may be sold there
+    (`offeredIn`: the listing's own markets, the seller's approval, a price in
+    the market's currency). A Kenya-only seller's listings are not on an Indian
+    shelf. If where things may be sold cannot be read, nothing is offered
+    rather than everything. */
+export async function loadCatalogue(market?: Market | null): Promise<Product[]> {
   const { data, error } = await supabase
     .from('products').select('*').order('sort_order')
   if (error) return []
-  return (data ?? []) as Product[]
+  return offeredInMarket((data ?? []) as Product[], market)
+}
+
+/** Rows narrowed to what a market may be sold (`offeredIn`). No market, no
+    narrowing; an unreadable reach, nothing rather than everything. */
+export async function offeredInMarket<T extends { id: string; partner_id: string | null }>(
+  rows: readonly T[], market?: Market | null,
+): Promise<T[]> {
+  if (!market) return [...rows]
+  try {
+    return offeredIn(rows, market, await loadMarketReach())
+  } catch {
+    return []
+  }
 }
 
 /** How many live products sit in each category — the "N products" line on a category
