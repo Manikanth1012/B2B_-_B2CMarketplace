@@ -261,7 +261,22 @@ async function everyRow<T>(page: (from: number, to: number) => PromiseLike<{ dat
  * priced in, and what each market takes. All readable signed out. Throws on a
  * failed read: a shelf filtered on half the facts is a wrong shelf.
  */
-export async function loadMarketReach(): Promise<MarketReach> {
+/* Held for a minute: every shelf on a page asks, and the answer changes only
+   when the desk grants a market or a seller edits where a listing is sold. */
+let reachCache: { at: number; value: Promise<MarketReach> } | null = null
+const REACH_TTL_MS = 60_000
+
+export function loadMarketReach(): Promise<MarketReach> {
+  const now = Date.now()
+  if (reachCache && now - reachCache.at < REACH_TTL_MS) return reachCache.value
+  const value = readMarketReach()
+  reachCache = { at: now, value }
+  /* A failed read is not remembered: the next shelf asks again. */
+  value.catch(() => { if (reachCache?.value === value) reachCache = null })
+  return value
+}
+
+async function readMarketReach(): Promise<MarketReach> {
   const [listed, grants, prices, accepted] = await Promise.all([
     everyRow<ProductMarketRow>((a, b) => supabase.from('product_markets').select('product_id, market_code')
       .order('product_id').order('market_code').range(a, b)),

@@ -22,14 +22,26 @@ export function DiscoverMenu({ onNavigate, onDone }: {
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const panelId = useId()
-  const { market } = useMarket()
+  const { market, ready } = useMarket()
+  /* The market through a ref and its code as the dependency: the object is
+     rebuilt on every context render. Nothing loads until the market is known,
+     so a shelf never shows another market's listings first. */
+  const marketRef = useRef(market)
+  marketRef.current = market
+  const marketCode = market?.code ?? null
 
   useEffect(() => {
     if (!open || categories) return
     loadCategories().then(setCategories)
-    /* Counted for the shopper's market: a tile does not count listings this market cannot buy. */
-    loadCatalogue(market).then(setCatalogue)
-  }, [open, categories, market])
+  }, [open, categories])
+
+  /* Counted for the shopper's market: a tile does not count listings this market cannot buy. */
+  useEffect(() => {
+    if (!open || (!marketCode && !ready)) return
+    let live = true
+    loadCatalogue(marketRef.current).then(rows => { if (live) setCatalogue(rows) })
+    return () => { live = false }
+  }, [open, marketCode, ready])
 
   useEffect(() => {
     if (!open) return

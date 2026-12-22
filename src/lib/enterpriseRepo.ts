@@ -617,11 +617,15 @@ export interface EnterpriseListing {
 }
 
 /** The account's market, so the shelf is the one that market may buy from.
-    RLS gives a buyer their own account only; the operator names one. */
+    RLS gives a buyer their own account only; the operator names one. An
+    operator who names none sees every account, so there is no one market:
+    null, and that shelf is filtered by currency alone, on purpose. */
 async function accountMarket(accountId?: string): Promise<Market | null> {
   const q = supabase.from('enterprise_accounts').select('id, market')
-  const { data } = await (accountId ? q.eq('id', accountId) : q).maybeSingle()
-  const code = (data as { market?: string | null } | null)?.market
+  const { data } = await (accountId ? q.eq('id', accountId) : q).limit(2)
+  const rows = (data ?? []) as { market?: string | null }[]
+  if (rows.length !== 1) return null
+  const code = rows[0].market
   if (!code) return null
   const { data: m } = await supabase.from('markets').select('*').eq('code', code).maybeSingle()
   return (m ?? null) as Market | null

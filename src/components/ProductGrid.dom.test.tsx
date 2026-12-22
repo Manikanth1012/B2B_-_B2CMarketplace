@@ -15,7 +15,7 @@ function query(result: unknown) {
 const CATEGORY = { id: 'phones', name: 'Phones', audiences: ['consumer'], sort_order: 1 }
 const PRODUCT = {
   id: 'p1', name: 'Handset', category_id: 'phones', sub_category: 'Phones', status: 'live',
-  audiences: ['consumer'], price: 100, currency: 'USD', stock: 'in_stock', seller: 'Aventa',
+  audiences: ['consumer'], price: 100, currency: 'USD', stock: 'in_stock', seller: 'Aventa', partner_id: null,
 }
 
 vi.mock('../lib/supabase', () => ({
@@ -33,6 +33,8 @@ vi.mock('../lib/moneyRepo', () => ({
   loadPriceBookResult: repo.loadPriceBookResult,
   loadCopyBookResult: repo.loadCopyBookResult,
   repriceAll: (products: unknown[]) => products,
+  /* The handset is the marketplace's own and priced in dollars: offered here. */
+  loadMarketReach: async () => ({ listed: [], grants: [], prices: [{ product_id: 'p1', currency: 'USD' }], accepted: [] }),
 }))
 
 vi.mock('../lib/MarketContext', () => ({

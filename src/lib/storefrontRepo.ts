@@ -40,8 +40,15 @@ export async function loadCatalogue(market?: Market | null): Promise<Product[]> 
   const { data, error } = await supabase
     .from('products').select('*').order('sort_order')
   if (error) return []
-  const rows = (data ?? []) as Product[]
-  if (!market) return rows
+  return offeredInMarket((data ?? []) as Product[], market)
+}
+
+/** Rows narrowed to what a market may be sold (`offeredIn`). No market, no
+    narrowing; an unreadable reach, nothing rather than everything. */
+export async function offeredInMarket<T extends { id: string; partner_id: string | null }>(
+  rows: readonly T[], market?: Market | null,
+): Promise<T[]> {
+  if (!market) return [...rows]
   try {
     return offeredIn(rows, market, await loadMarketReach())
   } catch {
