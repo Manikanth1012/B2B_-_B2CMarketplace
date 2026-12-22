@@ -28,6 +28,9 @@ import {
 } from './accountPrices'
 import type { AccountPrice, BuyingRules, Preference } from './accountPrices'
 import { loadAccountPrices, loadBuyingRules, loadPreferences } from './priceBookRepo'
+import { raiseScopeProblem, unitPolicyFor } from './businessUnits'
+import type { BusinessUnit, UnitRules } from './businessUnits'
+import { loadUnits } from './businessUnitsRepo'
 import { joinNote } from './priceBookPayload'
 
 export type Result = Check
@@ -82,6 +85,10 @@ export interface AccountBook {
   prices: AccountPrice[]
   rules: BuyingRules
   preferences: Preference[]
+  /* The account's business units and their rules (spec 31). Null before the
+     units migration is applied: every screen then behaves as it did. */
+  units: BusinessUnit[] | null
+  unitRules: UnitRules[]
   loadError?: string
 }
 
@@ -90,6 +97,7 @@ const EMPTY: AccountBook = {
   requisitions: [], lines: [], subscriptions: [], invoices: [], invoiceLines: [],
   currencies: [], rates: [], credit: null,
   prices: [], rules: DEFAULT_RULES(''), preferences: [],
+  units: null, unitRules: [],
 }
 
 /* PostgREST sends numerics as strings, and a limit compared as a string is
@@ -131,7 +139,7 @@ export async function loadAccount(): Promise<AccountBook> {
   const uid = session.user?.id ?? null
 
   const usersSrc = await piiSource('enterprise_users')
-  const [a, u, ro, c, p, r, l, s, i, il, mc, fx, cp, apr, abr, apf] = await Promise.all([
+  const [a, u, ro, c, p, r, l, s, i, il, mc, fx, cp, apr, abr, apf, un] = await Promise.all([
     supabase.from('enterprise_accounts').select('*').maybeSingle(),
     supabase.from(usersSrc).select('*').order('sort_order'),
     supabase.from('enterprise_roles').select('*').order('sort_order'),
@@ -148,6 +156,7 @@ export async function loadAccount(): Promise<AccountBook> {
     loadAccountPrices(),
     loadBuyingRules(),
     loadPreferences(),
+    loadUnits(),
   ])
 
   const errors: string[] = []
@@ -193,6 +202,7 @@ export async function loadAccount(): Promise<AccountBook> {
        limit compared as a string is compared alphabetically. */
     credit: cp.data ? creditRow(cp.data as Record<string, unknown>) : null,
     prices, rules, preferences,
+    units: un.units, unitRules: un.rules,
     ...(a.error ? { loadError: `Your account did not load (${a.error.message}).` }
       : errors.length ? { loadError: `Some of this did not load (${errors.join('; ')}).` } : {}),
   }
@@ -333,7 +343,8 @@ export interface Draft {
  * asked for on the day.
  */
 export async function raiseRequisition(
-  { draft, me, account, policy, currencies = [], rates = [], prices = [], rules = { off_contract: 'allow' } }: {
+  { draft, me, account, policy, currencies = [], rates = [], prices = [], rules = { off_contract: 'allow' },
+    units = null, unitRules = [], centres = [] }: {
     draft: Draft; me: Member; account: Account; policy: Policy
     /* What this account's market takes. Checked here as well as by
        `guard_requisition_currency`, so the refusal is a sentence rather than a
@@ -345,10 +356,19 @@ export async function raiseRequisition(
        price and rule 'allow', so nothing here changes. */
     prices?: readonly AccountPrice[]
     rules?: Pick<BuyingRules, 'off_contract'>
+    /* The account's units, their rules and its cost centres (spec 31). The
+       chosen cost centre's unit decides the rules the need is judged by;
+       without units it is the account's policy, as before. */
+    units?: BusinessUnit[] | null
+    unitRules?: UnitRules[]
+    centres?: CostCentre[]
   },
 ): Promise<Result> {
   const check = validateRequisition(draft, me)
   if (!check.ok) return check
+  const outside = raiseScopeProblem(draft.cost_centre, me, units, centres)
+  if (outside) return { ok: false, reason: outside }
+  const scoped = unitPolicyFor(policy, rules.off_contract, units, unitRules, centres, draft.cost_centre)
 
   const lines = draft.lines.filter(l => l.quantity > 0)
   const amount = requisitionTotal(lines)
@@ -388,7 +408,7 @@ export async function raiseRequisition(
      refusal is a sentence before anything is written. The database sets
      `off_contract`, `off_contract_rule` and `account_price_id` itself; none of
      them is sent. */
-  const rule = rules.off_contract
+  const rule = scoped.rule
   if (rule !== 'allow') {
     /* lineContract reads a product-less line as not off contract, but the
        price guard refuses it before the contract guard is reached. */
@@ -408,12 +428,12 @@ export async function raiseRequisition(
     }
   }
 
-  const baseNeed = needFor({ amount: at.amount, vertical: draft.vertical }, policy)
+  const baseNeed = needFor({ amount: at.amount, vertical: draft.vertical }, scoped.policy)
   const need = needWithRules(baseNeed, off.length > 0, rule)
   /* The threshold sentence says what the threshold asked; the off-contract
      sentence says what the buying rules added on top. */
   const policyNote = joinNote(
-    policyNoteFor(baseNeed, at.amount, policy, account.currency, at, money, need !== baseNeed),
+    policyNoteFor(baseNeed, at.amount, scoped.policy, account.currency, at, money, need !== baseNeed, scoped.setFor),
     offContractNote(rule, off.length),
   )
   const id = `REQ-${Math.floor(Date.now() / 1000).toString().slice(-4)}`

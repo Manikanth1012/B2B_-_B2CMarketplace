@@ -91,6 +91,7 @@ export async function addListToRequisition(listId: string): Promise<Done<AddResu
     return { ok: true, value: {
       added: d.added ?? [], skipped: d.skipped ?? [], capped: d.capped ?? [], flagged: d.flagged ?? [],
       currency: d.currency ?? '', cost_centres: d.cost_centres ?? [], cost_centre: d.cost_centre ?? null,
+      cost_centre_dropped: d.cost_centre_dropped ?? [],
     } }
   } catch (e) {
     return fail(e)

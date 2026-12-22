@@ -70,6 +70,8 @@ export interface Member {
   mfa: boolean
   status: 'active' | 'invited' | 'suspended' | 'removed'
   sort_order: number
+  /* The home unit (spec 31). Absent before the business units migration. */
+  unit_id?: string | null
 }
 
 export interface CostCentre {
@@ -82,6 +84,8 @@ export interface CostCentre {
   spent_quarter: number
   status: string
   sort_order: number
+  /* The unit it sits in (spec 31). Absent before the business units migration. */
+  unit_id?: string | null
 }
 
 export interface Policy {
@@ -343,24 +347,28 @@ export function policyNoteFor(
      says only what the value is, because "no approval needed" beside the
      buying rules' "finance approval required" contradicts itself. */
   liftedByRules = false,
+  /* The unit whose rule set the threshold or the security sign-off, when a
+     unit tightened it (spec 31), so the sentence names it. */
+  setFor: { threshold?: string; security?: string } = {},
 ): string {
-  const t = fmt(policy.threshold, currency)
+  const t = `${fmt(policy.threshold, currency)}${setFor.threshold ? ` threshold set for ${setFor.threshold}` : ' threshold'}`
+  const sec = setFor.security ? ` (set for ${setFor.security})` : ''
   const from = at && !at.native
     ? ` (judged on ${fmt(amount, currency)}, converted at ${at.rate} as of ${at.as_of})`
     : ''
   switch (need) {
     case 'both':
-      return `At or above the ${t} threshold and a security purchase — finance approval and IT sign-off both required${from}`
+      return `At or above the ${t} and a security purchase — finance approval and IT sign-off both required${sec}${from}`
     case 'finance':
-      return `At or above the ${t} threshold — finance approval required${from}`
+      return `At or above the ${t} — finance approval required${from}`
     case 'it':
       return amount >= policy.threshold
-        ? 'A security purchase — IT sign-off required'
-        : `Below the ${t} threshold, but a security purchase — IT sign-off required whatever it costs${from}`
+        ? `A security purchase — IT sign-off required${sec}`
+        : `Below the ${t}, but a security purchase — IT sign-off required whatever it costs${sec}${from}`
     default:
       return liftedByRules
-        ? `Below the ${t} threshold and not a security purchase${from}`
-        : `Below the ${t} threshold and not a security purchase — no approval needed, recorded for the audit trail${from}`
+        ? `Below the ${t} and not a security purchase${from}`
+        : `Below the ${t} and not a security purchase — no approval needed, recorded for the audit trail${from}`
   }
 }
 

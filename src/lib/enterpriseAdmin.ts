@@ -192,6 +192,9 @@ export interface InviteDraft {
   title: string
   role: string
   cost_centre: string | null
+  /* The unit they sit in (spec 31). Sent only when the account has units;
+     left out, the database puts them in the inviter's. */
+  unit_id?: string | null
 }
 
 /**

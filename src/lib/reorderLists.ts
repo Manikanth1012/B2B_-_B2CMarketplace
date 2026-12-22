@@ -43,6 +43,8 @@ export interface AddResult {
   cost_centres: { id: string; name: string }[]
   /** The one cost centre every added line names, when there is exactly one: the panel pre-selects it. */
   cost_centre: string | null
+  /** Lines added without their cost centre because it is outside the caller's units (spec 31). */
+  cost_centre_dropped?: { product_id: string; name: string; cost_centre: string }[]
 }
 
 interface OrderItemLike { product_id: string | null; quantity: number; bundle_selection_id?: string | null }
@@ -142,6 +144,9 @@ export function addSummary(listName: string, r: AddResult): string {
   }
   if (r.flagged.length) {
     parts.push(`Check stock: ${r.flagged.map(f => `${f.name}, ${f.note}`).join('; ')}.`)
+  }
+  if (r.cost_centre_dropped?.length) {
+    parts.push(`Added without their cost centre, which is outside your units: ${r.cost_centre_dropped.map(d => `${d.name} (${d.cost_centre})`).join('; ')}. Choose one of yours on the requisition.`)
   }
   return parts.join(' ')
 }

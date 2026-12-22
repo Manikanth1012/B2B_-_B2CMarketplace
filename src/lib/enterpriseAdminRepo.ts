@@ -111,6 +111,7 @@ export async function inviteMember(
     title: draft.title.trim() || role.name,
     role: draft.role,
     cost_centre: draft.cost_centre,
+    ...(draft.unit_id ? { unit_id: draft.unit_id } : {}),
     status: 'invited',
     mfa: false,
     must_reset: true,
