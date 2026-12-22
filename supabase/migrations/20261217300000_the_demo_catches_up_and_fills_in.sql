@@ -1975,3 +1975,194 @@ exception when others then
   raise warning 'DATA PASS area 14 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
   insert into dp_log (area, what, n) values ('14', 'FAILED: ' || sqlerrm, -1);
 end a14 $$;
+
+/* ======================================================== the audit row === */
+
+do $$
+<<aud>>
+declare
+  v_sum    text;
+  v_failed integer;
+begin
+  select string_agg(format('%s %s: %s', d.area, d.what, d.n), '; ' order by d.at), count(*) filter (where d.n < 0)
+    into v_sum, v_failed
+    from dp_log d;
+  insert into public.operator_audit_log
+    (id, when_ts, actor, role, action, object, category, severity, before_val, after_val, outcome)
+  values
+    ('AUD-DATAPASS-20261217300000', now(), 'Database session', 'Marketplace operations',
+     'Demo data pass applied', 'demo_data_pass:20261217300000', 'Configuration',
+     case when v_failed > 0 then 'warning' else 'info' end,
+     'Persona audit of 22 Dec 2026', left(coalesce(v_sum, 'nothing recorded'), 4000),
+     case when v_failed > 0 then 'partial' else 'success' end)
+  on conflict (id) do update
+    set when_ts = excluded.when_ts, severity = excluded.severity,
+        after_val = excluded.after_val, outcome = excluded.outcome;
+  if v_failed > 0 then
+    raise warning 'DATA PASS: % area(s) or item(s) failed and were rolled back; see the WARNINGs above and the audit row.', v_failed;
+  end if;
+end aud $$;
+
+/* ========================================================= self-check === */
+
+/* What the audit found blank is no longer blank. Live data that differs from
+   the audit is said, never refused: every finding is a NOTICE. The nightly
+   settlement is dry-run (rolled back) to say what the next night will raise. */
+do $$
+<<chk>>
+declare
+  v_n    integer;
+  v_op   uuid;
+  v_dry  jsonb;
+  v_err  text;
+  v_bad  text := '';
+begin
+  /* Beacon. */
+  select count(*) into v_n from public.order_items i join public.products p on p.id = i.product_id where p.partner_id = 'PTR-1009';
+  if v_n = 0 then v_bad := v_bad || ' Beacon orders;'; end if;
+  select count(*) into v_n from public.enquiries q where q.partner_id = 'PTR-1009';
+  if v_n = 0 then v_bad := v_bad || ' Beacon enquiries;'; end if;
+  select count(*) into v_n from public.partner_endpoints e where e.partner_id = 'PTR-1009';
+  if v_n = 0 then v_bad := v_bad || ' Beacon endpoints;'; end if;
+  select count(*) into v_n from public.disputes d where d.partner_id = 'PTR-1009' and d.kind = 'order';
+  if v_n = 0 then v_bad := v_bad || ' Beacon disputes;'; end if;
+  select count(*) into v_n from public.partner_messages m where m.partner_id = 'PTR-1009';
+  if v_n = 0 then v_bad := v_bad || ' Beacon messages;'; end if;
+  select count(*) into v_n from public.support_tickets t where t.partner_id = 'PTR-1009';
+  if v_n = 0 then v_bad := v_bad || ' Beacon tickets;'; end if;
+  select count(*) into v_n from public.refunds r where r.partner_id = 'PTR-1009';
+  if v_n = 0 then v_bad := v_bad || ' Beacon refunds;'; end if;
+  select count(*) into v_n from public.loyalty_ledger l where l.seller_id = 'PTR-1009';
+  if v_n = 0 then v_bad := v_bad || ' Beacon rewards;'; end if;
+  select count(*) into v_n from public.product_reviews r join public.products p on p.id = r.product_id where p.partner_id = 'PTR-1009';
+  if v_n = 0 then v_bad := v_bad || ' Beacon reviews;'; end if;
+  select count(*) into v_n from public.notification_preferences p where p.partner_id = 'PTR-1009';
+  if v_n = 0 then v_bad := v_bad || ' Beacon notification preferences;'; end if;
+  select count(*) into v_n from public.notification_log l where l.partner_id = 'PTR-1009';
+  if v_n = 0 then v_bad := v_bad || ' Beacon notification log;'; end if;
+  select count(*) into v_n from public.partner_users u where u.partner_id = 'PTR-1009';
+  if v_n < 2 then v_bad := v_bad || ' Beacon team of one;'; end if;
+  select count(*) into v_n from public.products p
+   where p.partner_id = 'PTR-1009' and p.status = 'live'
+     and not exists (select 1 from public.product_markets m where m.product_id = p.id and m.market_code = 'KE');
+  if v_n > 0 then v_bad := v_bad || ' Beacon live listings without Kenya;'; end if;
+
+  /* Harbourpoint. */
+  select count(*) into v_n from public.enquiries q where q.account_id = 'ENT-2014';
+  if v_n = 0 then v_bad := v_bad || ' Harbourpoint enquiries;'; end if;
+  select count(*) into v_n from public.number_resource r where r.account_id = 'ENT-2014';
+  if v_n = 0 then v_bad := v_bad || ' Harbourpoint numbers;'; end if;
+  select count(*) into v_n from public.enterprise_requisitions q where q.account_id = 'ENT-2014' and q.state = 'pending';
+  if v_n = 0 then v_bad := v_bad || ' Harbourpoint approvals queue;'; end if;
+  select count(*) into v_n from public.account_prices a where a.account_id = 'ENT-2014';
+  if v_n = 0 then v_bad := v_bad || ' Harbourpoint price book;'; end if;
+  select count(*) into v_n from public.account_preferences a where a.account_id = 'ENT-2014';
+  if v_n = 0 then v_bad := v_bad || ' Harbourpoint preferred seller;'; end if;
+  select count(*) into v_n from public.notification_preferences p
+    join public.enterprise_users u on u.user_id = p.user_id where u.account_id = 'ENT-2014';
+  if v_n = 0 then v_bad := v_bad || ' Harbourpoint notification preferences;'; end if;
+  select count(*) into v_n from public.enterprise_users u where u.account_id = 'ENT-2014';
+  if v_n < 2 then v_bad := v_bad || ' Harbourpoint team of one;'; end if;
+  select count(*) into v_n from public.enterprise_sessions s where s.account_id = 'ENT-2014';
+  if v_n = 0 then v_bad := v_bad || ' Harbourpoint sessions;'; end if;
+  select count(*) into v_n from public.orders o where o.account_id = 'ENT-2014' and o.cost_centre is null;
+  if v_n > 0 then v_bad := v_bad || ' Harbourpoint orders without a cost centre;'; end if;
+  select count(*) into v_n from public.enterprise_onboarding o
+   where o.account_id = 'ENT-2014' and o.state <> 'done' and o.due_on < current_date;
+  if v_n > 0 then v_bad := v_bad || ' Harbourpoint overdue onboarding step;'; end if;
+
+  /* The Kenyan shopper. */
+  select count(*) into v_n from public.number_resource r
+   where r.user_id = '7c9e1f42-3b8a-4d61-9e05-2a7f6b4c8d13' and r.state = 'assigned';
+  if v_n = 0 then v_bad := v_bad || ' Kenyan shopper number;'; end if;
+  select count(*) into v_n from public.esim_profile e where e.resource_id = 'ICCID-8925401000000000104';
+  if v_n = 0 then v_bad := v_bad || ' Kenyan shopper eSIM;'; end if;
+  select count(*) into v_n from public.identity_links l where l.user_id = '7c9e1f42-3b8a-4d61-9e05-2a7f6b4c8d13';
+  if v_n = 0 then v_bad := v_bad || ' Kenyan shopper network link;'; end if;
+
+  /* Risk, the calendar and the money. */
+  select count(*) into v_n from public.order_risk;
+  if v_n = 0 then v_bad := v_bad || ' order risk scores;'; end if;
+  select count(*) into v_n from public.orders o join public.order_risk r on r.order_id = o.id
+   where o.status = 'held' and r.band = 'hold';
+  if v_n = 0 then v_bad := v_bad || ' a held order;'; end if;
+  select count(*) into v_n from public.orders o where o.created_at >= timestamptz '2026-11-12 00:00:00+00';
+  if v_n = 0 then v_bad := v_bad || ' orders after 11 Nov;'; end if;
+  select count(*) into v_n from public.orders o
+   where o.created_at >= timestamptz '2026-11-12 00:00:00+00' and o.status in ('placed', 'in transit');
+  if v_n = 0 then v_bad := v_bad || ' recent orders still to fulfil;'; end if;
+  select count(*) into v_n from public.subscriptions s join public.products p on p.id = s.product_id
+   where s.status = 'active' and s.auto_renew and p.partner_id is not null and p.partner_id <> 'PTR-1009'
+     and s.next_renewal < current_date and (s.ends_at is null or s.ends_at > s.next_renewal);
+  if v_n > 0 then v_bad := v_bad || format(' %s seller-renewed subscriptions still past due;', v_n); end if;
+  select count(*) into v_n from public.refunds r where r.decided_on is null and r.sla_due >= current_date;
+  if v_n = 0 then v_bad := v_bad || ' no open refund on track;'; end if;
+  select count(*) into v_n from public.support_tickets t
+    join public.ticket_sla s on s.ticket_id = t.id
+   where t.status in ('new', 'open', 'escalated') and s.state in ('on_track', 'at_risk');
+  if v_n = 0 then v_bad := v_bad || ' no open ticket on track or at risk;'; end if;
+  select count(*) into v_n from public.subscription_charge c where c.bill_id is null and c.period_start < date '2026-12-01';
+  if v_n > 0 then v_bad := v_bad || format(' %s charges before December unbilled;', v_n); end if;
+  select count(*) into v_n from public.enterprise_invoices i
+   where i.issued >= date '2026-09-01'
+     and not exists (select 1 from public.einvoice_clearance x where x.doc_kind = 'enterprise_invoice' and x.doc_id = i.id);
+  if v_n > 0 then v_bad := v_bad || format(' %s invoices since September without clearance;', v_n); end if;
+  select count(*) into v_n from public.order_part p
+   where p.kind = 'shipped' and p.state = 'delivered' and p.delivered_on is null;
+  if v_n > 0 then v_bad := v_bad || format(' %s delivered parcels undated;', v_n); end if;
+  select count(*) into v_n from public.enterprise_invoices i where i.status = 'overdue';
+  if v_n <> 1 then v_bad := v_bad || format(' %s overdue invoices (one is meant);', v_n); end if;
+  select count(*) into v_n from public.withholding_certificate c
+   where c.period_end < current_date and c.status in ('filed', 'issued') and c.certificate_no is null;
+  if v_n > 0 then v_bad := v_bad || format(' %s certificates without a number;', v_n); end if;
+
+  /* Requirements, help, lists, leftovers. */
+  select count(*) into v_n from public.onboarding_requirement_versions v
+    join public.onboarding_requirement_sets s on s.id = v.set_id
+   where s.market <> 'default' and v.state = 'published';
+  if v_n = 0 then v_bad := v_bad || ' regional requirement sets;'; end if;
+  select count(*) into v_n from public.kb_faqs f where 'operator' = any (f.personas) and f.status = 'published';
+  if v_n = 0 then v_bad := v_bad || ' operator FAQs;'; end if;
+  select count(*) into v_n from public.reorder_lists r where r.account_id in ('ENT-2007', 'ENT-2012');
+  if v_n = 0 then v_bad := v_bad || ' reorder lists;'; end if;
+  select count(*) into v_n from public.loyalty_ledger l
+   where (l.member = 'LM-4001' and l.ref = 'RDM-01' and l.id like 'LTX-26%')
+      or (l.member = 'LM-4104' and l.ref = 'RDM-02' and l.id like 'LTX-RDX-1101-26%');
+  if v_n > 0 then v_bad := v_bad || ' loyalty loops still there;'; end if;
+  select count(*) into v_n from public.orders o
+   where o.account_id is null and o.user_id = 'd5a4012b-56dc-4ade-ab33-a00b55a5f32e'
+     and o.placed_date is null and o.vertical is null and coalesce(o.stage, 0) = 0;
+  if v_n > 0 then v_bad := v_bad || ' stub orders still there;'; end if;
+
+  if v_bad = '' then
+    raise notice 'DATA PASS SELF-CHECK: everything the audit found blank now has data.';
+  else
+    raise notice 'DATA PASS SELF-CHECK: still blank or not as the audit expected:%', v_bad;
+  end if;
+
+  /* The next night's settlement, dry-run and rolled back. */
+  select pr.id into v_op from public.profiles pr where pr.persona = 'operator' order by pr.id limit 1;
+  begin
+    if not public.is_scheduler() and v_op is not null then
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+    end if;
+    v_dry := public.settle_to_date(current_date);
+    raise exception using errcode = 'ZZ999', message = 'rolling the settlement dry run back';
+  exception
+    when sqlstate 'ZZ999' then null;
+    when others then v_err := sqlerrm;
+  end;
+  perform set_config('request.jwt.claims', null, true);
+  if v_err is not null then
+    raise notice 'DATA PASS SELF-CHECK: the settlement dry run failed: %', v_err;
+  else
+    raise notice 'DATA PASS SELF-CHECK: the next nightly settlement will raise % statement(s) (Sep to Nov for the monthly sellers), with % seller(s) failing and % orphan line group(s).',
+      coalesce(jsonb_array_length(v_dry -> 'today' -> 'statements'), 0),
+      coalesce(jsonb_array_length(v_dry -> 'today' -> 'failed'), 0),
+      coalesce(jsonb_array_length(v_dry -> 'today' -> 'orphan_lines'), 0);
+  end if;
+end chk $$;
+
+commit;
+
+notify pgrst, 'reload schema';
