@@ -1550,12 +1550,15 @@ begin
     join public.enterprise_billing b on b.account_id = a.id and b.credit_limit is not null
    where public.contract_in_force(a.id) is not null
      and not coalesce(a.reverse_charge, false) and not coalesce(a.tax_exempt, false)
+     and public.account_exposure_unconverted(a.id) = 0
      and exists (select 1 from public.enterprise_users u where u.account_id = a.id)
      and exists (select 1 from public.orders o join public.order_items i on i.order_id = o.id
                   join public.products p on p.id = i.product_id
                   where o.account_id = a.id and o.requisition_id is not null)
    order by a.id limit 1;
-  if v_acct is not null then
+  if v_acct is null then
+    raise notice 'SPEC 30 SELF-CHECK: no account has an agreement, a limit, a member, a past order and every open item convertible, so the dry runs below are skipped.';
+  else
     select u.id into v_user from public.enterprise_users u where u.account_id = v_acct order by u.sort_order, u.id limit 1;
     select i.product_id into v_prod
       from public.orders o join public.order_items i on i.order_id = o.id
