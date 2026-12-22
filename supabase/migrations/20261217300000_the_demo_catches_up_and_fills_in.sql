@@ -1004,8 +1004,7 @@ begin
      order by d.bill_id
   loop
     v_issue := (b.bill_month + interval '1 month')::date;
-    select pr.market into v_plan from (select null::numeric as market) pr;  -- placeholder reset
-    v_plan := 0;
+    v_plan := null;
     select cb.plan_charge into v_plan from public.consumer_bills cb
      where cb.user_id = b.user_id and cb.currency = b.currency
      order by cb.fx_as_of desc nulls last, cb.id desc limit 1;
@@ -1160,3 +1159,75 @@ exception when others then
   raise warning 'DATA PASS area 2c FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
   insert into dp_log (area, what, n) values ('2', 'FAILED (certificates): ' || sqlerrm, -1);
 end a2c $$;
+
+/* ===================================================== 3. e-invoicing === */
+
+/* Business invoices from September, and shopper bills from September, that
+   have no clearance are cleared as they would have been on the day they were
+   issued: through clear_einvoice, which applies each market's regime (India's
+   IRP returns an IRN, acknowledgement and signed QR; Kenya's eTIMS a control
+   unit number, serial and verification link; the UAE's Peppol a transmission
+   reference; an Indian shopper bill is recorded as not required). Signed in
+   as the marketplace, whose job clearing is. */
+do $$
+<<a3>>
+declare
+  d      record;
+  v_op   uuid;
+  v_res  jsonb;
+  v_inv  integer := 0;
+  v_bill integer := 0;
+  v_ok   integer := 0;
+  v_nr   integer := 0;
+  v_bad  integer := 0;
+begin
+  select pr.id into v_op from public.profiles pr where pr.persona = 'operator' order by pr.id limit 1;
+  if v_op is not null then
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+  end if;
+
+  for d in
+    select i.id, coalesce(i.market, a.market) as market, i.issued
+      from public.enterprise_invoices i
+      left join public.enterprise_accounts a on a.id = i.account_id
+     where i.issued >= date '2026-09-01'
+       and not exists (select 1 from public.einvoice_clearance x
+                        where x.doc_kind = 'enterprise_invoice' and x.doc_id = i.id)
+     order by i.issued, i.id
+  loop
+    v_res := public.clear_einvoice('enterprise_invoice', d.id, d.market, 'b2b',
+                                   (d.issued + time '09:00') at time zone 'UTC');
+    v_inv := v_inv + 1;
+    if v_res ->> 'status' = 'cleared' then v_ok := v_ok + 1;
+    elsif v_res ->> 'status' = 'not-required' then v_nr := v_nr + 1;
+    else v_bad := v_bad + 1; end if;
+  end loop;
+
+  for d in
+    select cb.id, cb.market, to_date(cb.issued, 'DD Mon YYYY') as issued
+      from public.consumer_bills cb
+     where to_date(cb.issued, 'DD Mon YYYY') >= date '2026-09-01'
+       and not exists (select 1 from public.einvoice_clearance x
+                        where x.doc_kind = 'consumer_bill' and x.doc_id = cb.id)
+     order by 3, cb.id
+  loop
+    v_res := public.clear_einvoice('consumer_bill', d.id, d.market, 'b2c',
+                                   (d.issued + time '09:00') at time zone 'UTC');
+    v_bill := v_bill + 1;
+    if v_res ->> 'status' = 'cleared' then v_ok := v_ok + 1;
+    elsif v_res ->> 'status' = 'not-required' then v_nr := v_nr + 1;
+    else v_bad := v_bad + 1; end if;
+  end loop;
+
+  perform set_config('request.jwt.claims', null, true);
+  raise notice 'DATA PASS 3 (e-invoicing): % business invoices (the audit found 31) and % shopper bills sent: % cleared, % recorded as not required, % not cleared.',
+    v_inv, v_bill, v_ok, v_nr, v_bad;
+  insert into dp_log (area, what, n) values
+    ('3', 'business invoices cleared or recorded', v_inv),
+    ('3', 'shopper bills cleared or recorded', v_bill),
+    ('3', 'documents not cleared', v_bad);
+exception when others then
+  perform set_config('request.jwt.claims', null, true);
+  raise warning 'DATA PASS area 3 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
+  insert into dp_log (area, what, n) values ('3', 'FAILED: ' || sqlerrm, -1);
+end a3 $$;
