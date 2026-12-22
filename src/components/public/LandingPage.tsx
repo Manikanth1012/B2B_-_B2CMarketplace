@@ -41,14 +41,14 @@ export function LandingPage({ onNavigate, onAddToBasket, onNotifyMe }: {
     loadCategories().then(c => { if (live) setCategories(c) })
     /* Priced for the market too. A shopper who sees $18.00 before signing in
        and ₹1,599.00 after has been shown two different shops. */
-    Promise.all([loadCatalogue(), loadPriceBook(currencyCode), loadCopyBook()])
+    Promise.all([loadCatalogue(market), loadPriceBook(currencyCode), loadCopyBook()])
       .then(([rows, prices, copy]) => {
         if (live) setCatalogue(repriceAll(rows, prices, currencyCode, copy))
       })
     /* The currency is a dependency: without it this closes over the first one
        it saw and the page keeps showing that market's prices forever. */
     return () => { live = false }
-  }, [currencyCode])
+  }, [currencyCode, market])
 
   return (
     <>

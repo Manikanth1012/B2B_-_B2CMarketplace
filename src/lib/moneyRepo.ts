@@ -17,7 +17,7 @@ import type { Loaded } from './loaded'
 import { wasPriceFor, describeIn } from './money'
 import type { Currency, Rate, Market, MarketCurrency } from './money'
 import type { Product } from '../types'
-import type { BookRow, PartnerMarket } from './marketPricing'
+import type { BookRow, PartnerMarket, MarketReach, ProductMarketRow } from './marketPricing'
 import type { Finding } from './marketAdmin'
 
 export interface PriceRow {
@@ -242,6 +242,37 @@ export async function loadPartnerMarkets(partnerId?: string): Promise<PartnerMar
   if (partnerId) q = q.eq('partner_id', partnerId)
   const { data } = await q
   return (data ?? []) as PartnerMarket[]
+}
+
+/** Every row of a read, a thousand at a time (PostgREST's own page size). */
+async function everyRow<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
+  const out: T[] = []
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await page(from, from + 999)
+    if (error) throw new Error(error.message)
+    out.push(...(data ?? []))
+    if ((data ?? []).length < 1000) return out
+  }
+}
+
+/**
+ * What a shelf needs to know about where each product may be sold:
+ * `product_markets`, `partner_markets`, which currencies each product is
+ * priced in, and what each market takes. All readable signed out. Throws on a
+ * failed read: a shelf filtered on half the facts is a wrong shelf.
+ */
+export async function loadMarketReach(): Promise<MarketReach> {
+  const [listed, grants, prices, accepted] = await Promise.all([
+    everyRow<ProductMarketRow>((a, b) => supabase.from('product_markets').select('product_id, market_code')
+      .order('product_id').order('market_code').range(a, b)),
+    everyRow<PartnerMarket>((a, b) => supabase.from('partner_markets').select('*')
+      .order('partner_id').order('market_code').range(a, b)),
+    everyRow<Pick<BookRow, 'product_id' | 'currency'>>((a, b) => supabase.from('product_prices').select('product_id, currency')
+      .order('product_id').order('currency').range(a, b)),
+    everyRow<MarketCurrency>((a, b) => supabase.from('market_currencies').select('*')
+      .order('market_code').order('currency').range(a, b)),
+  ])
+  return { listed, grants, prices, accepted }
 }
 
 export interface WriteResult { ok: boolean; reason?: string }

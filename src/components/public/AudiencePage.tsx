@@ -103,7 +103,7 @@ export function AudiencePage({ page, onSignIn, onApply, onResumeApplication, onR
        and ₹1,599.00 after has been shown two different shops. */
     /* Categories are awaited too: the shelf is empty until both are in, and that
        must not flash "nothing here". */
-    Promise.all([loadCatalogue(), loadPriceBookResult(currencyCode), loadCopyBookResult(), loadCategories()])
+    Promise.all([loadCatalogue(market), loadPriceBookResult(currencyCode), loadCopyBookResult(), loadCategories()])
       .then(([rows, book, copy, cats]) => {
         if (!live) return
         setPriceError(!book.ok) /* copy only adds per-market wording; repriceAll falls back without it */
@@ -117,7 +117,7 @@ export function AudiencePage({ page, onSignIn, onApply, onResumeApplication, onR
     /* The currency is a dependency: without it this closes over the first one
        it saw and the page keeps showing that market's prices forever. */
     return () => { live = false }
-  }, [currencyCode, reloadKey])
+  }, [currencyCode, reloadKey, market])
 
   /* The same rows the operator's catalogue holds — name, seller, price, rating —
      narrowed to the categories this page covers and to what is actually live. */

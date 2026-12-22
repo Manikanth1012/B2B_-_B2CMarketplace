@@ -7,6 +7,7 @@ import { categoryDestination } from '../../lib/storefront'
 import { tileCount } from '../../lib/home'
 import { categoryIcon } from '../ui/categoryIcons'
 import { hasOpenTrap } from '../ui/useFocusTrap'
+import { useMarket } from '../../lib/MarketContext'
 
 /* The header's category panel. Read on first open rather than on every page,
    because most visitors never open it. Empty categories hide the panel's
@@ -21,12 +22,14 @@ export function DiscoverMenu({ onNavigate, onDone }: {
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const panelId = useId()
+  const { market } = useMarket()
 
   useEffect(() => {
     if (!open || categories) return
     loadCategories().then(setCategories)
-    loadCatalogue().then(setCatalogue)
-  }, [open, categories])
+    /* Counted for the shopper's market: a tile does not count listings this market cannot buy. */
+    loadCatalogue(market).then(setCatalogue)
+  }, [open, categories, market])
 
   useEffect(() => {
     if (!open) return

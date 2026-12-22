@@ -8,7 +8,8 @@
 import { bundleColumns } from './bundleLines'
 import { supabase } from './supabase'
 import { piiSource } from './piiRepo'
-import { loadPriceBook, loadCopyBook, describeIn } from './moneyRepo'
+import { loadPriceBook, loadCopyBook, describeIn, loadMarketReach } from './moneyRepo'
+import { businessShelf } from './marketPricing'
 import {
   needFor, policyNoteFor, validateDecision, validateRequisition, requisitionTotal, money,
   inPolicyMoney, policyMoneyFor,
@@ -18,7 +19,7 @@ import type {
   Subscription, Invoice, InvoiceLine, Check,
 } from './enterprise'
 import { currenciesOf , round2} from './money'
-import type { Rate, MarketCurrency } from './money'
+import type { Rate, MarketCurrency, Market } from './money'
 import type { EnterpriseRole } from './enterpriseAdmin'
 import type { Position as CreditPosition } from './credit'
 import {
@@ -615,8 +616,19 @@ export interface EnterpriseListing {
   preferred: 'product' | 'seller' | null
 }
 
+/** The account's market, so the shelf is the one that market may buy from.
+    RLS gives a buyer their own account only; the operator names one. */
+async function accountMarket(accountId?: string): Promise<Market | null> {
+  const q = supabase.from('enterprise_accounts').select('id, market')
+  const { data } = await (accountId ? q.eq('id', accountId) : q).maybeSingle()
+  const code = (data as { market?: string | null } | null)?.market
+  if (!code) return null
+  const { data: m } = await supabase.from('markets').select('*').eq('code', code).maybeSingle()
+  return (m ?? null) as Market | null
+}
+
 export async function loadEnterpriseCatalogue(currency: string, accountId?: string): Promise<EnterpriseListing[]> {
-  const [p, book, copy, ap, pf] = await Promise.all([
+  const [p, book, copy, ap, pf, market, reach] = await Promise.all([
     supabase.from('products').select('*')
       .contains('audiences', ['enterprise']).eq('status', 'live').order('sort_order'),
     loadPriceBook(currency),
@@ -624,7 +636,15 @@ export async function loadEnterpriseCatalogue(currency: string, accountId?: stri
     /* RLS gives a buyer its own account's rows only. */
     loadAccountPrices(accountId),
     loadPreferences(accountId),
+    accountMarket(accountId),
+    /* Where each product may be sold. Unread, nothing is offered rather than
+       everything: a shelf with another market's listings on it is wrong. */
+    loadMarketReach().catch(e => {
+      console.warn(`Where products may be sold did not load, so the shelf is empty (${e instanceof Error ? e.message : e}).`)
+      return null
+    }),
   ])
+  if (!reach) return []
   /* A failed read leaves the shelf at published prices and is said in the
      console rather than hidden. A missing table is not a failure: the repo
      already reads it as no rows. */
@@ -642,23 +662,21 @@ export async function loadEnterpriseCatalogue(currency: string, accountId?: stri
     fulfil: string | null; specs: Record<string, string> | null
     price_includes_tax: boolean | null
   }
-  return ((p.data ?? []) as Row[]).map(r => {
-    const priced = book.get(r.id)
-    const shelfCurrency = priced ? currency : 'USD'
-    const published = priced ? priced.price : Number(r.price)
-    /* Only a row in the shelf's own currency is discounted: the base-row
-       fallback is in other money, and nothing converts. */
-    const row = shelfCurrency === currency && account
+  /* Only what the account's market may buy, and only what is priced in the
+     shelf's own currency: a business account is never shown dollars for a
+     rupee shelf. It used to fall back to the base row in USD. */
+  return businessShelf((p.data ?? []) as Row[], market, currency, reach).filter(r => book.has(r.id)).map(r => {
+    const priced = book.get(r.id)!
+    const published = priced.price
+    const row = account
       ? inForce(prices, { account_id: account, product_id: r.id, currency }, today) : null
-    const charged = shelfPrice(published, priced ? priced.floor_price : null, row)
+    const charged = shelfPrice(published, priced.floor_price, row)
     return {
       id: r.id, name: r.name, category_id: r.category_id, sub_category: r.sub_category,
       seller: r.seller, partner_id: r.partner_id,
-      /* The book's figure, or the base row if the book does not price it there.
-         Converting on the spot would put an unrounded number on a shelf beside
-         chosen ones — the same rule `reprice` follows for the storefront. */
+      /* The book's figure in the shelf's currency; never converted. */
       price: row ? charged.price : published,
-      currency: shelfCurrency,
+      currency,
       model: r.model, unit: r.unit,
       rating: Number(r.rating ?? 0), reviews: Number(r.reviews ?? 0),
       stock: r.stock,

@@ -252,7 +252,7 @@ export function sellableIn(
   product: { id: string; partner_id: string | null },
   market: Market,
   grants: readonly PartnerMarket[],
-  rows: readonly BookRow[],
+  rows: readonly Pick<BookRow, 'product_id' | 'currency'>[],
   accepted: readonly MarketCurrency[] = [],
 ): { ok: true; gaps: string[] } | { ok: false; reason: string } {
   if (product.partner_id !== null) {
@@ -270,4 +270,60 @@ export function sellableIn(
   if (!priced.has(wanted[0])) return { ok: false, reason: `No ${wanted[0]} price set.` }
 
   return { ok: true, gaps: wanted.slice(1).filter(c => !priced.has(c)) }
+}
+
+/* ------------------------------------------------------- on the shelf --- */
+
+/** One row of `product_markets`: where a listing says it is sold. */
+export interface ProductMarketRow {
+  product_id: string
+  market_code: string
+}
+
+/** What deciding a shelf for a market needs, read once for the whole catalogue. */
+export interface MarketReach {
+  /** `product_markets`. A product with no rows here has not narrowed itself. */
+  listed: readonly ProductMarketRow[]
+  /** `partner_markets`. */
+  grants: readonly PartnerMarket[]
+  /** `product_prices`, as far as which currencies each product is priced in. */
+  prices: readonly Pick<BookRow, 'product_id' | 'currency'>[]
+  accepted: readonly MarketCurrency[]
+}
+
+/**
+ * The products a shelf in this market may offer.
+ *
+ * A listing that names its markets (`product_markets`) is offered only in
+ * those. Either way it must pass `sellableIn` — the seller approved and not
+ * suspended there, and a price in the market's default currency — so a
+ * listing that names none keeps exactly the rule `sellableIn` already states.
+ * That is what keeps a Kenya-only seller's listings off an Indian shelf.
+ */
+export function offeredIn<T extends { id: string; partner_id: string | null }>(
+  products: readonly T[], market: Market, reach: MarketReach,
+): T[] {
+  const listed = new Map<string, Set<string>>()
+  for (const r of reach.listed) listed.set(r.product_id, (listed.get(r.product_id) ?? new Set()).add(r.market_code))
+  const byProduct = new Map<string, Pick<BookRow, 'product_id' | 'currency'>[]>()
+  for (const r of reach.prices) byProduct.set(r.product_id, [...(byProduct.get(r.product_id) ?? []), r])
+  return products.filter(p => {
+    const where = listed.get(p.id)
+    if (where && !where.has(market.code)) return false
+    return sellableIn(p, market, reach.grants, byProduct.get(p.id) ?? [], reach.accepted).ok
+  })
+}
+
+/**
+ * A business account's shelf: what `offeredIn` allows in the account's market,
+ * and only what has a price of its own in the shelf's currency. A business
+ * account is never shown a price in another currency; a product the price book
+ * does not price there is left off rather than shown in dollars.
+ */
+export function businessShelf<T extends { id: string; partner_id: string | null }>(
+  products: readonly T[], market: Market | null, currency: string, reach: MarketReach,
+): T[] {
+  const priced = new Set(reach.prices.filter(r => r.currency === currency).map(r => r.product_id))
+  const inMarket = market ? offeredIn(products, market, reach) : products
+  return inMarket.filter(p => priced.has(p.id))
 }
