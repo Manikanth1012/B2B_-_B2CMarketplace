@@ -344,16 +344,15 @@ export interface StatementEnd {
 }
 
 /**
- * The statement a seller's notes may land on: their latest. The database
- * (`apply_settlement_adjustments`) refuses any other, because a later
- * statement has already read what an earlier one carried, and changing the
- * earlier one would pay the seller twice or never recover a debt. A running
- * period's open statement is the latest of all; otherwise the latest closed
- * one. Void statements do not count.
+ * The statement a seller's notes may land on: their latest, whatever its
+ * status (a running period's open statement included). The database
+ * (`apply_settlement_adjustments`) applies the same rule and refuses any
+ * other, because a later statement has already read what an earlier one
+ * carried, and changing the earlier one would pay the seller twice or never
+ * recover a debt. Void statements do not count.
  */
 export function latestStatement(statements: readonly StatementEnd[], partnerId: string): StatementEnd | null {
-  const mine = statements.filter(s => s.partner_id === partnerId && s.status !== 'void' && s.period_end)
-  const pick = (xs: StatementEnd[]) =>
-    xs.reduce<StatementEnd | null>((best, s) => (!best || s.period_end! > best.period_end! ? s : best), null)
-  return pick(mine.filter(s => s.status === 'open')) ?? pick(mine.filter(s => s.status !== 'open'))
+  return statements
+    .filter(s => s.partner_id === partnerId && s.status !== 'void' && s.period_end)
+    .reduce<StatementEnd | null>((best, s) => (!best || s.period_end! > best.period_end! ? s : best), null)
 }

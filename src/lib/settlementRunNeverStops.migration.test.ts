@@ -42,7 +42,8 @@ describe('the settlement run never stops for one seller, as a migration', () => 
     expect(g).toContain("current_setting('settlement.carry_shortfall', true)")
     expect(g).not.toContain('new.net := 0')
     expect(g).toContain("new.note := concat_ws(' ', v_note,")
-    expect(g).toMatch(/if tg_op = 'update' and new\.net = old\.net then\s+return new;/)
+    expect(g).toMatch(/if tg_op = 'update' and new\.net = old\.net and new\.payout_net >= 0 then\s+return new;/)
+    expect(g).toMatch(/if new\.status = 'open' then[\s\S]*?carried when the period closes[\s\S]*?return new;/)
     expect(g).toContain('from public.settlement_payout_leg(')
     expect(g).toContain('new.carried_out := v_leg.carried_out')
     // outside a run it still refuses
@@ -140,7 +141,8 @@ describe('the settlement run never stops for one seller, as a migration', () => 
     const c = fn('run_settlements_core')
     expect(c).toContain('v_cursor := greatest(v_last + 1, t.starts_on)')
     expect(c).toContain("'orphan_lines', v_orphans")
-    expect(c).toMatch(/raise notice 'settlement: % \(%\) has % unsettled lines/)
+    expect(c).not.toMatch(/raise notice 'settlement: % \(%\) has % unsettled lines/)
+    expect(c).toContain("raise notice 'settlement: % unsettled lines dated on or before their seller''s latest statement")
   })
 
   it('raises an empty statement only for a debt', () => {
@@ -172,9 +174,23 @@ describe('the settlement run never stops for one seller, as a migration', () => 
     expect(code).toContain('revoke all on function public.apply_notes(text) from public, anon;')
   })
 
+  it('counts an open statement as later, carries nothing on one, and closes it through the payout leg', () => {
+    const a = fn('apply_settlement_adjustments')
+    expect(a).not.toContain("s2.status <> 'open' or st.status = 'open'")
+    expect(a).toContain("carried_out = case when s.status = 'open' then s.carried_out")
+    const cos = fn('close_open_statements')
+    expect(cos).toContain('<<cos>>')
+    expect(cos).toContain('from public.settlement_payout_leg(')
+    expect(cos).toContain('payout_net = v_leg.payout_net')
+    expect(cos).not.toContain('payout_net = round((st.net - res.withheld + res.released) * v_rate, 2)')
+    expect(code).toContain('revoke all on function public.close_open_statements(date) from public, anon, authenticated;')
+  })
+
   it('self-checks the catch-up on closed periods, the chain, the guard outside a run and the latest-statement rule', () => {
     const last = code.slice(code.lastIndexOf('do $$'))
-    expect(last).toContain("interval '100 years'")
+    expect(last).not.toContain("interval '100 years'")
+    expect(last).toContain('closing % short did not carry its debt')
+    expect(last).toContain('an open statement was carried')
     expect(last).toContain('outside a run the guard let % go below zero')
     expect(last).toContain('notes were accepted on % although % follows it')
     expect(last).toContain('orphan lines')

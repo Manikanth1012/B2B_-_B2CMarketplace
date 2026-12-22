@@ -18,6 +18,8 @@ import { supabase } from './supabase'
 import { signIn, signOut } from './authRepo'
 import { chargesOver, netOff, buyProblem, outstanding, daysCharged } from './wholesale'
 import type { Purchase, Charge } from './wholesale'
+import { latestStatement } from './creditNotes'
+import type { StatementEnd } from './creditNotes'
 
 const OPERATOR = { email: 'anika.sharma@aventa.com', password: 'operator123' }
 const NIMBUS = { email: 'rajesh.kumar@nimbussensors.com', password: 'partner123' }
@@ -151,16 +153,33 @@ describe('what a partner buys, and how it comes off what they are owed', () => {
   /* `apply_notes` recomputed the adjustment from what was still outstanding, so
      a second call found nothing and reset it to zero. Every settlement run
      calls it, and runs are meant to be repeatable. */
+  /* Notes go on a seller's latest statement only, through `apply_notes` as
+     the operator (`apply_settlement_adjustments` is granted to no role), so
+     the pass is tried on the first seller whose latest statement can take one. */
   it('produces the same statement on a second pass as on the first', async () => {
+    await signIn(OPERATOR.email, OPERATOR.password)
+    const ends = await supabase.from('settlement_statements').select('id, partner_id, period_end, status')
+    expect(ends.error, ends.error?.message).toBeNull()
+    const rows = (ends.data ?? []) as StatementEnd[]
+    const sellers = [...new Set(rows.map(r => r.partner_id))].sort()
+    const target = sellers.map(p => latestStatement(rows, p))
+      .find(s => s && (s.status === 'pending' || s.status === 'open'))
+    expect(target, 'no seller has a latest statement that can take notes').toBeTruthy()
+    const id = target!.id
+
+    /* A first pass, so the second is the repeat being tested. */
+    const first = await supabase.rpc('apply_notes', { p_statement: id })
+    expect(first.error, first.error?.message).toBeNull()
+
     const before = await supabase.from('settlement_statements')
-      .select('net, adjustments, adjustment_detail').eq('id', 'ss-1002-202607').maybeSingle()
+      .select('net, adjustments, adjustment_detail').eq('id', id).maybeSingle()
     const b = before.data as Record<string, unknown>
 
-    const { error } = await supabase.rpc('apply_settlement_adjustments', { p_statement: 'ss-1002-202607' })
+    const { error } = await supabase.rpc('apply_notes', { p_statement: id })
     expect(error, error?.message).toBeNull()
 
     const after = await supabase.from('settlement_statements')
-      .select('net, adjustments, adjustment_detail').eq('id', 'ss-1002-202607').maybeSingle()
+      .select('net, adjustments, adjustment_detail').eq('id', id).maybeSingle()
     const a = after.data as Record<string, unknown>
     expect(Number(a.net), 'the net moved on a repeat pass').toBe(Number(b.net))
     expect(Number(a.adjustments), 'the adjustment moved on a repeat pass').toBe(Number(b.adjustments))
@@ -183,7 +202,7 @@ describe('what a partner buys, and how it comes off what they are owed', () => {
       expect(took ?? [], `${st.id} is under dispute and wholesale came off it anyway`).toEqual([])
 
       /* And a second pass does not quietly do it either. */
-      const { error } = await supabase.rpc('apply_settlement_adjustments', { p_statement: st.id })
+      const { error } = await supabase.rpc('apply_notes', { p_statement: st.id })
       expect(error, error?.message).toBeNull()
       const { data: after } = await supabase.from('partner_charge_recovery')
         .select('charge_id').eq('statement_id', st.id)

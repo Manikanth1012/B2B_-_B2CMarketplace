@@ -460,6 +460,13 @@ describe('latestStatement', () => {
     const rows = [st('ss-09', '2026-09-30', 'pending'), st('ss-10', '2026-10-31', 'pending'), st('ss-11', '2026-11-30', 'void'), st('x', '2026-12-31', 'pending', 'PTR-2')]
     expect(latestStatement(rows, 'PTR-1')?.id).toBe('ss-10')
   })
+  it('counts an open statement like any other: the later one is the latest', async () => {
+    const { latestStatement } = await import('./creditNotes')
+    const rows = [st('Q3', '2026-09-30', 'pending'), st('Q4', '2026-12-31', 'open'), st('Q2', '2026-06-30', 'approved')]
+    expect(latestStatement(rows, 'PTR-1')?.id).toBe('Q4')
+    expect(latestStatement([st('Q3', '2026-09-30', 'approved'), st('Q2', '2026-06-30', 'open')], 'PTR-1')?.id).toBe('Q3')
+  })
+
   it('is the running period’s open statement when there is one', async () => {
     const { latestStatement } = await import('./creditNotes')
     const rows = [st('Q3', '2026-09-30', 'pending'), st('Q4', '2026-12-31', 'open')]
