@@ -51,9 +51,38 @@ begin;
 
 /* ============================================ 0. before anything moves === */
 
-/* What a sample of real business users can read today, and how long the
-   business orders read takes under today's policy, so the self-check can
-   compare both after the policies are replaced. Runs as each user. */
+/* Business orders carry the business sign-in's user_id in the seeds
+   (20260801300000). The shopper's `owner_read_orders` (user_id = auth.uid())
+   is OR'ed with the business policy, so a user moved below the root would
+   still read every one of them. The business columns carry the facts:
+   `account_id` whose it is, `ordered_by` who ordered it. Nothing reads
+   `user_id` on a business order: the client reads them through
+   `account_read_orders`; loyalty, reviews and refunds read shoppers' orders;
+   risk scoring scores only orders with no account. So the data is fixed and
+   the shopper policies stay as they are. Done first, so the sample below
+   compares policies only. */
+do $$
+<<owner>>
+declare
+  v_o integer;
+  v_i integer;
+begin
+  update public.order_items i set user_id = null
+   where i.user_id is not null
+     and i.order_id in (select o.id from public.orders o where o.account_id is not null)
+     and i.user_id in (select pr.id from public.profiles pr where pr.persona = 'enterprise');
+  get diagnostics v_i = row_count;
+  update public.orders o set user_id = null
+   where o.account_id is not null and o.user_id is not null
+     and o.user_id in (select pr.id from public.profiles pr where pr.persona = 'enterprise');
+  get diagnostics v_o = row_count;
+  if v_o > 0 or v_i > 0 then
+    raise notice 'SPEC 31: % business orders and % of their lines no longer carry a business sign-in''s user_id (ordered_by and account_id say whose they are).', v_o, v_i;
+  end if;
+end owner $$;
+
+/* What a sample of real business users can read today, so the self-check can
+   compare it after the policies are replaced. Runs as each user. */
 do $$
 <<snap>>
 declare
@@ -62,16 +91,9 @@ declare
   v_ord    text;
   v_cc     text;
   v_sub    text;
-  v_n      integer;
-  v_i      integer;
-  v_t0     timestamptz;
-  v_ms     numeric;
-  v_plan   text;
-  v_line   text;
 begin
   create temp table if not exists s31_before (
-    user_id uuid primary key, account_id text, reqs text, ords text, ccs text, subs text,
-    orders_ms numeric, orders_plan text) on commit drop;
+    user_id uuid primary key, account_id text, reqs text, ords text, ccs text, subs text) on commit drop;
   truncate s31_before;
   if not public.is_scheduler() then
     raise notice 'SPEC 31: this session (%) is not the schedule''s, so nothing was sampled before the policies change.', session_user;
@@ -90,18 +112,9 @@ begin
     select md5(coalesce(string_agg(o.id::text, ',' order by o.id), '')) into v_ord from public.orders o;
     select md5(coalesce(string_agg(c.id, ',' order by c.id), '')) into v_cc from public.enterprise_cost_centres c;
     select md5(coalesce(string_agg(s.id, ',' order by s.id), '')) into v_sub from public.enterprise_subscriptions s;
-    v_t0 := clock_timestamp();
-    for v_i in 1..20 loop
-      select count(*) into v_n from public.orders;
-    end loop;
-    v_ms := round(extract(epoch from clock_timestamp() - v_t0) * 1000 / 20, 3);
-    v_plan := '';
-    for v_line in execute 'explain select count(*) from public.orders' loop
-      v_plan := v_plan || v_line || E'\n';
-    end loop;
     reset role;
-    insert into s31_before (user_id, account_id, reqs, ords, ccs, subs, orders_ms, orders_plan)
-    values (v_p.id, v_p.account_id, v_req, v_ord, v_cc, v_sub, v_ms, v_plan);
+    insert into s31_before (user_id, account_id, reqs, ords, ccs, subs)
+    values (v_p.id, v_p.account_id, v_req, v_ord, v_cc, v_sub);
   end loop;
   perform set_config('request.jwt.claims', null, true);
 end snap $$;
@@ -262,19 +275,70 @@ create trigger enterprise_units_tree_children after update of path on public.ent
 
 /* ====================================================== 2. the backfill === */
 
-/* One root per account, named after the company. */
-insert into public.enterprise_units (id, account_id, parent_id, name, code, created_by)
-select 'BU-' || a.id, a.id, null, left(btrim(a.company), 80), 'BU-' || a.id, 'migration 20261218100000'
-  from public.enterprise_accounts a
- where not exists (select 1 from public.enterprise_units u where u.account_id = a.id and u.parent_id is null)
-on conflict do nothing;
-
 create or replace function public.unit_root(p_account text)
 returns text language sql stable security definer set search_path = public as $$
   select u.id from public.enterprise_units u where u.account_id = p_account and u.parent_id is null
 $$;
 
 revoke all on function public.unit_root(text) from public, anon, authenticated;
+
+/* The account's root unit, made when it has none: `BU-<account id>`, named
+   after the company (the id when the company is blank). Idempotent; returns
+   the root's id, or null for an account that does not exist. */
+create or replace function public.ensure_unit_root(p_account text)
+returns text language plpgsql security definer set search_path = public as $$
+<<eur>>
+declare
+  v_root text;
+  v_name text;
+begin
+  v_root := public.unit_root(p_account);
+  if v_root is not null then
+    return v_root;
+  end if;
+  select left(coalesce(nullif(btrim(a.company), ''), a.id), 80) into v_name
+    from public.enterprise_accounts a where a.id = p_account;
+  if v_name is null then
+    return null;
+  end if;
+  insert into public.enterprise_units (id, account_id, parent_id, name, code, created_by)
+  values ('BU-' || p_account, p_account, null, v_name, 'BU-' || p_account, 'migration 20261218100000')
+  on conflict do nothing;
+  return public.unit_root(p_account);
+end eur $$;
+
+revoke all on function public.ensure_unit_root(text) from public, anon, authenticated;
+
+/* One root per account, named after the company. */
+do $$
+<<roots>>
+declare
+  v_a text;
+  v_r text;
+begin
+  for v_a in select a.id from public.enterprise_accounts a order by a.id loop
+    v_r := public.ensure_unit_root(v_a);
+  end loop;
+end roots $$;
+
+/* And every account made from now on gets one as it is made (an accepted
+   application, an operator, a seed), so its first person and cost centre
+   have somewhere to sit. */
+create or replace function public.enterprise_account_root()
+returns trigger language plpgsql security definer set search_path = public as $$
+<<ear>>
+declare
+  v_r text;
+begin
+  v_r := public.ensure_unit_root(new.id);
+  return null;
+end ear $$;
+
+revoke all on function public.enterprise_account_root() from public, anon, authenticated;
+
+drop trigger if exists enterprise_accounts_z_unit_root on public.enterprise_accounts;
+create trigger enterprise_accounts_z_unit_root after insert on public.enterprise_accounts
+  for each row execute function public.enterprise_account_root();
 
 alter table public.enterprise_users add column if not exists unit_id text;
 alter table public.enterprise_cost_centres add column if not exists unit_id text;
@@ -290,8 +354,8 @@ declare
 begin
   select count(*) into v_roots from public.enterprise_units u
    where u.parent_id is null and u.created_by = 'migration 20261218100000'
-     and not exists (select 1 from public.enterprise_users e where e.unit_id = u.id)
-     and not exists (select 1 from public.enterprise_cost_centres c where c.unit_id = u.id);
+     and not exists (select 1 from public.enterprise_users e where e.unit_id = u.id and e.account_id = u.account_id)
+     and not exists (select 1 from public.enterprise_cost_centres c where c.unit_id = u.id and c.account_id = u.account_id);
   update public.enterprise_users u set unit_id = public.unit_root(u.account_id) where u.unit_id is null;
   get diagnostics v_users = row_count;
   update public.enterprise_cost_centres c set unit_id = public.unit_root(c.account_id) where c.unit_id is null;
@@ -356,7 +420,7 @@ begin
       select u.unit_id into v_unit from public.enterprise_users u
        where u.id = new.invited_by and u.account_id = new.account_id;
     end if;
-    new.unit_id := coalesce(v_unit, public.unit_root(new.account_id));
+    new.unit_id := coalesce(v_unit, public.ensure_unit_root(new.account_id));
   end if;
   if tg_op = 'UPDATE' and new.unit_id is distinct from old.unit_id and new.cost_centre is not null then
     if not exists (select 1 from public.enterprise_cost_centres c
@@ -379,7 +443,7 @@ returns trigger language plpgsql security definer set search_path = public as $$
 <<ecu>>
 begin
   if new.unit_id is null then
-    new.unit_id := public.unit_root(new.account_id);
+    new.unit_id := public.ensure_unit_root(new.account_id);
   end if;
   return new;
 end ecu $$;
@@ -659,7 +723,10 @@ create policy "operator_read_enterprise_unit_log" on public.enterprise_unit_log 
 create policy "account_read_enterprise_unit_log" on public.enterprise_unit_log for select to authenticated
   using (account_id = public.current_account_id());
 
-/* Read only through the API: the calls below write. */
+/* Read only through the API: the calls below write. The operator_all
+   policies above are created as on every enterprise table, but with writes
+   revoked from authenticated they grant nothing through the API: support
+   repairs the tree in SQL, as the service role. */
 revoke all on public.enterprise_units from public, anon;
 revoke all on public.enterprise_unit_rules from public, anon;
 revoke all on public.enterprise_unit_log from public, anon;
@@ -711,6 +778,29 @@ create policy "account_read_order_items" on public.order_items
                and ((select public.my_scope_is_root())
                     or o.cost_centre = any ((select public.my_cost_centre_scope()))
                     or o.ordered_by = (select public.my_member_id()))));
+
+/* The account's own policy and buying rules are the root's to change
+   (decision 3): a policy setter below the root changes only the units below
+   them. Copied from their latest definitions (20260801000000 for the
+   approval policy, 20261112100000 for the buying rules), with only
+   `(select my_scope_is_root())` added. `account_may_set_policy()` is left
+   alone, because the preferences policies use it too. */
+drop policy if exists "account_write_enterprise_approval_policy" on public.enterprise_approval_policy;
+create policy "account_write_enterprise_approval_policy" on public.enterprise_approval_policy
+  for update to authenticated
+  using (account_id = current_account_id()
+         and exists (select 1 from enterprise_users u
+                      where u.user_id = auth.uid() and u.role = 'procurement-lead')
+         and (select public.my_scope_is_root()))
+  with check (account_id = current_account_id());
+
+drop policy if exists "account_insert_enterprise_buying_rules" on public.enterprise_buying_rules;
+drop policy if exists "account_update_enterprise_buying_rules" on public.enterprise_buying_rules;
+create policy "account_insert_enterprise_buying_rules" on public.enterprise_buying_rules for insert to authenticated
+  with check (account_id = current_account_id() and account_may_set_policy() and (select public.my_scope_is_root()));
+create policy "account_update_enterprise_buying_rules" on public.enterprise_buying_rules for update to authenticated
+  using (account_id = current_account_id() and account_may_set_policy() and (select public.my_scope_is_root()))
+  with check (account_id = current_account_id() and account_may_set_policy() and (select public.my_scope_is_root()));
 
 drop policy if exists "account_read_enterprise_cost_centres" on public.enterprise_cost_centres;
 create policy "account_read_enterprise_cost_centres" on public.enterprise_cost_centres
@@ -884,8 +974,8 @@ begin
 
   /* Spec 31: within the manager's own subtree, both where they are and where they go. */
   if tg_op = 'UPDATE' and old.id <> me.id and not public.unit_in_subtree(old.unit_id, me.unit_id) then
-    raise exception '% sits in %, which is outside % — you manage people in % and the units below it.',
-      old.name, public.unit_label(old.unit_id), public.unit_label(me.unit_id), public.unit_label(me.unit_id);
+    raise exception 'That person sits in %, which is outside % — you manage people in % and the units below it.',
+      public.unit_label(old.unit_id), public.unit_label(me.unit_id), public.unit_label(me.unit_id);
   end if;
   if new.unit_id is not null and not public.unit_in_subtree(new.unit_id, me.unit_id) then
     raise exception '% is outside % — you can place people only in % and the units below it.',
@@ -1469,6 +1559,150 @@ update public.notification_rules
  where id = 'NR-B1' and event_id = 'approval.pending'
    and audience is distinct from 'Finance and IT approvers whose units cover the requisition';
 
+/* `place_requisition_order`, copied from its latest definition
+   (20261217100000_pay_on_account.sql, spec 30). Spec 31 changes only the
+   caller check after the requisition is read: it had none, so any signed-in
+   user could place any approved requisition's order and learn its
+   reference. The app calls it as the decider, who is in scope. */
+create or replace function public.place_requisition_order(p_req_id text)
+returns text language plpgsql security definer
+set search_path to 'public', 'extensions' as $$
+<<pro>>
+declare
+  req      record;
+  prod     record;
+  acct     record;
+  rate     numeric;
+  ref      text;
+  oid      uuid;
+  sub      numeric;
+  tax      numeric;
+  extant   text;
+  v_by_line boolean;
+  v_sum    numeric;
+  v_seller text;
+  v_bad    text;
+begin
+  select * into req from enterprise_requisitions where id = p_req_id;
+  if req.id is null then raise exception 'No such requisition.'; end if;
+  /* Spec 31: the schedule, the service role and the marketplace place any
+     order; a business user only their own account's, and only one in their
+     units, or one they raised or decided. Anybody else: 42501. */
+  if not (public.is_scheduler()
+          or coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role', '') = 'service_role'
+          or public.current_persona() is not distinct from 'operator') then
+    if public.current_persona() is distinct from 'enterprise'
+       or req.account_id is distinct from public.current_account_id()
+       or not (public.my_scope_is_root()
+               or req.cost_centre = any (public.my_cost_centre_scope())
+               or public.my_member_id() in (req.raised_by, req.decided_by)) then
+      raise exception using errcode = '42501',
+        message = format('Only the account that approved %s, inside the units it belongs to, places its order.', p_req_id);
+    end if;
+  end if;
+  if req.state <> 'approved' then
+    raise exception '% is %, so there is nothing to order.', req.id, req.state;
+  end if;
+
+  if coalesce(req.credit_hold, false) then
+    raise exception
+      '% is held on credit and cannot go to the seller yet. %',
+      req.id, coalesce(req.credit_note, 'Finance can release it against an early payment.');
+  end if;
+
+  /* Line by line when a bundle is on it (20261105200000), or when the header
+     names no product and the lines say what is being bought. */
+  v_by_line := exists (select 1 from enterprise_requisition_lines l
+                        where l.requisition_id = req.id and l.bundle_selection_id is not null)
+               or (req.product_id is null
+                   and exists (select 1 from enterprise_requisition_lines l
+                                where l.requisition_id = req.id));
+
+  if not v_by_line and req.product_id is null then
+    raise exception '% does not say what it is buying, so no order line can be written for it.', req.id;
+  end if;
+
+  select order_ref into extant from orders where requisition_id = req.id limit 1;
+  if extant is not null then
+    update enterprise_requisitions set order_ref = extant
+     where id = req.id and order_ref is distinct from extant;
+    return extant;
+  end if;
+
+  if v_by_line then
+    select string_agg(l.name, ', ' order by l.sort_order) into v_bad
+      from enterprise_requisition_lines l
+     where l.requisition_id = req.id and l.product_id is null;
+    if v_bad is not null then
+      raise exception '% has lines that name no listing (%), so no order line can be written for them.', req.id, v_bad;
+    end if;
+    select coalesce(sum(l.line_total), 0) into v_sum
+      from enterprise_requisition_lines l where l.requisition_id = req.id;
+    if v_sum is distinct from req.amount then
+      raise exception '% was approved for % but its lines add up to %, so it cannot be ordered as it stands.',
+        req.id, req.amount, v_sum;
+    end if;
+    select case when count(distinct p.seller) = 1 then min(p.seller) end into v_seller
+      from enterprise_requisition_lines l join products p on p.id = l.product_id
+     where l.requisition_id = req.id;
+  else
+    select * into prod from products where id = req.product_id;
+    v_seller := prod.seller;
+  end if;
+
+  select * into acct from enterprise_accounts where id = req.account_id;
+
+  select m.tax_rate into rate from markets m where m.code = coalesce(acct.market, 'IN');
+  rate := coalesce(rate, 0);
+
+  sub := round(req.amount / (1 + rate / 100), 2);
+  tax := round(req.amount - sub, 2);
+
+  ref := 'ORD-8821' || right(regexp_replace(req.id, '\D', '', 'g'), 2);
+  while exists (select 1 from orders where order_ref = ref) loop
+    ref := 'ORD-8821' || right(regexp_replace(req.id, '\D', '', 'g'), 2)
+           || '-' || substr(md5(clock_timestamp()::text), 1, 3);
+  end loop;
+
+  oid := gen_random_uuid();
+  insert into orders (
+    id, order_ref, status, total, subtotal, tax, discount, payment_method,
+    buyer_name, buyer_email, created_at, placed_date, seller, vertical,
+    failed, stage, stages, account_id, requisition_id, ordered_by,
+    cost_centre, po_ref, currency, market, tax_rate)
+  values (
+    oid, ref, 'placed', req.amount, sub, tax, 0, 'on_account',
+    acct.company, (select u.email from enterprise_users u where u.id = req.raised_by),
+    now(), to_char(now(), 'DD Mon YYYY'),
+    v_seller, req.vertical,
+    false, 1, array['Ordered', 'Approved', 'Packed', 'In transit', 'Delivered'],
+    req.account_id, req.id, req.raised_by,
+    req.cost_centre, req.po_ref, req.currency, coalesce(acct.market, 'IN'), rate);
+
+  if v_by_line then
+    /* Every line, in one insert, at the price the requisition was approved
+       at; the product's own name, as every order line carries. */
+    insert into order_items (id, order_id, product_id, product_name, price, quantity, fulfil, status,
+                             bundle_selection_id)
+    select gen_random_uuid(), oid, l.product_id, p.name, l.unit_price, l.quantity, 'pending', 'placed',
+           l.bundle_selection_id
+      from enterprise_requisition_lines l join products p on p.id = l.product_id
+     where l.requisition_id = req.id
+     order by l.sort_order, l.id;
+  else
+    /* The product's name, not the requisition's title (20260809250000). */
+    insert into order_items (id, order_id, product_id, product_name, price, quantity, fulfil, status)
+    values (gen_random_uuid(), oid, prod.id, prod.name,
+            round(req.amount / greatest(req.quantity, 1), 2), req.quantity, 'pending', 'placed');
+  end if;
+
+  update enterprise_requisitions set order_ref = ref where id = req.id;
+  return ref;
+end $$;
+
+revoke all on function public.place_requisition_order(text) from public, anon;
+grant execute on function public.place_requisition_order(text) to authenticated;
+
 /* ============================== 8. the reorder list and the reports === */
 
 /* `add_list_to_requisition`, copied from its only definition
@@ -1776,7 +2010,7 @@ drop function if exists public.report_requisition_approvals(jsonb);
 create function public.report_requisition_approvals(filters jsonb default '{}'::jsonb)
 returns table (month date, cost_centre text, approval text, state text, currency text,
                requisitions bigint, value numeric, decided bigint, median_days_to_decide numeric,
-               most_days_to_decide integer, unit text)
+               most_days_to_decide integer, unit text, unit_id text)
 language plpgsql stable security invoker set search_path = public as $$
 #variable_conflict use_column
 <<ra>>
@@ -1792,7 +2026,7 @@ begin
     select x.month, x.cc, x.need, x.state, x.cur, count(*)::bigint, sum(x.amount),
            count(*) filter (where x.days is not null)::bigint,
            round(percentile_cont(0.5) within group (order by x.days)::numeric, 1),
-           max(x.days)::integer, x.unit
+           max(x.days)::integer, x.unit, x.unit_id
       from (
         select date_trunc('month', r.raised_on)::date as month,
                coalesce(cc.name, 'No cost centre') as cc,
@@ -1800,7 +2034,7 @@ begin
                coalesce(r.currency, a.currency) as cur,
                r.amount,
                (r.decided_on - r.raised_on) as days,
-               un.name as unit
+               un.name as unit, un.id as unit_id
           from public.enterprise_requisitions r
           left join public.enterprise_cost_centres cc on cc.id = r.cost_centre
           left join public.enterprise_units un on un.id = cc.unit_id
@@ -1810,7 +2044,7 @@ begin
            and (v_unit is null or v_unit = any (un.path))
       ) x
      where (v_currency is null or x.cur = v_currency)
-     group by x.month, x.cc, x.need, x.state, x.cur, x.unit
+     group by x.month, x.cc, x.need, x.state, x.cur, x.unit, x.unit_id
      order by x.month, x.cc, x.need, x.state, x.cur;
 end ra $$;
 
@@ -1853,6 +2087,7 @@ declare
   v_md5a    text;
   v_md5b    text;
   v_ms      numeric;
+  v_ms2     numeric;
   v_i       integer;
   v_t0      timestamptz;
   v_plan    text;
@@ -1915,6 +2150,7 @@ begin
       from public.enterprise_accounts a
       left join public.enterprise_approval_policy p on p.account_id = a.id
       left join public.enterprise_buying_rules b on b.account_id = a.id
+     where not exists (select 1 from public.enterprise_unit_rules r where r.unit_id = public.unit_root(a.id))
   loop
     select * into v_eff from public.unit_rules_for(public.unit_root(v_row.id));
     if v_eff.threshold is distinct from v_row.threshold or v_eff.security_signoff is distinct from v_row.sec
@@ -1923,6 +2159,16 @@ begin
       raise exception 'the root of % does not carry the account''s own rules', v_row.id;
     end if;
   end loop;
+  select count(*) into v_n from public.enterprise_accounts a
+   where exists (select 1 from public.enterprise_unit_rules r where r.unit_id = public.unit_root(a.id));
+  if v_n > 0 then
+    raise notice 'SPEC 31 SELF-CHECK: % accounts have rules on their root unit (a root policy setter may tighten there), so their roots were not compared with the account policy.', v_n;
+  end if;
+  /* No business order carries a business sign-in's user_id (section 0). */
+  select count(*) into v_n from public.orders o
+   where o.account_id is not null
+     and o.user_id in (select pr.id from public.profiles pr where pr.persona = 'enterprise');
+  if v_n > 0 then raise exception '% business orders still carry a business sign-in''s user_id', v_n; end if;
   select count(*) filter (where r.need <> public.need_minimum(r.amount, r.vertical, p.threshold, p.security_signoff)),
          count(*) filter (where not public.need_covers(r.need, public.need_minimum(r.amount, r.vertical, p.threshold, p.security_signoff)))
     into v_n, v_m
@@ -1942,30 +2188,43 @@ begin
     select md5(coalesce(string_agg(o.id::text, ',' order by o.id), '')) into v_md5b from public.orders o;
     select md5(coalesce(string_agg(c.id, ',' order by c.id), '')) into v_txt from public.enterprise_cost_centres c;
     select md5(coalesce(string_agg(s.id, ',' order by s.id), '')) into v_err from public.enterprise_subscriptions s;
-    v_t0 := clock_timestamp();
-    for v_i in 1..20 loop
-      select count(*) into v_n from public.orders;
-    end loop;
-    v_ms := round(extract(epoch from clock_timestamp() - v_t0) * 1000 / 20, 3);
     v_plan := '';
     for v_line in execute 'explain select count(*) from public.orders' loop
       v_plan := v_plan || v_line || E'\n';
     end loop;
     reset role;
+    /* Indicative only: the old business predicate (as the migration, no RLS)
+       and the new policy (as the user), one after the other on a warm cache,
+       five times each. */
+    select count(*) into v_k from public.orders o where o.account_id = v_row.account_id;
+    v_ms := 0;
+    v_ms2 := 0;
+    for v_i in 1..5 loop
+      v_t0 := clock_timestamp();
+      select count(*) into v_k from public.orders o where o.account_id = v_row.account_id;
+      v_ms := v_ms + extract(epoch from clock_timestamp() - v_t0) * 1000;
+      set local role authenticated;
+      v_t0 := clock_timestamp();
+      select count(*) into v_n from public.orders;
+      v_ms2 := v_ms2 + extract(epoch from clock_timestamp() - v_t0) * 1000;
+      reset role;
+    end loop;
     perform set_config('request.jwt.claims', null, true);
     if v_md5a <> v_row.reqs or v_md5b <> v_row.ords or v_txt <> v_row.ccs or v_err <> v_row.subs then
       raise exception 'sign-in % on % reads different requisitions, orders, cost centres or subscriptions than before the migration',
         v_row.user_id, v_row.account_id;
     end if;
-    raise notice 'SPEC 31 ORDERS READ TIMING (%, %): % ms before, % ms after, % orders visible. Plan after: %',
-      v_row.account_id, v_row.user_id, v_row.orders_ms, v_ms, v_n, v_plan;
+    raise notice 'SPEC 31 ORDERS READ TIMING, indicative (%, %): old predicate % ms, new policy % ms (average of 5, warm), % orders visible. Plan: %',
+      v_row.account_id, v_row.user_id, round(v_ms / 5, 3), round(v_ms2 / 5, 3), v_n, v_plan;
   end loop;
 
   /* ---- the fixture account: one with a policy and roles to build the cases with ---- */
   select a.id, a.currency, a.market into v_acct, v_cur, v_mkt
     from public.enterprise_accounts a
    where exists (select 1 from public.enterprise_approval_policy p where p.account_id = a.id)
-     and exists (select 1 from public.enterprise_roles r where r.account_id = a.id and r.can_set_policy and r.can_manage_users and r.approves_finance and r.can_raise)
+     and public.contract_in_force(a.id) is not null
+     and exists (select 1 from public.enterprise_roles r where r.account_id = a.id and r.can_set_policy and r.can_manage_users and r.approves_finance and r.can_raise
+                   and (r.approve_limit is null or r.approve_limit >= 600))
      and exists (select 1 from public.enterprise_roles r where r.account_id = a.id and r.approves_finance and not r.can_manage_users and not r.can_set_policy)
      and exists (select 1 from public.enterprise_roles r where r.account_id = a.id and r.can_raise and not r.approves_finance and not r.approves_it and not r.can_manage_users and not r.can_set_policy)
    order by a.id limit 1;
@@ -1975,7 +2234,9 @@ begin
     return;
   end if;
   select r.id into v_lead from public.enterprise_roles r
-   where r.account_id = v_acct and r.can_set_policy and r.can_manage_users and r.approves_finance and r.can_raise order by r.sort_order, r.id limit 1;
+   where r.account_id = v_acct and r.can_set_policy and r.can_manage_users and r.approves_finance and r.can_raise
+     and (r.approve_limit is null or r.approve_limit >= 600)
+   order by r.sort_order, r.id limit 1;
   select r.id into v_fin from public.enterprise_roles r
    where r.account_id = v_acct and r.approves_finance and not r.can_manage_users and not r.can_set_policy order by r.sort_order, r.id limit 1;
   select r.id into v_buy from public.enterprise_roles r
@@ -2039,6 +2300,34 @@ begin
       raise notice 'SPEC 31 SELF-CHECK: the fixtures could not be set up on % on live data (%), so checks 4 to 13 did not run.', v_acct, sqlerrm;
       raise exception using errcode = 'ZZ999', message = 'setup fault';
     end setup;
+
+    /* ---- 1b. a new account gets a root, and its first person and cost centre sit in it ---- */
+    perform set_config('request.jwt.claims', null, true);
+    <<t_new>>
+    begin
+      insert into public.enterprise_accounts
+      select (jsonb_populate_record(null::public.enterprise_accounts,
+                to_jsonb(a) || jsonb_build_object('id', 'ENT-ZZ31', 'company', 'ZZ31 New account'))).*
+        from public.enterprise_accounts a where a.id = v_acct;
+      v_ok := true;
+    exception when others then
+      v_ok := false;
+      v_err := sqlerrm;
+    end t_new;
+    if not v_ok then
+      raise notice 'SPEC 31 SELF-CHECK: a new account could not be made on live data (%), so check 1b did not run.', v_err;
+    else
+      select count(*) into v_n from public.enterprise_units u where u.account_id = 'ENT-ZZ31' and u.parent_id is null;
+      if v_n <> 1 then raise exception 'a new account has % root units', v_n; end if;
+      insert into public.enterprise_cost_centres (id, account_id, name, owner, quarter, cap_quarter)
+      values ('CC-ZZ31-NEW', 'ENT-ZZ31', 'ZZ31 First', 'Self-check', '2026-Q4', 100);
+      insert into public.enterprise_users (id, account_id, name, email, title, role, status, sort_order)
+      values ('EU-ZZ31-NEW', 'ENT-ZZ31', 'ZZ31 First', 'eu-zz31-new@selfcheck.invalid', 'Self-check', v_buy, 'invited', 9939);
+      if (select c.unit_id from public.enterprise_cost_centres c where c.id = 'CC-ZZ31-NEW') is distinct from 'BU-ENT-ZZ31'
+         or (select u.unit_id from public.enterprise_users u where u.id = 'EU-ZZ31-NEW') is distinct from 'BU-ENT-ZZ31' then
+        raise exception 'a new account''s first person or cost centre did not go to its root';
+      end if;
+    end if;
 
     /* ---- 4. root > division > region > site, and the four refusals ---- */
     perform set_config('request.jwt.claims', json_build_object('sub', v_uP, 'role', 'authenticated')::text, true);
@@ -2221,7 +2510,7 @@ begin
     reset role;
     perform set_config('request.jwt.claims', null, true);
     if not v_ok then
-      raise notice 'SPEC 31 SELF-CHECK: a requisition within scope could not be raised on % on live data (%), so checks 6 to 9 did not run.', v_acct, v_err;
+      raise notice 'SPEC 31 SELF-CHECK: a requisition within scope could not be raised on % on live data (%), so checks 6 to 13 did not run.', v_acct, v_err;
       raise exception using errcode = 'ZZ999', message = 'raise fault';
     end if;
 
@@ -2269,10 +2558,21 @@ begin
     if not v_ok or v_err not like '%your approvals cover%' then
       raise exception 'an approver in a sibling unit was not refused (%)', v_err;
     end if;
-    perform set_config('request.jwt.claims', json_build_object('sub', v_uQ, 'role', 'authenticated')::text, true);
-    update public.enterprise_requisitions r set state = 'declined', decision_note = 'ZZ31' where r.id = 'REQ-ZZ31-3';
-    perform set_config('request.jwt.claims', json_build_object('sub', v_uP, 'role', 'authenticated')::text, true);
-    update public.enterprise_requisitions r set state = 'declined', decision_note = 'ZZ31' where r.id = 'REQ-ZZ31-5';
+    <<t_dec>>
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', v_uQ, 'role', 'authenticated')::text, true);
+      update public.enterprise_requisitions r set state = 'declined', decision_note = 'ZZ31' where r.id = 'REQ-ZZ31-3';
+      perform set_config('request.jwt.claims', json_build_object('sub', v_uP, 'role', 'authenticated')::text, true);
+      update public.enterprise_requisitions r set state = 'declined', decision_note = 'ZZ31' where r.id = 'REQ-ZZ31-5';
+    exception when others then
+      v_err := sqlerrm;
+      perform set_config('request.jwt.claims', null, true);
+      if v_err like '%your approvals cover%' then
+        raise exception 'an approver in the parent unit or at the root was refused for scope (%)', v_err;
+      end if;
+      raise notice 'SPEC 31 SELF-CHECK: the parent and root approvers could not decline on live data (%), so checks 7 to 13 did not run.', v_err;
+      raise exception using errcode = 'ZZ999', message = 'decide fault';
+    end t_dec;
     perform set_config('request.jwt.claims', null, true);
     select count(*) into v_n from public.enterprise_requisitions r
      where r.id in ('REQ-ZZ31-3', 'REQ-ZZ31-5') and r.state = 'declined';
@@ -2292,6 +2592,49 @@ begin
     end t_own;
     if not v_ok or v_err not like '%separation of duties%' then
       raise exception 'the raiser signed their own where the unit turns self-approval off (%)', v_err;
+    end if;
+
+    /* place_requisition_order: a sibling and another account are refused
+       (42501); the decider passes the caller check (and is then told there
+       is nothing to order, because it was declined). */
+    v_k := 0;
+    perform set_config('request.jwt.claims', json_build_object('sub', v_uA2, 'role', 'authenticated')::text, true);
+    <<t_p1>>
+    begin
+      v_txt := public.place_requisition_order('REQ-ZZ31-3');
+    exception when insufficient_privilege then
+      v_k := v_k + 1;
+    end t_p1;
+    select u.account_id into v_txt from public.enterprise_units u where u.id = v_other;
+    if v_txt is not null then
+      perform set_config('request.jwt.claims', null, true);
+      update public.profiles pr set account_id = v_txt where pr.id = v_uA2;
+      perform set_config('request.jwt.claims', json_build_object('sub', v_uA2, 'role', 'authenticated')::text, true);
+      <<t_p2>>
+      begin
+        v_txt := public.place_requisition_order('REQ-ZZ31-3');
+      exception when insufficient_privilege then
+        v_k := v_k + 1;
+      end t_p2;
+      perform set_config('request.jwt.claims', null, true);
+      update public.profiles pr set account_id = v_acct where pr.id = v_uA2;
+    else
+      v_k := v_k + 1;
+    end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', v_uQ, 'role', 'authenticated')::text, true);
+    v_ok := false;
+    <<t_p3>>
+    begin
+      v_txt := public.place_requisition_order('REQ-ZZ31-3');
+    exception when insufficient_privilege then
+      v_ok := false;
+      v_err := 'refused';
+    when others then
+      v_ok := true;
+    end t_p3;
+    perform set_config('request.jwt.claims', null, true);
+    if v_k <> 2 or not v_ok then
+      raise exception 'place_requisition_order let a sibling or another account in (% of 2 refused), or refused the decider (%)', v_k, v_ok;
     end if;
 
     /* ---- 8. RLS: a site buyer reads their subtree plus what they raised; a moved cost centre takes its rows ---- */
@@ -2383,6 +2726,22 @@ begin
       v_k := v_k + 1;
     end t_r2;
     if v_k <> 2 then raise exception 'a policy setter changed the rules of their own unit or one above it (% of 2 refused)', v_k; end if;
+    /* Nor the account's own policy or buying rules (decision 3). */
+    set local role authenticated;
+    v_k := 0;
+    <<t_pol>>
+    begin
+      update public.enterprise_approval_policy p set threshold = 999999 where p.account_id = v_acct;
+      get diagnostics v_n = row_count;
+      v_k := v_k + v_n;
+      update public.enterprise_buying_rules b set off_contract = 'reason' where b.account_id = v_acct;
+      get diagnostics v_n = row_count;
+      v_k := v_k + v_n;
+    exception when others then
+      null;
+    end t_pol;
+    reset role;
+    if v_k <> 0 then raise exception 'a policy setter below the root changed the account''s own policy or buying rules'; end if;
     v_res := public.save_unit_rules(v_s, '{"threshold": 400}'::jsonb);
     v_res := public.set_user_unit('EU-ZZ31-B', v_s2);
     v_res := public.set_user_unit('EU-ZZ31-B', v_s);

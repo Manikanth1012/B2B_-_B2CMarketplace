@@ -47,7 +47,7 @@ describe('business units migration', () => {
     expect(sql.match(/^begin;/gm)?.length).toBe(1)
     expect(sql.lastIndexOf("notify pgrst, 'reload schema';")).toBeGreaterThan(sql.lastIndexOf('<<chk>>'))
     const files = readdirSync(dir).filter(f => f.endsWith('.sql')).sort()
-    expect(files.indexOf(FILE)).toBe(files.indexOf('20261217100000_pay_on_account.sql') + 1)
+    expect(files.indexOf(FILE)).toBeGreaterThan(files.indexOf('20261217100000_pay_on_account.sql'))
   })
 
   it('builds the tree with one root, a stored path, four levels and the backfill', () => {
@@ -57,7 +57,7 @@ describe('business units migration', () => {
     expect(sql).toContain("lower(btrim(name))")
     expect(fn('enterprise_unit_tree')).toContain('new.path := v_parent.path || new.id;')
     expect(fn('enterprise_unit_tree')).toContain('new.id = any (v_parent.path)')
-    expect(sql).toContain("select 'bu-' || a.id, a.id, null, left(btrim(a.company), 80), 'bu-' || a.id")
+    expect(fn('ensure_unit_root')).toContain("values ('bu-' || p_account, p_account, null, v_name, 'bu-' || p_account")
     expect(sql).toContain('alter table public.enterprise_users alter column unit_id set not null;')
     expect(sql).toContain('alter table public.enterprise_cost_centres alter column unit_id set not null;')
     expect(sql).toContain('foreign key (unit_id, account_id) references public.enterprise_units (id, account_id)')
@@ -98,6 +98,46 @@ describe('business units migration', () => {
     expect(ra).toContain('group by x.month, x.cc, x.need, x.state, x.cur, x.unit')
     expect(ra).toContain('security invoker')
     expect(sp).toContain('security invoker')
+  })
+
+  it('gives every account a root, now and when it is made (fix round 1, C1)', () => {
+    const e = fn('ensure_unit_root')
+    expect(e).toContain("coalesce(nullif(btrim(a.company), ''), a.id)")
+    expect(e).toContain('on conflict do nothing;')
+    expect(sql).toContain('create trigger enterprise_accounts_z_unit_root after insert on public.enterprise_accounts')
+    expect(fn('enterprise_user_unit')).toContain('public.ensure_unit_root(new.account_id)')
+    expect(fn('enterprise_cost_centre_unit')).toContain('public.ensure_unit_root(new.account_id)')
+    expect(sql).not.toContain('left(btrim(a.company), 80)')
+    expect(read(FILE)).toContain('/* ---- 1b. a new account gets a root')
+  })
+
+  it('keeps the account policy and buying rules at the root (I1)', () => {
+    for (const name of ['account_write_enterprise_approval_policy', 'account_insert_enterprise_buying_rules', 'account_update_enterprise_buying_rules']) {
+      const at = sql.indexOf(`create policy "${name}"`)
+      expect(at, name).toBeGreaterThan(0)
+      expect(sql.slice(at, sql.indexOf(';', at))).toContain('(select public.my_scope_is_root())')
+    }
+    expect(sql).not.toMatch(/create or replace function public\.account_may_set_policy/)
+  })
+
+  it('takes the business sign-in off business orders, and checks it (I2)', () => {
+    expect(sql).toContain("where o.account_id is not null and o.user_id is not null")
+    expect(sql.indexOf('<<owner>>')).toBeLessThan(sql.indexOf('<<snap>>'))
+    expect(selfCheck).toContain("business orders still carry a business sign-in''s user_id")
+    expect(sql).not.toMatch(/(create|drop) policy[^;]*owner_read_orders/)
+  })
+
+  it('checks who places an order, on the latest copy of place_requisition_order (I5)', () => {
+    const before = previous('place_requisition_order')
+    expect(before.file).toBe('20261217100000_pay_on_account.sql')
+    const now = fn('place_requisition_order')
+    const check = now.slice(now.indexOf('  if not (public.is_scheduler()'), now.indexOf("places its order.', p_req_id);") + 40)
+    expect(check).toContain("errcode = '42501'")
+    expect(check).toContain('req.account_id is distinct from public.current_account_id()')
+    expect(check).toContain('public.my_member_id() in (req.raised_by, req.decided_by)')
+    const without = now.replace(now.slice(now.indexOf('  if not (public.is_scheduler()'), now.indexOf('  if req.state <>')), '')
+    expect(norm(without)).toBe(norm(before.body))
+    expect(selfCheck).toContain("place_requisition_order let a sibling or another account in")
   })
 
   it('keeps every check guard_requisition made, and adds scope, need on insert and the unit’s self-approval', () => {
@@ -175,7 +215,8 @@ describe('business units migration', () => {
     for (const name of fns) {
       const body = fn(name)
       if (body.includes('language plpgsql')) expect(body, `${name} has no label`).toMatch(/\$\$\s*<<\w+>>/)
-      if (!/need_minimum|need_covers/.test(name)) expect(body, `${name} is not security definer`).toContain('security definer set search_path = public')
+      /* place_requisition_order keeps spec 30's search_path ('public', 'extensions'). */
+      if (!/need_minimum|need_covers/.test(name)) expect(body, `${name} is not security definer`).toMatch(/security definer\s+set search_path (= public|to 'public', 'extensions')/)
     }
     expect([...sql.matchAll(/do \$\$\s*<<\w+>>/g)].length).toBe([...sql.matchAll(/do \$\$/g)].length)
     expect(sql).not.toMatch(/for \w+\.\w+ in /)
