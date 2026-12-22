@@ -881,3 +881,64 @@ exception when others then
   raise warning 'DATA PASS area 1g FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
   insert into dp_log (area, what, n) values ('1', 'FAILED (notifications): ' || sqlerrm, -1);
 end a1g $$;
+
+/* ====================================================== 4. order parts === */
+
+/* Every part that went anywhere says when, and a parcel says how: despatched
+   the day after the order and delivered two days later (never after today);
+   an activation is dated the day it came up. Only parts whose order already
+   reads what its parts say are touched, so the restate this fires changes no
+   order (a held or cancelled order is left exactly as it is). */
+do $$
+<<a4>>
+declare
+  v_ship integer := 0;
+  v_act  integer := 0;
+  v_left integer := 0;
+begin
+  update public.order_part pt
+     set despatched_on = coalesce(pt.despatched_on, least(o.created_at::date + 1, current_date)),
+         delivered_on  = case when pt.state in ('delivered', 'refunded')
+                              then coalesce(pt.delivered_on, least(o.created_at::date + 3, current_date))
+                              else pt.delivered_on end,
+         carrier       = coalesce(pt.carrier,
+                           case o.market when 'IN' then 'BlueDart' when 'KE' then 'G4S Courier' else 'Aramex' end),
+         tracking_ref  = coalesce(pt.tracking_ref,
+                           case o.market when 'IN' then 'BD' when 'KE' then 'G4S' else 'ARX' end
+                           || lpad((abs(hashtext(pt.id)) % 1000000000)::text, 9, '0'))
+    from public.orders o
+   where o.id = pt.order_id
+     and pt.kind = 'shipped'
+     and pt.state in ('in transit', 'delivered', 'refunded')
+     and (pt.despatched_on is null or pt.carrier is null or pt.tracking_ref is null
+          or (pt.state in ('delivered', 'refunded') and pt.delivered_on is null))
+     and o.created_at is not null
+     and o.status not in ('held', 'cancelled', 'awaiting_payment')
+     and o.status is not distinct from public.order_state_from_parts(o.id);
+  get diagnostics v_ship = row_count;
+
+  update public.order_part pt
+     set delivered_on = least(o.created_at::date, current_date)
+    from public.orders o
+   where o.id = pt.order_id
+     and pt.kind <> 'shipped'
+     and pt.state in ('active', 'delivered')
+     and pt.delivered_on is null
+     and o.created_at is not null
+     and o.status not in ('held', 'cancelled', 'awaiting_payment')
+     and o.status is not distinct from public.order_state_from_parts(o.id);
+  get diagnostics v_act = row_count;
+
+  select count(*) into v_left from public.order_part pt
+   where pt.state in ('in transit', 'delivered', 'active') and pt.despatched_on is null and pt.delivered_on is null;
+
+  raise notice 'DATA PASS 4 (order parts): % parcels dated with carrier and tracking, % activations dated; % parts that went somewhere still undated (their order does not read what its parts say).',
+    v_ship, v_act, v_left;
+  insert into dp_log (area, what, n) values
+    ('4', 'shipped parts dated with carrier and tracking', v_ship),
+    ('4', 'activated parts dated', v_act),
+    ('4', 'parts still undated (order and parts disagree)', v_left);
+exception when others then
+  raise warning 'DATA PASS area 4 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
+  insert into dp_log (area, what, n) values ('4', 'FAILED: ' || sqlerrm, -1);
+end a4 $$;
