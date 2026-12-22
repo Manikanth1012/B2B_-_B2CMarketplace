@@ -101,17 +101,48 @@ describe('pay on account migration', () => {
     expect(fn('open_subscription_invoice')).not.toContain('substring(')
   })
 
-  it('counts exposure once at each step, in the account currency', () => {
+  it('counts exposure once at each step, other currencies at the latest rate', () => {
+    const items = fn('account_exposure_items')
+    expect(items).toContain("i.status in ('open', 'overdue', 'disputed')")
+    expect(items).toContain('not coalesce(r.credit_hold, false)')
+    expect(items).toContain('not exists (select 1 from public.orders o where o.requisition_id = r.id)')
+    expect(items).toContain("o.payment_method = 'on_account'")
+    expect(items).toContain('o.invoice_id is null')
+    expect(items).toContain("not in ('cancelled', 'failed', 'refunded', 'awaiting_payment')")
+    expect(items).toContain('o.created_at >= public.billing_floor()')
+    expect(items).not.toContain('po_ref')
+    for (const t of ['i.total, coalesce(i.currency', 'r.amount, coalesce(r.currency', 'o.total, coalesce(o.currency']) {
+      expect(items).toContain(`public.fx_convert(${t}`)
+    }
     const ex = fn('account_exposure')
-    expect(ex).toContain("i.status in ('open', 'overdue', 'disputed')")
-    expect(ex).toContain('not coalesce(r.credit_hold, false)')
-    expect(ex).toContain('not exists (select 1 from public.orders o where o.requisition_id = r.id)')
-    expect(ex).toContain("o.payment_method = 'on_account'")
-    expect(ex).toContain('o.invoice_id is null')
-    expect(ex).toContain("not in ('cancelled', 'failed', 'refunded', 'awaiting_payment')")
-    expect(ex).not.toContain('po_ref')
-    for (const t of ['i.currency', 'r.currency', 'o.currency']) expect(ex).toContain(`coalesce(${t}, a.currency) = a.currency`)
+    expect(ex).toContain('sum(x.converted)')
+    const fx = fn('fx_convert')
+    expect(fx).toContain("f.base = 'usd' and f.quote = p_from and f.as_of <= p_on")
+    expect(fx).toContain('order by f.as_of desc limit 1')
+    expect(fx).toContain('return null;')
     expect(sql).toContain('grant execute on function public.account_exposure(text) to authenticated;')
+    expect(sql).toContain('grant execute on function public.account_exposure_unconverted(text) to authenticated;')
+  })
+
+  it('defines the billing floor once and reads it everywhere', () => {
+    expect(fn('billing_floor')).toContain("timestamptz '2026-08-01 00:00:00+00'")
+    expect(sql.match(/2026-08-01/g)?.length).toBe(1)
+    expect(fn('order_is_billable')).toContain('p_order.created_at >= public.billing_floor()')
+    expect(fn('settlement_line_account')).toContain('v_at < public.billing_floor()')
+    const before = previous('order_is_billable')
+    expect(norm(before.body.replace("timestamptz '2026-08-01 00:00:00+00'", 'public.billing_floor()'))).toBe(norm(fn('order_is_billable')))
+  })
+
+  it('never re-derives days to pay from the wording; a renewal keeps the previous figure', () => {
+    const f = fn('fill_contract_net_days')
+    expect(f).toMatch(/if new\.net_days is not null then\s+return new;/)
+    expect(f).toContain('v_prev := old.net_days;')
+    expect(f).toContain('order by (c.id = public.contract_in_force(new.account_id)) desc')
+    expect(f).not.toMatch(/new\.terms is distinct from old\.terms/)
+    const chk = sql.slice(sql.indexOf('<<chk>>'))
+    expect(chk).toContain("set terms = '2/10 net 30', net_days = 30")
+    expect(chk).toContain('moved net_days to % rather than keeping 30')
+    expect(chk).toContain('took % days rather than the previous contract')
   })
 
   it('keeps the position view\'s columns in order and adds five, as its caller', () => {
@@ -129,19 +160,36 @@ describe('pay on account migration', () => {
     expect(sql).toContain('alter view public.account_credit_position set (security_invoker = on);')
   })
 
-  it('holds for a refused band, then overdue (not disputed), then the limit, on insert too', () => {
+  it('holds for a refused band, then overdue (not disputed), then a missing rate, then the limit, on insert too', () => {
     const g = fn('guard_requisition_credit')
-    const a = g.indexOf("v_band = 'refused'"), b = g.indexOf('elsif v_od_id is not null'), c = g.indexOf('v_ex.total + new.amount > v_limit then')
+    const a = g.indexOf("v_band = 'refused'"), b = g.indexOf('elsif v_od_id is not null'),
+      c = g.indexOf('elsif v_norate is not null'), d = g.indexOf('v_ex.total + v_amt > v_limit then')
     expect(a).toBeGreaterThan(0)
     expect(b).toBeGreaterThan(a)
     expect(c).toBeGreaterThan(b)
+    expect(d).toBeGreaterThan(c)
     expect(g).toContain("i.status = 'overdue'")
     expect(g).not.toContain('disputed')
-    for (const r of ['refused_band', 'overdue', 'over_limit']) expect(g).toContain(`new.credit_hold_reason := '${r}'`)
+    expect(g).toContain('v_amt := public.fx_convert(new.amount, coalesce(new.currency, v_acur), v_acur);')
+    expect(g).not.toContain('v_ex.total + new.amount')
+    for (const r of ['refused_band', 'overdue', 'no_rate', 'over_limit']) expect(g).toContain(`new.credit_hold_reason := '${r}'`)
     expect(g).toContain('against a limit of %s. finance can release it against an early payment.')
     expect(sql).toMatch(/create trigger z_guard_requisition_credit\s+before insert or update on public\.enterprise_requisitions/)
-    expect(sql).toContain("check (credit_hold_reason is null or credit_hold_reason in ('refused_band', 'overdue', 'over_limit'))")
+    expect(sql).toContain("check (credit_hold_reason is null or credit_hold_reason in ('refused_band', 'overdue', 'no_rate', 'over_limit'))")
+    expect(sql).toContain("when nr.n > 0 then 'no_rate'")
     expect(sql).not.toMatch(/create or replace function public\.release_credit_hold\(/)
+  })
+
+  it('keeps orders before the floor off the receivable, and resolves an invoice-level fault', () => {
+    expect(fn('collect_on_invoice_paid')).toContain("where f.id = 'posting:' || new.id and f.resolved_at is null")
+    const chk = sql.slice(sql.indexOf('<<chk>>'))
+    expect(chk).toContain('from before the billing floor')
+    expect(chk).toContain('could not be reposted on live data')
+  })
+
+  it('writes the backfill audit row only when the run changed something', () => {
+    const bf = sql.slice(sql.indexOf('<<bf>>'), sql.indexOf('<<chk>>'))
+    expect(bf).toContain('if v_rewrote = 0 and v_held = 0 and v_posted = 0 and v_faults = 0 then')
   })
 
   it('posts orders on account to the receivable and collects on payment, by difference', () => {
@@ -195,9 +243,11 @@ describe('pay on account migration', () => {
       'a disputed invoice held an approval', 'was not held overdue', 'a refused band did not hold',
       'inserted already approved past the limit was not held', 'did not refuse a held requisition',
       'release_credit_hold did not place', 'was not counted once', 'counted twice or not at all',
-      'did not clear the exposure', 'in another currency was counted', 'a held requisition was counted',
+      'did not clear the exposure', 'was not counted at its rate', 'was not held no_rate', 'a held requisition was counted',
+      'did not refuse a requisition held for an overdue invoice', 'did not refuse a requisition held for a refused band',
+      'posted % to order.refund.account', 'a refund after payment left the bank', 'an invoice back from paid left the bank',
       'did not reach billing', 'account_net_days does not follow the contract', 'is due % rather than % days',
-      'no dr 1100 / cr 2010 posting', 'moved the bank by', 'collected % against % gross less refunds',
+      'no dr 1100 / cr 2010 posting', 'moved the bank by % and the receivable by', 'collected % against % gross less refunds',
       'a second post of a collected line posted again', 'do not balance after the repost',
       'the settlement run was changed', 'a settlement statement changed', 'the lines under a settlement statement changed',
       'exposure % % before, % after', 'charge no tax (reverse charge or exempt)',

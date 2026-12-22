@@ -61,8 +61,10 @@ Most of the parts already exist. They are not joined up, and the buyer sees none
 - *Reason:* each sum is counted once, at its current step: approved, then ordered, then invoiced. Exposure clears when the invoice is paid, whatever its `po_ref` says.
 - **Held requisitions:** not counted.
   - *Reason:* a held requisition sends no goods. Counting it would let one held requisition hold the next one too.
-- **Rows in another currency:** they are not counted. The self-check NOTICEs any it finds.
-  - *Reason:* an account trades in one currency (20260802270000), so such a row is a data problem to show, not a sum to convert.
+- **Rows in another currency (revised in review):** they are counted, converted into the account's currency at the latest `fx_rates` rate on or before today. The guard converts the requisition's own amount the same way. When a needed rate is missing, the approval is held with the reason `no_rate`: never refused, and never added unconverted. The self-check NOTICEs other-currency rows and any it could not convert.
+  - *Reason:* the "one currency per account" premise was overruled by 20260802470000/480000 (a business buys in any currency its market takes), so leaving those rows out would hide real trade from the limit.
+- **Orders before the billing floor (2026-08-01):** they are not counted in committed exposure and are not treated as on account in the ledger; they stay on clearing (1010). One definition, `billing_floor()`, is read by `order_is_billable`, `account_exposure` and the ledger.
+  - *Reason:* `order_is_billable` never invoices them, so they could never clear.
 - **The view:** `account_credit_position` keeps its columns in order and adds three:
   - `overdue_count`, `oldest_overdue_due`;
   - `net_days` (decision 4);
