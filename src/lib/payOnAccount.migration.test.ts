@@ -176,7 +176,7 @@ describe('pay on account migration', () => {
     expect(g).toContain('against a limit of %s. finance can release it against an early payment.')
     expect(sql).toMatch(/create trigger z_guard_requisition_credit\s+before insert or update on public\.enterprise_requisitions/)
     expect(sql).toContain("check (credit_hold_reason is null or credit_hold_reason in ('refused_band', 'overdue', 'no_rate', 'over_limit'))")
-    expect(sql).toContain("when nr.n > 0 or lim.o_no_rate then 'no_rate'")
+    expect(sql).toContain("when lim.o_no_rate or (nr.n > 0 and lim.o_limit is not null) then 'no_rate'")
     expect(sql).toContain("when lim.o_limit is not null and e.total >= lim.o_limit then 'over_limit'")
     expect(g).toContain('from public.account_credit_limit(new.account_id) l')
     expect(sql).not.toMatch(/create or replace function public\.release_credit_hold\(/)

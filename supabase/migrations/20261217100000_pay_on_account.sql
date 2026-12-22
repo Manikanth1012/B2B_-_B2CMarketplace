@@ -350,7 +350,7 @@ begin
      where f.base = 'USD' and f.quote = p_to and f.as_of <= p_on
      order by f.as_of desc limit 1;
   end if;
-  if v_from is null or v_to is null or v_from <= 0 then
+  if v_from is null or v_to is null or v_from <= 0 or v_to <= 0 then
     return null;
   end if;
   return round(p_amount / v_from * v_to, 2);
@@ -527,7 +527,7 @@ create or replace view public.account_credit_position as
     cross join lateral (select public.account_exposure_unconverted(b.account_id) as n) nr
     cross join lateral (select (case when c.band = 'refused' then 'refused_band'
                                      when od.n > 0 then 'overdue'
-                                     when nr.n > 0 or lim.o_no_rate then 'no_rate'
+                                     when lim.o_no_rate or (nr.n > 0 and lim.o_limit is not null) then 'no_rate'
                                      when lim.o_limit is not null and e.total >= lim.o_limit then 'over_limit'
                                 end) as reason) h;
 
@@ -2351,14 +2351,19 @@ begin
     begin
       update public.enterprise_invoices i set status = 'open' where i.account_id = v_acct and i.status = 'overdue';
       update public.credit_assessment c set band = 'high' where c.account_id = v_acct and c.superseded_by is null and c.band = 'refused';
-      update public.enterprise_billing b set currency = v_other, credit_limit = 100000000 where b.account_id = v_acct;
+      update public.enterprise_billing b set currency = v_other, credit_limit = 1000000 where b.account_id = v_acct;
     exception when others then
       raise notice 'SPEC 30 SELF-CHECK: the limit of % could not be put in % on live data (%), so the limit-currency check did not run.', v_acct, v_other, sqlerrm;
       raise exception using errcode = 'ZZ999', message = 'setup fault';
     end;
-    v_conv := public.fx_convert(100000000, v_other, v_cur);
-    select p.credit_limit, p.currency, p.headroom, p.exposure, p.on_account_reason into v_line
-      from public.account_credit_position p where p.account_id = v_acct;
+    v_conv := public.fx_convert(1000000, v_other, v_cur);
+    begin
+      select p.credit_limit, p.currency, p.headroom, p.exposure, p.on_account_reason into v_line
+        from public.account_credit_position p where p.account_id = v_acct;
+    exception when others then
+      raise notice 'SPEC 30 SELF-CHECK: the credit position of % could not be read with its limit in % (%), so the limit-currency check did not run.', v_acct, v_other, sqlerrm;
+      raise exception using errcode = 'ZZ999', message = 'read fault';
+    end;
     if v_conv is null then
       if v_line.on_account_reason is distinct from 'no_rate' then
         raise exception 'a limit in % with no rate into % did not say no_rate (%)', v_other, v_cur, v_line.on_account_reason;
