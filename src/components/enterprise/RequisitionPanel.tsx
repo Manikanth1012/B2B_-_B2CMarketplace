@@ -35,6 +35,7 @@ import { BundleGroup } from '../bundles/BundleGroup'
 import { StockFlag } from '../StockFlag'
 import { requisitionSink } from '../bundles/sinks'
 import { PayingSection } from './PayingSection'
+import { localToday } from '../../lib/credit'
 
 const BLANK = { title: '', reason: '', cost_centre: null as string | null, po_ref: '' }
 
@@ -528,7 +529,7 @@ export function RequisitionPanel({ onRaised, onQuoteRequested }: {
 
               {/* How it is paid for, above Raise (spec 30). A warning, never a stop. */}
               <PayingSection loaded={!!book} position={book?.credit ?? null} amount={total}
-                currency={basket.currency} invoices={book?.invoices ?? []} today={today} fmt={fmtIn} />
+                currency={basket.currency} invoices={book?.invoices ?? []} today={localToday()} fmt={fmtIn} />
             </>
           )}
         </div>

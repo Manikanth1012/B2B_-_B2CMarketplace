@@ -26,6 +26,9 @@ import { STATE_LABEL as COM_LABEL, STATE_TONE as COM_TONE } from '../../lib/com'
 import { useMarket } from '../../lib/MarketContext'
 import { rankingIn } from '../../lib/money'
 import { groupBySelection } from '../../lib/bundles'
+import { paymentLabel } from '../../lib/payments'
+import type { MethodLabel } from '../../lib/payments'
+import { loadPaymentCatalogue } from '../../lib/gatewayRepo'
 import { useBundleNames } from '../bundles/useBundleNames'
 
 /* Working somebody else's order.
@@ -392,6 +395,14 @@ function OrderDetail({ order, book, today, onClose, onChanged }: {
   onClose: () => void; onChanged: () => Promise<void>
 }) {
   const { fmtIn } = useMarket()
+  /* The catalogue's words for how it was paid ("On account", "M-Pesa"),
+     never the stored id. Without it paymentLabel still humanises the id. */
+  const [methods, setMethods] = useState<MethodLabel[]>([])
+  useEffect(() => {
+    let live = true
+    loadPaymentCatalogue().then(c => { if (live) setMethods(c.methods) }).catch(() => {})
+    return () => { live = false }
+  }, [])
   const [busy, setBusy] = useState(false)
   const [failing, setFailing] = useState(false)
   const [removing, setRemoving] = useState(false)
@@ -440,7 +451,7 @@ function OrderDetail({ order, book, today, onClose, onChanged }: {
         <Fact icon={<Truck size={14} />} label="Showing the customer"
               value={`${showing(order)}${atEnd(order) ? ' — the end of its ladder' : ''}`} />
         <Fact icon={<CircleSlash size={14} />} label="Paid"
-              value={`${fmtIn(order.total, order.currency)} by ${order.payment_method ?? 'an unrecorded method'}`} />
+              value={`${fmtIn(order.total, order.currency)} by ${order.payment_method ? paymentLabel(order.payment_method, methods) : 'an unrecorded method'}`} />
         {order.requisition_id && (
           <Fact icon={<TriangleAlert size={14} />} label="Bought on"
                 value={`${order.requisition_id}${order.po_ref ? ` · ${order.po_ref}` : ''}${order.cost_centre ? ` · ${order.cost_centre}` : ''}`} />

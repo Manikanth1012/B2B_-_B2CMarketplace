@@ -47,13 +47,12 @@ export interface MethodLabel { id: string; label: string }
 /**
  * The words to print where an order records how it was paid.
  *
- * `orders.payment_method` holds two vocabularies and both are legitimate.
- * Forty-one orders carry a gateway method id — `mobile_money`, `card`, `upi` —
- * and fourteen carry a settlement arrangement already written as prose: "On
- * account — Net 30", "Invoice". Every one of the second kind is an enterprise
- * order, because an arrangement is something a company negotiates and not
- * something anybody picks at a checkout. Normalising them into ids would mean
- * inventing gateway methods that no gateway offers.
+ * `orders.payment_method` holds a catalogue id. Shopper orders carry a gateway
+ * method — `mobile_money`, `card`, `upi` — and, since spec 30
+ * (20261217100000), a business order carries `on_account`, the catalogue's
+ * "On account" row, which no market offers a shopper. The business orders
+ * that used to say "On account — Net 30" or "Invoice" were rewritten to it;
+ * anything else a person wrote is still printed as it stands.
  *
  * So: an id is translated through `payment_methods.label`, which already holds
  * the right words and which the order card simply never joined to — a customer

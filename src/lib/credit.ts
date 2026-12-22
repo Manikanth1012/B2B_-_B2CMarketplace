@@ -79,7 +79,7 @@ export interface Position {
 }
 
 /** Why an approval is held on credit (spec 30), as `credit_hold_reason` stores it. */
-export type HoldReason = 'refused_band' | 'overdue' | 'over_limit'
+export type HoldReason = 'refused_band' | 'overdue' | 'no_rate' | 'over_limit'
 
 export interface Security {
   partner_id: string
@@ -444,12 +444,14 @@ export function hasPaying(p: Position | null | undefined): p is Position & { on_
 export const HOLD_REASON_LABEL: Record<HoldReason, string> = {
   over_limit: 'Over limit',
   overdue: 'Overdue invoice',
+  no_rate: 'No exchange rate',
   refused_band: 'Credit refused',
 }
 
 export const HOLD_REASON_TONE: Record<HoldReason, string> = {
   over_limit: 'degraded',
   overdue: 'pending',
+  no_rate: 'pending',
   refused_band: 'rejected',
 }
 
@@ -467,6 +469,14 @@ export function availableCreditLine(
 ): string {
   if (p.headroom < 0) return `Over by ${fmt(Math.abs(p.headroom), p.currency)}`
   return `Available credit ${fmt(p.headroom, p.currency)} of ${fmt(p.credit_limit, p.currency)}`
+}
+
+/** Today as the reader's own calendar has it (YYYY-MM-DD), not UTC: just
+    after midnight in India, UTC is still yesterday. */
+export function localToday(d: Date = new Date()): string {
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${d.getFullYear()}-${m}-${day}`
 }
 
 /** An ISO date `days` after another, UTC. */
@@ -498,6 +508,7 @@ export function estimateSentence(
 export type PayingHold =
   | { reason: 'overdue'; invoice: { id: string; due: string } | null }
   | { reason: 'over_limit'; over: number }
+  | { reason: 'no_rate' }
   | { reason: 'refused_band' }
 
 /**
@@ -517,6 +528,7 @@ export function payingHold(
       .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : a.id < b.id ? -1 : 1))[0]
     return { reason: 'overdue', invoice: first ? { id: first.id, due: first.due } : null }
   }
+  if (reason === 'no_rate') return { reason: 'no_rate' }
   if (currency === p.currency) {
     const b = wouldBreach(p, amount)
     if (b.breach) return { reason: 'over_limit', over: b.over }
@@ -534,6 +546,9 @@ export function holdSentence(
       : 'Your account has an overdue invoice. This will be held until finance releases it.'
   }
   if (h.reason === 'over_limit') return `This would take you past your credit limit by ${fmt(h.over, currency)}.`
+  if (h.reason === 'no_rate') {
+    return 'There is no exchange rate to measure this against your credit limit. This will be held until finance releases it.'
+  }
   return "Your account's credit is under review."
 }
 

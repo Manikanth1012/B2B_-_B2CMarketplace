@@ -19,7 +19,7 @@ import { day } from '../../lib/enterprise'
 import { may } from '../../lib/enterpriseAdmin'
 import { linesFromOrder } from '../../lib/reorderLists'
 import { SaveAsListButton } from './ReorderListDialogs'
-import { orderPayingLine } from '../../lib/credit'
+import { orderPayingLine, localToday } from '../../lib/credit'
 
 /* Orders, as the middle of a chain rather than a list.
  *
@@ -246,7 +246,7 @@ function Detail({ order, items, account, refunds, tickets }: {
   /* On account (spec 30): the invoice and its due date, or the estimate before
      it is invoiced. Nothing for an order that does not name on_account. */
   const paying = orderPayingLine(order, invoice, account.credit?.net_days,
-    new Date().toISOString().slice(0, 10), day)
+    localToday(), day)
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>

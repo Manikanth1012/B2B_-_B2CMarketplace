@@ -5,6 +5,14 @@ import {
 } from './credit'
 import type { Position } from './credit'
 import { daysToPayProblem, validateAmendment } from './contracts'
+import { localToday } from './credit'
+
+describe('the local date', () => {
+  it('is the calendar day where the reader is, not UTC', () => {
+    expect(localToday(new Date(2026, 11, 22, 0, 30))).toBe('2026-12-22')
+    expect(localToday(new Date(2027, 0, 1, 23, 59))).toBe('2027-01-01')
+  })
+})
 
 const fmt = (n: number, c: string) => `${c} ${n.toFixed(2)}`
 
@@ -59,8 +67,9 @@ describe('the hold, before raising', () => {
       .toEqual({ reason: 'overdue', invoice: { id: 'INV-1', due: '2026-10-01' } })
     expect(payingHold(pos(), 700, 'INR')).toEqual({ reason: 'over_limit', over: 100 })
   })
-  it('does not compare the limit across currencies', () => {
+  it('does not compare the limit across currencies, and says no_rate when the view does', () => {
     expect(payingHold(pos(), 700, 'USD')).toBeNull()
+    expect(payingHold(pos({ on_account: 'hold', on_account_reason: 'no_rate' }), 10, 'INR')).toEqual({ reason: 'no_rate' })
   })
   it('words each reason plainly', () => {
     expect(holdSentence({ reason: 'overdue', invoice: { id: 'INV-1', due: '2026-10-01' } }, 'INR', fmt))
@@ -68,7 +77,8 @@ describe('the hold, before raising', () => {
     expect(holdSentence({ reason: 'over_limit', over: 100 }, 'INR', fmt))
       .toBe('This would take you past your credit limit by INR 100.00.')
     expect(holdSentence({ reason: 'refused_band' }, 'INR', fmt)).toBe("Your account's credit is under review.")
-    expect(HOLD_REASON_LABEL).toEqual({ over_limit: 'Over limit', overdue: 'Overdue invoice', refused_band: 'Credit refused' })
+    expect(holdSentence({ reason: 'no_rate' }, 'INR', fmt)).toMatch(/no exchange rate/)
+    expect(HOLD_REASON_LABEL).toEqual({ over_limit: 'Over limit', overdue: 'Overdue invoice', no_rate: 'No exchange rate', refused_band: 'Credit refused' })
   })
 })
 

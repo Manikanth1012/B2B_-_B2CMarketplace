@@ -374,7 +374,7 @@ describe('the same limit, in the browser and in the database', () => {
     await signIn(OPERATOR.email, OPERATOR.password)
     await supabase.from('enterprise_requisitions').update({
       state: 'pending', decided_by: null, decided_on: null, decision_note: null,
-      order_ref: null, credit_hold: false, credit_note: null,
+      order_ref: null, credit_hold: false, credit_note: null, credit_hold_reason: null,
     }).eq('id', target.id)
 
     /* And any order, though the point of the test is that there should be none.

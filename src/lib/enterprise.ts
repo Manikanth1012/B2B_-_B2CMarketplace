@@ -130,7 +130,7 @@ export interface Requisition {
   credit_hold?: boolean | null
   credit_note?: string | null
   /* Why it is held: refused_band, overdue or over_limit (spec 30). */
-  credit_hold_reason?: 'refused_band' | 'overdue' | 'over_limit' | null
+  credit_hold_reason?: 'refused_band' | 'overdue' | 'no_rate' | 'over_limit' | null
   sort_order: number
 }
 
