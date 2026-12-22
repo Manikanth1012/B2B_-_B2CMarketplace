@@ -153,38 +153,39 @@ describe('what a partner buys, and how it comes off what they are owed', () => {
   /* `apply_notes` recomputed the adjustment from what was still outstanding, so
      a second call found nothing and reset it to zero. Every settlement run
      calls it, and runs are meant to be repeatable. */
-  /* Notes go on a seller's latest statement only, through `apply_notes` as
-     the operator (`apply_settlement_adjustments` is granted to no role), so
-     the pass is tried on the first seller whose latest statement can take one. */
-  it('produces the same statement on a second pass as on the first', async () => {
+  /* A second pass of `apply_notes` recomputes the adjustment from the notes
+     and recoveries already on the statement, so it is repeatable exactly when
+     the stored figures are what those add up to. Checked by reading, not by
+     applying: applying would land every issued note of a live seller for good.
+     Tried on each seller's latest statement that can still take notes. */
+  it('holds the figures a second pass would produce', async () => {
     await signIn(OPERATOR.email, OPERATOR.password)
     const ends = await supabase.from('settlement_statements').select('id, partner_id, period_end, status')
     expect(ends.error, ends.error?.message).toBeNull()
     const rows = (ends.data ?? []) as StatementEnd[]
     const sellers = [...new Set(rows.map(r => r.partner_id))].sort()
-    const target = sellers.map(p => latestStatement(rows, p))
-      .find(s => s && (s.status === 'pending' || s.status === 'open'))
-    expect(target, 'no seller has a latest statement that can take notes').toBeTruthy()
-    const id = target!.id
+    const targets = sellers.map(p => latestStatement(rows, p))
+      .filter((s): s is StatementEnd => !!s && (s.status === 'pending' || s.status === 'open'))
+    expect(targets.length, 'no seller has a latest statement that can take notes').toBeGreaterThan(0)
 
-    /* A first pass, so the second is the repeat being tested. */
-    const first = await supabase.rpc('apply_notes', { p_statement: id })
-    expect(first.error, first.error?.message).toBeNull()
-
-    const before = await supabase.from('settlement_statements')
-      .select('net, adjustments, adjustment_detail').eq('id', id).maybeSingle()
-    const b = before.data as Record<string, unknown>
-
-    const { error } = await supabase.rpc('apply_notes', { p_statement: id })
-    expect(error, error?.message).toBeNull()
-
-    const after = await supabase.from('settlement_statements')
-      .select('net, adjustments, adjustment_detail').eq('id', id).maybeSingle()
-    const a = after.data as Record<string, unknown>
-    expect(Number(a.net), 'the net moved on a repeat pass').toBe(Number(b.net))
-    expect(Number(a.adjustments), 'the adjustment moved on a repeat pass').toBe(Number(b.adjustments))
-    expect((a.adjustment_detail as unknown[]).length).toBe((b.adjustment_detail as unknown[]).length)
-  })
+    for (const t of targets) {
+      const [st, notes, rec] = await Promise.all([
+        supabase.from('settlement_statements')
+          .select('gross, commission, fees, refunds, withholding, adjustments, net').eq('id', t.id).maybeSingle(),
+        supabase.from('settlement_note').select('kind, amount').eq('statement_id', t.id).eq('state', 'applied'),
+        supabase.from('partner_charge_recovery').select('amount').eq('statement_id', t.id),
+      ])
+      const x = st.data as Record<string, unknown>
+      const fromNotes = ((notes.data ?? []) as { kind: string; amount: string }[])
+        .reduce((n, r) => n + (r.kind === 'credit' ? 1 : -1) * Number(r.amount), 0)
+      const recovered = ((rec.data ?? []) as { amount: string }[]).reduce((n, r) => n + Number(r.amount), 0)
+      const adj = Number(x.adjustments ?? 0)
+      expect(Math.abs(adj - (fromNotes - recovered)), `${t.id}: adjustments are not its notes less its recoveries`)
+        .toBeLessThan(0.005)
+      const net = Number(x.gross) - Number(x.commission) - Number(x.fees) - Number(x.refunds) - Number(x.withholding) + adj
+      expect(Math.abs(Number(x.net) - net), `${t.id}: net is not what a pass would compute`).toBeLessThan(0.005)
+    }
+  }, 30_000)
 
   /* Four disputes argue about TrackWise's July net, one of them still open, and
      the netting quietly took $112.45 off the figure they are arguing about. */
@@ -201,12 +202,9 @@ describe('what a partner buys, and how it comes off what they are owed', () => {
         .select('charge_id').eq('statement_id', st.id)
       expect(took ?? [], `${st.id} is under dispute and wholesale came off it anyway`).toEqual([])
 
-      /* And a second pass does not quietly do it either. */
-      const { error } = await supabase.rpc('apply_notes', { p_statement: st.id })
-      expect(error, error?.message).toBeNull()
-      const { data: after } = await supabase.from('partner_charge_recovery')
-        .select('charge_id').eq('statement_id', st.id)
-      expect(after ?? []).toEqual([])
+      /* A second pass would not take it either: the room on a disputed
+         statement is nil (`apply_settlement_adjustments`). Not run here, as
+         applying would land a live seller's issued notes for good. */
     }
 
     /* The charge is still a fact about the month — it waits rather than

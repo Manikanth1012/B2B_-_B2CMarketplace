@@ -69,7 +69,7 @@ describe('the settlement run never stops for one seller, as a migration', () => 
   })
 
   it('applies notes per statement in the core, and run_settlements only calls the core', () => {
-    expect(fn('run_settlements_core')).toContain('perform public.apply_notes(stmt_id)')
+    expect(fn('run_settlements_core')).toContain('v_an := public.apply_notes(stmt_id)')
     const r = fn('run_settlements')
     expect(r).toContain('<<rs>>')
     expect(r).not.toContain('apply_notes')
@@ -195,6 +195,20 @@ describe('the settlement run never stops for one seller, as a migration', () => 
     expect(last).toContain('notes were accepted on % although % follows it')
     expect(last).toContain('orphan lines')
     expect(last).toContain('the carried statement does not reconcile')
+  })
+
+  it('never lands notes on a void statement, and records notes the run could not land', () => {
+    const a = fn('apply_settlement_adjustments')
+    expect(a).toMatch(/if st\.status = 'void' then\s+return jsonb_build_object\('ok', false/)
+    const c = fn('run_settlements_core')
+    expect(c).toContain('v_an := public.apply_notes(stmt_id);')
+    expect(c).toContain("'notes_waiting', true")
+  })
+
+  it('works out the expected figure before asserting a carry on an open statement', () => {
+    const last = code.slice(code.lastIndexOf('do $$'))
+    expect(last).toContain('covers the test debit')
+    expect(last).toContain('from public.reserve_on(v_s1.partner_id')
   })
 
   it('checks that statements already raised are unchanged', () => {

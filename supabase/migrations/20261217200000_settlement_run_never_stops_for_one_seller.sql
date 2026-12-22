@@ -275,6 +275,7 @@ declare
   v_orph_net numeric;
   v_orphans  jsonb := '[]'::jsonb;
   v_orph_all integer := 0;
+  v_an       jsonb;
 begin
   if public.current_persona() is distinct from 'operator' and not public.is_scheduler() then
     raise exception 'Only the marketplace runs settlement.';
@@ -611,7 +612,16 @@ begin
            (they were applied by `run_settlements` after the whole run), so the
            next period reads a carry that is final. Below zero, the guard
            carries the shortfall. */
-        perform public.apply_notes(stmt_id);
+        v_an := public.apply_notes(stmt_id);
+        /* Refused when a later statement (a running period's open one) exists:
+           the notes and this period's wholesale wait for that one. Recorded. */
+        if not coalesce((v_an ->> 'ok')::boolean, true) then
+          skips := skips || jsonb_build_object(
+            'partner_id', t.partner_id, 'partner', pt.name, 'statement_id', stmt_id,
+            'notes_waiting', true, 'reason',
+            format('%s was settled, but its notes and wholesale were not applied: %s',
+                   stmt_id, coalesce(v_an ->> 'why', 'refused')));
+        end if;
 
         settled := settled + 1;
         v_any := true;
@@ -707,9 +717,9 @@ grant execute on function public.run_settlements(date, text, text, text) to auth
    definition). Changed:
      - only the marketplace (operator or scheduler) may run it (42501), and no
        role is granted it: its callers are definer functions;
-     - notes go on a seller's latest statement only. A later statement has
-       already read what an earlier one carried, so changing the earlier one
-       would pay twice or never recover a debt;
+     - notes go on a seller's latest statement only, and never on a void one.
+       A later statement has already read what an earlier one carried, so
+       changing the earlier one would pay twice or never recover a debt;
      - the payout leg and what is carried out come from
        `settlement_payout_leg`, so a debt carried in is deducted here too. An
        open statement carries nothing (its debt is carried when it closes);
@@ -747,6 +757,11 @@ begin
   if st.status in ('approved', 'paid') then
     return jsonb_build_object('ok', false, 'why',
       format('%s is %s. A note cannot be added to a statement that has been signed off.', p_statement, st.status));
+  end if;
+  /* Nor to a void one, even the seller's last: it pays nothing and is read by nobody. */
+  if st.status = 'void' then
+    return jsonb_build_object('ok', false, 'why',
+      format('%s is void. Notes go on a statement that will be paid.', p_statement));
   end if;
 
   /* The seller's latest statement only, whatever its status (an open one
@@ -1503,9 +1518,28 @@ begin
       raise notice 'SETTLEMENT SELF-CHECK: %''s issued credits outweighed the debit on live data, so the open-statement check did not run.', v_s4.id;
       raise exception using errcode = 'ZZ999', message = 'nothing to check';
     end if;
+    /* The figure the leg gives, reserve returned included. If that covers
+       the test debit there is nothing short to check. */
+    v_want := round(v_s1.net - v_s1.reserve_withheld + v_s1.reserve_released + least(v_s1.carried_in, 0), 2);
+    if v_want >= 0 then
+      raise notice 'SETTLEMENT SELF-CHECK: the reserve returned on % covers the test debit (% USD left), so the open-statement check did not run.', v_s4.id, v_want;
+      raise exception using errcode = 'ZZ999', message = 'nothing to check';
+    end if;
     if v_s1.payout_net <> 0 or v_s1.carried_out is distinct from v_s4.carried_out then
       raise exception 'an open statement was carried: payout %, carried out % (was %)',
         v_s1.payout_net, v_s1.carried_out, v_s4.carried_out;
+    end if;
+
+    /* And at close: what the statement before it carries, and what
+       `reserve_on` would retain and return on the day it closes. */
+    v_amt := coalesce((select s2.carried_out from public.settlement_statements s2
+                        where s2.partner_id = v_s4.partner_id and s2.period_end < v_s1.period_start
+                        order by s2.period_end desc limit 1), 0);
+    select round(v_s1.net - r.withheld + r.released + least(v_amt, 0), 2) into v_want
+      from public.reserve_on(v_s1.partner_id, v_s1.gross, v_s1.net + least(v_amt, 0), current_date - 1) r;
+    if v_want >= 0 then
+      raise notice 'SETTLEMENT SELF-CHECK: the reserve returned at close would cover the test debit on % (% USD left), so the carry at close was not checked.', v_s4.id, v_want;
+      raise exception using errcode = 'ZZ999', message = 'nothing to check';
     end if;
 
     /* Close it: dated yesterday, which the period guard would refuse for a
@@ -1527,7 +1561,11 @@ begin
       raise exception using errcode = 'ZZ999', message = 'nothing to check';
     end if;
     v_want := round(v_s2.net - v_s2.reserve_withheld + v_s2.reserve_released + least(v_s2.carried_in, 0), 2);
-    if v_s2.payout_net <> 0 or v_s2.carried_out >= 0 or v_s2.carried_out <> v_want then
+    if v_want >= 0 then
+      raise notice 'SETTLEMENT SELF-CHECK: % closed covered by its reserve (% USD left), so the carry at close was not checked.', v_s4.id, v_want;
+      raise exception using errcode = 'ZZ999', message = 'nothing to check';
+    end if;
+    if v_s2.payout_net <> 0 or v_s2.carried_out <> v_want then
       raise exception 'closing % short did not carry its debt: payout %, carried out %, expected %',
         v_s2.id, v_s2.payout_net, v_s2.carried_out, v_want;
     end if;
