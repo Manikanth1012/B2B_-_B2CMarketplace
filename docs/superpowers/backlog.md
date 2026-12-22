@@ -86,17 +86,17 @@ scoping). Nothing here is scheduled; the user chooses. S < 1 week, M 1–3 weeks
 
 Recommended first:
 - [x] **Account price books and guided buying** (M) — spec 9, done 2026-11-12 — standing negotiated prices per account, preferred sellers, off-contract flags; builds on spec 6 quotes; closes the unchecked requisition `unit_price` gap.
-- [ ] **Reorder lists + buyer spend analytics** (S–M) — repeat purchases and spend by category/cost centre/seller vs budget; also fixes the basket not surviving a reload.
-- [ ] **Net terms and credit line at checkout** (M) — expose the existing credit & collections limits as a payment option with an invoice due date.
+- [x] **Reorder lists + buyer spend analytics** (S–M) — done: spec 29 reorder lists and spec 28 part 2 spend against budget, 2026-12-22 — repeat purchases and spend by category/cost centre/seller vs budget; also fixes the basket not surviving a reload.
+- [x] **Net terms and credit line at checkout** (M) — done: spec 30 pay on account, 2026-12-22 — expose the existing credit & collections limits as a payment option with an invoice due date.
 - [ ] **Punch-out (cXML) + invoice-to-PO matching** (L) — reach large accounts from Coupa/Ariba/SAP; behind a flag, one reference system first.
 - [ ] **Self-serve eSIM activation + number-port tracking** (M) — QR/reissue on the existing eSIM pipeline; port requests with a spec-6-style status timeline.
 
 Also worth considering:
-- [ ] Business-unit hierarchy with inherited roles and per-unit approval rules (M)
+- [ ] Business-unit hierarchy with inherited roles and per-unit approval rules (M) — being built, spec 31
 - [ ] Device financing / instalment plans with credit check (L)
 - [ ] Trade-in with instant valuation, credit at checkout (M)
 - [ ] IoT self-serve console: activate/suspend SIMs, usage (L)
-- [ ] Usage-based and tiered billing for subscriptions (L)
+- [ ] Usage-based and tiered billing for subscriptions (L) — spec 32 written, built after spec 31
 - [ ] RFQ broadcast: one need, several sellers bid (M)
 - [ ] Escrow-style order protection (M)
 - [ ] Automated KYB and sanctions screening in onboarding (M, needs a vendor)
