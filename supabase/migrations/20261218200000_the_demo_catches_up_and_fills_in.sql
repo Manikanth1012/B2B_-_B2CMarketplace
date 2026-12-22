@@ -3,7 +3,7 @@
  *
  * Scope: docs/superpowers/backlog.md, "Persona data audit (2026-12-22,
  * read-only) and the demo data pass", approved 2026-12-22 with its "Scope
- * approved" and "Data pass also" lines. Applies after 20261217200000.
+ * approved" and "Data pass also" lines. Applies after 20261218100000 (spec 31, business units).
  *
  * What it does, by area (each area is one sub-block; see "How it runs"):
  *
@@ -706,7 +706,13 @@ begin
           perform set_config('request.jwt.claims', null, true);
           v_rel := v_rel + 1;
         else
+          /* Spec 31: placed as the marketplace (or the schedule), which may
+             place any account's approved order. */
+          if not public.is_scheduler() and v_op is not null then
+            perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+          end if;
           v_ref := public.place_requisition_order(r.req);
+          perform set_config('request.jwt.claims', null, true);
         end if;
         select o.order_ref into v_ref from public.orders o where o.requisition_id = r.req limit 1;
         if v_ref is not null then v_ord := v_ord + 1; end if;
@@ -1990,8 +1996,8 @@ begin
   insert into public.operator_audit_log
     (id, when_ts, actor, role, action, object, category, severity, before_val, after_val, outcome)
   values
-    ('AUD-DATAPASS-20261217300000', now(), 'Database session', 'Marketplace operations',
-     'Demo data pass applied', 'demo_data_pass:20261217300000', 'Configuration',
+    ('AUD-DATAPASS-20261218200000', now(), 'Database session', 'Marketplace operations',
+     'Demo data pass applied', 'demo_data_pass:20261218200000', 'Configuration',
      case when v_failed > 0 then 'warning' else 'info' end,
      'Persona audit of 22 Dec 2026', left(coalesce(v_sum, 'nothing recorded'), 4000),
      case when v_failed > 0 then 'partial' else 'success' end)
