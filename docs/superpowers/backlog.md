@@ -466,6 +466,7 @@ Code bugs (fixed in code, no data needed):
 - [ ] B2: seller Team says "People at Nimbus Sensors" for every seller; seller Audit is a hard-coded July list.
 - [ ] B4: storefront and business catalogue don't filter by product/partner markets, and the business catalogue falls back to USD (Beacon SKU-7009/7010/7011 on Indian shelves).
 - [ ] B5: `settlement_run.finished_at` is never set.
+- [ ] Follow-up of the settlement fix: nothing moves a withholding certificate from 'pending' to 'filed' (the desk files it, or the data pass does for past quarters).
 
 Data gaps (blank first):
 - Seller KE Beacon: Orders, Enquiries, Integrations, Support, Refunds, Rewards, Reviews, Notifications blank; dashboard 0; team of 1; live SKUs have no product_markets rows.
