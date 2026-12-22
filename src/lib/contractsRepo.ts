@@ -180,6 +180,9 @@ export async function addAmendment(
        reads "Net 45". Asking for the value is one field; guessing it is a
        string that quietly grows. */
     terms?: string
+    /* Days to pay, saved with the wording (spec 30). Only sent when the form
+       asked for it, so a database before 20261217100000 is written as before. */
+    net_days?: number
   },
 ): Promise<Saved> {
   const n = await supabase.from('enterprise_contract_amendment')
@@ -206,7 +209,10 @@ export async function addAmendment(
      on to the account and billing rows from there. */
   if (a.kind === 'terms' && a.terms?.trim()) {
     const { error: e2 } = await supabase.from('enterprise_contract')
-      .update({ terms: a.terms.trim() }).eq('id', a.contract_id)
+      .update(a.net_days === undefined
+        ? { terms: a.terms.trim() }
+        : { terms: a.terms.trim(), net_days: a.net_days })
+      .eq('id', a.contract_id)
     if (e2) {
       return { ok: false, why: `The amendment was recorded but the agreement still reads the old terms (${e2.message}).` }
     }

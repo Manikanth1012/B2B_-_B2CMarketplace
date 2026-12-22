@@ -16,6 +16,7 @@ import {
   registerOf, againstTerm, inEffectOrder, validateAmendment, contractProblems,
 } from '../../lib/contracts'
 import type { Contract } from '../../lib/contracts'
+import { netLabel } from '../../lib/credit'
 import { rankingIn } from '../../lib/money'
 import { useMarket } from '../../lib/MarketContext'
 
@@ -222,6 +223,7 @@ function Detail({ contract, book, today, fmtIn, onRenew, onEnd, onAmend }: {
         <Fact label="Signed for the account" value={`${contract.signed_by} · ${contract.signed_title}`} />
         <Fact label="Countersigned" value={contract.countersigned_by} />
         <Fact label="Payment terms" value={contract.terms} />
+        {contract.net_days !== undefined && <Fact label="Days to pay" value={netLabel(contract.net_days)} />}
         <Fact label="Invoiced in" value={contract.currency} />
         <Fact label="Notice due by" value={by ?? 'No notice period'} />
       </div>
@@ -457,6 +459,8 @@ function AmendModal({ contract, onClose, onDone }: {
     kind: 'terms', signed_on: today, effective_on: today,
     was: '', now_says: '', why: '', signed_by: contract.signed_by,
     terms: contract.terms,
+    /* Asked for with the wording once spec 30 stores the number. */
+    net_days: contract.net_days === undefined ? undefined as string | undefined : String(contract.net_days),
   })
   const [busy, setBusy] = useState(false)
   const set = (k: keyof typeof form, v: string) => setForm(f => ({ ...f, [k]: v }))
@@ -468,7 +472,10 @@ function AmendModal({ contract, onClose, onDone }: {
   const submit = async () => {
     if (!check.ok) { toast(check.reason, 'error'); return }
     setBusy(true)
-    const res = await addAmendment({ ...form, contract_id: contract.id })
+    const res = await addAmendment({
+      ...form, contract_id: contract.id,
+      net_days: form.kind === 'terms' && form.net_days !== undefined ? Number(form.net_days.trim()) : undefined,
+    })
     setBusy(false)
     toast(res.ok ? `Recorded as ${res.id}.` : (res.why ?? 'It could not be recorded'),
       res.ok ? 'success' : 'error')
@@ -521,6 +528,12 @@ function AmendModal({ contract, onClose, onDone }: {
         <FormField label="The payment terms become" required
                    hint="The value the agreement, the account and the billing row all take. Written as they are everywhere else — “Net 45”.">
           <TextInput value={form.terms} onChange={e => set('terms', e.target.value)} />
+        </FormField>
+      )}
+      {form.kind === 'terms' && form.net_days !== undefined && (
+        <FormField label="Days to pay" required
+                   hint="The number of days an invoice is due after it is raised, saved with the wording above. 0 to 120.">
+          <TextInput inputMode="numeric" value={form.net_days} onChange={e => set('net_days', e.target.value)} />
         </FormField>
       )}
       <FormField label="Why" required>

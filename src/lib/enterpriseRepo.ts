@@ -107,6 +107,15 @@ const creditRow = (r: Record<string, unknown>): CreditPosition => ({
   over_limit: Boolean(r.over_limit),
   band: (r.band ?? null) as CreditPosition['band'],
   next_review: (r.next_review ?? null) as string | null,
+  /* Spec 30's columns, only when the view has them: their absence is how the
+     requisition panel knows to draw no Paying section. */
+  ...('on_account' in r ? {
+    overdue_count: Number(r.overdue_count ?? 0),
+    oldest_overdue_due: (r.oldest_overdue_due ?? null) as string | null,
+    net_days: Number(r.net_days ?? 30),
+    on_account: (r.on_account === 'hold' ? 'hold' : 'ok') as 'ok' | 'hold',
+    on_account_reason: (r.on_account_reason ?? null) as CreditPosition['on_account_reason'],
+  } : {}),
 })
 
 /**

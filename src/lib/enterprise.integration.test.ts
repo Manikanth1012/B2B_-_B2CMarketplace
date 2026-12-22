@@ -18,7 +18,7 @@ import {
   committed, budgetPosition, centreUse, bySeller, spentThisYear, duplicatesOf,
 } from './enterprise'
 import type { Requisition } from './enterprise'
-import { isOver } from './credit'
+import { isOver, hasPaying, wouldBreach } from './credit'
 
 const ENTERPRISE = { email: 'vikram.shah@smartbuild.in', password: 'enterprise123' }
 const OPERATOR   = { email: 'anika.sharma@aventa.com',   password: 'operator123' }
@@ -310,7 +310,7 @@ describe('a decision, made and put back', () => {
       /* And the hold, which the approval may have set. Leaving it on a pending
          requisition would carry into the next run as a requisition held before
          anybody decided anything. */
-      credit_hold: false, credit_note: null,
+      credit_hold: false, credit_note: null, credit_hold_reason: null,
     }).eq('id', target.id)
 
     /* And the order the approval placed. Clearing `order_ref` without removing
@@ -338,7 +338,13 @@ describe('a decision, made and put back', () => {
      order unconditionally is what this test did, and it started failing the day
      the limits went in — correctly. */
   it('approves it, stamps who decided, and either orders or holds', async () => {
-    const over = book.credit ? isOver(book.credit) : false
+    /* Held when the position says the next approval would be (spec 30: a
+       refused band, an overdue invoice, a missing rate, the limit) or this
+       one would take it past the limit; before spec 30, over the limit. */
+    const c = book.credit
+    const over = c
+      ? (hasPaying(c) ? c.on_account === 'hold' || wouldBreach(c, Number(target.amount)).breach : isOver(c))
+      : false
     const res = await decideRequisition({
       req: target, me: book.me!, policy: book.policy!, approve: true, note: 'Approved for the integration test.',
       currency: book.account!.currency,
@@ -352,13 +358,13 @@ describe('a decision, made and put back', () => {
     expect(saved.decided_on).toBeTruthy()
 
     if (over) {
-      expect(res.ok && res.held, 'the account is over its limit and this was not held').toBe(true)
+      expect(res.ok && res.held, 'the account would be held and this was not').toBe(true)
       expect(saved.credit_hold).toBe(true)
       expect(saved.order_ref, 'a held requisition went to the seller').toBeFalsy()
       const { data } = await supabase.from('orders').select('id').eq('requisition_id', target.id)
       expect((data ?? []).length, 'an order exists against a held requisition').toBe(0)
     } else {
-      expect(res.ok && res.held, 'this was held on an account inside its limit').toBeFalsy()
+      expect(res.ok && res.held, 'this was held on an account with nothing to hold it for').toBeFalsy()
       expect(saved.order_ref, 'approving did not place the order').toBeTruthy()
     }
   })

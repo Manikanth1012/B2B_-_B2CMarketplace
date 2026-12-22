@@ -69,7 +69,17 @@ export interface Position {
   over_limit: boolean
   band: CreditBand | null
   next_review: string | null
+  /* Spec 30 (20261217100000). Absent before that migration is applied, which
+     is how a screen knows to draw what it drew before. */
+  overdue_count?: number
+  oldest_overdue_due?: string | null
+  net_days?: number
+  on_account?: 'ok' | 'hold'
+  on_account_reason?: HoldReason | null
 }
+
+/** Why an approval is held on credit (spec 30), as `credit_hold_reason` stores it. */
+export type HoldReason = 'refused_band' | 'overdue' | 'no_rate' | 'over_limit'
 
 export interface Security {
   partner_id: string
@@ -422,4 +432,139 @@ function daysBetween(from: string, to: string): number {
   const b = Date.parse(`${to}T00:00:00Z`)
   if (Number.isNaN(a) || Number.isNaN(b)) return 0
   return Math.round((b - a) / 86_400_000)
+}
+
+/* ----------------------------------------------------------- pay on account -- */
+
+/** Whether the position carries the spec 30 columns (the migration is applied). */
+export function hasPaying(p: Position | null | undefined): p is Position & { on_account: 'ok' | 'hold' } {
+  return !!p && (p.on_account === 'ok' || p.on_account === 'hold')
+}
+
+export const HOLD_REASON_LABEL: Record<HoldReason, string> = {
+  over_limit: 'Over limit',
+  overdue: 'Overdue invoice',
+  no_rate: 'No exchange rate',
+  refused_band: 'Credit refused',
+}
+
+export const HOLD_REASON_TONE: Record<HoldReason, string> = {
+  over_limit: 'degraded',
+  overdue: 'pending',
+  no_rate: 'pending',
+  refused_band: 'rejected',
+}
+
+/** "Net 30": the days to pay as every screen writes them. */
+export function netLabel(days: number): string {
+  return `Net ${days}`
+}
+
+/**
+ * The available-credit line: "Available credit X of Y", or "Over by X" once
+ * the exposure has passed the limit. Headroom is the view's own figure.
+ */
+export function availableCreditLine(
+  p: Pick<Position, 'headroom' | 'credit_limit' | 'currency'>, fmt: Fmt = plain,
+): string {
+  if (p.headroom < 0) return `Over by ${fmt(Math.abs(p.headroom), p.currency)}`
+  return `Available credit ${fmt(p.headroom, p.currency)} of ${fmt(p.credit_limit, p.currency)}`
+}
+
+/** Today as the reader's own calendar has it (YYYY-MM-DD), not UTC: just
+    after midnight in India, UTC is still yesterday. */
+export function localToday(d: Date = new Date()): string {
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${d.getFullYear()}-${m}-${day}`
+}
+
+/** An ISO date `days` after another, UTC. */
+function addDays(iso: string, days: number): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
+}
+
+/**
+ * When an order delivered in the month of `today` is likely due: it goes on
+ * the invoice raised on the 1st of the next month (spec 12), due `netDays`
+ * after that. An estimate, and every screen says so.
+ */
+export function estimatedDue(today: string, netDays: number): string {
+  const [y, m] = today.split('-').map(Number)
+  const first = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10)
+  return addDays(first, Math.max(0, Math.round(netDays)))
+}
+
+/** The estimate as a sentence, with the date written by the caller. */
+export function estimateSentence(
+  today: string, netDays: number, day: (iso: string) => string = x => x,
+): string {
+  return `Invoiced on the 1st of the month after delivery, due ${netDays} days later: `
+    + `around ${day(estimatedDue(today, netDays))} if it is delivered this month.`
+}
+
+/** What a hold would be for, and what it would say. */
+export type PayingHold =
+  | { reason: 'overdue'; invoice: { id: string; due: string } | null }
+  | { reason: 'over_limit'; over: number }
+  | { reason: 'no_rate' }
+  | { reason: 'refused_band' }
+
+/**
+ * Whether raising this amount now would be held, and why — the same order as
+ * `guard_requisition_credit`: a refused band, an overdue invoice, the limit.
+ * The database decides; this lets the panel say so before the buyer raises.
+ * The limit is only compared in the account's own currency.
+ */
+export function payingHold(
+  p: Position, amount: number, currency: string,
+  overdue: readonly { id: string; due: string; status: string }[] = [],
+): PayingHold | null {
+  const reason = p.on_account_reason ?? null
+  if (reason === 'refused_band' || p.band === 'refused') return { reason: 'refused_band' }
+  if (reason === 'overdue' || (p.overdue_count ?? 0) > 0) {
+    const first = [...overdue].filter(i => i.status === 'overdue')
+      .sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : a.id < b.id ? -1 : 1))[0]
+    return { reason: 'overdue', invoice: first ? { id: first.id, due: first.due } : null }
+  }
+  if (reason === 'no_rate') return { reason: 'no_rate' }
+  if (currency === p.currency) {
+    const b = wouldBreach(p, amount)
+    if (b.breach) return { reason: 'over_limit', over: b.over }
+  }
+  return null
+}
+
+/** The warning in plain words, one per reason. */
+export function holdSentence(
+  h: PayingHold, currency: string, fmt: Fmt = plain, day: (iso: string) => string = x => x,
+): string {
+  if (h.reason === 'overdue') {
+    return h.invoice
+      ? `Your account has an overdue invoice (${h.invoice.id}, due ${day(h.invoice.due)}). This will be held until finance releases it.`
+      : 'Your account has an overdue invoice. This will be held until finance releases it.'
+  }
+  if (h.reason === 'over_limit') return `This would take you past your credit limit by ${fmt(h.over, currency)}.`
+  if (h.reason === 'no_rate') {
+    return 'There is no exchange rate to measure this against your credit limit. This will be held until finance releases it.'
+  }
+  return "Your account's credit is under review."
+}
+
+/**
+ * How an order is being paid for, on the order's own page: on account, and
+ * then either the invoice it is on or the estimate. Null for an order that is
+ * not on account (or a database before spec 30, where none says so).
+ */
+export function orderPayingLine(
+  order: { payment_method?: string | null; invoice_id?: string | null },
+  invoice: { id: string; due: string } | null | undefined,
+  netDays: number | null | undefined, today: string, day: (iso: string) => string = x => x,
+): string | null {
+  if (order.payment_method !== 'on_account') return null
+  if (order.invoice_id && invoice) return `On account · Invoice ${invoice.id} due ${day(invoice.due)}`
+  if (order.invoice_id) return `On account · Invoice ${order.invoice_id}`
+  if (netDays == null) return 'On account'
+  return `On account · ${estimateSentence(today, netDays, day)}`
 }

@@ -57,6 +57,9 @@ export interface Posting {
   source: 'automatic' | 'manual'
   memo: string | null
   partner_id: string | null
+  /* +1 or -1 on a posting that follows a settlement line (spec 15): -1 is
+     the mapping reversed. Absent on hand postings and older rows. */
+  line_sign?: number | null
 }
 
 export interface SettlementLine {
@@ -216,8 +219,19 @@ export function earned(
 
   const revenue = sum(p => typeOf(p.cr) === 'Revenue')
   const contra = sum(p => typeOf(p.dr) === 'Contra')
+  /* Gross passing through, with its sign. A spec 15 adjustment, and the
+     re-route of a business order to the receivable (spec 30), post the
+     mapping reversed: credit the side the original debited. Counting those
+     as positive doubled the order; leaving out order.gross.account dropped
+     every order on account. */
+  const GROSS = new Set(['order.gross', 'order.gross.account'])
+  const debitSide = new Map<string, string>([['order.gross', '1010'], ['order.gross.account', '1100']])
+  const gross = rows.filter(p => GROSS.has(p.charge_id)).reduce((a, p) => {
+    const sign = p.line_sign != null ? p.line_sign : p.dr === debitSide.get(p.charge_id) || p.cr === '2010' ? 1 : -1
+    return a + sign * n(p.amount)
+  }, 0)
   return {
-    passedThrough: sum(p => p.charge_id === 'order.gross'),
+    passedThrough: money(gross),
     revenue: money(revenue - contra),
     contra,
     taxCollected: sum(p => p.charge_id === 'order.tax'),

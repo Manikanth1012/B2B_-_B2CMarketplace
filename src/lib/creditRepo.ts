@@ -13,9 +13,9 @@
 
 import { supabase } from './supabase'
 import { dueFrom } from './credit'
-import type { Position, Assessment, Security, CreditBand } from './credit'
+import type { Position, Assessment, Security, CreditBand, HoldReason } from './credit'
 
-const POS_NUM = ['credit_limit', 'deposit_held', 'owed', 'committed', 'exposure', 'headroom']
+const POS_NUM = ['credit_limit', 'deposit_held', 'owed', 'committed', 'exposure', 'headroom', 'overdue_count', 'net_days']
 const ASS_NUM = ['limit_granted', 'deposit_required', 'reserve_pct']
 const SEC_NUM = ['deposit_held', 'reserve_pct', 'reserve_held']
 
@@ -42,6 +42,8 @@ export interface HeldRequisition {
   currency: string
   raised_on: string
   credit_note: string | null
+  /* Why it is held (spec 30). Absent before 20261217100000. */
+  credit_hold_reason?: HoldReason | null
 }
 
 export interface CreditBook {
@@ -61,8 +63,10 @@ export async function loadCreditBook(): Promise<CreditBook> {
     supabase.from('partners').select('id,name,status').eq('status', 'live'),
     supabase.from('settlement_statements')
       .select('partner_id,net,currency,status').in('status', ['open', 'pending']),
+    /* Every column, so the hold's reason comes back once spec 30 has added it
+       and the read still works before (naming it would fail there). */
     supabase.from('enterprise_requisitions')
-      .select('id,account_id,title,amount,currency,raised_on,credit_note')
+      .select('*')
       .eq('credit_hold', true),
   ])
 

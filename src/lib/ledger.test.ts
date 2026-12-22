@@ -121,6 +121,23 @@ describe('earned', () => {
     expect(e.revenue).toBe(80)
   })
 
+  it('counts gross with its sign: a business order moved to the receivable is neither doubled nor dropped (spec 30)', () => {
+    const moved = [
+      post({ id: 'g1', amount: 1000, charge_id: 'order.gross', dr: '1010', cr: '2010', line_sign: 1 }),
+      /* the re-route: order.gross reversed, order.gross.account posted */
+      post({ id: 'g2', amount: 1000, charge_id: 'order.gross', dr: '2010', cr: '1010', line_sign: -1 }),
+      post({ id: 'ga', amount: 1000, charge_id: 'order.gross.account', dr: '1100', cr: '2010', line_sign: 1 }),
+      /* a shopper order, and a seeded posting with no sign */
+      post({ id: 'g3', amount: 250, charge_id: 'order.gross', dr: '1010', cr: '2010', line_sign: 1 }),
+      post({ id: 'g4', amount: 50, charge_id: 'order.gross', dr: '1010', cr: '2010' }),
+      /* a reversal with no sign is read from its sides */
+      post({ id: 'g5', amount: 50, charge_id: 'order.gross', dr: '2010', cr: '1010' }),
+      /* collection moves bank and receivable, not gross */
+      post({ id: 'k', amount: 1000, charge_id: 'order.collected', dr: '1010', cr: '1100', line_sign: 1 }),
+    ]
+    expect(earned(moved, accounts).passedThrough).toBe(1250)
+  })
+
   it('shows the contra separately rather than silently netting it', () => {
     expect(earned(postings, accounts).contra).toBe(30)
   })
