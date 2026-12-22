@@ -129,6 +129,8 @@ export interface Requisition {
      existed is still a requisition. */
   credit_hold?: boolean | null
   credit_note?: string | null
+  /* Why it is held: refused_band, overdue or over_limit (spec 30). */
+  credit_hold_reason?: 'refused_band' | 'overdue' | 'over_limit' | null
   sort_order: number
 }
 

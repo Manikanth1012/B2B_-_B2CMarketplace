@@ -50,6 +50,9 @@ export interface Contract {
   starts_on: string
   ends_on: string
   terms: string
+  /* Days to pay, as a number (spec 30, 20261217100000). Absent before that
+     migration, when the screens ask for and show the wording alone. */
+  net_days?: number
   currency: string
   auto_renew: boolean
   notice_days: number
@@ -323,10 +326,27 @@ export function inEffectOrder(list: readonly Amendment[]): Amendment[] {
  * back by the person who has to explain it to the account that signed it, and a
  * change with no reason is an edit somebody made.
  */
+/**
+ * The "Days to pay" figure on a terms amendment: a whole number of days from
+ * 0 to 120, the range `enterprise_contract.net_days` accepts. Null when it is
+ * fine. Asked for next to the wording rather than parsed out of it.
+ */
+export function daysToPayProblem(raw: string): string | null {
+  const t = raw.trim()
+  if (!t) return 'Say how many days the account has to pay an invoice — 30 for Net 30.'
+  if (!/^\d+$/.test(t)) return 'Days to pay is a whole number of days, such as 30.'
+  const n = Number(t)
+  if (n > 120) return 'Days to pay is at most 120. Longer terms than that are a financing arrangement, not an invoice.'
+  return null
+}
+
 export function validateAmendment(
   a: {
     kind?: string; was: string; now_says: string; why: string
     effective_on: string; signed_on: string; terms?: string
+    /* Days to pay, as typed. Undefined when the form does not ask for it
+       (a database before spec 30). */
+    net_days?: string
   },
   contract: Pick<Contract, 'starts_on' | 'ends_on'>,
 ): { ok: true } | { ok: false; reason: string } {
@@ -335,6 +355,10 @@ export function validateAmendment(
      account billed on a whole sentence. */
   if (a.kind === 'terms' && !a.terms?.trim()) {
     return { ok: false, reason: 'Say what the payment terms become — "Net 45" — as well as describing the change. The agreement is updated from that, not from the wording.' }
+  }
+  if (a.kind === 'terms' && a.net_days !== undefined) {
+    const days = daysToPayProblem(a.net_days)
+    if (days) return { ok: false, reason: days }
   }
   if (!a.was.trim() || !a.now_says.trim()) {
     return { ok: false, reason: 'An amendment has to say what it changed from and what to. One side alone cannot be read back.' }

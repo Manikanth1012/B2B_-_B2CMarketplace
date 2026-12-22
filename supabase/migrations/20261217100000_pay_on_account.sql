@@ -240,6 +240,38 @@ create trigger z_stamp_contract_terms
   after insert or update of terms, net_days, state, starts_on, ends_on on public.enterprise_contract
   for each row execute function public.stamp_contract_terms();
 
+/* `account_contract`, copied from 20260809160000 (its latest definition).
+   Changed: net_days appended as the last column, so the screens can show and
+   amend it. Still runs as its caller. */
+create or replace view public.account_contract as
+  select c.id, c.account_id, a.company, a.market,
+         c.title, c.signed_on, c.starts_on, c.ends_on,
+         c.terms, c.currency, c.auto_renew, c.notice_days, c.term_value,
+         c.signed_by, c.signed_title, c.countersigned_by,
+         c.document_name, c.document_path,
+         c.state, c.superseded_by, c.terminated_on, c.terminated_why, c.note,
+         (c.ends_on - current_date) as days_left,
+         (c.state = 'active'
+          and current_date >= c.starts_on
+          and current_date <= c.ends_on) as in_force,
+         case
+           when c.state = 'draft'       then 'draft'
+           when c.state = 'terminated'  then 'terminated'
+           when c.state = 'superseded'  then 'superseded'
+           when current_date < c.starts_on then 'not started'
+           when current_date > c.ends_on and c.superseded_by is not null then 'superseded'
+           when current_date > c.ends_on   then 'expired'
+           when (c.ends_on - current_date) <= c.notice_days then 'expiring'
+           else 'in force'
+         end as standing,
+         c.sort_order,
+         c.net_days
+    from public.enterprise_contract c
+    join public.enterprise_accounts a on a.id = c.account_id;
+
+alter view public.account_contract set (security_invoker = on);
+grant select on public.account_contract to authenticated;
+
 /* Days to pay for an account: the in-force contract's, else the billing
    row's, else 30. */
 create or replace function public.account_net_days(p_account text)

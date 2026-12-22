@@ -88,6 +88,14 @@ describe('pay on account migration', () => {
     expect(previous('stamp_contract_terms').file).toBe('20260809100000_what_the_account_is_actually_buying_under.sql')
   })
 
+  it('shows net_days on account_contract, appended to its latest copy, as its caller', () => {
+    const at = sql.indexOf('create or replace view public.account_contract as')
+    const view = sql.slice(at, sql.indexOf(';', at))
+    expect(view).toMatch(/c\.sort_order,\s+c\.net_days\s+from public\.enterprise_contract c/)
+    expect(view).toContain("when current_date > c.ends_on and c.superseded_by is not null then 'superseded'")
+    expect(sql).toContain('alter view public.account_contract set (security_invoker = on);')
+  })
+
   it('no longer parses the terms text in either billing function', () => {
     expect(fn('bill_account_orders')).not.toContain('substring(')
     expect(fn('open_subscription_invoice')).not.toContain('substring(')
