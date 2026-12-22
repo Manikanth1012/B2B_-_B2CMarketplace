@@ -77,6 +77,8 @@ th[aria-sort="ascending"] .c-table__sort-ind, th[aria-sort="descending"] .c-tabl
   color: var(--ink-800); vertical-align: middle;
 }
 .c-td--num { font-variant-numeric: tabular-nums; }
+/* A tree row (Td depth): one spacing step per level, the same in every tree. */
+.c-td--tree { padding-left: calc(var(--cell-pad, 10px) + var(--space-5) * var(--c-td-depth, 0)); }
 
 /* ---------- Empty state ---------- */
 .c-empty { padding: 40px 20px; text-align: center; color: var(--slate-600); font-size: var(--text-sm); line-height: 1.5; }
@@ -381,3 +383,7 @@ button.c-authority-card:focus-visible { outline: 2px solid var(--brand-navy); ou
 .c-authority-card__figure--bad { color: var(--danger); }
 .c-authority-card__line { margin: 0; font-size: var(--text-xs); color: var(--text-secondary); line-height: 1.5; }
 .c-authority-card__warn { margin: 0; font-size: var(--text-xs); color: var(--warning); }
+
+/* ---------- A heading inside a drawer or card, and a plain list (spec 31) ---------- */
+.c-subhead { font-size: var(--text-sm); font-weight: 700; color: var(--ink-800); margin: var(--space-4) 0 var(--space-2); }
+.c-list { margin: var(--space-1) 0 var(--space-3); padding-left: var(--space-5); font-size: var(--text-sm); line-height: 1.5; }

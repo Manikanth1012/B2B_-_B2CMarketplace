@@ -314,7 +314,7 @@ export function TableRow({ selected, children, ...rest }: React.HTMLAttributes<H
  */
 export type TdKind = 'num' | 'text' | 'status' | 'date' | 'id'
 
-export function Td({ children, right, kind, nowrap, clamp, title, colSpan, style }: {
+export function Td({ children, right, kind, nowrap, clamp, title, colSpan, style, depth }: {
   children?: React.ReactNode
   right?: boolean
   kind?: TdKind
@@ -326,15 +326,18 @@ export function Td({ children, right, kind, nowrap, clamp, title, colSpan, style
   title?: string
   colSpan?: number
   style?: React.CSSProperties
+  /** A tree row's level (0 at the top): the cell is indented by one spacing step per level, the same in every tree. */
+  depth?: number
 }) {
   const isRight = cellIsRight({ right, kind })
   const bounded = style !== undefined && ('maxWidth' in style || 'width' in style)
   const lines = clamp === true ? 2 : typeof clamp === 'number' ? clamp : 0
   const oneLine = nowrap ?? (lines === 0 && ((isRight && !bounded) || kind === 'status' || kind === 'date' || kind === 'id'))
-  const classes = ['c-td', isRight && 'c-td--num', lines > 0 && 'c-td--clamp'].filter(Boolean).join(' ')
+  const classes = ['c-td', isRight && 'c-td--num', lines > 0 && 'c-td--clamp', depth !== undefined && 'c-td--tree'].filter(Boolean).join(' ')
   const hover = title ?? (typeof children === 'string' ? children : undefined)
   return (
-    <td className={classes} colSpan={colSpan} title={lines > 0 ? hover : undefined} style={{
+    <td className={classes} colSpan={colSpan} title={lines > 0 ? hover : undefined} data-depth={depth} style={{
+      ...(depth !== undefined ? { '--c-td-depth': Math.max(0, depth) } as React.CSSProperties : {}),
       textAlign: isRight ? 'right' : 'left',
       ...(oneLine
         ? { whiteSpace: 'nowrap' as const }

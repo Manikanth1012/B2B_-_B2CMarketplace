@@ -8,6 +8,8 @@ import { loadAdmin } from '../../lib/enterpriseAdminRepo'
 import { auditTrail } from '../../lib/enterpriseAdmin'
 import type { AuditEntry } from '../../lib/enterpriseAdmin'
 import { day } from '../../lib/enterprise'
+import { loadUnitLog } from '../../lib/businessUnitsRepo'
+import { unitLogEntries } from '../../lib/businessUnits'
 
 /* The audit log.
  *
@@ -24,13 +26,17 @@ export function EnterpriseAudit() {
 
   useEffect(() => {
     void (async () => {
-      const [account, admin] = await Promise.all([loadAccount(), loadAdmin()])
+      const [account, admin, unitLog] = await Promise.all([loadAccount(), loadAdmin(), loadUnitLog()])
       setError(account.loadError ?? admin.loadError ?? null)
-      setEntries(auditTrail({
+      const trail = auditTrail({
         requisitions: account.requisitions,
         invoices: account.invoices,
         people: admin.people,
-      }, account.account?.currency ?? 'USD'))
+      }, account.account?.currency ?? 'USD')
+      /* Spec 31: who changed the units, their rules and who sits where.
+         Nothing before the units migration. */
+      const units = unitLog.length ? unitLogEntries(unitLog, admin.people, account.units ?? []) : []
+      setEntries([...trail, ...units].sort((a, b) => b.when.localeCompare(a.when)))
     })()
   }, [])
 

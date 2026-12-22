@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import { SectionCard, Table, Td, StatusPill, Btn, toast, fmtDate, FormField, TextArea, Select, EmptyState, PageHeader, FieldRow } from '../operator/shared'
+import { atRoot, tighteningUnits } from '../../lib/businessUnits'
 import { Callout } from '../OnboardingJourney'
 import { PriceTag } from '../pricebooks/PriceTag'
 import { RuleCards } from '../pricebooks/RuleCards'
@@ -30,7 +31,7 @@ import { priceStandingStatus } from '../../lib/consoleTone'
 const READ_ONLY = 'Only somebody who can set your account\'s policy can change these.'
 const ORDER: Record<PriceStanding, number> = { 'in force': 0, scheduled: 1, ended: 2, withdrawn: 3 }
 
-export function EnterprisePriceBook() {
+export function EnterprisePriceBook({ onOpenUnits }: { onOpenUnits?: () => void } = {}) {
   const [book, setBook] = useState<AccountBook | null>(null)
   const [listings, setListings] = useState<EnterpriseListing[]>([])
   const [named, setNamed] = useState<Map<string, PricedProduct> | null>(null)
@@ -81,7 +82,10 @@ export function EnterprisePriceBook() {
     return <Callout tone="danger" title="Your price book did not load">{book.loadError}</Callout>
   }
 
-  const editable = may(book.me, book.roles, 'can_set_policy')
+  /* The account's buying rules are the root's to change (spec 31, decision 3). */
+  const editable = may(book.me, book.roles, 'can_set_policy') && atRoot(book.me, book.units ?? null)
+  /* Spec 31: units whose own rule is stricter than the account's. */
+  const offTight = book.units ? tighteningUnits(book.unitRules ?? [], book.policy ?? null, book.rules.off_contract).offContract : 0
   const accountId = book.account?.id ?? book.rules.account_id
 
   const nameOf = (p: AccountPrice) => named?.get(p.product_id)?.name
@@ -223,6 +227,13 @@ export function EnterprisePriceBook() {
       <SectionCard title="Buying rules" subtitle="What happens when a buyer adds something that is not on your price book.">
         {!editable && <div style={{ marginBottom: '12px' }}><Callout tone="info">{READ_ONLY}</Callout></div>}
         <RuleCards value={rule} onChange={setRule} readOnly={!editable} />
+        {offTight > 0 && (
+          <p className="c-sub" style={{ marginTop: 'var(--space-2)' }}>
+            {onOpenUnits
+              ? <Btn variant="tertiary" size="sm" onClick={onOpenUnits}>{`${offTight} unit${offTight === 1 ? ' tightens' : 's tighten'} this rule`}</Btn>
+              : `${offTight} unit${offTight === 1 ? ' tightens' : 's tighten'} this rule`}
+          </p>
+        )}
         <div style={{ marginTop: '12px', maxWidth: '84ch' }}>
           <FormField label="Note for your buyers and approvers">
             <TextArea rows={2} value={note} readOnly={!editable} onChange={e => setNote(e.target.value)} maxLength={300} />

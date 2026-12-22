@@ -7,6 +7,7 @@ import { supabase } from '../../lib/supabase'
 import { loadAccount } from '../../lib/enterpriseRepo'
 import type { AccountBook } from '../../lib/enterpriseRepo'
 import { waiting, committed, budgetPosition, NEED_LABEL } from '../../lib/enterprise'
+import { atRoot, unitBudget, unitById } from '../../lib/businessUnits'
 import { useAccountMoney } from './money'
 import type { EnterpriseView } from '../../types/view'
 import { loadEnquiries } from '../../lib/enquiryRepo'
@@ -77,6 +78,11 @@ export function EnterpriseDashboard({ onNavigate }: { onNavigate: (v: Enterprise
   const queue = waiting(book.requisitions)
   const com = committed(book.subscriptions)
   const budget = account ? budgetPosition(book.invoices, account, TODAY) : null
+  /* Spec 31: below the root, the unit's quarter (the caps of the cost
+     centres in scope) rather than the whole company's year. */
+  const units = book.units ?? null
+  const homeUnit = units && book.me && !atRoot(book.me, units) ? unitById(units, book.me.unit_id) : null
+  const unitQuarter = homeUnit && units ? unitBudget(book.centres, units, homeUnit.id) : null
   const suspended = book.subscriptions.filter(s => s.status === 'suspended')
   const activeSubs = book.subscriptions.filter(s => s.status === 'active')
   const ordersInFlight = orders.filter(o => !o.failed && o.stage < o.stages.length - 1)
@@ -178,6 +184,12 @@ export function EnterpriseDashboard({ onNavigate }: { onNavigate: (v: Enterprise
             money behind it is in the status line, in the budget's currency.
             Invoices in other currencies are not added to it (rule 9): they
             are named at the foot. */}
+        {homeUnit && unitQuarter ? (
+          <KpiCard variant="money" label={`Budget this quarter for ${homeUnit.name}`} unit={account?.currency}
+            value={money(unitQuarter.spent)}
+            status={`committed of ${money0(unitQuarter.cap)} · ${money0(Math.max(0, unitQuarter.cap - unitQuarter.spent))} left`}
+            context={`${unitQuarter.count} cost centre${unitQuarter.count === 1 ? '' : 's'} in ${homeUnit.name} and below`} />
+        ) : (
         <KpiCard variant="ops" label="Budget used" unit={budget && !invFailed ? '% of budget' : undefined}
           value={invFailed ? NA : budget ? `${budget.pct}%` : '—'}
           tone={!invFailed && budget?.ahead ? 'warning' : undefined}
@@ -186,6 +198,7 @@ export function EnterpriseDashboard({ onNavigate }: { onNavigate: (v: Enterprise
           context={invFailed || !budget ? undefined
             : `${budget.yearPct}% of the year gone · ${budget.ahead ? 'ahead of the year' : 'not ahead of the year'}`
               + (budget.excluded.length ? ` · excludes ${budget.excluded.map(x => fmtIn(x.amount, x.currency)).join(', ')}` : '')} />
+        )}
         <KpiCard variant="ops" label="Awaiting approval" unit={reqFailed ? undefined : approvals.unit}
           value={reqFailed ? NA : approvals.value} breakdown={reqFailed ? undefined : approvals.breakdown}
           tone={!reqFailed && queue.length > 0 ? 'warning' : undefined}

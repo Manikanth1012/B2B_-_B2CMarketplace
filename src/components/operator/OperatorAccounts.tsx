@@ -13,6 +13,8 @@ import { accountBands } from '../../lib/riskRepo'
 import { ACCOUNT_RISK_LABEL, bandTone } from '../../lib/risk'
 import { useMarket } from '../../lib/MarketContext'
 import { loadAccountBook } from '../../lib/accountsRepo'
+import { unitsAvailable } from '../../lib/businessUnitsRepo'
+import { OperatorUnitsDrawer } from './OperatorUnitsDrawer'
 import type { AccountBook } from '../../lib/accountsRepo'
 import {
   stepsOf, progressOf, isLate, whereTheyAre, rollup, matches, deskOrder, shopperLine, inBand, bandCounts, waitingFor,
@@ -59,6 +61,10 @@ export function OperatorAccounts({ onNavigate }: { onNavigate?: (v: OperatorView
   const [q, setQ] = useState('')
   const [band, setBand] = useState<Band>('all')
   const [openId, setOpenId] = useState<string | null>(null)
+  /* Business units (spec 31): the Units action appears once the migration is there. */
+  const [hasUnits, setHasUnits] = useState(false)
+  const [unitsOf, setUnitsOf] = useState<Account | null>(null)
+  useEffect(() => { void unitsAvailable().then(setHasUnits) }, [])
 
   const reload = useCallback(async () => setBook(await loadAccountBook()), [])
   /* Risk bands by business account id, and by shopper user id; empty until
@@ -261,7 +267,8 @@ export function OperatorAccounts({ onNavigate }: { onNavigate?: (v: OperatorView
                       </Td>
                       <Td>
                         <RowActions label={a.company} actions={[
-                          { label: openId === a.id ? 'Hide' : 'Journey', onClick: () => setOpenId(openId === a.id ? null : a.id) },
+                          { id: 'journey', label: openId === a.id ? 'Hide' : 'Journey', onClick: () => setOpenId(openId === a.id ? null : a.id) },
+                          hasUnits && { id: 'units', label: 'Units', variant: 'secondary', srOnly: a.company, onClick: () => setUnitsOf(a) },
                         ]} />
                       </Td>
                     </tr>
@@ -315,6 +322,7 @@ export function OperatorAccounts({ onNavigate }: { onNavigate?: (v: OperatorView
       {open && (
         <Journey account={open} steps={stepsOf(steps, open.id)} />
       )}
+      {unitsOf && <OperatorUnitsDrawer account={unitsOf} onClose={() => setUnitsOf(null)} />}
     </div>
   )
 }

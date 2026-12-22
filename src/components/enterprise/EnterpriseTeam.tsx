@@ -4,7 +4,7 @@ import {
 } from 'lucide-react'
 import {
   SectionCard, Table, Td, StatusPill, Btn, toast, Modal, FormField,
-  TextInput, TextArea, Select, PageHeader, RowActions,
+  TextInput, TextArea, Select, PageHeader, RowActions, ConfirmDialog,
 } from '../operator/shared'
 import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { StatusBadge } from '../ui/StatusBadge'
@@ -21,6 +21,11 @@ import {
   validateRole, validateRoleDelete,
 } from '../../lib/enterpriseAdmin'
 import type { EnterpriseRole, Person, RoleDraft, Standing } from '../../lib/enterpriseAdmin'
+import { Fact, Refusal } from './teamPieces'
+import { BusinessUnitsCard } from './EnterpriseBusinessUnits'
+import { isUnder, narrowing, pathLabel, subtreeIds, treeOrder, unitById, atRoot, centresInScope } from '../../lib/businessUnits'
+import type { BusinessUnit } from '../../lib/businessUnits'
+import { loadOrderScopes, setUserUnit } from '../../lib/businessUnitsRepo'
 
 /* Roles and the people who hold them.
  *
@@ -53,11 +58,15 @@ export function EnterpriseTeam() {
   const [managing, setManaging] = useState<Person | null>(null)
   const [editing, setEditing] = useState<{ role?: EnterpriseRole; draft: RoleDraft } | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<EnterpriseRole | null>(null)
+  /* The account's orders, cost centre and orderer only: what somebody would
+     stop seeing if moved to another unit (spec 31). Read only when units exist. */
+  const [orderScopes, setOrderScopes] = useState<{ cost_centre: string | null; ordered_by: string | null }[]>([])
 
   const reload = useCallback(async () => {
     const [a, b] = await Promise.all([loadAdmin(), loadAccount()])
     setBook(a)
     setAccount(b)
+    if (b.units && b.account) void loadOrderScopes(b.account.id).then(setOrderScopes)
     return a
   }, [])
   useEffect(() => { void reload() }, [reload])
@@ -86,6 +95,10 @@ export function EnterpriseTeam() {
   const canManage = may(me, roles, 'can_manage_users')
   const canSetPolicy = may(me, roles, 'can_set_policy')
   const centres = account?.centres ?? []
+  /* Business units (spec 31): only once the migration is there and the
+     signed-in person has a home unit. Before that, nothing here changes. */
+  const units: BusinessUnit[] | null = account?.units && me.unit_id ? account.units : null
+  const myUnits = units ? treeOrder(units).filter(u => atRoot(me, units) || isUnder(units, u.id, me.unit_id)) : []
 
   const run = async (work: Promise<{ ok: boolean; note?: string; reason?: string }>, after?: () => void) => {
     const r = await work as { ok: true; note?: string } | { ok: false; reason: string }
@@ -152,7 +165,7 @@ export function EnterpriseTeam() {
 
       <SectionCard title={`People at ${account?.account?.company ?? 'this account'}`}
                    subtitle={`${active.length} active · ${invited.length} invited${suspended.length ? ` · ${suspended.length} suspended` : ''}`}>
-        <><Table headers={['Name', 'Role', 'What they may do', 'Cost centre', 'Last signed in', 'MFA', 'State', 'Actions']}>
+        <><Table headers={['Name', 'Role', ...(units ? ['Unit'] : []), 'What they may do', 'Cost centre', 'Last signed in', 'MFA', 'State', 'Actions']}>
           {peoplePage.rows.map(p => {
             const r = roleOf(p, roles)
             return (
@@ -176,11 +189,17 @@ export function EnterpriseTeam() {
                   <div style={{ fontWeight: 600 }}>{r?.name ?? p.role}</div>
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{p.title}</div>
                 </Td>
+                {units && (
+                  <Td kind="text">
+                    <div style={{ fontWeight: 600 }}>{unitById(units, p.unit_id)?.name ?? '—'}</div>
+                    <div className="c-sub">{pathLabel(units, p.unit_id)}</div>
+                  </Td>
+                )}
                 <Td kind="text" clamp style={{ color: 'var(--text-secondary)' }}>
                   {r ? summariseRole(r, cur) : '—'}
                 </Td>
                 <Td kind="text" clamp>
-                  {centres.find(c => c.id === p.cost_centre)?.name ?? p.cost_centre ?? '—'}
+                  {centres.find(c => c.id === p.cost_centre)?.name ?? (p.cost_centre ? (units ? 'a cost centre outside your units' : p.cost_centre) : '—')}
                 </Td>
                 <Td kind="date">{when(p.last_sign_in)}</Td>
                 <Td kind="status">
@@ -205,6 +224,13 @@ export function EnterpriseTeam() {
         </Table>
         <div style={{ padding: '0 18px 12px' }}><Pager page={peoplePage} noun="people" /></div></>
       </SectionCard>
+
+      {units && account && (
+        <BusinessUnitsCard
+          ctx={{ book: account, units, people, roles, me, money0 }}
+          onChanged={reload}
+          onManagePerson={p => setManaging(p)} />
+      )}
 
       <SectionCard
         title="Roles"
@@ -246,7 +272,7 @@ export function EnterpriseTeam() {
       </SectionCard>
 
       <SectionCard title="What each role may do"
-                   subtitle="The whole grid in one place, because “who can sign this” is a question people ask about the account rather than about one role.">
+                   subtitle={`The whole grid in one place, because “who can sign this” is a question people ask about the account rather than about one role.${units ? ' A role applies in the holder’s unit and every unit below it.' : ''}`}>
         <div className="c-table-wrap">
           <table className="c-table" style={{ minWidth: `max(${260 + roles.length * 110}px, min-content)` }}>
             <thead>
@@ -305,12 +331,15 @@ export function EnterpriseTeam() {
 
       <InviteModal
         open={inviting} onClose={() => setInviting(false)} book={book} centres={centres} cur={cur}
+        units={units} myUnits={myUnits}
         onSend={draft => run(inviteMember(draft, book), () => setInviting(false))}
       />
 
       {managing && (
         <ManageModal
           person={managing} book={book} cur={cur} onClose={() => setManaging(null)}
+          units={units} myUnits={myUnits} account={account} orders={orderScopes}
+          onUnit={u => run(setUserUnit(managing, u), () => setManaging(null))}
           onRole={id => run(changeRole(managing, id, book), () => setManaging(null))}
           onStatus={s => run(changeStatus(managing, s, book), () => setManaging(null))}
         />
@@ -343,13 +372,16 @@ export function EnterpriseTeam() {
 
 /* ------------------------------------------------------------ the dialogs -- */
 
-function InviteModal({ open, onClose, book, centres, cur, onSend }: {
+function InviteModal({ open, onClose, book, centres, cur, onSend, units = null, myUnits = [] }: {
   open: boolean; onClose: () => void; book: AdminBook
-  centres: { id: string; name: string }[]
+  centres: { id: string; name: string; unit_id?: string | null }[]
+  /* The account's units and the ones the inviter may place people in (spec 31). */
+  units?: BusinessUnit[] | null
+  myUnits?: BusinessUnit[]
   /* The account's currency, so an approval limit beside a role name is quoted
      in the money that limit is actually set in. */
   cur: string
-  onSend: (draft: { name: string; email: string; title: string; role: string; cost_centre: string | null }) => void
+  onSend: (draft: { name: string; email: string; title: string; role: string; cost_centre: string | null; unit_id?: string | null }) => void
 }) {
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -361,10 +393,13 @@ function InviteModal({ open, onClose, book, centres, cur, onSend }: {
     book.roles.find(r => r.can_raise && !r.approves_finance && !r.approves_it && !r.can_manage_users && !r.can_set_policy)?.id
     ?? book.roles[0]?.id ?? '')
   const [centre, setCentre] = useState<string>('')
+  const [unit, setUnit] = useState<string>(book.me?.unit_id ?? '')
 
-  useEffect(() => { if (open) { setName(''); setEmail(''); setTitle(''); setCentre('') } }, [open])
+  useEffect(() => { if (open) { setName(''); setEmail(''); setTitle(''); setCentre(''); setUnit(book.me?.unit_id ?? '') } }, [open, book.me?.unit_id])
 
-  const draft = { name, email, title, role, cost_centre: centre || null }
+  /* With units, a cost centre is offered only inside the chosen unit. */
+  const offered = units && unit ? centresInScope(centres, units, unit) : centres
+  const draft = { name, email, title, role, cost_centre: centre || null, ...(units && unit ? { unit_id: unit } : {}) }
   const check = validateInvite(draft, book.roles, book.people, book.me)
 
   return (
@@ -387,10 +422,17 @@ function InviteModal({ open, onClose, book, centres, cur, onSend }: {
           {book.roles.map(r => <option key={r.id} value={r.id}>{r.name} — {summariseRole(r, cur)}</option>)}
         </Select>
       </FormField>
+      {units && (
+        <FormField label="Unit" required hint="What they see: this unit and the units below it. Their role applies here and below.">
+          <Select value={unit} aria-label="Unit" onChange={e => { setUnit(e.target.value); setCentre('') }}>
+            {myUnits.map(u => <option key={u.id} value={u.id}>{pathLabel(units, u.id)}</option>)}
+          </Select>
+        </FormField>
+      )}
       <FormField label="Cost centre" hint="Where their spend lands. Leave blank if they only approve.">
         <Select value={centre} onChange={e => setCentre(e.target.value)}>
           <option value="">Not allocated</option>
-          {centres.map(c => <option key={c.id} value={c.id}>{c.id} — {c.name}</option>)}
+          {offered.map(c => <option key={c.id} value={c.id}>{c.id} — {c.name}</option>)}
         </Select>
       </FormField>
 
@@ -407,12 +449,29 @@ function InviteModal({ open, onClose, book, centres, cur, onSend }: {
   )
 }
 
-function ManageModal({ person, book, cur, onClose, onRole, onStatus }: {
+function ManageModal({ person, book, cur, onClose, onRole, onStatus, units = null, myUnits = [], account = null, orders = [], onUnit }: {
   person: Person; book: AdminBook; cur: string; onClose: () => void
   onRole: (roleId: string) => void
   onStatus: (next: Standing) => void
+  units?: BusinessUnit[] | null
+  myUnits?: BusinessUnit[]
+  account?: AccountBook | null
+  orders?: { cost_centre: string | null; ordered_by: string | null }[]
+  onUnit?: (unit: BusinessUnit) => void
 }) {
   const [role, setRole] = useState(person.role)
+  const [unit, setUnit] = useState(person.unit_id ?? '')
+  const [confirmMove, setConfirmMove] = useState(false)
+  const target = units ? unitById(units, unit) : null
+  const lost = units && target && account
+    ? narrowing(person, target.id, units, account.centres, account.requisitions, orders)
+    : { requisitions: 0, orders: 0 }
+  const narrows = !!units && !!target && subtreeIds(units, person.unit_id).some(id => !subtreeIds(units, target.id).includes(id))
+  const moveMessage = target
+    ? `${person.name} will see ${target.name} and the units below it${narrows
+      ? `, and will stop seeing ${lost.requisitions} requisition${lost.requisitions === 1 ? '' : 's'} and ${lost.orders} order${lost.orders === 1 ? '' : 's'} they can see today`
+      : ''}. Their role applies there and below from now on.`
+    : ''
   const roleCheck = role === person.role ? null : validateRoleChange(person, role, book.me, book.roles, book.people)
   const current = roleOf(person, book.roles)
 
@@ -442,6 +501,23 @@ function ManageModal({ person, book, cur, onClose, onRole, onStatus }: {
       </FormField>
 
       {roleCheck && <Refusal check={roleCheck} />}
+
+      {units && onUnit && (
+        <div style={{ marginTop: 'var(--space-4)' }}>
+          <FormField label="Unit" hint={`Today: ${pathLabel(units, person.unit_id) || '—'}`}>
+            <Select value={unit} aria-label="Unit" onChange={e => setUnit(e.target.value)}>
+              {myUnits.map(u => <option key={u.id} value={u.id}>{pathLabel(units, u.id)}</option>)}
+            </Select>
+          </FormField>
+          <Btn size="sm" variant="secondary" disabled={!target || unit === person.unit_id} onClick={() => setConfirmMove(true)}>
+            Move to this unit
+          </Btn>
+          <ConfirmDialog open={confirmMove} onClose={() => setConfirmMove(false)}
+            title={target ? `Move ${person.name} to ${target.name}` : 'Move'}
+            message={moveMessage} confirmLabel="Move"
+            onConfirm={() => { if (target) onUnit(target) }} />
+        </div>
+      )}
 
       <div style={{ borderTop: '1px solid var(--border-light)', marginTop: '18px', paddingTop: '16px' }}>
         <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, marginBottom: '8px' }}>Access</div>
@@ -550,21 +626,6 @@ function RoleModal({ state, book, onClose, onChange, onSave }: {
 }
 
 /* ---------------------------------------------------------------- pieces -- */
-
-function Refusal({ check }: { check: { ok: true; note?: string } | { ok: false; reason: string } }) {
-  if (!check.ok) return <Callout tone="danger" title="That is not allowed">{check.reason}</Callout>
-  if (check.note) return <Callout tone="info" title="What this does">{check.note}</Callout>
-  return null
-}
-
-function Fact({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>{label}</div>
-      <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{value}</div>
-    </div>
-  )
-}
 
 /* The count and its caption have to add up. "3" over "1 without a second
    factor" reads as though two of them are unaccounted for. */

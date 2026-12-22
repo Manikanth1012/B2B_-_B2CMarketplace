@@ -395,7 +395,7 @@ export function verdict(
   fmt: Fmt = money,
   /* The account's buying rules. Under 'approval' a line off the price book
      lifts the need to finance, as guard_requisition_line_contract insists. */
-  rules?: { rule: OffContractRule },
+  rules?: { rule: OffContractRule; setFor?: { threshold?: string; security?: string } },
 ): BasketVerdict {
   const total = basketTotal(basket)
   const vertical = verticalOf(basket.lines)
@@ -418,7 +418,7 @@ export function verdict(
   const rule = rules?.rule ?? 'allow'
   const off = basket.lines.filter(isOffContract).length
   const need = needWithRules(baseNeed, off > 0, rule)
-  const note = joinNote(policyNoteFor(baseNeed, at.amount, policy, account.currency, at, fmt, need !== baseNeed), offContractNote(rule, off))
+  const note = joinNote(policyNoteFor(baseNeed, at.amount, policy, account.currency, at, fmt, need !== baseNeed, rules?.setFor), offContractNote(rule, off))
   return { ...base, need, note, blocked: null }
 }
 
