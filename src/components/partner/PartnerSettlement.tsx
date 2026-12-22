@@ -595,6 +595,11 @@ function MyCycle({ partnerId, planName, fees }: {
             {accrual.carried_in > 0 && (
               <Row label="Carried in from the last period" value={`+ ${fmtIn(accrual.carried_in, 'USD')}`} />
             )}
+            {/* A period that came out short carries what it owed: it comes off
+                this payout, and any remainder off the next. */}
+            {accrual.carried_in < 0 && (
+              <Row label="Owed from earlier periods, deducted" value={`− ${fmtIn(-accrual.carried_in, 'USD')}`} />
+            )}
             {/* Retained, not deducted. It is the seller's own money, held
                 against refunds that land after the returns window closes, and
                 it comes back on a date rather than at somebody's discretion. */}

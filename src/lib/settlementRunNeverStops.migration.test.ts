@@ -41,7 +41,8 @@ describe('the settlement run never stops for one seller, as a migration', () => 
     expect(g).toContain('<<guard>>')
     expect(g).toContain("current_setting('settlement.carry_shortfall', true)")
     expect(g).toContain('new.net := 0')
-    expect(g).toContain('new.carried_out := round(coalesce(new.held_back, 0) + v_due, 2)')
+    expect(g).toContain('from public.settlement_payout_leg(')
+    expect(g).toContain('new.carried_out := v_leg.carried_out')
     // outside a run it still refuses
     expect(g).toMatch(/if not v_in_run then\s+raise exception/)
   })
@@ -82,17 +83,54 @@ describe('the settlement run never stops for one seller, as a migration', () => 
     for (const line of [
       'payable   := round(after_wht - held + carried, 2)',
       'v_paid := round(after_wht - res.withheld + res.released, 2)',
+      'after_wht, held, carried, v_leg.carried_out, res.withheld, res.released,',
       'perform public.apply_category_plan_rates(t.partner_id, per.period_start, per.period_end)',
       'select * into res from public.reserve_on(t.partner_id, agg.gross, payable, per.closed_on)',
     ]) expect(c).toContain(line)
   })
 
   it('stays a definer with an explicit search path and explicit grants', () => {
-    for (const f of ['run_settlements_core', 'run_settlements', 'guard_statement_not_negative']) {
-      expect(fn(f)).toMatch(/security definer\s+set search_path to 'public'/)
+    for (const f of ['run_settlements_core', 'run_settlements', 'guard_statement_not_negative',
+      'apply_settlement_adjustments', 'carry_shortfall']) {
+      expect(fn(f)).toMatch(/security definer\s+set search_path (to 'public'|= public)/)
     }
     expect(code).toContain('grant execute on function public.run_settlements(date, text, text, text) to authenticated;')
     expect(code).toContain('grant execute on function public.run_settlements_core(date, text, text, text) to authenticated;')
+  })
+
+  it('deducts a debt carried in from the payout, never below zero, and carries the rest on', () => {
+    const leg = fn('settlement_payout_leg')
+    expect(leg).toContain('least(coalesce(p_carried_in, 0), 0)')
+    expect(leg).toMatch(/case when d\.v < 0 then 0::numeric else round\(d\.v \* coalesce\(p_fx, 1\), 2\) end/)
+    expect(leg).toMatch(/case when d\.v < 0 then d\.v else coalesce\(p_held_back, 0\) end/)
+    const c = fn('run_settlements_core')
+    expect(c).toMatch(/from public\.settlement_payout_leg\(\s+after_wht, res\.withheld, res\.released, carried, held, v_rate\)/)
+    expect(c).toContain('v_leg.payout_net,')
+    const a = fn('apply_settlement_adjustments')
+    expect(a).toContain('<<asa>>')
+    expect(a).toContain('payout_net = l.payout_net')
+    expect(a).toContain('from public.settlement_payout_leg(')
+  })
+
+  it('corrects carry_shortfall so it deducts rather than pays, and says nothing calls it', () => {
+    const cs = fn('carry_shortfall')
+    expect(cs).toContain('<<cs>>')
+    expect(cs).not.toContain('coalesce(carried_out, 0) + v_short')
+    expect(cs).toContain('set carried_out = v_leg.carried_out')
+    expect(sql).toMatch(/Nothing calls it/)
+  })
+
+  it('backfills finished_at on complete runs that have none', () => {
+    expect(code).toMatch(/update public\.settlement_run\s+set finished_at = started_at\s+where status = 'complete' and finished_at is null;/)
+  })
+
+  it('self-checks recovery and the remainder, and NOTICEs live refusals instead of aborting', () => {
+    const last = code.slice(code.lastIndexOf('do $$'))
+    expect(last).toContain('did not come off the next payout exactly')
+    expect(last).toContain('the remainder was not carried on')
+    expect(last).toContain('on live data the run could not settle')
+    expect(last).toContain("raise exception 'the run stopped for one seller: %'")
+    expect(last).toContain('statements below zero')
   })
 
   it('checks that statements already raised are unchanged', () => {
