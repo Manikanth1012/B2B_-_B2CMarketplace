@@ -253,4 +253,13 @@ describe('business units migration', () => {
     }
     expect(read(FILE)).toContain('SPEC 31 ORDERS READ TIMING')
   })
+
+  it('never writes = any ((select ...)) — Postgres reads that as ANY over subquery rows, not over the array (42883 text = text[])', () => {
+    const files = readdirSync(dir).filter(f => f.endsWith('.sql') && f >= '20261218100000')
+    for (const f of files) {
+      const t = readFileSync(new URL(f, dir), 'utf8')
+      expect(t, f).not.toMatch(/any\s*\(\s*\(\s*select[^)]*\(\s*\)\s*\)\s*\)/i)
+    }
+    expect(sql).toContain('cost_centre = any ((select public.my_cost_centre_scope())::text[])')
+  })
 })

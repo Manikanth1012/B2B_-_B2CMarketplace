@@ -745,7 +745,7 @@ create policy "account_read_enterprise_requisitions" on public.enterprise_requis
   for select to authenticated using (
     account_id = public.current_account_id()
     and ((select public.my_scope_is_root())
-         or cost_centre = any ((select public.my_cost_centre_scope()))
+         or cost_centre = any ((select public.my_cost_centre_scope())::text[])
          or raised_by = (select public.my_member_id())));
 
 drop policy if exists "account_write_enterprise_requisitions" on public.enterprise_requisitions;
@@ -754,12 +754,12 @@ create policy "account_write_enterprise_requisitions" on public.enterprise_requi
   using (
     account_id = public.current_account_id()
     and ((select public.my_scope_is_root())
-         or cost_centre = any ((select public.my_cost_centre_scope()))
+         or cost_centre = any ((select public.my_cost_centre_scope())::text[])
          or raised_by = (select public.my_member_id())))
   with check (
     account_id = public.current_account_id()
     and ((select public.my_scope_is_root())
-         or cost_centre = any ((select public.my_cost_centre_scope()))
+         or cost_centre = any ((select public.my_cost_centre_scope())::text[])
          or raised_by = (select public.my_member_id())));
 
 drop policy if exists "account_read_orders" on public.orders;
@@ -767,7 +767,7 @@ create policy "account_read_orders" on public.orders
   for select to authenticated using (
     account_id = public.current_account_id()
     and ((select public.my_scope_is_root())
-         or cost_centre = any ((select public.my_cost_centre_scope()))
+         or cost_centre = any ((select public.my_cost_centre_scope())::text[])
          or ordered_by = (select public.my_member_id())));
 
 drop policy if exists "account_read_order_items" on public.order_items;
@@ -776,7 +776,7 @@ create policy "account_read_order_items" on public.order_items
     exists (select 1 from public.orders o
              where o.id = order_items.order_id and o.account_id = public.current_account_id()
                and ((select public.my_scope_is_root())
-                    or o.cost_centre = any ((select public.my_cost_centre_scope()))
+                    or o.cost_centre = any ((select public.my_cost_centre_scope())::text[])
                     or o.ordered_by = (select public.my_member_id()))));
 
 /* The account's own policy and buying rules are the root's to change
@@ -806,14 +806,14 @@ drop policy if exists "account_read_enterprise_cost_centres" on public.enterpris
 create policy "account_read_enterprise_cost_centres" on public.enterprise_cost_centres
   for select to authenticated using (
     account_id = public.current_account_id()
-    and unit_id = any ((select public.my_unit_scope())));
+    and unit_id = any ((select public.my_unit_scope())::text[]));
 
 drop policy if exists "account_read_enterprise_subscriptions" on public.enterprise_subscriptions;
 create policy "account_read_enterprise_subscriptions" on public.enterprise_subscriptions
   for select to authenticated using (
     account_id = public.current_account_id()
     and ((select public.my_scope_is_root())
-         or cost_centre = any ((select public.my_cost_centre_scope()))));
+         or cost_centre = any ((select public.my_cost_centre_scope())::text[])));
 
 drop policy if exists account_renew_enterprise_subscriptions on public.enterprise_subscriptions;
 create policy account_renew_enterprise_subscriptions on public.enterprise_subscriptions
@@ -821,11 +821,11 @@ create policy account_renew_enterprise_subscriptions on public.enterprise_subscr
   using (
     account_id = public.current_account_id()
     and ((select public.my_scope_is_root())
-         or cost_centre = any ((select public.my_cost_centre_scope()))))
+         or cost_centre = any ((select public.my_cost_centre_scope())::text[])))
   with check (
     account_id = public.current_account_id()
     and ((select public.my_scope_is_root())
-         or cost_centre = any ((select public.my_cost_centre_scope()))));
+         or cost_centre = any ((select public.my_cost_centre_scope())::text[])));
 
 /* ================================================================ 6. guards === */
 
@@ -1988,7 +1988,7 @@ begin
            and o.status not in ('cancelled', 'refunded', 'awaiting_payment', 'failed', 'held')
            and (v_category is null or pr.category_id = v_category)
            and (public.current_persona() = 'operator' or (select public.my_scope_is_root())
-                or o.cost_centre = any ((select public.my_cost_centre_scope())))
+                or o.cost_centre = any ((select public.my_cost_centre_scope())::text[]))
            and (v_unit is null or v_unit = any (un.path))
       ) x
      where (v_currency is null or x.cur = v_currency)
