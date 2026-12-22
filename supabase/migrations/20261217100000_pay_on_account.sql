@@ -358,29 +358,50 @@ end $$;
 
 revoke all on function public.fx_convert(numeric, text, text, date) from public, anon, authenticated;
 
+/* Who may read an account's credit figures: the operator, the schedule (or
+   the service role), and a business user asking about their own account.
+   Anyone else is refused with 42501 by the functions below. */
+create or replace function public.may_read_account_figures(p_account text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.is_scheduler()
+      or coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role', '') = 'service_role'
+      or public.current_persona() is not distinct from 'operator'
+      or (public.current_persona() is not distinct from 'enterprise'
+          and public.current_account_id() is not distinct from p_account)
+$$;
+
+revoke all on function public.may_read_account_figures(text) from public, anon, authenticated;
+
 /* The open items behind an account's exposure, each in its own currency and
    in the account's (null where no rate converts it). One list, so the sum,
    the rows a rate is missing for and the self-check read the same thing. */
 create or replace function public.account_exposure_items(p_account text)
 returns table (kind text, ref text, currency text, amount numeric, converted numeric)
-language sql stable security definer set search_path = public as $$
+language plpgsql stable security definer set search_path = public as $$
+<<aei>>
+begin
+  if not public.may_read_account_figures(p_account) then
+    raise exception 'Only the marketplace, or the account itself, reads %''s credit figures.', p_account
+      using errcode = '42501';
+  end if;
+  return query
   with a as (
     select ea.id, ea.currency from public.enterprise_accounts ea where ea.id = p_account
   )
-  select 'owed', i.id, coalesce(i.currency, a.currency), i.total,
+  select 'owed'::text, i.id, coalesce(i.currency, a.currency), i.total::numeric,
          public.fx_convert(i.total, coalesce(i.currency, a.currency), a.currency)
     from public.enterprise_invoices i, a
    where i.account_id = a.id
      and i.status in ('open', 'overdue', 'disputed')
   union all
-  select 'committed', r.id, coalesce(r.currency, a.currency), r.amount,
+  select 'committed'::text, r.id, coalesce(r.currency, a.currency), r.amount::numeric,
          public.fx_convert(r.amount, coalesce(r.currency, a.currency), a.currency)
     from public.enterprise_requisitions r, a
    where r.account_id = a.id and r.state = 'approved'
      and not coalesce(r.credit_hold, false)
      and not exists (select 1 from public.orders o where o.requisition_id = r.id)
   union all
-  select 'committed', o.order_ref, coalesce(o.currency, a.currency), o.total,
+  select 'committed'::text, o.order_ref, coalesce(o.currency, a.currency), o.total::numeric,
          public.fx_convert(o.total, coalesce(o.currency, a.currency), a.currency)
     from public.orders o, a
    where o.account_id = a.id
@@ -388,17 +409,52 @@ language sql stable security definer set search_path = public as $$
      and o.invoice_id is null
      and coalesce(o.status, '') not in ('cancelled', 'failed', 'refunded', 'awaiting_payment')
      and not coalesce(o.failed, false)
-     and o.created_at >= public.billing_floor()
-$$;
+     and o.created_at >= public.billing_floor();
+end $$;
 
 revoke all on function public.account_exposure_items(text) from public, anon, authenticated;
 
 /* How many of an account's open items no rate converts. Granted as
    account_exposure is, so the caller's position view can say no_rate. */
 create or replace function public.account_exposure_unconverted(p_account text)
-returns integer language sql stable security definer set search_path = public as $$
-  select count(*)::integer from public.account_exposure_items(p_account) x where x.converted is null
-$$;
+returns integer language plpgsql stable security definer set search_path = public as $$
+<<aeu>>
+declare
+  v_n integer;
+begin
+  if not public.may_read_account_figures(p_account) then
+    raise exception 'Only the marketplace, or the account itself, reads %''s credit figures.', p_account
+      using errcode = '42501';
+  end if;
+  select count(*)::integer into v_n from public.account_exposure_items(p_account) x where x.converted is null;
+  return v_n;
+end $$;
+
+/* The account's credit limit in the account's own currency, converted from
+   the billing row's at the latest rate (fx_convert), so the limit and the
+   exposure are always compared in one currency. o_no_rate when a limit is set
+   and no rate converts it. Read by the position view and the guard alike. */
+create or replace function public.account_credit_limit(p_account text,
+  out o_limit numeric, out o_no_rate boolean)
+language plpgsql stable security definer set search_path = public as $$
+<<acl>>
+declare
+  v_lim  numeric;
+  v_bcur text;
+  v_acur text;
+begin
+  if not public.may_read_account_figures(p_account) then
+    raise exception 'Only the marketplace, or the account itself, reads %''s credit figures.', p_account
+      using errcode = '42501';
+  end if;
+  select b.credit_limit, b.currency into v_lim, v_bcur from public.enterprise_billing b where b.account_id = p_account;
+  select a.currency into v_acur from public.enterprise_accounts a where a.id = p_account;
+  o_limit := public.fx_convert(v_lim, coalesce(v_bcur, v_acur), v_acur);
+  o_no_rate := v_lim is not null and o_limit is null;
+end $$;
+
+revoke all on function public.account_credit_limit(text) from public, anon;
+grant execute on function public.account_credit_limit(text) to authenticated;
 
 revoke all on function public.account_exposure_unconverted(text) from public, anon;
 grant execute on function public.account_exposure_unconverted(text) to authenticated;
@@ -410,34 +466,46 @@ grant execute on function public.account_exposure_unconverted(text) to authentic
    invoice clears it whatever its po_ref says. A row in another currency
    counts at the latest rate into the account's currency (a business may buy
    in any currency its market takes, 20260802470000/480000); a row no rate
-   converts is left out and named by account_exposure_items. */
+   converts is left out and named by account_exposure_items. Answers only
+   the operator, the schedule and the account itself (42501 otherwise). */
 create or replace function public.account_exposure(p_account text)
 returns table (currency text, owed numeric, committed numeric, total numeric)
-language sql stable security definer set search_path to 'public' as $$
+language plpgsql stable security definer set search_path to 'public' as $$
+<<aex>>
+begin
+  if not public.may_read_account_figures(p_account) then
+    raise exception 'Only the marketplace, or the account itself, reads %''s credit figures.', p_account
+      using errcode = '42501';
+  end if;
+  return query
   select a.currency,
          coalesce((select sum(x.converted) from public.account_exposure_items(a.id) x where x.kind = 'owed'), 0),
          coalesce((select sum(x.converted) from public.account_exposure_items(a.id) x where x.kind = 'committed'), 0),
          coalesce((select sum(x.converted) from public.account_exposure_items(a.id) x), 0)
     from public.enterprise_accounts a where a.id = p_account;
-$$;
+end $$;
 
+revoke all on function public.account_exposure(text) from public, anon;
 grant execute on function public.account_exposure(text) to authenticated;
 
 /* `account_credit_position`, replacing 20260808520000 (its only definition).
    The same columns in the same order, then five more: the overdue invoices,
    the days to pay, and what a new approval would be held for (no_rate when
-   an open item cannot be converted into the account's currency). */
+   an open item, or the limit, cannot be converted into the account's
+   currency). The limit and the exposure are both in the account's currency:
+   credit_limit and currency are the account's, the limit converted from the
+   billing row's at the latest rate (account_credit_limit). */
 create or replace view public.account_credit_position as
   select b.account_id,
          a.company,
-         b.currency,
-         b.credit_limit,
+         a.currency,
+         lim.o_limit::numeric(12,2) as credit_limit,
          b.deposit_held,
          e.owed,
          e.committed,
          e.total as exposure,
-         round(b.credit_limit - e.total, 2) as headroom,
-         (e.total > b.credit_limit) as over_limit,
+         round(lim.o_limit - e.total, 2) as headroom,
+         (e.total > lim.o_limit) as over_limit,
          c.band,
          c.next_review,
          od.n as overdue_count,
@@ -452,14 +520,15 @@ create or replace view public.account_credit_position as
     left join public.credit_assessment c
            on c.account_id = b.account_id and c.superseded_by is null
     cross join lateral public.account_exposure(b.account_id) e
+    cross join lateral public.account_credit_limit(b.account_id) lim
     cross join lateral (select count(*)::integer as n, min(i.due) as oldest
                           from public.enterprise_invoices i
                          where i.account_id = b.account_id and i.status = 'overdue') od
     cross join lateral (select public.account_exposure_unconverted(b.account_id) as n) nr
     cross join lateral (select (case when c.band = 'refused' then 'refused_band'
                                      when od.n > 0 then 'overdue'
-                                     when nr.n > 0 then 'no_rate'
-                                     when b.credit_limit is not null and e.total >= b.credit_limit then 'over_limit'
+                                     when nr.n > 0 or lim.o_no_rate then 'no_rate'
+                                     when lim.o_limit is not null and e.total >= lim.o_limit then 'over_limit'
                                 end) as reason) h;
 
 alter view public.account_credit_position set (security_invoker = on);
@@ -488,6 +557,9 @@ declare
   v_od_due date;
   v_amt    numeric;
   v_norate text;
+  v_lnr    boolean;
+  v_blim   numeric;
+  v_bcur   text;
   v_pos    text := '';
 begin
   if new.state is distinct from 'approved' then
@@ -499,9 +571,13 @@ begin
     end if;
   end if;
 
-  select b.credit_limit, b.currency into v_limit, v_cur
-    from public.enterprise_billing b where b.account_id = new.account_id;
   select a.currency into v_acur from public.enterprise_accounts a where a.id = new.account_id;
+  /* The limit in the account's currency, as the position view compares it. */
+  select l.o_limit, l.o_no_rate into v_limit, v_lnr from public.account_credit_limit(new.account_id) l;
+  v_cur := v_acur;
+  if v_lnr then
+    select b.credit_limit, b.currency into v_blim, v_bcur from public.enterprise_billing b where b.account_id = new.account_id;
+  end if;
   select c.band, c.id into v_band, v_cra
     from public.credit_assessment c
    where c.account_id = new.account_id and c.superseded_by is null
@@ -517,6 +593,9 @@ begin
   else
     select string_agg(distinct format('%s to %s', x.currency, v_acur), ', ') into v_norate
       from public.account_exposure_items(new.account_id) x where x.converted is null;
+  end if;
+  if v_lnr then
+    v_norate := concat_ws(', ', v_norate, format('%s to %s (the limit)', v_bcur, v_acur));
   end if;
 
   if v_limit is not null and v_amt is not null then
@@ -536,13 +615,14 @@ begin
     new.credit_note := format(
       'Held on credit. %s was due on %s and is overdue.%s Finance can release it once it is paid or arranged.',
       v_od_id, to_char(v_od_due, 'DD Mon YYYY'), v_pos);
-  elsif v_norate is not null and v_limit is not null then
+  elsif v_norate is not null and (v_limit is not null or v_lnr) then
     new.credit_hold := true;
     new.credit_hold_reason := 'no_rate';
     new.credit_note := format(
       'Held on credit. There is no exchange rate for %s on or before %s, so this cannot be measured against the limit of %s %s. '
       'Finance can release it once a rate is recorded.',
-      v_norate, to_char(current_date, 'DD Mon YYYY'), round(v_limit, 2), v_cur);
+      v_norate, to_char(current_date, 'DD Mon YYYY'),
+      round(coalesce(v_limit, v_blim), 2), (case when v_lnr then v_bcur else v_cur end));
   elsif v_limit is not null and v_ex.total + v_amt > v_limit then
     new.credit_hold := true;
     new.credit_hold_reason := 'over_limit';
@@ -1408,6 +1488,8 @@ begin
      or has_function_privilege('authenticated', 'public.settlement_line_account(text)', 'execute')
      or has_function_privilege('authenticated', 'public.account_exposure_items(text)', 'execute')
      or has_function_privilege('authenticated', 'public.fx_convert(numeric,text,text,date)', 'execute')
+     or has_function_privilege('authenticated', 'public.may_read_account_figures(text)', 'execute')
+     or has_function_privilege('anon', 'public.account_exposure(text)', 'execute')
      or has_function_privilege('authenticated', 'public.post_settlement_line(text)', 'execute')
      or has_function_privilege('authenticated', 'public.settlement_line_unbalanced(text)', 'execute')
      or has_function_privilege('authenticated', 'public.bill_account_orders(date)', 'execute') then
@@ -1415,6 +1497,7 @@ begin
   end if;
   if not has_function_privilege('authenticated', 'public.account_exposure(text)', 'execute')
      or not has_function_privilege('authenticated', 'public.account_exposure_unconverted(text)', 'execute')
+     or not has_function_privilege('authenticated', 'public.account_credit_limit(text)', 'execute')
      or not has_function_privilege('authenticated', 'public.place_requisition_order(text)', 'execute') then
     raise exception 'account_exposure, account_exposure_unconverted or place_requisition_order lost its grant';
   end if;
@@ -2182,6 +2265,149 @@ begin
       raise exception 'a line whose invoice went back from paid does not balance: %', v_txt;
     end if;
     raise exception using errcode = 'ZZ999', message = 'rolling the collection checks back';
+  exception when sqlstate 'ZZ999' then
+    null;
+  end;
+
+  /* ---- who reads an account's figures: the owner is answered, another
+          account's user and a shopper are refused (42501) ---- */
+  begin
+    select pr.id, pr.account_id into v_row
+      from public.profiles pr
+     where pr.persona = 'enterprise' and pr.account_id is not null
+     order by pr.id limit 1;
+    if v_row.id is null then
+      raise notice 'SPEC 30 SELF-CHECK: no business sign-in, so the readers of credit figures were not checked.';
+      raise exception using errcode = 'ZZ999', message = 'nothing to check';
+    end if;
+    select a.id into v_txt from public.enterprise_accounts a where a.id <> v_row.account_id order by a.id limit 1;
+    perform set_config('request.jwt.claims', json_build_object('sub', v_row.id, 'role', 'authenticated')::text, true);
+    begin
+      select * into e0 from public.account_exposure(v_row.account_id);
+      v_n := public.account_exposure_unconverted(v_row.account_id);
+      v_ok := true;
+    exception when insufficient_privilege then
+      v_ok := false;
+    end;
+    if not v_ok then
+      perform set_config('request.jwt.claims', null, true);
+      raise exception 'a business user was refused their own account''s credit figures';
+    end if;
+    if v_txt is not null then
+      v_k := 0;
+      begin
+        select * into e1 from public.account_exposure(v_txt);
+      exception when insufficient_privilege then
+        v_k := v_k + 1;
+      end;
+      begin
+        v_n := public.account_exposure_unconverted(v_txt);
+      exception when insufficient_privilege then
+        v_k := v_k + 1;
+      end;
+      begin
+        select * into e1 from public.account_credit_limit(v_txt);
+      exception when insufficient_privilege then
+        v_k := v_k + 1;
+      end;
+      begin
+        select count(*) into v_n from public.account_exposure_items(v_txt);
+      exception when insufficient_privilege then
+        v_k := v_k + 1;
+      end;
+      if v_k <> 4 then
+        perform set_config('request.jwt.claims', null, true);
+        raise exception 'a business user read another account''s credit figures (% of 4 refused)', v_k;
+      end if;
+    end if;
+    perform set_config('request.jwt.claims', null, true);
+    select pr.id into v_op from public.profiles pr where pr.persona = 'consumer' order by pr.id limit 1;
+    if v_op is not null then
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+      v_ok := false;
+      begin
+        select * into e1 from public.account_exposure(v_row.account_id);
+      exception when insufficient_privilege then
+        v_ok := true;
+      end;
+      perform set_config('request.jwt.claims', null, true);
+      if not v_ok then
+        raise exception 'a shopper read a business account''s credit figures';
+      end if;
+    end if;
+    raise exception using errcode = 'ZZ999', message = 'rolling the reader check back';
+  exception when sqlstate 'ZZ999' then
+    null;
+  end;
+  perform set_config('request.jwt.claims', null, true);
+
+  /* ---- the limit and the exposure in one currency: a limit kept in another
+          currency is converted at the latest rate, in the view and the guard
+          alike; no rate holds no_rate ---- */
+  begin
+    if v_acct is null then
+      raise exception using errcode = 'ZZ999', message = 'nothing to check';
+    end if;
+    begin
+      update public.enterprise_invoices i set status = 'open' where i.account_id = v_acct and i.status = 'overdue';
+      update public.credit_assessment c set band = 'high' where c.account_id = v_acct and c.superseded_by is null and c.band = 'refused';
+      update public.enterprise_billing b set currency = v_other, credit_limit = 100000000 where b.account_id = v_acct;
+    exception when others then
+      raise notice 'SPEC 30 SELF-CHECK: the limit of % could not be put in % on live data (%), so the limit-currency check did not run.', v_acct, v_other, sqlerrm;
+      raise exception using errcode = 'ZZ999', message = 'setup fault';
+    end;
+    v_conv := public.fx_convert(100000000, v_other, v_cur);
+    select p.credit_limit, p.currency, p.headroom, p.exposure, p.on_account_reason into v_line
+      from public.account_credit_position p where p.account_id = v_acct;
+    if v_conv is null then
+      if v_line.on_account_reason is distinct from 'no_rate' then
+        raise exception 'a limit in % with no rate into % did not say no_rate (%)', v_other, v_cur, v_line.on_account_reason;
+      end if;
+    else
+      if v_line.currency is distinct from v_cur or v_line.credit_limit is distinct from round(v_conv, 2)
+         or v_line.headroom is distinct from round(v_conv - v_line.exposure, 2) then
+        raise exception 'a limit in % was not compared in % at the latest rate (limit %, headroom %, expected %)',
+          v_other, v_cur, v_line.credit_limit, v_line.headroom, v_conv;
+      end if;
+      /* The guard compares the same way: exposure plus this past the converted limit holds. */
+      begin
+        update public.enterprise_billing b set credit_limit = round(public.fx_convert(v_line.exposure + v_amt / 2, v_cur, v_other), 2)
+         where b.account_id = v_acct;
+        insert into public.enterprise_requisitions
+          (id, account_id, raised_by, raised_on, raised_at, title, vertical, amount, model, reason, need,
+           policy_note, state, decided_by, decided_on, currency, product_id, quantity)
+        values
+          ('REQ-ZZS30-10', v_acct, v_user, current_date, 'Spec 30 self-check', 'Spec 30 self-check', 'iot', v_amt,
+           'oneoff', 'Spec 30 self-check', 'none', 'Spec 30 self-check', 'approved', v_user, current_date, v_cur, v_prod, 1);
+      exception when others then
+        raise notice 'SPEC 30 SELF-CHECK: the guard''s limit currency could not be set up on live data (%), so it was not checked.', sqlerrm;
+        raise exception using errcode = 'ZZ999', message = 'setup fault';
+      end;
+      select r.credit_hold, r.credit_hold_reason into v_hold, v_reason from public.enterprise_requisitions r where r.id = 'REQ-ZZS30-10';
+      if not coalesce(v_hold, false) or v_reason is distinct from 'over_limit' then
+        raise exception 'the guard did not compare against the limit converted from % (%, %)', v_other, v_hold, v_reason;
+      end if;
+      select p.on_account_reason into v_reason from public.account_credit_position p where p.account_id = v_acct;
+      /* and with no rate for the limit, the view and the guard both say no_rate */
+      begin
+        delete from public.fx_rates f where f.base = 'USD' and f.quote in (v_cur, v_other);
+        insert into public.enterprise_requisitions
+          (id, account_id, raised_by, raised_on, raised_at, title, vertical, amount, model, reason, need,
+           policy_note, state, decided_by, decided_on, currency, product_id, quantity)
+        values
+          ('REQ-ZZS30-11', v_acct, v_user, current_date, 'Spec 30 self-check', 'Spec 30 self-check', 'iot', v_amt,
+           'oneoff', 'Spec 30 self-check', 'none', 'Spec 30 self-check', 'approved', v_user, current_date, v_cur, v_prod, 1);
+      exception when others then
+        raise notice 'SPEC 30 SELF-CHECK: the limit''s rate could not be removed on live data (%), so the no-rate limit was not checked.', sqlerrm;
+        raise exception using errcode = 'ZZ999', message = 'setup fault';
+      end;
+      select r.credit_hold_reason into v_reason from public.enterprise_requisitions r where r.id = 'REQ-ZZS30-11';
+      select p.on_account_reason into v_txt from public.account_credit_position p where p.account_id = v_acct;
+      if v_reason is distinct from 'no_rate' or v_txt is distinct from 'no_rate' then
+        raise exception 'a limit no rate converts was not no_rate in the guard (%) and the view (%)', v_reason, v_txt;
+      end if;
+    end if;
+    raise exception using errcode = 'ZZ999', message = 'rolling the limit-currency check back';
   exception when sqlstate 'ZZ999' then
     null;
   end;

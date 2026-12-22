@@ -148,7 +148,7 @@ describe('pay on account migration', () => {
   it('keeps the position view\'s columns in order and adds five, as its caller', () => {
     const at = sql.indexOf('create or replace view public.account_credit_position as')
     const view = sql.slice(at, sql.indexOf(';', at))
-    const order = ['b.account_id', 'a.company', 'b.currency', 'b.credit_limit', 'b.deposit_held', 'e.owed',
+    const order = ['b.account_id', 'a.company', 'a.currency', 'lim.o_limit::numeric(12,2) as credit_limit', 'b.deposit_held', 'e.owed',
       'e.committed', 'as exposure', 'as headroom', 'as over_limit', 'c.band', 'c.next_review',
       'as overdue_count', 'as oldest_overdue_due', 'as net_days', 'as on_account,', 'as on_account_reason']
     let last = -1
@@ -176,7 +176,9 @@ describe('pay on account migration', () => {
     expect(g).toContain('against a limit of %s. finance can release it against an early payment.')
     expect(sql).toMatch(/create trigger z_guard_requisition_credit\s+before insert or update on public\.enterprise_requisitions/)
     expect(sql).toContain("check (credit_hold_reason is null or credit_hold_reason in ('refused_band', 'overdue', 'no_rate', 'over_limit'))")
-    expect(sql).toContain("when nr.n > 0 then 'no_rate'")
+    expect(sql).toContain("when nr.n > 0 or lim.o_no_rate then 'no_rate'")
+    expect(sql).toContain("when lim.o_limit is not null and e.total >= lim.o_limit then 'over_limit'")
+    expect(g).toContain('from public.account_credit_limit(new.account_id) l')
     expect(sql).not.toMatch(/create or replace function public\.release_credit_hold\(/)
   })
 
@@ -185,6 +187,36 @@ describe('pay on account migration', () => {
     const chk = sql.slice(sql.indexOf('<<chk>>'))
     expect(chk).toContain('from before the billing floor')
     expect(chk).toContain('could not be reposted on live data')
+  })
+
+  it('answers credit figures only to the operator, the schedule and the account itself', () => {
+    const who = fn('may_read_account_figures')
+    expect(who).toContain('public.is_scheduler()')
+    expect(who).toContain("public.current_persona() is not distinct from 'operator'")
+    expect(who).toContain('public.current_account_id() is not distinct from p_account')
+    for (const f of ['account_exposure', 'account_exposure_items', 'account_exposure_unconverted', 'account_credit_limit']) {
+      const b = fn(f)
+      expect(b, f).toContain('if not public.may_read_account_figures(p_account) then')
+      expect(b, f).toContain("using errcode = '42501'")
+    }
+    expect(sql).toContain('revoke all on function public.may_read_account_figures(text) from public, anon, authenticated;')
+    expect(sql).toContain('revoke all on function public.account_exposure(text) from public, anon;')
+    const chk = sql.slice(sql.indexOf('<<chk>>'))
+    expect(chk).toContain("a business user was refused their own account''s credit figures")
+    expect(chk).toContain("a business user read another account''s credit figures")
+    expect(chk).toContain("a shopper read a business account''s credit figures")
+  })
+
+  it('compares the limit and the exposure in one currency, in the view and the guard', () => {
+    const l = fn('account_credit_limit')
+    expect(l).toContain('o_limit := public.fx_convert(v_lim, coalesce(v_bcur, v_acur), v_acur);')
+    expect(l).toContain('o_no_rate := v_lim is not null and o_limit is null;')
+    expect(sql).toContain('round(lim.o_limit - e.total, 2) as headroom')
+    expect(sql).toContain('(e.total > lim.o_limit) as over_limit')
+    const chk = sql.slice(sql.indexOf('<<chk>>'))
+    expect(chk).toContain('was not compared in % at the latest rate')
+    expect(chk).toContain('the guard did not compare against the limit converted from')
+    expect(chk).toContain('was not no_rate in the guard (%) and the view (%)')
   })
 
   it('writes the backfill audit row only when the run changed something', () => {
