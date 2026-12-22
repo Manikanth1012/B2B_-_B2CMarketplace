@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { owedOn } from '../../lib/settlementCycle'
+import { payableOf } from '../../lib/settlementCycle'
 import { SectionCard, Table, Td, fmtMoney, fmtInt, Btn, PageHeader } from '../operator/shared'
 import { loadSellerRecord } from '../../lib/partnerRepo'
 import type { SellerRecord } from '../../lib/partnerRepo'
@@ -113,7 +113,7 @@ export function PartnerDashboard({ partnerId, onNavigate }: {
 
   /* Payouts: statements not yet paid, each in its own money. */
   const unpaid = rec.statements.filter(s => s.status !== 'paid')
-  const payouts = groupsToKpi(byCurrency(unpaid.map(s => money(owedOn(s), s.currency))), fmtIn, '—', rank)
+  const payouts = groupsToKpi(byCurrency(unpaid.map(s => money(payableOf(s), s.currency))), fmtIn, '—', rank)
   const disputed = rec.statements.filter(s => s.disputed)
 
   const open = book.orders.filter(toFulfil)
@@ -275,12 +275,12 @@ export function PartnerDashboard({ partnerId, onNavigate }: {
         </SectionCard>
 
         <SectionCard level={2} title="Net payouts by period"
-          subtitle={payoutCurrency ? `Statement net, oldest first, last ${payoutSeries.length} · in ${payoutCurrency}${new Set(rec.statements.map(st => st.currency)).size > 1 ? '; statements in other currencies are not drawn' : ''}` : 'No statements yet'}>
+          subtitle={payoutCurrency ? `What each statement pays, oldest first, last ${payoutSeries.length} · in ${payoutCurrency}${new Set(rec.statements.map(st => st.currency)).size > 1 ? '; statements in other currencies are not drawn' : ''}` : 'No statements yet'}>
           <div className="dash__body">
             {payoutCurrency && payoutSeries.length > 0
-              ? <ColumnChart label={`Net payout by statement period, in ${payoutCurrency}`} yLabel={`Net (${payoutCurrency})`} xLabel="Period"
+              ? <ColumnChart label={`Payout by statement period, in ${payoutCurrency}`} yLabel={`Payout (${payoutCurrency})`} xLabel="Period"
                   format={x => fmtIn(x, payoutCurrency)} tickFormat={compactNumber}
-                  data={payoutSeries.map(({ s }) => ({ label: s.period, value: Number(s.net), muted: s.status !== 'paid', note: s.status === 'paid' ? 'paid' : 'not yet paid' }))} />
+                  data={payoutSeries.map(({ s }) => ({ label: s.period, value: payableOf(s), muted: s.status !== 'paid', note: s.status === 'paid' ? 'paid' : 'not yet paid' }))} />
               : <p className="c-sub">Statements appear here after your first settlement run.</p>}
             {somePending && <p className="dash__note">Faded columns are not yet paid.</p>}
           </div>

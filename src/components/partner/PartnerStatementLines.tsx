@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { payableOf, owedFromEarlier } from '../../lib/settlementCycle'
 import { Pager, usePaging } from '../Pager'
 import { CircleCheck as CheckCircle, TriangleAlert as AlertTriangle, Download } from 'lucide-react'
 import { SectionCard, Table, Td, Btn, StatusPill, toast, fmtMoney, fmtInt } from '../operator/shared'
@@ -124,7 +125,9 @@ export function PartnerStatementLines({ partnerId }: { partnerId: string }) {
                 ${fmtMoney(Number(statement.fees))} of fees
                 {Number(statement.refunds) > 0 ? ` and $${fmtMoney(Number(statement.refunds))} of refunds` : ''}
                 {Number(statement.withholding) > 0 ? `, less $${fmtMoney(Number(statement.withholding))} withheld at source` : ''}
-                {' '}= <strong>${fmtMoney(Number(statement.net))}</strong> to you.
+                {' '}= ${fmtMoney(Number(statement.net))} for the period
+                {owedFromEarlier(statement) > 0 ? `, less $${fmtMoney(owedFromEarlier(statement))} owed from earlier periods` : ''}
+                ; <strong>${fmtMoney(payableOf(statement))}</strong> payable to you.
               </>
             ) : (
               <>

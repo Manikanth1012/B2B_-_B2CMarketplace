@@ -496,12 +496,32 @@ function ordinal(n: number): string {
   return n + (s[(v - 20) % 10] ?? s[v] ?? s[0])
 }
 
+type Num = number | string | null | undefined
+const n0 = (x: Num) => Number(x ?? 0) || 0
+
+/** The statement fields the payout leg reads. Optional because older rows and
+    narrower selects carry fewer of them. */
+export interface LegFields {
+  net: Num
+  reserve_withheld?: Num
+  reserve_released?: Num
+  carried_in?: Num
+}
+
 /**
- * What a statement still owes the seller, for totals of what is due. A
- * statement that came out short keeps its true, negative net (it reconciles
- * to its lines) and pays nothing; what it owes back is carried, not netted
- * against other statements' totals.
+ * What a statement pays, in its own currency (USD): the database's
+ * `settlement_payout_leg` without the conversion. Net, less the reserve
+ * retained, plus the reserve returned, less anything owed from earlier periods
+ * (a negative carried-in); never below zero. A positive carried-in (the
+ * holdback) is not part of it, as in the database. Totals of what is due or
+ * paid add this, never net: a statement recovering a debt pays less than its
+ * net, and a short one pays nothing.
  */
-export function owedOn(s: { net: number | string }): number {
-  return Math.max(0, Number(s.net))
+export function payableOf(s: LegFields): number {
+  return Math.max(0, round2(n0(s.net) - n0(s.reserve_withheld) + n0(s.reserve_released) + Math.min(n0(s.carried_in), 0)))
+}
+
+/** What a statement took off its payout for earlier periods' debt (0 if none). */
+export function owedFromEarlier(s: LegFields): number {
+  return round2(Math.max(0, -n0(s.carried_in)))
 }

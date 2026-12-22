@@ -9,7 +9,7 @@
  * what they have been paid.
  */
 
-import { owedOn } from '../../lib/settlementCycle'
+import { payableOf } from '../../lib/settlementCycle'
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import {
   ChevronLeft, ChevronRight, FileText,
@@ -396,8 +396,8 @@ function Overview({ detail, tier, catName, onMove, othersOnPlan }: {
 }) {
   const p = detail.partner!
   const plan = detail.plan
-  const paid = detail.statements.filter(s => s.status === 'paid').reduce((n, s) => n + Number(s.net), 0)
-  const due = detail.statements.filter(s => s.status !== 'paid').reduce((n, s) => n + owedOn(s), 0)
+  const paid = detail.statements.filter(s => s.status === 'paid').reduce((n, s) => n + payableOf(s), 0)
+  const due = detail.statements.filter(s => s.status !== 'paid').reduce((n, s) => n + payableOf(s), 0)
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>

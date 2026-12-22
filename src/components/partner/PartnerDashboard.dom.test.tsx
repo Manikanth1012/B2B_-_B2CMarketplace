@@ -142,7 +142,7 @@ describe('PartnerDashboard', () => {
     const figures = [...document.querySelectorAll('figure.ui-chart')]
     const named = (name: string) => figures.find(f => f.querySelector('table caption')?.textContent === name)
     const byListing = named('Sales by listing, in INR, ranked')!
-    const payouts = named('Net payout by statement period, in USD')!
+    const payouts = named('Payout by statement period, in USD')!
     for (const f of [byListing, payouts]) {
       expect(f.querySelector('figcaption')).toBeTruthy()
       expect(f.querySelector('table.sr-only tbody tr')).toBeTruthy()
