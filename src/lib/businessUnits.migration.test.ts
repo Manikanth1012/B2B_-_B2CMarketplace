@@ -92,7 +92,7 @@ describe('business units migration', () => {
 
     const sp = norm(fn('report_spend_against_budget'))
     expect(sp).toContain("v_unit text := report_filter(filters, 'unit');")
-    expect(sp).toContain('or o.cost_centre = any ((select my_cost_centre_scope()))')
+    expect(sp).toContain('or o.cost_centre = any ((select my_cost_centre_scope())::text[])')
     expect(sp).toContain('and (v_unit is null or v_unit = any (un.path))')
     const ra = norm(fn('report_requisition_approvals'))
     expect(ra).toContain('group by x.month, x.cc, x.need, x.state, x.cur, x.unit')
