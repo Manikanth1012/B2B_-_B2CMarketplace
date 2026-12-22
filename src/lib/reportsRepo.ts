@@ -63,7 +63,7 @@ async function options(table: string, select: string, map: (r: Record<string, un
 /** The filters' choices. Any list that cannot be read is empty, and its filter offers only "All". */
 export async function loadReportOptions(): Promise<ReportOptions> {
   const s = (v: unknown) => (typeof v === 'string' ? v : String(v ?? ''))
-  const [markets, currencies, sellers, accounts, categories] = await Promise.all([
+  const [markets, currencies, sellers, accounts, categories, units] = await Promise.all([
     options('markets', 'code, name', r => ({ value: s(r.code), label: `${s(r.name)} (${s(r.code)})` }), 'sort_order'),
     options('currencies', 'code', r => ({ value: s(r.code), label: s(r.code) }), 'code'),
     /* A seller's business name, never a contact. */
@@ -71,8 +71,10 @@ export async function loadReportOptions(): Promise<ReportOptions> {
     /* An account's company name, never a person. */
     options('enterprise_accounts', 'id, company', r => ({ value: s(r.id), label: s(r.company) }), 'company'),
     options('categories', 'id, name', r => ({ value: s(r.id), label: s(r.name) }), 'name'),
+    /* A business account's own units (spec 31); none before that migration. */
+    options('enterprise_units', 'id, name', r => ({ value: s(r.id), label: s(r.name) }), 'name'),
   ])
-  return { markets, currencies, sellers, accounts, categories }
+  return { markets, currencies, sellers, accounts, categories, units }
 }
 
 export interface SavedView { id: string; report_id: string; name: string; filters: unknown }

@@ -5,7 +5,7 @@
 import type { Persona } from '../../types/view'
 
 /** The filters a report may offer. `dateRange` is from and to; `asOf` is one day (the `to`). */
-export type FilterKey = 'dateRange' | 'asOf' | 'market' | 'currency' | 'seller' | 'account' | 'category' | 'status'
+export type FilterKey = 'dateRange' | 'asOf' | 'market' | 'currency' | 'seller' | 'account' | 'category' | 'status' | 'unit'
 
 /** Filter values as the page holds them: ISO dates, ids and codes, '' for "all". */
 export interface ReportFilters {
@@ -17,10 +17,12 @@ export interface ReportFilters {
   account?: string
   category?: string
   status?: string
+  /** A business unit (spec 31): it and the units below it. */
+  unit?: string
 }
 
 /** Filters as sent to a `report_<id>(filters jsonb)` function and kept in a saved view. */
-export type SerialisedFilters = Partial<Record<'from' | 'to' | 'market' | 'currency' | 'seller' | 'account' | 'category' | 'status', string>>
+export type SerialisedFilters = Partial<Record<'from' | 'to' | 'market' | 'currency' | 'seller' | 'account' | 'category' | 'status' | 'unit', string>>
 
 /**
  *   text     a name or a label
@@ -41,6 +43,8 @@ export interface ReportColumn {
   kind: ColumnKind
   /** For money: the row field holding its currency. */
   currencyKey?: string
+  /** Shown only when the rows carry it (a column a database before its migration does not return). */
+  optional?: boolean
 }
 
 /** Rows chosen by one field's value. */
@@ -123,4 +127,6 @@ export interface ReportOptions {
   sellers: Option[]
   accounts: Option[]
   categories: Option[]
+  /** The business account's units (spec 31); absent or empty before the units migration. */
+  units?: Option[]
 }

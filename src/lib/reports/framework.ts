@@ -49,7 +49,7 @@ export function rangeProblem(f: ReportFilters): string | null {
   return null
 }
 
-const SIMPLE = ['market', 'currency', 'seller', 'account', 'category', 'status'] as const
+const SIMPLE = ['market', 'currency', 'seller', 'account', 'category', 'status', 'unit'] as const
 
 /**
  * The filters a report takes, as sent to its function and kept in a saved
@@ -65,6 +65,12 @@ export function serialiseFilters(def: Pick<ReportDef, 'filters'>, f: ReportFilte
   else if (def.filters.includes('asOf')) put('to', f.to)
   for (const k of SIMPLE) if (def.filters.includes(k)) put(k, f[k])
   return out
+}
+
+/** The definition with its optional columns kept only when some row carries them. */
+export function presentColumns<T extends Pick<ReportDef, 'columns'>>(def: T, rows: readonly ReportRow[]): T {
+  if (!def.columns.some(c => c.optional)) return def
+  return { ...def, columns: def.columns.filter(c => !c.optional || rows.some(r => c.key in r)) }
 }
 
 /** A saved view's filters read back: unknown keys, non-strings and bad dates dropped. */

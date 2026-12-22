@@ -12,7 +12,7 @@ import { useMarket } from '../../lib/MarketContext'
 import { saveBlob } from '../../lib/billPdf'
 import {
   ROW_CAP, cellText, chartCurrencies, chartLines, chartSeries, contextCount, csvName, defaultFilters, kpisFromRows, kpisFromTotals,
-  parseFilters, rangeProblem, reportCsv, serialiseFilters, sortRows,
+  parseFilters, presentColumns, rangeProblem, reportCsv, serialiseFilters, sortRows,
 } from '../../lib/reports/framework'
 import type { KpiFigure } from '../../lib/reports/framework'
 import type { ColumnKind, FilterKey, Option, ReportColumn, ReportDef, ReportFilters, ReportOptions, ReportRow, TotalRow } from '../../lib/reports/types'
@@ -41,6 +41,7 @@ const SELECTS: { key: Exclude<FilterKey, 'dateRange' | 'asOf'>; label: string; a
   { key: 'account', label: 'Account', all: 'All accounts', from: 'accounts' },
   { key: 'category', label: 'Category', all: 'All categories', from: 'categories' },
   { key: 'status', label: 'Status', all: 'Any status' },
+  { key: 'unit', label: 'Unit', all: 'All my units', from: 'units' },
 ]
 
 const NO_OPTIONS: ReportOptions = { markets: [], currencies: [], sellers: [], accounts: [], categories: [] }
@@ -98,6 +99,8 @@ export function ReportPage({ def, options = NO_OPTIONS, onBack, today }: {
   }, [def.id])
 
   const rows = useMemo(() => (state.kind === 'ok' ? state.rows : []), [state])
+  /* Optional columns (a unit, spec 31) only when the rows carry them. */
+  const shown = useMemo(() => presentColumns(def, rows), [def, rows])
   const sortCol = sort ? def.columns.find(c => c.key === sort.key) : undefined
   const sorted = useMemo(() => (sort && sortCol ? sortRows(rows, sortCol, sort.dir) : rows), [rows, sort, sortCol])
   const page = usePaging(sorted, { resetKey: `${key}|${sort?.key ?? ''}|${sort?.dir ?? ''}` })
@@ -133,10 +136,10 @@ export function ReportPage({ def, options = NO_OPTIONS, onBack, today }: {
     toast('Saved view deleted.')
   }
 
-  const download = () => saveBlob(new Blob([reportCsv(def, sorted)], { type: 'text/csv' }), csvName(def, filters))
+  const download = () => saveBlob(new Blob([reportCsv(shown, sorted)], { type: 'text/csv' }), csvName(def, filters))
 
   const optionsFor = (s: typeof SELECTS[number]): Option[] =>
-    s.key === 'status' ? def.statuses ?? [] : s.from ? options[s.from] : []
+    s.key === 'status' ? def.statuses ?? [] : s.from ? options[s.from] ?? [] : []
 
   const headerFor = (c: ReportColumn): Header => ({
     label: c.label,
@@ -200,7 +203,7 @@ export function ReportPage({ def, options = NO_OPTIONS, onBack, today }: {
           <TextInput type="date" aria-label="As of" value={filters.to ?? ''}
             onChange={e => set({ to: e.target.value })} />
         )}
-        {SELECTS.filter(s => def.filters.includes(s.key)).map(s => {
+        {SELECTS.filter(s => def.filters.includes(s.key) && (s.key !== 'unit' || (options.units ?? []).length > 0)).map(s => {
           const label = s.key === 'status' && def.statusLabel ? def.statusLabel : s.label
           return (
             <Select key={s.key} aria-label={label} value={filters[s.key] ?? ''} onChange={e => set({ [s.key]: e.target.value } as Partial<ReportFilters>)}>
@@ -263,10 +266,10 @@ export function ReportPage({ def, options = NO_OPTIONS, onBack, today }: {
           )}
 
           <SectionCard title="Rows" level={2}>
-            <Table headers={def.columns.map(headerFor)}>
+            <Table headers={shown.columns.map(headerFor)}>
               {page.rows.map((r, i) => (
                 <tr key={`${page.from}-${i}`}>
-                  {def.columns.map(c => (
+                  {shown.columns.map(c => (
                     <Td key={c.key} kind={TD_KIND[c.kind]}>
                       {c.kind === 'status' && r[c.key]
                         ? <StatusPill status={String(r[c.key])} label={String(r[c.key]).replace(/[_-]/g, ' ')} />
