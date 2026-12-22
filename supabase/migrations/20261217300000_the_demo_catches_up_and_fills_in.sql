@@ -1800,3 +1800,178 @@ exception when others then
   raise warning 'DATA PASS area 9 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
   insert into dp_log (area, what, n) values ('9', 'FAILED: ' || sqlerrm, -1);
 end a9 $$;
+
+/* ============================================================= 10. help === */
+
+/* The ten held articles, checked against what the app does. Published: the
+   cost floor and commercial models (KB-O05), a message that did not arrive
+   (KB-O08), bulk changes with a dry run (KB-O10), stock and reservations
+   (KB-P05) and credit and debit notes (KB-P10). Retired, left held and
+   tagged so the desk sees why: KB-B03 (minimum quantities and unsigned
+   prices, which account prices do not have), KB-B04 (bulk-loading users from
+   an HR file, which the business console cannot do), KB-O07 (says numbers
+   and SIMs are not held here; they are), KB-P06 (seller branding, which does
+   not exist) and KB-P11 (seller-owned collection ladders, which do not exist).
+   And the operator, who had none, gets four FAQs. */
+do $$
+<<a10>>
+declare
+  v_pub integer := 0;
+  v_ret integer := 0;
+  v_faq integer := 0;
+begin
+  update public.kb_articles a
+     set status = 'published', updated = to_char(current_date, 'DD Mon YYYY')
+   where a.id in ('KB-O05', 'KB-O08', 'KB-O10', 'KB-P05', 'KB-P10') and a.status = 'held';
+  get diagnostics v_pub = row_count;
+
+  update public.kb_articles a
+     set tags = coalesce(a.tags, array[]::text[]) || array['retired']
+   where a.id in ('KB-B03', 'KB-B04', 'KB-O07', 'KB-P06', 'KB-P11') and a.status = 'held'
+     and not ('retired' = any (coalesce(a.tags, array[]::text[])));
+  get diagnostics v_ret = row_count;
+
+  insert into public.kb_faqs
+    (id, question, answer, personas, topic, status, asked, helpful, article_id, updated, updated_by, sort_order, audience_ids)
+  values
+    ('FAQ-OP-01', 'Why did the nightly settlement skip a seller?',
+     'The run settles each seller on their own. A seller who is not live, whose period has not closed, or whose period could not be settled is listed on the run with the reason, and every other seller is settled as normal.',
+     array['operator'], 'Settlement', 'published', 0, 0, null, to_char(current_date, 'DD Mon YYYY'), 'Anika Sharma', 1, array[]::text[]),
+    ('FAQ-OP-02', 'Why is a business requisition held on credit?',
+     'An approval over the account''s limit, on an account with an overdue invoice, with credit refused, or with no exchange rate to measure it is held for finance. The reason is on the requisition; release it under Credit, Held, once it is paid or arranged.',
+     array['operator'], 'Credit', 'published', 0, 0, null, to_char(current_date, 'DD Mon YYYY'), 'Anika Sharma', 2, array[]::text[]),
+    ('FAQ-OP-03', 'How do I decide an order held for fraud review?',
+     'Open it on the Risk screen. The reasons it scored as it did are listed; release it to the seller or cancel it with a note. Nothing else moves a held order.',
+     array['operator'], 'Risk', 'published', 0, 0, null, to_char(current_date, 'DD Mon YYYY'), 'Anika Sharma', 3, array[]::text[]),
+    ('FAQ-OP-04', 'A seller says their renewal report was refused. Why?',
+     'A seller reports the cycle that is due, not a later one, and not one that has not started. If they report the cycle again it is answered as already reported. A subscription with auto-renew off, or ending before its renewal, does not renew.',
+     array['operator'], 'Subscriptions', 'published', 0, 0, null, to_char(current_date, 'DD Mon YYYY'), 'Anika Sharma', 4, array[]::text[])
+  on conflict (id) do nothing;
+  get diagnostics v_faq = row_count;
+
+  raise notice 'DATA PASS 10 (help): % held articles published, % retired (left held, tagged), % operator FAQs.', v_pub, v_ret, v_faq;
+  insert into dp_log (area, what, n) values
+    ('10', 'held articles published', v_pub), ('10', 'held articles retired', v_ret), ('10', 'operator FAQs', v_faq);
+exception when others then
+  raise warning 'DATA PASS area 10 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
+  insert into dp_log (area, what, n) values ('10', 'FAILED: ' || sqlerrm, -1);
+end a10 $$;
+
+/* ===================================================== 11. reorder lists === */
+
+/* Saved by the accounts' own leads through save_reorder_list, with lines
+   only on products the account can buy today (live, sold to business, sold
+   in its market, priced in its money). */
+create temp table if not exists dp_rl (
+  account_id text, member text, name text, product_id text, qty integer, cost_centre text, sort integer
+) on commit drop;
+insert into dp_rl values
+  ('ENT-2007', 'EU-2007-01', 'Site office refresh',  'SKU-4004', 3,  'CC-2200',   1),
+  ('ENT-2007', 'EU-2007-01', 'Site office refresh',  'SKU-5007', 2,  'CC-2200',   2),
+  ('ENT-2007', 'EU-2007-01', 'Site office refresh',  'SKU-4008', 10, 'CC-2200',   3),
+  ('ENT-2007', 'EU-2007-01', 'Depot sensors top-up', 'SKU-5003', 20, 'CC-4100',   1),
+  ('ENT-2007', 'EU-2007-01', 'Depot sensors top-up', 'SKU-5005', 10, 'CC-4100',   2),
+  ('ENT-2007', 'EU-2007-01', 'New starter kit',      'SKU-4003', 5,  'CC-RETAIL', 1),
+  ('ENT-2007', 'EU-2007-01', 'New starter kit',      'SKU-4008', 5,  'CC-RETAIL', 2),
+  ('ENT-2012', 'EU-2012-01', 'Cold-chain restock',   'SKU-5003', 30, 'CC-2012-COLD',  1),
+  ('ENT-2012', 'EU-2012-01', 'Cold-chain restock',   'SKU-5007', 2,  'CC-2012-DEPOT', 2),
+  ('ENT-2012', 'EU-2012-01', 'Store opening',        'SKU-4005', 2,  'CC-2012-IT',    1),
+  ('ENT-2012', 'EU-2012-01', 'Store opening',        'SKU-4004', 2,  'CC-2012-IT',    2);
+
+do $$
+<<a11>>
+declare
+  l      record;
+  v_uid  uuid;
+  v_lines jsonb;
+  v_res  jsonb;
+  v_n    integer := 0;
+  v_skip integer := 0;
+begin
+  for l in select distinct d.account_id, d.member, d.name from dp_rl d order by 1, 3 loop
+    continue when exists (select 1 from public.reorder_lists r
+                           where r.account_id = l.account_id and lower(btrim(r.name)) = lower(l.name));
+    v_uid := null;
+    select u.user_id into v_uid from public.enterprise_users u
+     where u.id = l.member and u.status = 'active' and u.can_raise;
+    if v_uid is null then
+      raise notice 'DATA PASS 11: % has no sign-in that can raise, so "%" was not saved.', l.member, l.name;
+      v_skip := v_skip + 1;
+      continue;
+    end if;
+    select coalesce(jsonb_agg(jsonb_build_object('product_id', d.product_id, 'quantity', d.qty,
+                                                 'cost_centre', d.cost_centre) order by d.sort), '[]'::jsonb)
+      into v_lines
+      from dp_rl d
+      join public.enterprise_accounts a on a.id = d.account_id
+      join public.products p on p.id = d.product_id
+     where d.account_id = l.account_id and d.name = l.name
+       and p.status = 'live' and 'enterprise' = any (coalesce(p.audiences, array[]::text[]))
+       and exists (select 1 from public.product_markets pm where pm.product_id = p.id and pm.market_code = a.market)
+       and exists (select 1 from public.product_prices pp where pp.product_id = p.id and pp.currency = a.currency)
+       and exists (select 1 from public.enterprise_cost_centres c where c.id = d.cost_centre and c.account_id = d.account_id);
+    continue when jsonb_array_length(v_lines) = 0;
+    perform set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
+    v_res := public.save_reorder_list(null, l.name, v_lines, null);
+    perform set_config('request.jwt.claims', null, true);
+    v_n := v_n + 1;
+  end loop;
+
+  raise notice 'DATA PASS 11 (reorder lists): % lists saved, % not saved.', v_n, v_skip;
+  insert into dp_log (area, what, n) values ('11', 'reorder lists saved', v_n);
+exception when others then
+  perform set_config('request.jwt.claims', null, true);
+  raise warning 'DATA PASS area 11 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
+  insert into dp_log (area, what, n) values ('11', 'FAILED: ' || sqlerrm, -1);
+end a11 $$;
+
+/* ======================================================= 14. Nimbus === */
+
+/* Its listings say what a unit is, and its device category moves to the
+   device plan: proposed by the marketplace and accepted for the seller, with
+   the note the operator would write. (The persona card's "Paid in $" is a
+   text fix in src/lib/demoShoppers.ts: Nimbus is paid in rupees.) */
+do $$
+<<a14>>
+declare
+  v_op  uuid;
+  v_pid text;
+  v_res jsonb;
+  v_u   integer := 0;
+  v_pl  integer := 0;
+begin
+  update public.products p
+     set unit = case when p.id = 'SKU-5006' then 'kit of 25' else 'sensor' end
+   where p.partner_id = 'PTR-1004' and coalesce(btrim(p.unit), '') = '';
+  get diagnostics v_u = row_count;
+
+  if exists (select 1 from public.commission_plans cp where cp.id = 'CP-DEVICE-STD' and cp.retired_at is null)
+     and not exists (select 1 from public.partner_category_plans q
+                      where q.partner_id = 'PTR-1004' and q.category_id = 'device'
+                        and q.state = 'accepted' and q.plan_id = 'CP-DEVICE-STD') then
+    select pr.id into v_op from public.profiles pr where pr.persona = 'operator' order by pr.id limit 1;
+    if v_op is not null then
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+      select q.id into v_pid from public.partner_category_plans q
+       where q.partner_id = 'PTR-1004' and q.category_id = 'device' and q.state = 'proposed'
+         and q.plan_id = 'CP-DEVICE-STD'
+       order by q.proposed_at desc limit 1;
+      if v_pid is null then
+        v_pid := public.propose_category_plan('PTR-1004', 'device', 'CP-DEVICE-STD', current_date,
+                   'Devices belong on the device plan, not the IoT one.');
+      end if;
+      v_res := public.accept_category_plan(v_pid,
+                 'Agreed with Nimbus Sensors by email: devices move to the standard device plan from today.');
+      perform set_config('request.jwt.claims', null, true);
+      v_pl := 1;
+    end if;
+  end if;
+
+  raise notice 'DATA PASS 14 (Nimbus): % listings given a unit; device category on the device plan: %.', v_u, v_pl;
+  insert into dp_log (area, what, n) values
+    ('14', 'Nimbus listings given a unit', v_u), ('14', 'Nimbus device category moved to the device plan', v_pl);
+exception when others then
+  perform set_config('request.jwt.claims', null, true);
+  raise warning 'DATA PASS area 14 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
+  insert into dp_log (area, what, n) values ('14', 'FAILED: ' || sqlerrm, -1);
+end a14 $$;
