@@ -1593,9 +1593,11 @@ begin
           or public.current_persona() is not distinct from 'operator') then
     if public.current_persona() is distinct from 'enterprise'
        or req.account_id is distinct from public.current_account_id()
-       or not (public.my_scope_is_root()
-               or req.cost_centre = any (public.my_cost_centre_scope())
-               or public.my_member_id() in (req.raised_by, req.decided_by)) then
+       /* Each test coalesced: a requisition with no cost centre, or a caller
+          with no member row, must refuse rather than fall through on a null. */
+       or not (coalesce(public.my_scope_is_root(), false)
+               or coalesce(req.cost_centre = any (public.my_cost_centre_scope()), false)
+               or coalesce(public.my_member_id() in (req.raised_by, req.decided_by), false)) then
       raise exception using errcode = '42501',
         message = format('Only the account that approved %s, inside the units it belongs to, places its order.', p_req_id);
     end if;
