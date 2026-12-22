@@ -1615,3 +1615,188 @@ exception when others then
   raise warning 'DATA PASS area 6 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
   insert into dp_log (area, what, n) values ('6', 'FAILED: ' || sqlerrm, -1);
 end a6 $$;
+
+/* ===================================================== 7. the Kenyan shopper === */
+
+/* Wanjiru's account is linked to her Aventa subscription (confirmed with her
+   password), so the network status fills in; she has her number and the
+   eSIM it is on, which went from released to enabled the way a handset takes
+   it (SGP.22, one state at a time). */
+do $$
+<<a7>>
+declare
+  v_uid  uuid := '7c9e1f42-3b8a-4d61-9e05-2a7f6b4c8d13';
+  v_id   integer := 0;
+  v_ln   integer := 0;
+  v_nr   integer := 0;
+  v_es   integer := 0;
+begin
+  if not exists (select 1 from auth.users u where u.id = v_uid) then
+    raise notice 'DATA PASS 7: the Kenyan shopper is not on this database; skipped.';
+    insert into dp_log (area, what, n) values ('7', 'skipped: no Kenyan shopper', 0);
+    return;
+  end if;
+
+  insert into public.telco_identities
+    (subject, name, email, msisdn, market, city, line1, pin, kyc_level, kyc_id_kind, kyc_id_masked,
+     kyc_verified_on, customer_since, plan, id_secret, sort_order)
+  values ('AV-KE-44928801', 'Wanjiru Kamau', 'wanjiru.kamau@example.com', '+254 711 300 104', 'KE', 'Nairobi',
+          'Riara Road, Kilimani — Apartment 4B', '00100', 'Full', 'National ID', 'XXXXX 2210',
+          date '2023-04-11', date '2023-04-11', 'Aventa Freedom 50 GB', 'telco1234', 6)
+  on conflict (subject) do nothing;
+  get diagnostics v_id = row_count;
+
+  if not exists (select 1 from public.identity_links l where l.user_id = v_uid or l.subject = 'AV-KE-44928801') then
+    insert into public.identity_links (user_id, subject, how, linked_on, mk_secret)
+    values (v_uid, 'AV-KE-44928801', 'confirmed-with-password', now() - interval '35 days',
+            'sso-' || md5('AV-KE-44928801'));
+    v_ln := 1;
+  end if;
+
+  insert into public.number_resource
+    (id, kind, value, range_id, market, purpose, state, user_id, holder_name, paired_with,
+     plan, bss_ref, assigned_on, activated_on)
+  values
+    ('MSISDN-711300104', 'msisdn', '711300104', 'RNG-KE-RTL', 'KE', 'retail', 'assigned', v_uid, 'Wanjiru Kamau',
+     'ICCID-8925401000000000104', 'Aventa Freedom 50 GB', 'TMF652-' || upper(substr(md5('MSISDN-711300104'), 1, 10)),
+     date '2023-04-11', date '2023-04-11'),
+    ('ICCID-8925401000000000104', 'iccid', '8925401000000000104', 'RNG-KE-RTLSIM', 'KE', 'retail', 'assigned', v_uid,
+     'Wanjiru Kamau', 'MSISDN-711300104', 'Aventa Freedom 50 GB',
+     'TMF652-' || upper(substr(md5('ICCID-8925401000000000104'), 1, 10)), current_date - 35, current_date - 35)
+  on conflict do nothing;
+  get diagnostics v_nr = row_count;
+
+  insert into public.esim_profile (iccid, eid, resource_id, state, smdp, activation_code, released_on, note)
+  values ('8925401000000000104', '89049032000000000000000000004104', 'ICCID-8925401000000000104', 'released',
+          'smdp.aventa.com', 'LPA:1$smdp.aventa.com$' || upper(substr(md5('8925401000000000104'), 1, 16)),
+          current_date - 35, 'Moved to an eSIM when she changed handsets.')
+  on conflict do nothing;
+  get diagnostics v_es = row_count;
+  update public.esim_profile e set state = 'downloaded' where e.iccid = '8925401000000000104' and e.state = 'released';
+  update public.esim_profile e set state = 'installed'  where e.iccid = '8925401000000000104' and e.state = 'downloaded';
+  update public.esim_profile e set state = 'enabled'    where e.iccid = '8925401000000000104' and e.state = 'installed';
+
+  raise notice 'DATA PASS 7 (Kenyan shopper): % telco identity, % link, % number and SIM rows, % eSIM profile (now enabled).',
+    v_id, v_ln, v_nr, v_es;
+  insert into dp_log (area, what, n) values
+    ('7', 'telco identity', v_id), ('7', 'identity link', v_ln),
+    ('7', 'number and SIM', v_nr), ('7', 'eSIM profile', v_es);
+exception when others then
+  raise warning 'DATA PASS area 7 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
+  insert into dp_log (area, what, n) values ('7', 'FAILED: ' || sqlerrm, -1);
+end a7 $$;
+
+/* ======================================================= 8. order risk === */
+
+/* Recent shopper orders paid before scoring existed are scored now, with the
+   same score_order the checkout uses, as of when they were placed. The held
+   order is the one the checkout held in 1d. */
+do $$
+<<a8>>
+declare
+  o     record;
+  v_s   jsonb;
+  v_n   integer := 0;
+  v_f   integer := 0;
+  v_hd  integer := 0;
+begin
+  for o in
+    select x.id, x.created_at from public.orders x
+     where x.account_id is null and x.user_id is not null
+       and x.created_at >= now() - interval '120 days'
+       and x.status not in ('awaiting_payment', 'cancelled', 'failed')
+       and not exists (select 1 from public.order_risk r where r.order_id = x.id)
+     order by x.created_at
+  loop
+    begin
+      v_s := public.score_order(o.id);
+      insert into public.order_risk (order_id, score, band, reasons, scored_at, status)
+      values (o.id, (v_s ->> 'score')::integer, v_s ->> 'band', coalesce(v_s -> 'reasons', '[]'::jsonb),
+              coalesce(o.created_at, now()) + interval '1 minute', 'scored')
+      on conflict (order_id) do nothing;
+      v_n := v_n + 1;
+    exception when others then
+      v_f := v_f + 1;
+      raise notice 'DATA PASS 8: an order could not be scored: %', sqlerrm;
+    end;
+  end loop;
+
+  select count(*) into v_hd from public.orders x join public.order_risk r on r.order_id = x.id
+   where x.status = 'held' and r.band = 'hold';
+  raise notice 'DATA PASS 8 (risk): % recent shopper orders scored (% could not be); % held order(s) on the Risk screen.', v_n, v_f, v_hd;
+  insert into dp_log (area, what, n) values
+    ('8', 'recent shopper orders scored', v_n), ('8', 'orders held for review', v_hd);
+exception when others then
+  raise warning 'DATA PASS area 8 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
+  insert into dp_log (area, what, n) values ('8', 'FAILED: ' || sqlerrm, -1);
+end a8 $$;
+
+/* ======================================== 9. onboarding requirements === */
+
+/* Each regional template becomes its market's published requirements, the
+   way the operator does it (create_requirement_draft from the template, then
+   publish_requirement_version), signed in as the marketplace. Existing
+   accounts are not re-papered (apply to existing: no); each seller, business
+   account and shopper with no version recorded is linked to the version that
+   now applies to its market. */
+do $$
+<<a9>>
+declare
+  t      record;
+  v_op   uuid;
+  v_ver  uuid;
+  v_res  jsonb;
+  v_pub  integer := 0;
+  v_p    integer := 0;
+  v_a    integer := 0;
+  v_c    integer := 0;
+begin
+  select pr.id into v_op from public.profiles pr where pr.persona = 'operator' order by pr.id limit 1;
+  if v_op is null then
+    raise notice 'DATA PASS 9: no operator sign-in, so nothing was published.';
+  else
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+    for t in select * from public.onboarding_requirement_templates order by audience, market loop
+      continue when exists (
+        select 1 from public.onboarding_requirement_versions v
+          join public.onboarding_requirement_sets s on s.id = v.set_id
+         where s.audience = t.audience and s.market = t.market and v.state = 'published');
+      v_ver := null;
+      select v.id into v_ver from public.onboarding_requirement_versions v
+        join public.onboarding_requirement_sets s on s.id = v.set_id
+       where s.audience = t.audience and s.market = t.market and v.state = 'draft';
+      if v_ver is null then
+        v_ver := public.create_requirement_draft(t.audience, t.market, null, t.id,
+                   'From the template: ' || t.name || '.');
+      end if;
+      v_res := public.publish_requirement_version(v_ver,
+                 'Regional requirements for ' || t.market || ', published from the ' || t.name || ' template.',
+                 false, 30);
+      v_pub := v_pub + 1;
+    end loop;
+    perform set_config('request.jwt.claims', null, true);
+  end if;
+
+  update public.partners p
+     set requirement_version_id = public.resolve_requirement_version('seller', coalesce(p.market, public.market_code_of(p.country)))
+   where p.requirement_version_id is null;
+  get diagnostics v_p = row_count;
+  update public.enterprise_accounts a
+     set requirement_version_id = public.resolve_requirement_version('business', a.market)
+   where a.requirement_version_id is null;
+  get diagnostics v_a = row_count;
+  update public.consumer_profile c
+     set requirement_version_id = public.resolve_requirement_version('shopper', c.market)
+   where c.requirement_version_id is null;
+  get diagnostics v_c = row_count;
+
+  raise notice 'DATA PASS 9 (onboarding requirements): % regional versions published; % sellers, % business accounts and % shoppers linked to their version.',
+    v_pub, v_p, v_a, v_c;
+  insert into dp_log (area, what, n) values
+    ('9', 'regional requirement versions published', v_pub), ('9', 'sellers linked', v_p),
+    ('9', 'business accounts linked', v_a), ('9', 'shoppers linked', v_c);
+exception when others then
+  perform set_config('request.jwt.claims', null, true);
+  raise warning 'DATA PASS area 9 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
+  insert into dp_log (area, what, n) values ('9', 'FAILED: ' || sqlerrm, -1);
+end a9 $$;
