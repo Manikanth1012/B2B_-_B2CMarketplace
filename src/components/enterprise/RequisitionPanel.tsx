@@ -13,6 +13,7 @@ import { useState, useEffect, useRef } from 'react'
 import { X, Trash2, TriangleAlert as AlertTriangle, Check } from 'lucide-react'
 import { Btn, toast } from '../operator/shared'
 import { useRequisition } from '../../lib/RequisitionContext'
+import { unitPolicyFor } from '../../lib/businessUnits'
 import { verdict, missingFields, missingNote, verticalOf, modelOf, isOffContract, applyContractChanges } from '../../lib/requisitionBasket'
 import type { MissingField, BasketLine, Basket, ContractChange } from '../../lib/requisitionBasket'
 import { DEFAULT_RULES, showsOffContract, offContractReasonProblem } from '../../lib/accountPrices'
@@ -171,10 +172,13 @@ export function RequisitionPanel({ onRaised, onQuoteRequested }: {
      every line flagged, so the marker is hidden then. */
   const shows = showsOffContract(rules, prices, today)
   const offLine = (l: BasketLine) => shows && isOffContract(l)
-  const v = account && policy
+  /* The chosen cost centre's unit may tighten the account's rules (spec 31);
+     without units this is the account's policy and rule, unchanged. */
+  const scoped = policy ? unitPolicyFor(policy, rule, book?.units, book?.unitRules, centres, draft.cost_centre) : null
+  const v = account && policy && scoped
     /* The preview names the threshold, and without the currency table it names
        it as "INR 400,000.00" beside a basket priced "₹4,00,000.00". */
-    ? verdict(basket, account, policy, rates, today, fmtIn, { rule })
+    ? verdict(basket, account, scoped.policy, rates, today, fmtIn, { rule: scoped.rule, setFor: scoped.setFor })
     : null
   const missing = account ? missingFields(basket, draft, account, { rule, shows })
     : [{ field: 'lines' as MissingField, says: book ? 'your account, which did not load' : 'your account to finish loading' }]
@@ -297,6 +301,7 @@ export function RequisitionPanel({ onRaised, onQuoteRequested }: {
         })),
       },
       me, account, policy, currencies, rates, prices: pricesNow, rules: rulesNow,
+      units: book?.units ?? null, unitRules: book?.unitRules ?? [], centres,
     })
     setBusy(false)
     if (!res.ok) { toast(res.reason, 'error'); return }

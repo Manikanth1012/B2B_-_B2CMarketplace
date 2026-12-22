@@ -44,7 +44,7 @@ export function EnterpriseScreens({ view, anchor, onSetView }: {
       {view === 'en-iot' && <EnterpriseMarketplace vertical="iot" />}
       {view === 'en-security' && <EnterpriseMarketplace vertical="security" />}
       {view === 'en-devices' && <EnterpriseMarketplace vertical="device" />}
-      {view === 'en-approvals' && <EnterpriseApprovals />}
+      {view === 'en-approvals' && <EnterpriseApprovals onOpenUnits={() => onSetView('en-team')} />}
       {view === 'en-orders' && <EnterpriseOrders />}
       {view === 'en-enquiries' && <EnterpriseEnquiries />}
       {view === 'en-subs' && <EnterpriseSubs />}
@@ -53,7 +53,7 @@ export function EnterpriseScreens({ view, anchor, onSetView }: {
       {view === 'en-billing' && <EnterpriseBilling />}
       {view === 'en-reports' && <EnterpriseReports />}
       {view === 'en-agreement' && <EnterpriseAgreement />}
-      {view === 'en-pricebook' && <EnterprisePriceBook />}
+      {view === 'en-pricebook' && <EnterprisePriceBook onOpenUnits={() => onSetView('en-team')} />}
       {view === 'en-reorder' && <EnterpriseReorderLists />}
       {view === 'en-rewards' && <EnterpriseRewards />}
       {view === 'en-support' && <EnterpriseSupport />}

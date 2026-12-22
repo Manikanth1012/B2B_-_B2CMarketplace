@@ -27,6 +27,9 @@ import { showsOffContract } from '../../lib/accountPrices'
 import { OffContractMarker } from '../pricebooks/PriceTag'
 import { linesFromRequisition } from '../../lib/reorderLists'
 import { SaveAsListButton } from './ReorderListDialogs'
+import {
+  atRoot, decideScopeProblem, scopedCheck, tighteningUnits, unitBudget, unitById, unitPolicyFor,
+} from '../../lib/businessUnits'
 
 /* Approvals, from the seat of the person who signs them.
  *
@@ -44,7 +47,20 @@ import { SaveAsListButton } from './ReorderListDialogs'
 
 const VICON: Record<string, typeof Cpu> = { iot: Cpu, security: Shield, device: Monitor, devices: Monitor }
 
-export function EnterpriseApprovals() {
+/* The policy for one requisition: the account's, tightened by its unit (spec 31). */
+function policyFor(book: AccountBook, req: Requisition): Policy | null {
+  if (!book.policy) return null
+  return unitPolicyFor(book.policy, book.rules.off_contract, book.units, book.unitRules, book.centres, req.cost_centre).policy
+}
+
+/* canDecide with the unit's scope first and its self-approval (spec 31). */
+function decideCheck(book: AccountBook, req: Requisition, me: Member, at: PolicyMoney | null, fmt: (n: number, c: string) => string) {
+  const pol = policyFor(book, req)
+  return scopedCheck(decideScopeProblem(req, me, book.units, book.centres),
+    () => pol ? canDecide(req, me, pol, book.account?.currency ?? 'USD', at, fmt) : { ok: false as const, reason: 'Not signed in' })
+}
+
+export function EnterpriseApprovals({ onOpenUnits }: { onOpenUnits?: () => void } = {}) {
   const [book, setBook] = useState<AccountBook | null>(null)
   const [deciding, setDeciding] = useState<{ req: Requisition; approve: boolean } | null>(null)
   const [editPolicy, setEditPolicy] = useState(false)
@@ -78,6 +94,12 @@ export function EnterpriseApprovals() {
   const judge = (r: Requisition) => at(r)?.amount ?? null
   const summary = me ? summariseApprovals(book.requisitions, me, policy, judge) : null
   const atRisk = centresAtRisk(book.centres)
+  /* Spec 31: below the root, the budget that means something is the unit's
+     quarter, the caps of the cost centres in scope. */
+  const units = book.units ?? null
+  const home = units && me && !atRoot(me, units) ? unitById(units, me.unit_id) : null
+  const unitQuarter = home && units ? unitBudget(book.centres, units, home.id) : null
+  const tightening = units ? tighteningUnits(book.unitRules ?? [], policy, book.rules.off_contract).approval : 0
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
@@ -85,6 +107,11 @@ export function EnterpriseApprovals() {
         description={<>
           {queue.length} waiting · purchases at or above {money0(policy.threshold)} need finance approval
           {policy.security_signoff ? ', and security purchases need IT sign-off whatever they cost' : ''}
+          {tightening > 0 && (
+            <> · {onOpenUnits
+              ? <Btn variant="tertiary" size="sm" onClick={onOpenUnits}>{unitsLine(tightening)}</Btn>
+              : unitsLine(tightening)}</>
+          )}
         </>}
         actions={may(me, book.roles, 'can_set_policy') ? (
           <Btn variant="secondary" onClick={() => setEditPolicy(true)}><Shield size={14} aria-hidden="true" /> Policy</Btn>
@@ -119,11 +146,17 @@ export function EnterpriseApprovals() {
                      : `${summary.waiting} requisitions, oldest first`} />
           <KpiCard variant="ops" label="Decided" value={fmtInt(summary.approved + summary.declined)}
                    context={`${summary.approved} approved · ${summary.declined} declined`} />
+          {home && unitQuarter ? (
+            <KpiCard variant="money" label={`Budget this quarter for ${home.name}`}
+                     value={money(unitQuarter.spent)}
+                     context={`committed of ${money0(unitQuarter.cap)} across ${unitQuarter.count} cost centre${unitQuarter.count === 1 ? '' : 's'}`} />
+          ) : (
           <KpiCard variant="money" label="Budget used"
                    value={money(spentThisYear(book.invoices, account))}
                    context={`of ${money0(account.budget_year)} for the year from ${day(account.fy_starts)}${
                      /* Budget spend is in the account's currency only; what it leaves out is named (rule 9). */
                      excludedText(excludedFromBudget(book.invoices, account), fmtIn)}`} />
+          )}
         </KpiRow>
       )}
 
@@ -286,13 +319,16 @@ function RequisitionCard({ book, req, at, onDecide }: {
   const money = (n: number) => fmtIn(n, req.currency)
   const { me, policy } = book
   const lines = book.lines.filter(l => l.requisition_id === req.id)
+  const reqPolicy = policyFor(book, req)
   const allowed = me && policy
     /* `fmtIn` last: the refusal names the limit and the value, and without the
        currency table those come out as "INR 401,258.00" under a heading that
-       says "₹4,01,258.00". */
-    ? canDecide(req, me, policy, book.account?.currency ?? 'USD', at, fmtIn)
+       says "₹4,01,258.00". The unit's scope is asked first (spec 31). */
+    ? decideCheck(book, req, me, at, fmtIn)
     : { ok: false as const, reason: 'Not signed in' }
-  const others = policy ? whoCanDecide(req, book.members, policy, at) : []
+  const others = reqPolicy
+    ? whoCanDecide(req, book.members, reqPolicy, at).filter(m => !decideScopeProblem(req, m, book.units, book.centres))
+    : []
   const dupes = policy?.duplicate_flag ? duplicatesOf(lines, book.subscriptions) : []
   const centre = book.centres.find(c => c.id === req.cost_centre)
   const asList = linesFromRequisition(lines as { product_id: string | null; quantity: number; bundle_selection_id?: string | null }[], req.cost_centre)
@@ -574,6 +610,12 @@ function PolicyModal({ book, me, policy, onClose, onDone }: {
         </Callout>
       )}
 
+      {book.units && tighteningUnits(book.unitRules ?? [], policy, book.rules.off_contract).approval > 0 && (
+        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}>
+          {unitsLine(tighteningUnits(book.unitRules ?? [], policy, book.rules.off_contract).approval)}. A unit can only tighten what is set here.
+        </div>
+      )}
+
       {impact.length > 0 && (
         <Callout tone="warning" title="What this changes">
           <ul style={{ margin: '4px 0 0 16px' }}>{impact.map((s, i) => <li key={i}>{s}</li>)}</ul>
@@ -608,6 +650,11 @@ function Toggle({ checked, onChange, label, hint }: {
 }
 
 export { CheckSquare, Lock, AlertTriangle, History, Users, Wallet }
+
+/** "2 units tighten these rules" (spec 31). */
+function unitsLine(n: number): string {
+  return `${n} unit${n === 1 ? ' tightens' : 's tighten'} these rules`
+}
 
 /** " · excludes USD 400, EUR 50": the foreign-currency spend a budget figure leaves out, or nothing. */
 function excludedText(
