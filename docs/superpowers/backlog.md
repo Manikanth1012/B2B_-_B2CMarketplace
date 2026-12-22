@@ -470,6 +470,7 @@ Code bugs (fixed in code, no data needed):
 - [x] B4: storefront and business catalogue don't filter by product/partner markets, and the business catalogue falls back to USD (Beacon SKU-7009/7010/7011 on Indian shelves).
 - [x] B5: `settlement_run.finished_at` is never set.
 - [ ] Follow-up of the settlement fix: nothing moves a withholding certificate from 'pending' to 'filed' (the desk files it, or the data pass does for past quarters).
+- [ ] Security tab: a shopper whose account is linked to an Aventa ID (Priya, and Wanjiru after the data pass) is told there is "no separate password" and loses Change password, although a link confirmed with `sso_link` keeps the account's own password. `z_identity_source_follows_link` sets `identity_source = 'telco-sso'` on any link, while `sso_link` says a confirmed link stays 'self'; `securityOptions` reads identity_source. Decide which is right (likely: only a 'provisioned' link sets telco-sso) and fix both.
 
 Data gaps (blank first):
 - Seller KE Beacon: Orders, Enquiries, Integrations, Support, Refunds, Rewards, Reviews, Notifications blank; dashboard 0; team of 1; live SKUs have no product_markets rows.

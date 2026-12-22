@@ -32,25 +32,27 @@
  *       bills are cleared through clear_einvoice, under each market's regime.
  *    5. Beacon (PTR-1009), 6. Harbourpoint (ENT-2014), 7. the Kenyan shopper.
  *    8. Order risk: recent shopper orders scored with score_order.
- *    9. Regional onboarding requirements published from the templates;
- *       sellers, accounts and shoppers linked to the version for their market.
+ *    9. Regional onboarding requirements published from the templates. Existing
+ *       sellers, accounts and shoppers stay on the version they onboarded
+ *       under (null: version 1 of default).
  *   10. Help: five held articles published, five retired (left held, tagged
  *       retired: they describe what the app does not do); operator FAQs.
  *   11. Reorder lists for SmartBuild and Meridian, saved by their own users.
- *   14. Nimbus: product units, and its device category on the device plan.
+ *   14. Nimbus: product units (its commission plans are not touched).
  *
- * How it runs. One transaction. Each area is its own sub-block: an error in
- * one rolls back that area only, is raised as a WARNING ("DATA PASS area n
- * FAILED") and is written to the audit row, and the other areas carry on. A
+ * How it runs. One transaction, all or nothing: any error in any area aborts
+ * the whole pass with that error, so it can be fixed and applied again. A
  * re-run is safe: inserts are keyed by stable ids, updates are guarded so a
- * second run changes nothing, and the deletes match only the leftovers.
+ * second run changes nothing (re-dated work is dated from a fixed day, 22 Dec
+ * 2026, and only rows still dated before 1 Dec move), and the deletes match
+ * only the leftovers, named.
  *
  * Real paths. Where the app goes through a function, so does this:
  * settle_payment_attempt (signed in as the shopper), place_requisition_order
  * and release_credit_hold, report_renewal (signed in as the seller),
  * raise_quote / send_quote / raise_sales, clear_einvoice, score_order,
  * create_requirement_draft / publish_requirement_version,
- * save_reorder_list, propose_category_plan / accept_category_plan. Signing in
+ * save_reorder_list, sso_link. Signing in
  * is done the way the pay-on-account self-check does it
  * (request.jwt.claims), and cleared straight after. Triggers are never
  * disabled. Tagged personal columns are written, never read back from base
@@ -68,113 +70,206 @@ create temp table if not exists dp_log (
 do $$
 <<a13>>
 declare
+  v_refs   text[] := array['ORD-13013607-1', 'ORD-13013607-2', 'ORD-13093022-1', 'ORD-13093022-2',
+                           'ORD-35771372', 'ORD-13327384'];
+  v_any    integer := 0;
   v_stub   integer := 0;
+  v_bad    text;
+  v_op     uuid;
   v_pa     integer := 0;
   v_sub    integer := 0;
   v_com    integer := 0;
   v_evt    integer := 0;
   v_unit   integer := 0;
   v_ord    integer := 0;
+  v_pairs  integer := 0;
+  v_suite  integer := 0;
   v_l1     integer := 0;
   v_l2     integer := 0;
+  v_b1     integer;
+  v_b2     integer;
+  v_a1     integer;
+  v_a2     integer;
 begin
-  /* The six stub orders: Priya's (IN) test checkouts of 5 and 7 Aug that never
-     got a placed date, a vertical or a stage. Nothing money-shaped beyond their
-     own payment attempts refers to them (checked below). */
-  create temp table dp_stub on commit drop as
-  select o.id, o.order_ref, o.payment_ref
-    from public.orders o
-   where o.account_id is null
-     and o.user_id = 'd5a4012b-56dc-4ade-ab33-a00b55a5f32e'
-     and o.market = 'IN'
-     and o.status = 'placed'
-     and o.placed_date is null
-     and o.vertical is null
-     and coalesce(o.stage, 0) = 0
-     and o.invoice_id is null
-     and o.created_at >= timestamptz '2026-08-05 00:00:00+00'
-     and o.created_at <  timestamptz '2026-08-08 00:00:00+00'
-     and not exists (select 1 from public.refunds r where r.order_ref = o.order_ref)
-     and not exists (select 1 from public.settlement_lines l where l.order_ref = o.order_ref)
-     and not exists (select 1 from public.disputes d where d.order_ref = o.order_ref)
-     and not exists (select 1 from public.order_risk r where r.order_id = o.id)
-     and not exists (select 1 from public.number_resource n where n.order_ref = o.order_ref);
-  select count(*) into v_stub from dp_stub;
-  if v_stub <> 6 then
-    raise notice 'DATA PASS 13: % stub shopper orders match (the audit found 6).', v_stub;
+  /* The six stub orders, by name: Priya's (IN) test checkouts of 5 and 7 Aug
+     that never got a placed date, a vertical or a stage. They are the stubs
+     the audit counted (it saw them without a placed date, vertical or stage;
+     they do carry the test payment's reference). Each must still look exactly
+     like that, or nothing is deleted. On a re-run none is left. */
+  select count(*) into v_any from public.orders o where o.order_ref = any (v_refs);
+  if v_any > 0 then
+    create temp table dp_stub on commit drop as
+    select o.id, o.order_ref, o.payment_ref
+      from public.orders o
+     where o.order_ref = any (v_refs)
+       and o.account_id is null
+       and o.user_id = 'd5a4012b-56dc-4ade-ab33-a00b55a5f32e'
+       and o.market = 'IN'
+       and o.status = 'placed'
+       and o.placed_date is null
+       and o.vertical is null
+       and coalesce(o.stage, 0) = 0
+       and o.invoice_id is null
+       and o.created_at >= timestamptz '2026-08-05 00:00:00+00'
+       and o.created_at <  timestamptz '2026-08-08 00:00:00+00';
+    select count(*) into v_stub from dp_stub;
+    if v_stub <> 6 then
+      raise exception 'DATA PASS 13: % of the six stub orders are on file and % of them still look like stubs. Nothing was deleted.',
+        v_any, v_stub;
+    end if;
+
+    /* Nothing unexpected attached: money that moved, points, a dispute, a
+       number, a ticket, a refund, a settlement line, a risk check. */
+    select string_agg(x.what, ', ') into v_bad from (
+      select 'a payment that moved wallet money' as what
+       where exists (select 1 from public.payment_attempts pa
+                      where pa.reference in (select s.payment_ref from dp_stub s)
+                        and (pa.ledger_id is not null or pa.wallet_id is not null or pa.purpose <> 'order'))
+      union all select 'a payment shared with another order'
+       where exists (select 1 from public.payment_attempts pa
+                      join public.orders o on o.payment_ref = pa.reference
+                     where pa.reference in (select s.payment_ref from dp_stub s)
+                       and o.id not in (select s.id from dp_stub s))
+      union all select 'a wallet movement'
+       where exists (select 1 from public.wallet_ledger w
+                      where w.ref in (select s.payment_ref from dp_stub s) or w.ref = any (v_refs))
+      union all select 'loyalty points'
+       where exists (select 1 from public.loyalty_ledger l where l.ref = any (v_refs))
+      union all select 'a seller dispute'
+       where exists (select 1 from public.disputes d where d.order_ref = any (v_refs))
+      union all select 'a number'
+       where exists (select 1 from public.number_resource n where n.order_ref = any (v_refs))
+      union all select 'a support ticket'
+       where exists (select 1 from public.support_tickets t where t.ref = any (v_refs))
+      union all select 'a shopper ticket'
+       where exists (select 1 from public.consumer_tickets t where t.order_ref = any (v_refs))
+      union all select 'a refund'
+       where exists (select 1 from public.refunds r where r.order_ref = any (v_refs))
+      union all select 'a settlement line'
+       where exists (select 1 from public.settlement_lines l where l.order_ref = any (v_refs))
+      union all select 'a risk check'
+       where exists (select 1 from public.order_risk r where r.order_id in (select s.id from dp_stub s))
+      union all select 'a charged subscription'
+       where exists (select 1 from public.subscriptions sb join public.subscription_charge c on c.subscription_id = sb.id
+                      where sb.ref = any (v_refs))
+    ) x;
+    if v_bad is not null then
+      raise exception 'DATA PASS 13: the stub orders have % attached. Nothing was deleted.', v_bad;
+    end if;
+
+    /* Dependants first. The test card payments (taken by no wallet). */
+    delete from public.payment_attempts pa
+     where pa.purpose = 'order' and pa.ledger_id is null and pa.wallet_id is null
+       and pa.reference in (select s.payment_ref from dp_stub s where s.payment_ref is not null);
+    get diagnostics v_pa = row_count;
+
+    /* The cancelled subscriptions checkout wrote with them, never charged. */
+    delete from public.subscriptions sb
+     where sb.ref = any (v_refs)
+       and sb.user_id = 'd5a4012b-56dc-4ade-ab33-a00b55a5f32e'
+       and sb.status = 'cancelled';
+    get diagnostics v_sub = row_count;
+
+    /* What the network was asked to do for them (its events cascade). */
+    delete from public.com_order c where c.order_ref = any (v_refs);
+    get diagnostics v_com = row_count;
+
+    /* A handset held back for one of them goes back on the shelf, and its
+       history says why rather than that it was received again. */
+    delete from public.stock_unit_event e where e.order_ref = any (v_refs);
+    get diagnostics v_evt = row_count;
+    update public.stock_unit u
+       set state = 'in_stock', order_id = null, order_item_id = null, order_ref = null,
+           customer = null, hold_reason = null
+     where u.order_id in (select s.id from dp_stub s) and u.state = 'reserved';
+    get diagnostics v_unit = row_count;
+    update public.stock_unit_event e
+       set detail = 'Released from a test checkout that was removed (demo data pass); it never left the warehouse.'
+     where e.to_state = 'in_stock' and e.at >= now() - interval '1 minute'
+       and e.serial in (select u.serial from public.stock_unit u
+                         where u.state = 'in_stock' and u.updated_at >= now() - interval '1 minute');
+
+    /* The orders, as the marketplace: guard_order_delete checks its own list
+       (payments, refunds, settlement, numbers, disputes, invoice, status)
+       again. Their lines and parts go with them. */
+    select pr.id into v_op from public.profiles pr where pr.persona = 'operator' order by pr.id limit 1;
+    if v_op is null then
+      raise exception 'DATA PASS 13: no operator sign-in to delete the stub orders as.';
+    end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+    delete from public.orders o where o.id in (select s.id from dp_stub s);
+    get diagnostics v_ord = row_count;
+    perform set_config('request.jwt.claims', null, true);
   end if;
 
-  /* Their payment attempts, where no other order rides on the same payment. */
-  delete from public.payment_attempts pa
-   where pa.purpose = 'order'
-     and pa.reference in (select s.payment_ref from dp_stub s where s.payment_ref is not null)
-     and not exists (select 1 from public.orders o
-                      where o.payment_ref = pa.reference
-                        and o.id not in (select s.id from dp_stub s));
-  get diagnostics v_pa = row_count;
+  /* The loops: the suite redeemed and reversed the same option over and
+     over. Deleted: each app-minted redeem (LTX-26…, LTX-RDX-1101-26…) that a
+     reversal points at, with that reversal; and on LM-4001 the unreversed
+     redeems with the suite's exact signature (−100 points, its note, inside
+     the loop's dates), which credited no wallet. Nothing else. */
+  select coalesce(sum(l.points), 0) into v_b1 from public.loyalty_ledger l where l.member = 'LM-4001';
+  select coalesce(sum(l.points), 0) into v_b2 from public.loyalty_ledger l where l.member = 'LM-4104';
 
-  /* The cancelled subscriptions checkout wrote with them, never charged. */
-  delete from public.subscriptions sb
-   where sb.ref in (select s.order_ref from dp_stub s)
-     and sb.user_id = 'd5a4012b-56dc-4ade-ab33-a00b55a5f32e'
-     and sb.status = 'cancelled'
-     and not exists (select 1 from public.subscription_charge c where c.subscription_id = sb.id);
-  get diagnostics v_sub = row_count;
-
-  /* What the network was asked to do for them (its events cascade). */
-  delete from public.com_order c where c.order_ref in (select s.order_ref from dp_stub s);
-  get diagnostics v_com = row_count;
-
-  /* A handset held back for one of them goes back on the shelf. */
-  delete from public.stock_unit_event e where e.order_ref in (select s.order_ref from dp_stub s);
-  get diagnostics v_evt = row_count;
-  update public.stock_unit u
-     set state = 'in_stock', order_id = null, order_item_id = null, order_ref = null,
-         customer = null, hold_reason = null
-   where u.order_id in (select s.id from dp_stub s) and u.state = 'reserved';
-  get diagnostics v_unit = row_count;
-
-  /* The orders; their lines and parts go with them. */
-  delete from public.orders o where o.id in (select s.id from dp_stub s);
-  get diagnostics v_ord = row_count;
-
-  /* The loops: a test redeemed and reversed the same option over and over.
-     The redeem rows the app minted (LTX-26…, LTX-RDX-1101-26…) and the
-     reversals that point at them. The seeded redemptions (LTX-70103,
-     LTX-71900) and anything an invoice credit or wallet names stay. */
   create temp table dp_loop on commit drop as
-  select l.id, l.member from public.loyalty_ledger l
+  select l.id, l.member, 'pair-redeem'::text as kind from public.loyalty_ledger l
    where ((l.member = 'LM-4001' and l.ref = 'RDM-01' and l.id like 'LTX-26%')
        or (l.member = 'LM-4104' and l.ref = 'RDM-02' and l.id like 'LTX-RDX-1101-26%'))
      and l.type = 'redeem'
+     and exists (select 1 from public.loyalty_ledger r
+                  where r.type = 'reverse' and r.member = l.member and r.ref = l.id)
+     and not exists (select 1 from public.enterprise_redemptions x where x.ledger_ref = l.id);
+  insert into dp_loop
+  select r.id, r.member, 'pair-reverse' from public.loyalty_ledger r
+   where r.type = 'reverse' and r.member in ('LM-4001', 'LM-4104')
+     and r.ref in (select d.id from dp_loop d where d.kind = 'pair-redeem');
+  insert into dp_loop
+  select l.id, l.member, 'suite-redeem' from public.loyalty_ledger l
+   where l.member = 'LM-4001' and l.ref = 'RDM-01' and l.type = 'redeem'
+     and l.id like 'LTX-26%'
+     and l.points = -100
+     and l.note = 'Redeemed for wallet credit — ₹100'
+     and to_date(l.when_date, 'DD Mon YYYY') between date '2026-08-03' and date '2026-11-12'
+     and not exists (select 1 from public.loyalty_ledger r where r.type = 'reverse' and r.ref = l.id)
      and not exists (select 1 from public.enterprise_redemptions x where x.ledger_ref = l.id)
      and not exists (select 1 from public.wallet_ledger w where w.ref = l.id);
-  insert into dp_loop
-  select r.id, r.member from public.loyalty_ledger r
-   where r.type = 'reverse' and r.member in ('LM-4001', 'LM-4104')
-     and r.ref in (select d.id from dp_loop d);
+  select count(*) filter (where d.kind = 'pair-redeem'), count(*) filter (where d.kind = 'suite-redeem')
+    into v_pairs, v_suite from dp_loop d;
 
-  delete from public.loyalty_ledger l
-   where l.id in (select d.id from dp_loop d where d.member = 'LM-4001');
+  delete from public.loyalty_ledger l where l.id in (select d.id from dp_loop d where d.member = 'LM-4001');
   get diagnostics v_l1 = row_count;
-  delete from public.loyalty_ledger l
-   where l.id in (select d.id from dp_loop d where d.member = 'LM-4104');
+  delete from public.loyalty_ledger l where l.id in (select d.id from dp_loop d where d.member = 'LM-4104');
   get diagnostics v_l2 = row_count;
 
-  raise notice 'DATA PASS 13 (deletes): % stub orders (with their lines and parts), % payment attempts, % cancelled subscriptions, % network orders, % stock events, % stock unit(s) back in stock; loyalty loop rows % on LM-4001 and % on LM-4104 (the audit counted 222 and 209).',
-    v_ord, v_pa, v_sub, v_com, v_evt, v_unit, v_l1, v_l2;
+  /* The balances move only by what the unreversed suite redeems took. */
+  select coalesce(sum(l.points), 0) into v_a1 from public.loyalty_ledger l where l.member = 'LM-4001';
+  select coalesce(sum(l.points), 0) into v_a2 from public.loyalty_ledger l where l.member = 'LM-4104';
+  if v_a1 - v_b1 <> 100 * v_suite or v_a2 - v_b2 <> 0 then
+    raise exception 'DATA PASS 13: the loop delete would move LM-4001 by % (expected %) and LM-4104 by % (expected 0).',
+      v_a1 - v_b1, 100 * v_suite, v_a2 - v_b2;
+  end if;
+
+  /* What a member has redeemed, as apply_redemption computes it. */
+  update public.loyalty_members m
+     set lifetime_redeemed = x.redeemed
+    from (select mm.id,
+                 (select coalesce(-sum(l.points), 0) from public.loyalty_ledger l
+                   where l.member = mm.id and l.type = 'redeem'
+                     and not exists (select 1 from public.loyalty_ledger r
+                                      where r.type = 'reverse' and r.ref = l.id)) as redeemed
+            from public.loyalty_members mm where mm.id in ('LM-4001', 'LM-4104')) x
+   where m.id = x.id and m.lifetime_redeemed is distinct from x.redeemed;
+
+  raise notice 'DATA PASS 13 (deletes): % stub orders (%; with their lines and parts), % test payments, % cancelled subscriptions, % network orders, % stock events, % stock unit(s) back in stock (its new event says it was released, not received); loyalty: % rows on LM-4001 and % on LM-4104 (% reversed pairs, % unreversed suite redeems); the audit counted 222 and 209.',
+    v_ord, array_to_string(v_refs, ', '), v_pa, v_sub, v_com, v_evt, v_unit, v_l1, v_l2, v_pairs, v_suite;
   insert into dp_log (area, what, n) values
     ('13', 'stub shopper orders deleted', v_ord),
-    ('13', 'their payment attempts deleted', v_pa),
+    ('13', 'their test payments deleted', v_pa),
     ('13', 'their cancelled subscriptions deleted', v_sub),
     ('13', 'their network orders deleted', v_com),
     ('13', 'their stock events deleted', v_evt),
     ('13', 'stock units released', v_unit),
     ('13', 'loyalty loop rows deleted on LM-4001', v_l1),
     ('13', 'loyalty loop rows deleted on LM-4104', v_l2);
-exception when others then
-  raise warning 'DATA PASS area 13 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('13', 'FAILED: ' || sqlerrm, -1);
 end a13 $$;
 
 /* ============================================= 12. pay on account === */
@@ -194,6 +289,10 @@ begin
    order by i.due desc, i.total, i.id
    limit 1;
 
+  if v_keep is null then
+    raise exception 'DATA PASS 12: SmartBuild (ENT-2007) has no overdue invoice to keep on purpose, so the pay-on-account hold would not show.';
+  end if;
+
   update public.enterprise_invoices i
      set status = 'paid',
          paid_on = least(current_date - 1, greatest(i.due + 5, current_date - 6))
@@ -208,16 +307,15 @@ begin
   insert into dp_log (area, what, n) values
     ('12', 'overdue invoices paid', v_n),
     ('12', 'overdue invoices left (one on purpose: ' || coalesce(v_keep, 'none') || ')', v_left);
-exception when others then
-  raise warning 'DATA PASS area 12 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('12', 'FAILED: ' || sqlerrm, -1);
 end a12 $$;
 
 /* ===================================================== 1. the calendar === */
 
 /* 1a. December's rates (illustrative, as the seed's are), and open work moved
-   so that some is on track, some at risk and some breached. Only rows still
-   dated before 1 Dec move, so a re-run moves nothing. */
+   so that, on 22 Dec 2026, some is on track, some at risk and some breached.
+   Dates are offsets from that fixed day, never from today, and only rows
+   whose deadline is still before 1 Dec move, so a re-run on any day moves
+   nothing. */
 do $$
 <<a1a>>
 declare
@@ -240,16 +338,16 @@ begin
     select r.id, r.state, greatest(coalesce(r.sla_due - r.requested, 2), 1) as gap,
            row_number() over (order by r.id) as rn
       from public.refunds r
-     where r.decided_on is null and r.requested < date '2026-12-01')
+     where r.decided_on is null and r.sla_due < date '2026-12-01')
   update public.refunds r
      set requested    = x.req,
          sla_due      = x.req + x.gap,
          escalated_on = case when r.state = 'escalated' then x.req + x.gap + 1 else r.escalated_on end
     from (select o.id, o.gap,
-                 case when o.state = 'escalated' then current_date - o.gap - 3
-                      when o.rn % 4 = 1 then current_date
-                      when o.rn % 4 = 2 then current_date - o.gap
-                      else current_date - o.gap - 2 - (o.rn % 3)::integer end as req
+                 case when o.state = 'escalated' then date '2026-12-22' - o.gap - 3
+                      when o.rn % 4 = 1 then date '2026-12-22'
+                      when o.rn % 4 = 2 then date '2026-12-22' - o.gap
+                      else date '2026-12-22' - o.gap - 2 - (o.rn % 3)::integer end as req
             from o) x
    where r.id = x.id;
   get diagnostics v_rf = row_count;
@@ -261,23 +359,23 @@ begin
            row_number() over (order by d.id) as rn
       from public.disputes d
      where d.status not in ('resolved', 'rejected')
-       and coalesce(d.raised, date '2026-01-01') < date '2026-12-01')
+       and coalesce(d.due_on, d.raised, date '2026-01-01') < date '2026-12-01')
   update public.disputes d
      set due_on = x.due,
-         raised = least(x.due - x.gap, current_date)
+         raised = least(x.due - x.gap, date '2026-12-22')
     from (select o.id, o.gap,
-                 case o.rn % 3 when 1 then current_date + 5
-                               when 2 then current_date + 1
-                               else current_date - 3 end as due
+                 case o.rn % 3 when 1 then date '2026-12-22' + 5
+                               when 2 then date '2026-12-22' + 1
+                               else date '2026-12-22' - 3 end as due
             from o) x
    where d.id = x.id;
   get diagnostics v_ds = row_count;
 
   /* Listing queries: an open one asked yesterday, an overdue one six days ago. */
   update public.listing_queries q
-     set asked_on = case when q.status = 'overdue' then current_date - 6 else current_date - 1 end,
-         due_on   = case when q.status = 'overdue' then current_date - 2 else current_date + 3 end
-   where q.status in ('open', 'overdue') and q.asked_on < date '2026-12-01';
+     set asked_on = case when q.status = 'overdue' then date '2026-12-22' - 6 else date '2026-12-22' - 1 end,
+         due_on   = case when q.status = 'overdue' then date '2026-12-22' - 2 else date '2026-12-22' + 3 end
+   where q.status in ('open', 'overdue') and q.due_on < date '2026-12-01';
   get diagnostics v_lq = row_count;
 
   raise notice 'DATA PASS 1a (open work): % December rates; % open refunds, % open disputes and % listing queries moved to on track, at risk or breached.',
@@ -287,9 +385,6 @@ begin
     ('1', 'open refunds re-dated', v_rf),
     ('1', 'open disputes re-dated', v_ds),
     ('1', 'open listing queries re-dated', v_lq);
-exception when others then
-  raise warning 'DATA PASS area 1a FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('1', 'FAILED (open work): ' || sqlerrm, -1);
 end a1a $$;
 
 /* 1b. Tickets. Open ones are re-opened against now so their SLA clocks read
@@ -314,7 +409,7 @@ begin
      where t.status in ('new', 'open', 'waiting', 'escalated')
        and t.opened_at < timestamptz '2026-12-01 00:00:00+00'),
   x as (
-    select o.*, now() - make_interval(mins => (o.resolve_mins *
+    select o.*, timestamptz '2026-12-22 12:00:00+00' - make_interval(mins => (o.resolve_mins *
              case o.rn % 3 when 1 then 0.20 when 2 then 0.85 else 1.80 end)::integer) as opened
       from o)
   update public.support_tickets t
@@ -382,9 +477,6 @@ begin
     ('1', 'open tickets with a first response', v_fr),
     ('1', 'resolved tickets given a resolution time', v_met),
     ('1', 'recent tickets, one per persona', v_new);
-exception when others then
-  raise warning 'DATA PASS area 1b FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('1', 'FAILED (tickets): ' || sqlerrm, -1);
 end a1b $$;
 
 /* 1c. Renewals a seller owns: each seller reports the cycles that fell due,
@@ -443,10 +535,6 @@ begin
   insert into dp_log (area, what, n) values
     ('1', 'seller-renewed cycles reported', v_n),
     ('1', 'Beacon November cycles reported', v_beacon);
-exception when others then
-  perform set_config('request.jwt.claims', null, true);
-  raise warning 'DATA PASS area 1c FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('1', 'FAILED (renewals): ' || sqlerrm, -1);
 end a1c $$;
 
 /* 1d. Shopper orders, late November to today, placed the way checkout places
@@ -584,13 +672,14 @@ begin
       update public.order_risk r set scored_at = v_at + interval '1 minute'
        where r.order_id = v_oid and r.scored_at > v_at + interval '1 hour';
       update public.orders o set stage = 1 where o.id = v_oid and o.status = 'placed' and coalesce(o.stage, 0) = 0;
+      update public.com_event e set occurred_at = v_at + interval '1 minute'
+       where e.com_order in (select c.id from public.com_order c where c.order_ref = s.ref)
+         and e.occurred_at > v_at + interval '1 hour';
+      update public.com_order c set created_at = v_at, next_attempt_at = v_at + interval '1 minute'
+       where c.order_ref = s.ref and c.created_at > v_at + interval '1 hour';
 
       if coalesce(v_res ->> 'state', '') = 'succeeded' then v_placed := v_placed + 1; end if;
       if jsonb_array_length(coalesce(v_res -> 'held', '[]'::jsonb)) > 0 then v_held := v_held + 1; end if;
-    exception when others then
-      perform set_config('request.jwt.claims', null, true);
-      raise warning 'DATA PASS 1d: % was not placed: % (%)', s.ref, sqlerrm, sqlstate;
-      insert into dp_log (area, what, n) values ('1', 'FAILED (shopper order ' || s.ref || '): ' || sqlerrm, -1);
     end;
   end loop;
 
@@ -742,15 +831,17 @@ begin
        where i.order_id = v_oid and i.part_id is null and p.id = i.product_id
          and pt.order_id = v_oid and pt.seller = coalesce(p.seller, 'Aventa Telecom') and pt.kind = i.fulfil;
 
-      /* Anything the network has to switch on is sent to the order manager. */
+      /* Anything the network has to switch on is sent to the order manager,
+         dated with the order. */
+      update public.com_event e set occurred_at = v_at + interval '1 minute'
+       where e.com_order in (select c.id from public.com_order c where c.order_ref = v_ref)
+         and e.occurred_at > v_at + interval '1 hour';
+      update public.com_order c set created_at = v_at, next_attempt_at = v_at + interval '1 minute'
+       where c.order_ref = v_ref and c.created_at > v_at + interval '1 hour';
       for v_c in select c.id from public.com_order c where c.order_ref = v_ref and c.state = 'queued' order by c.id loop
-        perform public.com_send(v_c.id);
+        perform public.com_send(v_c.id, v_at + interval '2 hours');
         v_com := v_com + 1;
       end loop;
-    exception when others then
-      perform set_config('request.jwt.claims', null, true);
-      raise warning 'DATA PASS 1e: % was not ordered: % (%)', r.req, sqlerrm, sqlstate;
-      insert into dp_log (area, what, n) values ('1', 'FAILED (business order ' || r.req || '): ' || sqlerrm, -1);
     end;
   end loop;
 
@@ -800,93 +891,28 @@ begin
      where pt.order_id = v_oid and pt.kind = 'shipped' and pt.state in ('placed', 'packed');
     get diagnostics v_d = row_count;
     v_n := v_n + v_d;
-    update public.orders o set stage = 3 where o.id = v_oid and coalesce(o.stage, 0) < 3;
+    update public.orders o set stage = 3
+     where o.id = v_oid and coalesce(o.stage, 0) < 3
+       and exists (select 1 from public.order_part pt
+                    where pt.order_id = v_oid and pt.kind = 'shipped' and pt.state in ('in transit', 'delivered'));
 
     if t.target = 'delivered' then
       update public.order_part pt
          set state = 'delivered', delivered_on = least(v_day + 3, current_date)
        where pt.order_id = v_oid and pt.kind = 'shipped' and pt.state = 'in transit';
-      update public.order_items i set status = 'delivered' where i.order_id = v_oid and i.status <> 'delivered';
-      update public.orders o set stage = 4 where o.id = v_oid and coalesce(o.stage, 0) < 4;
+      update public.order_items i set status = 'delivered'
+        from public.order_part pt
+       where i.order_id = v_oid and i.part_id = pt.id and pt.kind = 'shipped' and pt.state = 'delivered'
+         and i.status <> 'delivered';
+      update public.orders o set stage = 4
+       where o.id = v_oid and o.status = 'delivered' and coalesce(o.stage, 0) < 4;
     end if;
   end loop;
 
   raise notice 'DATA PASS 1f (fulfilment): % new parts despatched (and delivered where they were due).', v_n;
   insert into dp_log (area, what, n) values ('1', 'new order parts despatched', v_n);
-exception when others then
-  raise warning 'DATA PASS area 1f FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('1', 'FAILED (fulfilment): ' || sqlerrm, -1);
 end a1f $$;
 
-/* 1g. What the notification log would hold for the weeks just past, one or
-   two per persona, through the rules each one is sent under. In-app and
-   email, with no paid gateway, so they cost nothing. */
-do $$
-<<a1g>>
-declare
-  v_op_rule text;
-  v_n       integer := 0;
-begin
-  select r.id into v_op_rule from public.notification_rules r
-   where r.persona = 'operator' and r.enabled order by r.sort_order, r.id limit 1;
-
-  insert into public.notification_log
-    (id, rule_id, kind_id, channel_id, persona, recipient, user_id, partner_id, subject, body, sent_at, state, detail, cost, ref)
-  select v.id, v.rule_id, v.kind, null, v.persona, v.recipient, v.user_id, v.partner_id, v.subject, v.body,
-         now() - make_interval(hours => v.hours_ago), 'delivered', null, 0, v.ref
-    from (values
-      ('NL-DP-C-IN-1', 'NR-C1', 'push', 'consumer', 'You', 'd5a4012b-56dc-4ade-ab33-a00b55a5f32e'::uuid, null,
-       'Your tracker has been delivered', 'ORD-D2612-S02 was delivered. Rate it from Orders.', 230, 'ORD-D2612-S02'),
-      ('NL-DP-C-IN-2', 'NR-C7', 'email', 'consumer', 'You', 'd5a4012b-56dc-4ade-ab33-a00b55a5f32e'::uuid, null,
-       'Your November bill is ready', 'Your bill for November 2026 is on your account, due 15 Dec 2026.', 500, null),
-      ('NL-DP-C-KE-1', 'NR-C1', 'push', 'consumer', 'You', '7c9e1f42-3b8a-4d61-9e05-2a7f6b4c8d13'::uuid, null,
-       'Your charger is on its way', 'ORD-D2612-S05 left the warehouse with G4S Courier.', 110, 'ORD-D2612-S05'),
-      ('NL-DP-C-KE-2', 'NR-C3', 'email', 'consumer', 'You', '7c9e1f42-3b8a-4d61-9e05-2a7f6b4c8d13'::uuid, null,
-       'Beacon IoT Care renews soon', 'Your Beacon IoT Care plan renews this month at KSh 649.', 380, 'SUB-KE-770920'),
-      ('NL-DP-P-IN-1', 'NR-P1', 'inapp', 'partner', 'Fulfilment operators', null::uuid, 'PTR-1004',
-       'New order to fulfil', 'SmartBuild ordered ten cold-chain sensors. Despatch from Orders.', 60, 'REQ-D2612-03'),
-      ('NL-DP-P-KE-1', 'NR-P1', 'inapp', 'partner', 'Fulfilment operators', null::uuid, 'PTR-1009',
-       'New order to fulfil', 'Harbourpoint Retail ordered twenty managed SIMs.', 90, 'REQ-D2612-06'),
-      ('NL-DP-P-KE-2', 'NR-P1', 'inapp', 'partner', 'Fulfilment operators', null::uuid, 'PTR-1009',
-       'New order to fulfil', 'Harbourpoint Retail ordered a voice bundle for its Mombasa store.', 210, 'REQ-D2612-05'),
-      ('NL-DP-P-KE-3', 'NR-P6', 'inapp', 'partner', 'Seller admin', null::uuid, 'PTR-1009',
-       'A buyer raised a dispute', 'Harbourpoint Retail says the voice bundle lines are not live yet.', 30, 'REQ-D2612-05'),
-      ('NL-DP-B-IN-1', 'NR-B2', 'inapp', 'enterprise', 'The requester', null::uuid, null,
-       'Your requisition was approved', 'REQ-D2612-03 was approved and has gone to the seller.', 70, 'REQ-D2612-03'),
-      ('NL-DP-B-IN-2', 'NR-B5', 'email', 'enterprise', 'Finance approvers', null::uuid, null,
-       'Invoice issued', 'The November subscription invoice is on the account, due 31 Dec 2026.', 500, 'INV-2007-202611-INR-S'),
-      ('NL-DP-B-KE-1', 'NR-B2', 'inapp', 'enterprise', 'The requester', 'c4f8b213-6e07-4a95-b3d2-8f19c7e05a64'::uuid, null,
-       'Your requisition was approved', 'REQ-D2612-06 was approved and has gone to Beacon Reseller Co.', 95, 'REQ-D2612-06'),
-      ('NL-DP-B-KE-2', 'NR-B5', 'email', 'enterprise', 'Finance approvers', 'c4f8b213-6e07-4a95-b3d2-8f19c7e05a64'::uuid, null,
-       'Invoice issued', 'The November subscription invoice is on the account.', 510, 'INV-2014-202611-KES-S')
-    ) as v(id, rule_id, kind, persona, recipient, user_id, partner_id, subject, body, hours_ago, ref)
-   where exists (select 1 from public.notification_rules r where r.id = v.rule_id)
-  on conflict (id) do nothing;
-  get diagnostics v_n = row_count;
-
-  /* SmartBuild's are for its lead's sign-in, whoever that is on this database. */
-  update public.notification_log l set user_id = u.user_id
-    from public.enterprise_users u
-   where l.id in ('NL-DP-B-IN-1', 'NL-DP-B-IN-2') and l.user_id is null
-     and u.id = 'EU-2007-01' and u.user_id is not null;
-
-  if v_op_rule is not null then
-    insert into public.notification_log
-      (id, rule_id, kind_id, channel_id, persona, recipient, user_id, partner_id, subject, body, sent_at, state, cost, ref)
-    values
-      ('NL-DP-O-1', v_op_rule, 'inapp', null, 'operator', 'Marketplace operations', null, null,
-       'An order was held for review', 'ORD-D2612-S06 scored high enough to be held. Decide it on the Risk screen.',
-       now() - interval '20 hours', 'delivered', 0, 'ORD-D2612-S06')
-    on conflict (id) do nothing;
-    if found then v_n := v_n + 1; end if;
-  end if;
-
-  raise notice 'DATA PASS 1g (notifications): % recent log rows.', v_n;
-  insert into dp_log (area, what, n) values ('1', 'recent notification log rows', v_n);
-exception when others then
-  raise warning 'DATA PASS area 1g FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('1', 'FAILED (notifications): ' || sqlerrm, -1);
-end a1g $$;
 
 /* ====================================================== 4. order parts === */
 
@@ -944,9 +970,6 @@ begin
     ('4', 'shipped parts dated with carrier and tracking', v_ship),
     ('4', 'activated parts dated', v_act),
     ('4', 'parts still undated (order and parts disagree)', v_left);
-exception when others then
-  raise warning 'DATA PASS area 4 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('4', 'FAILED: ' || sqlerrm, -1);
 end a4 $$;
 
 /* =============================================== 2. bills and statements === */
@@ -958,8 +981,8 @@ end a4 $$;
    shopper's last bill in that money, the subscriptions net of the tax their
    prices include, and the market's tax. August to October are paid; of
    November's, Priya's is still open (due 15 Dec) and the others are paid.
-   Older bills still open from July and August are paid. December's charges
-   wait for the bill raised on 1 January. */
+   Bills already on file keep the status they have. December's charges wait
+   for the bill raised on 1 January. */
 do $$
 <<a2a>>
 declare
@@ -1056,24 +1079,15 @@ begin
    where c.id = d.id and c.bill_id is null;
   get diagnostics v_att = row_count;
 
-  /* Bills still open from July and August are paid, twelve days after issue. */
-  update public.consumer_bills cb
-     set status = 'paid', paid_on = to_char(to_date(cb.issued, 'DD Mon YYYY') + 12, 'DD Mon YYYY')
-   where cb.status = 'open' and to_date(cb.issued, 'DD Mon YYYY') < date '2026-10-01';
-  get diagnostics v_paid = row_count;
 
   select count(*) into v_left from public.subscription_charge c
    where c.bill_id is null and c.period_start < date '2026-12-01';
 
-  raise notice 'DATA PASS 2a (shopper bills): % bills raised for Aug to Nov, % charges billed, % older open bills paid; % charges before December still unbilled.',
-    v_new, v_att, v_paid, v_left;
+  raise notice 'DATA PASS 2a (shopper bills): % bills raised for Aug to Nov, % charges billed; % charges before December still unbilled.',
+    v_new, v_att, v_left;
   insert into dp_log (area, what, n) values
     ('2', 'shopper bills raised (Aug to Nov)', v_new),
-    ('2', 'subscription charges billed', v_att),
-    ('2', 'older open shopper bills paid', v_paid);
-exception when others then
-  raise warning 'DATA PASS area 2a FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('2', 'FAILED (shopper bills): ' || sqlerrm, -1);
+    ('2', 'subscription charges billed', v_att);
 end a2a $$;
 
 /* 2b. Orphan settlement lines: unsettled, and dated on or before the latest
@@ -1107,44 +1121,52 @@ begin
   raise notice 'DATA PASS 2b (orphan lines): % unsettled lines moved into their seller''s open period (%); the audit counted 78 unsettled lines in all.',
     v_n, coalesce(v_by, 'none');
   insert into dp_log (area, what, n) values ('2', 'orphan settlement lines moved to the open period', v_n);
-exception when others then
-  raise warning 'DATA PASS area 2b FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('2', 'FAILED (orphan lines): ' || sqlerrm, -1);
 end a2b $$;
 
-/* 2c. Withholding certificates for quarters that have ended get a number and
-   the date the return was filed. One whose quarter is fully settled, and
-   whose issue date has passed, is issued; a run's catch-up certificate
-   ('pending') becomes filed. And Beacon's paid statements record who
-   approved them. */
+/* 2c. Withholding certificates. A quarter is numbered and filed only once
+   the seller has a statement closed after it ended, so nothing the next run
+   adds can change a filed return; it is issued once its issue date has
+   passed. A certificate for a quarter that has ended but is not yet closed
+   for its seller is due to be filed ('pending'), unnumbered. And Beacon's
+   paid statements record who approved them. */
 do $$
 <<a2c>>
 declare
   v_iss integer := 0;
   v_fil integer := 0;
+  v_pen integer := 0;
+  v_list text;
   v_ap  integer := 0;
 begin
   with c0 as (
     select c.id,
-           (c.status = 'filed'
-            and c.period_end + 46 <= current_date
-            and exists (select 1 from public.settlement_statements s
-                         where s.partner_id = c.partner_id and s.period_end >= c.period_end)) as issue
+           exists (select 1 from public.settlement_statements s
+                    where s.partner_id = c.partner_id and s.closed_on > c.period_end) as closed
       from public.withholding_certificate c
      where c.status in ('filed', 'pending') and c.period_end < current_date and c.certificate_no is null)
   update public.withholding_certificate c
-     set status = case when c0.issue then 'issued' else 'filed' end,
-         certificate_no = case c.form
-           when 'Form 16A' then upper(substr(md5(c.id), 1, 7))
-           when 'GSTR-8 statement' then 'AA29' || to_char(c.period_end + 31, 'MMYY')
-                                        || lpad((abs(hashtext(c.id)) % 10000000)::text, 7, '0')
-           when 'KRA WHT certificate' then 'KRAWHT' || to_char(c.period_end, 'YYYY')
-                                           || lpad((abs(hashtext(c.id)) % 1000000)::text, 6, '0')
-           else 'WHT-' || upper(substr(md5(c.id), 1, 8)) end,
-         filed_on  = coalesce(c.filed_on, least(c.period_end + 31, current_date)),
-         issued_on = case when c0.issue then coalesce(c.issued_on, c.period_end + 46) else c.issued_on end
+     set status = case when c0.closed and c.period_end + 46 <= current_date then 'issued'
+                       when c0.closed then 'filed'
+                       else 'pending' end,
+         certificate_no = case when not c0.closed then null else
+           case c.form
+             when 'Form 16A' then upper(substr(md5(c.id), 1, 7))
+             when 'GSTR-8 statement' then 'AA29' || to_char(c.period_end + 31, 'MMYY')
+                                          || lpad((abs(hashtext(c.id)) % 10000000)::text, 7, '0')
+             when 'KRA WHT certificate' then 'KRAWHT' || to_char(c.period_end, 'YYYY')
+                                             || lpad((abs(hashtext(c.id)) % 1000000)::text, 6, '0')
+             else 'WHT-' || upper(substr(md5(c.id), 1, 8)) end end,
+         filed_on  = case when c0.closed then coalesce(c.filed_on, least(c.period_end + 31, current_date)) end,
+         issued_on = case when c0.closed and c.period_end + 46 <= current_date
+                          then coalesce(c.issued_on, c.period_end + 46) else c.issued_on end
     from c0
-   where c.id = c0.id;
+   where c.id = c0.id
+     and (c.status is distinct from (case when c0.closed and c.period_end + 46 <= current_date then 'issued'
+                                          when c0.closed then 'filed' else 'pending' end)
+          or c0.closed);
+  select count(*) filter (where c.status = 'pending'), string_agg(c.id, ', ') filter (where c.status = 'pending')
+    into v_pen, v_list
+    from public.withholding_certificate c where c.period_end < current_date;
   select count(*) filter (where c.status = 'issued'), count(*) filter (where c.status = 'filed')
     into v_iss, v_fil
     from public.withholding_certificate c where c.certificate_no is not null;
@@ -1155,15 +1177,13 @@ begin
    where s.partner_id = 'PTR-1009' and s.status = 'paid' and s.approved_by is null;
   get diagnostics v_ap = row_count;
 
-  raise notice 'DATA PASS 2c (certificates, approvals): % certificates issued and % filed, with numbers; % of Beacon''s paid statements given an approver.',
-    v_iss, v_fil, v_ap;
+  raise notice 'DATA PASS 2c (certificates, approvals): % certificates issued and % filed, with numbers; % pending until their quarter is closed for the seller (%); % of Beacon''s paid statements given an approver.',
+    v_iss, v_fil, v_pen, coalesce(v_list, 'none'), v_ap;
   insert into dp_log (area, what, n) values
     ('2', 'withholding certificates issued with a number', v_iss),
     ('2', 'withholding certificates filed with a number', v_fil),
+    ('2', 'withholding certificates pending (quarter not closed for the seller)', v_pen),
     ('2', 'Beacon paid statements given an approver', v_ap);
-exception when others then
-  raise warning 'DATA PASS area 2c FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('2', 'FAILED (certificates): ' || sqlerrm, -1);
 end a2c $$;
 
 /* ===================================================== 3. e-invoicing === */
@@ -1232,10 +1252,6 @@ begin
     ('3', 'business invoices cleared or recorded', v_inv),
     ('3', 'shopper bills cleared or recorded', v_bill),
     ('3', 'documents not cleared', v_bad);
-exception when others then
-  perform set_config('request.jwt.claims', null, true);
-  raise warning 'DATA PASS area 3 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('3', 'FAILED: ' || sqlerrm, -1);
 end a3 $$;
 
 /* ================================================ 5. Beacon (PTR-1009) === */
@@ -1352,7 +1368,8 @@ begin
   on conflict (id) do nothing;
   get diagnostics v_msg = row_count;
 
-  /* Refunds on its IoT Care plan: one to decide, one decided. */
+  /* Refunds on its IoT Care plan: one to decide, one approved (credited on
+     the shopper's next bill, so no money has moved yet). */
   insert into public.refunds
     (id, order_ref, product_id, item, category_id, partner_id, seller, first_party, customer, buyer_type,
      user_id, amount, refunded, currency, reason, detail, requested, decider, sla_due, state,
@@ -1364,9 +1381,9 @@ begin
      current_date + 1, 'requested', null, null, null, 1),
     ('RFN-DP-1009-2', 'SUB-KE-450121', 'SKU-7011', 'Beacon IoT Care — 5 devices', 'iot', 'PTR-1009',
      'Beacon Reseller Co', false, 'Otieno Odhiambo', 'consumer', 'e5b3c7a1-9d42-4f68-b015-7c3e9a2b4d81',
-     4.99, 4.99, 'USD', 'not-activated', 'Two of the five devices never showed up on the plan in November.',
-     current_date - 15, 'seller', current_date - 13, 'refunded', current_date - 14, 'Beacon Reseller Co',
-     'Refunded in full: the devices were not added to the plan until December.', 2)
+     4.99, null, 'USD', 'not-activated', 'Two of the five devices never showed up on the plan in November.',
+     current_date - 15, 'seller', current_date - 13, 'approved', current_date - 14, 'Beacon Reseller Co',
+     'Approved in full: the devices were not added to the plan until December. Credited on the next bill.', 2)
   on conflict (id) do nothing;
   get diagnostics v_rf = row_count;
 
@@ -1440,11 +1457,82 @@ begin
     ('5', 'endpoints', v_ep), ('5', 'disputes', v_ds), ('5', 'messages', v_msg), ('5', 'refunds', v_rf),
     ('5', 'reward rows', v_rw), ('5', 'reviews', v_rv), ('5', 'notification preferences', v_np),
     ('5', 'team members', v_pu);
-exception when others then
-  perform set_config('request.jwt.claims', null, true);
-  raise warning 'DATA PASS area 5 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('5', 'FAILED: ' || sqlerrm, -1);
 end a5 $$;
+
+/* 1g (after Beacon, whose dispute one of them names). What the notification
+   log would hold for the weeks just past, one or two per persona, through the
+   rules each one is sent under, and only about things that exist. In-app and
+   email, with no paid gateway, so they cost nothing. */
+do $$
+<<a1g>>
+declare
+  v_op_rule text;
+  v_n       integer := 0;
+begin
+  select r.id into v_op_rule from public.notification_rules r
+   where r.persona = 'operator' and r.enabled order by r.sort_order, r.id limit 1;
+
+  insert into public.notification_log
+    (id, rule_id, kind_id, channel_id, persona, recipient, user_id, partner_id, subject, body, sent_at, state, detail, cost, ref)
+  select v.id, v.rule_id, v.kind, null, v.persona, v.recipient, v.user_id, v.partner_id, v.subject, v.body,
+         now() - make_interval(hours => v.hours_ago), 'delivered', null, 0, v.ref
+    from (values
+      ('NL-DP-C-IN-1', 'NR-C1', 'push', 'consumer', 'You', 'd5a4012b-56dc-4ade-ab33-a00b55a5f32e'::uuid, null,
+       'Your tracker has been delivered', 'ORD-D2612-S02 was delivered. Rate it from Orders.', 230, 'ORD-D2612-S02'),
+      ('NL-DP-C-IN-2', 'NR-C7', 'email', 'consumer', 'You', 'd5a4012b-56dc-4ade-ab33-a00b55a5f32e'::uuid, null,
+       'Your November bill is ready', 'Your bill for November 2026 is on your account, due 15 Dec 2026.', 500, null),
+      ('NL-DP-C-KE-1', 'NR-C1', 'push', 'consumer', 'You', '7c9e1f42-3b8a-4d61-9e05-2a7f6b4c8d13'::uuid, null,
+       'Your charger is on its way', 'ORD-D2612-S05 left the warehouse with G4S Courier.', 110, 'ORD-D2612-S05'),
+      ('NL-DP-C-KE-2', 'NR-C3', 'email', 'consumer', 'You', '7c9e1f42-3b8a-4d61-9e05-2a7f6b4c8d13'::uuid, null,
+       'Beacon IoT Care renews soon', 'Your Beacon IoT Care plan renews this month at KSh 649.', 380, 'SUB-KE-770920'),
+      ('NL-DP-P-IN-1', 'NR-P1', 'inapp', 'partner', 'Fulfilment operators', null::uuid, 'PTR-1004',
+       'New order to fulfil', 'SmartBuild ordered ten cold-chain sensors. Despatch from Orders.', 60, 'REQ-D2612-03'),
+      ('NL-DP-P-KE-1', 'NR-P1', 'inapp', 'partner', 'Fulfilment operators', null::uuid, 'PTR-1009',
+       'New order to fulfil', 'Harbourpoint Retail ordered twenty managed SIMs.', 90, 'REQ-D2612-06'),
+      ('NL-DP-P-KE-2', 'NR-P1', 'inapp', 'partner', 'Fulfilment operators', null::uuid, 'PTR-1009',
+       'New order to fulfil', 'Harbourpoint Retail ordered a voice bundle for its Mombasa store.', 210, 'REQ-D2612-05'),
+      ('NL-DP-P-KE-3', 'NR-P6', 'inapp', 'partner', 'Seller admin', null::uuid, 'PTR-1009',
+       'A buyer raised a dispute', 'Harbourpoint Retail says the voice bundle lines are not live yet.', 30, 'REQ-D2612-05'),
+      ('NL-DP-B-IN-1', 'NR-B2', 'inapp', 'enterprise', 'The requester', null::uuid, null,
+       'Your requisition was approved', 'REQ-D2612-03 was approved and has gone to the seller.', 70, 'REQ-D2612-03'),
+      ('NL-DP-B-IN-2', 'NR-B5', 'email', 'enterprise', 'Finance approvers', null::uuid, null,
+       'Invoice issued', 'The November subscription invoice is on the account, due 31 Dec 2026.', 500, 'INV-2007-202611-INR-S'),
+      ('NL-DP-B-KE-1', 'NR-B2', 'inapp', 'enterprise', 'The requester', 'c4f8b213-6e07-4a95-b3d2-8f19c7e05a64'::uuid, null,
+       'Your requisition was approved', 'REQ-D2612-06 was approved and has gone to Beacon Reseller Co.', 95, 'REQ-D2612-06'),
+      ('NL-DP-B-KE-2', 'NR-B5', 'email', 'enterprise', 'Finance approvers', 'c4f8b213-6e07-4a95-b3d2-8f19c7e05a64'::uuid, null,
+       'Invoice issued', 'The November subscription invoice is on the account.', 510, 'INV-2014-202611-KES-S')
+    ) as v(id, rule_id, kind, persona, recipient, user_id, partner_id, subject, body, hours_ago, ref)
+   where exists (select 1 from public.notification_rules r where r.id = v.rule_id)
+     and case when v.id = 'NL-DP-P-KE-3' then exists (select 1 from public.disputes d where d.id = 'DSP-DP-1009-1')
+              when v.ref like 'ORD-%' then exists (select 1 from public.orders o where o.order_ref = v.ref)
+              when v.ref like 'REQ-%' then exists (select 1 from public.orders o where o.requisition_id = v.ref)
+              when v.ref like 'INV-%' then exists (select 1 from public.enterprise_invoices i where i.id = v.ref)
+              when v.ref like 'SUB-%' then exists (select 1 from public.subscriptions sb where sb.ref = v.ref)
+              else true end
+  on conflict (id) do nothing;
+  get diagnostics v_n = row_count;
+
+  /* SmartBuild's are for its lead's sign-in, whoever that is on this database. */
+  update public.notification_log l set user_id = u.user_id
+    from public.enterprise_users u
+   where l.id in ('NL-DP-B-IN-1', 'NL-DP-B-IN-2') and l.user_id is null
+     and u.id = 'EU-2007-01' and u.user_id is not null;
+
+  if v_op_rule is not null
+     and exists (select 1 from public.orders o where o.order_ref = 'ORD-D2612-S06' and o.status = 'held') then
+    insert into public.notification_log
+      (id, rule_id, kind_id, channel_id, persona, recipient, user_id, partner_id, subject, body, sent_at, state, cost, ref)
+    values
+      ('NL-DP-O-1', v_op_rule, 'inapp', null, 'operator', 'Marketplace operations', null, null,
+       'An order was held for review', 'ORD-D2612-S06 scored high enough to be held. Decide it on the Risk screen.',
+       now() - interval '20 hours', 'delivered', 0, 'ORD-D2612-S06')
+    on conflict (id) do nothing;
+    if found then v_n := v_n + 1; end if;
+  end if;
+
+  raise notice 'DATA PASS 1g (notifications): % recent log rows.', v_n;
+  insert into dp_log (area, what, n) values ('1', 'recent notification log rows', v_n);
+end a1g $$;
 
 /* ========================================== 6. Harbourpoint (ENT-2014) === */
 
@@ -1515,9 +1603,6 @@ begin
        where p.id = 'SKU-5005';
       v_rq := 1;
     end if;
-  exception when others then
-    raise warning 'DATA PASS 6: the pending requisition was not raised: %', sqlerrm;
-    insert into dp_log (area, what, n) values ('6', 'FAILED (pending requisition): ' || sqlerrm, -1);
   end;
 
   /* Numbers and SIMs on its two Beacon subscriptions. */
@@ -1551,8 +1636,6 @@ begin
             'Agreed at the estate review for 200 SIMs and more.', 'Anika Sharma', now() - interval '14 days')
     on conflict (id) do nothing;
     if found then v_ap := v_ap + 1; end if;
-  exception when others then
-    raise notice 'DATA PASS 6: the SIM price was refused: %', sqlerrm;
   end;
   begin
     insert into public.account_prices
@@ -1561,8 +1644,6 @@ begin
             'Store handsets, agreed for the 2026 refresh.', 'Anika Sharma', now() - interval '14 days')
     on conflict (id) do nothing;
     if found then v_ap := v_ap + 1; end if;
-  exception when others then
-    raise notice 'DATA PASS 6: the handset price was refused: %', sqlerrm;
   end;
 
   insert into public.account_preferences (id, account_id, kind, partner_id, product_id, note, added_by, added_on)
@@ -1617,15 +1698,12 @@ begin
     ('6', 'numbers and SIMs', v_nr), ('6', 'account prices', v_ap), ('6', 'preferred seller', v_pf),
     ('6', 'notification preferences', v_np), ('6', 'onboarding steps changed', v_ob),
     ('6', 'orders given a cost centre', v_cc);
-exception when others then
-  raise warning 'DATA PASS area 6 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('6', 'FAILED: ' || sqlerrm, -1);
 end a6 $$;
 
 /* ===================================================== 7. the Kenyan shopper === */
 
-/* Wanjiru's account is linked to her Aventa subscription (confirmed with her
-   password), so the network status fills in; she has her number and the
+/* Wanjiru links her account to her Aventa subscription (sso_link, confirmed
+   with the Aventa ID's password), so the network status fills in; she has her number and the
    eSIM it is on, which went from released to enabled the way a handset takes
    it (SGP.22, one state at a time). */
 do $$
@@ -1652,10 +1730,12 @@ begin
   on conflict (subject) do nothing;
   get diagnostics v_id = row_count;
 
+  /* Linked the way she would link it: signed in as herself, proving the
+     Aventa ID's password (sso_link). The link holds no credential. */
   if not exists (select 1 from public.identity_links l where l.user_id = v_uid or l.subject = 'AV-KE-44928801') then
-    insert into public.identity_links (user_id, subject, how, linked_on, mk_secret)
-    values (v_uid, 'AV-KE-44928801', 'confirmed-with-password', now() - interval '35 days',
-            'sso-' || md5('AV-KE-44928801'));
+    perform set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
+    perform public.sso_link('AV-KE-44928801', 'telco1234', null);
+    perform set_config('request.jwt.claims', null, true);
     v_ln := 1;
   end if;
 
@@ -1687,9 +1767,6 @@ begin
   insert into dp_log (area, what, n) values
     ('7', 'telco identity', v_id), ('7', 'identity link', v_ln),
     ('7', 'number and SIM', v_nr), ('7', 'eSIM profile', v_es);
-exception when others then
-  raise warning 'DATA PASS area 7 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('7', 'FAILED: ' || sqlerrm, -1);
 end a7 $$;
 
 /* ======================================================= 8. order risk === */
@@ -1705,9 +1782,10 @@ declare
   v_n   integer := 0;
   v_f   integer := 0;
   v_hd  integer := 0;
+  v_sk  integer := 0;
 begin
   for o in
-    select x.id, x.created_at from public.orders x
+    select x.id, x.created_at, x.status from public.orders x
      where x.account_id is null and x.user_id is not null
        and x.created_at >= now() - interval '120 days'
        and x.status not in ('awaiting_payment', 'cancelled', 'failed')
@@ -1716,25 +1794,25 @@ begin
   loop
     begin
       v_s := public.score_order(o.id);
+      /* A back-score that would hold an order nobody held is not recorded:
+         only the check at payment holds, and this one went through. */
+      if v_s ->> 'band' = 'hold' then
+        v_sk := v_sk + 1;
+        continue;
+      end if;
       insert into public.order_risk (order_id, score, band, reasons, scored_at, status)
       values (o.id, (v_s ->> 'score')::integer, v_s ->> 'band', coalesce(v_s -> 'reasons', '[]'::jsonb),
               coalesce(o.created_at, now()) + interval '1 minute', 'scored')
       on conflict (order_id) do nothing;
       v_n := v_n + 1;
-    exception when others then
-      v_f := v_f + 1;
-      raise notice 'DATA PASS 8: an order could not be scored: %', sqlerrm;
     end;
   end loop;
 
   select count(*) into v_hd from public.orders x join public.order_risk r on r.order_id = x.id
    where x.status = 'held' and r.band = 'hold';
-  raise notice 'DATA PASS 8 (risk): % recent shopper orders scored (% could not be); % held order(s) on the Risk screen.', v_n, v_f, v_hd;
+  raise notice 'DATA PASS 8 (risk): % recent shopper orders scored; % skipped because the back-score would read ''hold'' on an order that was never held; % held order(s) on the Risk screen.', v_n, v_sk, v_hd;
   insert into dp_log (area, what, n) values
     ('8', 'recent shopper orders scored', v_n), ('8', 'orders held for review', v_hd);
-exception when others then
-  raise warning 'DATA PASS area 8 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('8', 'FAILED: ' || sqlerrm, -1);
 end a8 $$;
 
 /* ======================================== 9. onboarding requirements === */
@@ -1742,9 +1820,8 @@ end a8 $$;
 /* Each regional template becomes its market's published requirements, the
    way the operator does it (create_requirement_draft from the template, then
    publish_requirement_version), signed in as the marketplace. Existing
-   accounts are not re-papered (apply to existing: no); each seller, business
-   account and shopper with no version recorded is linked to the version that
-   now applies to its market. */
+   accounts are not re-papered (apply to existing: no) and keep the version
+   they onboarded under; the regional versions apply to new applications. */
 do $$
 <<a9>>
 declare
@@ -1783,28 +1860,10 @@ begin
     perform set_config('request.jwt.claims', null, true);
   end if;
 
-  update public.partners p
-     set requirement_version_id = public.resolve_requirement_version('seller', coalesce(p.market, public.market_code_of(p.country)))
-   where p.requirement_version_id is null;
-  get diagnostics v_p = row_count;
-  update public.enterprise_accounts a
-     set requirement_version_id = public.resolve_requirement_version('business', a.market)
-   where a.requirement_version_id is null;
-  get diagnostics v_a = row_count;
-  update public.consumer_profile c
-     set requirement_version_id = public.resolve_requirement_version('shopper', c.market)
-   where c.requirement_version_id is null;
-  get diagnostics v_c = row_count;
-
-  raise notice 'DATA PASS 9 (onboarding requirements): % regional versions published; % sellers, % business accounts and % shoppers linked to their version.',
-    v_pub, v_p, v_a, v_c;
+  raise notice 'DATA PASS 9 (onboarding requirements): % regional versions published. Existing sellers, accounts and shoppers stay on the version they onboarded under; new applications get their market''s.',
+    v_pub;
   insert into dp_log (area, what, n) values
-    ('9', 'regional requirement versions published', v_pub), ('9', 'sellers linked', v_p),
-    ('9', 'business accounts linked', v_a), ('9', 'shoppers linked', v_c);
-exception when others then
-  perform set_config('request.jwt.claims', null, true);
-  raise warning 'DATA PASS area 9 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('9', 'FAILED: ' || sqlerrm, -1);
+    ('9', 'regional requirement versions published', v_pub);
 end a9 $$;
 
 /* ============================================================= 10. help === */
@@ -1826,9 +1885,18 @@ declare
   v_ret integer := 0;
   v_faq integer := 0;
 begin
-  update public.kb_articles a
-     set status = 'published', updated = to_char(current_date, 'DD Mon YYYY')
-   where a.id in ('KB-O05', 'KB-O08', 'KB-O10', 'KB-P05', 'KB-P10') and a.status = 'held';
+  with pub as (
+    update public.kb_articles a
+       set status = 'published', updated = to_char(current_date, 'DD Mon YYYY')
+     where a.id in ('KB-O05', 'KB-O08', 'KB-O10', 'KB-P05', 'KB-P10') and a.status = 'held'
+    returning a.id, a.title, a.personas)
+  insert into public.operator_audit_log
+    (id, when_ts, actor, role, action, object, category, severity, before_val, after_val, outcome)
+  select 'AUD-DP-KB-' || p.id, now(), 'Anika Sharma', 'Marketplace operations', 'kb.article.published',
+         p.title, 'Configuration', 'info', 'held',
+         'published: live for ' || array_to_string(p.personas, ' and '), 'success'
+    from pub p
+  on conflict (id) do nothing;
   get diagnostics v_pub = row_count;
 
   update public.kb_articles a
@@ -1858,9 +1926,6 @@ begin
   raise notice 'DATA PASS 10 (help): % held articles published, % retired (left held, tagged), % operator FAQs.', v_pub, v_ret, v_faq;
   insert into dp_log (area, what, n) values
     ('10', 'held articles published', v_pub), ('10', 'held articles retired', v_ret), ('10', 'operator FAQs', v_faq);
-exception when others then
-  raise warning 'DATA PASS area 10 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('10', 'FAILED: ' || sqlerrm, -1);
 end a10 $$;
 
 /* ===================================================== 11. reorder lists === */
@@ -1925,61 +1990,24 @@ begin
 
   raise notice 'DATA PASS 11 (reorder lists): % lists saved, % not saved.', v_n, v_skip;
   insert into dp_log (area, what, n) values ('11', 'reorder lists saved', v_n);
-exception when others then
-  perform set_config('request.jwt.claims', null, true);
-  raise warning 'DATA PASS area 11 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('11', 'FAILED: ' || sqlerrm, -1);
 end a11 $$;
 
 /* ======================================================= 14. Nimbus === */
 
-/* Its listings say what a unit is, and its device category moves to the
-   device plan: proposed by the marketplace and accepted for the seller, with
-   the note the operator would write. (The persona card's "Paid in $" is a
-   text fix in src/lib/demoShoppers.ts: Nimbus is paid in rupees.) */
+/* Its listings say what a unit is. (The persona card's "Paid in $" is a text
+   fix in src/lib/demoShoppers.ts: Nimbus is paid in rupees.) */
 do $$
 <<a14>>
 declare
-  v_op  uuid;
-  v_pid text;
-  v_res jsonb;
-  v_u   integer := 0;
-  v_pl  integer := 0;
+  v_u integer := 0;
 begin
   update public.products p
      set unit = case when p.id = 'SKU-5006' then 'kit of 25' else 'sensor' end
    where p.partner_id = 'PTR-1004' and coalesce(btrim(p.unit), '') = '';
   get diagnostics v_u = row_count;
 
-  if exists (select 1 from public.commission_plans cp where cp.id = 'CP-DEVICE-STD' and cp.retired_at is null)
-     and not exists (select 1 from public.partner_category_plans q
-                      where q.partner_id = 'PTR-1004' and q.category_id = 'device'
-                        and q.state = 'accepted' and q.plan_id = 'CP-DEVICE-STD') then
-    select pr.id into v_op from public.profiles pr where pr.persona = 'operator' order by pr.id limit 1;
-    if v_op is not null then
-      perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
-      select q.id into v_pid from public.partner_category_plans q
-       where q.partner_id = 'PTR-1004' and q.category_id = 'device' and q.state = 'proposed'
-         and q.plan_id = 'CP-DEVICE-STD'
-       order by q.proposed_at desc limit 1;
-      if v_pid is null then
-        v_pid := public.propose_category_plan('PTR-1004', 'device', 'CP-DEVICE-STD', current_date,
-                   'Devices belong on the device plan, not the IoT one.');
-      end if;
-      v_res := public.accept_category_plan(v_pid,
-                 'Agreed with Nimbus Sensors by email: devices move to the standard device plan from today.');
-      perform set_config('request.jwt.claims', null, true);
-      v_pl := 1;
-    end if;
-  end if;
-
-  raise notice 'DATA PASS 14 (Nimbus): % listings given a unit; device category on the device plan: %.', v_u, v_pl;
-  insert into dp_log (area, what, n) values
-    ('14', 'Nimbus listings given a unit', v_u), ('14', 'Nimbus device category moved to the device plan', v_pl);
-exception when others then
-  perform set_config('request.jwt.claims', null, true);
-  raise warning 'DATA PASS area 14 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
-  insert into dp_log (area, what, n) values ('14', 'FAILED: ' || sqlerrm, -1);
+  raise notice 'DATA PASS 14 (Nimbus): % listings given a unit.', v_u;
+  insert into dp_log (area, what, n) values ('14', 'Nimbus listings given a unit', v_u);
 end a14 $$;
 
 /* ======================================================== the audit row === */
@@ -1988,25 +2016,21 @@ do $$
 <<aud>>
 declare
   v_sum    text;
-  v_failed integer;
 begin
-  select string_agg(format('%s %s: %s', d.area, d.what, d.n), '; ' order by d.at), count(*) filter (where d.n < 0)
-    into v_sum, v_failed
+  select string_agg(format('%s %s: %s', d.area, d.what, d.n), '; ' order by d.at)
+    into v_sum
     from dp_log d;
   insert into public.operator_audit_log
     (id, when_ts, actor, role, action, object, category, severity, before_val, after_val, outcome)
   values
     ('AUD-DATAPASS-20261218200000', now(), 'Database session', 'Marketplace operations',
      'Demo data pass applied', 'demo_data_pass:20261218200000', 'Configuration',
-     case when v_failed > 0 then 'warning' else 'info' end,
+     'info',
      'Persona audit of 22 Dec 2026', left(coalesce(v_sum, 'nothing recorded'), 4000),
-     case when v_failed > 0 then 'partial' else 'success' end)
+     'success')
   on conflict (id) do update
     set when_ts = excluded.when_ts, severity = excluded.severity,
         after_val = excluded.after_val, outcome = excluded.outcome;
-  if v_failed > 0 then
-    raise warning 'DATA PASS: % area(s) or item(s) failed and were rolled back; see the WARNINGs above and the audit row.', v_failed;
-  end if;
 end aud $$;
 
 /* ========================================================= self-check === */

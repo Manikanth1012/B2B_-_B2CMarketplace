@@ -29,13 +29,20 @@ describe('the demo data pass, as a migration', () => {
     expect(code).not.toMatch(/session_replication_role/)
   })
 
-  it('runs every area in its own block, which says when it failed and carries on', () => {
-    for (const l of ['a13', 'a12', 'a1a', 'a1b', 'a1c', 'a1f', 'a1g', 'a4', 'a2a', 'a2b', 'a2c', 'a3',
+  it('is all or nothing: no area swallows its own error', () => {
+    expect(code).not.toContain('exception when others')
+    expect(code).not.toContain('lenient')
+    for (const l of ['a13', 'a12', 'a1a', 'a1b', 'a1c', 'a1d', 'a1e', 'a1f', 'a1g', 'a4', 'a2a', 'a2b', 'a2c', 'a3',
                      'a5', 'a6', 'a7', 'a8', 'a9', 'a10', 'a11', 'a14']) {
-      const b = block(l)
-      expect(b, l).toContain('exception when others then')
-      expect(b, l).toMatch(/raise warning 'data pass area [0-9a-z]+ failed/)
+      block(l)
     }
+  })
+
+  it('sends notifications only after Beacon, and only about things that exist', () => {
+    expect(code.indexOf('<<a1g>>')).toBeGreaterThan(code.indexOf('end a5 $$;'))
+    const b = block('a1g')
+    expect(b).toContain("exists (select 1 from public.disputes d where d.id = 'dsp-dp-1009-1')")
+    expect(b).toContain("o.order_ref = 'ord-d2612-s06' and o.status = 'held'")
   })
 
   it('places orders the way the app does', () => {
@@ -59,7 +66,7 @@ describe('the demo data pass, as a migration', () => {
     expect(block('a9')).toContain('public.create_requirement_draft(')
     expect(block('a9')).toContain('public.publish_requirement_version(')
     expect(block('a11')).toContain('public.save_reorder_list(')
-    expect(block('a14')).toContain('public.accept_category_plan(')
+    expect(block('a7')).toContain("public.sso_link('av-ke-44928801', 'telco1234', null)")
   })
 
   it('signs in only for a call and always signs out again', () => {
@@ -88,6 +95,24 @@ describe('the demo data pass, as a migration', () => {
     expect(b).toContain('i.id is distinct from v_keep')
   })
 
+  it('changes no commission plan and relinks no existing requirement version', () => {
+    expect(code).not.toContain('accept_category_plan')
+    expect(code).not.toContain('propose_category_plan')
+    expect(code).not.toMatch(/set requirement_version_id/)
+    expect(code).not.toMatch(/insert into public\.identity_links/)
+  })
+
+  it('never back-scores a hold onto an order nobody held', () => {
+    const b = block('a8')
+    expect(b.indexOf("if v_s ->> 'band' = 'hold' then")).toBeLessThan(b.indexOf('insert into public.order_risk'))
+  })
+
+  it('numbers a certificate only once its quarter is closed for the seller', () => {
+    const b = block('a2c')
+    expect(b).toContain('s.closed_on > c.period_end')
+    expect(b).toContain("else 'pending' end")
+  })
+
   it('deletes only the leftovers, dependants first', () => {
     const deletes = code.match(/delete from public\.[a-z_]+/g) ?? []
     expect([...new Set(deletes)].sort()).toEqual([
@@ -98,6 +123,11 @@ describe('the demo data pass, as a migration', () => {
     expect(b.indexOf('delete from public.payment_attempts')).toBeLessThan(b.indexOf('delete from public.orders'))
     expect(b).toContain("l.id like 'ltx-26%'")
     expect(b).toContain("l.id like 'ltx-rdx-1101-26%'")
+    expect(b).toContain("'ord-13013607-1', 'ord-13013607-2', 'ord-13093022-1', 'ord-13093022-2'")
+    expect(b).toMatch(/if v_stub <> 6 then\s+raise exception/)
+    expect(b).toContain("l.note = 'redeemed for wallet credit — ₹100'")
+    expect(b).toMatch(/if v_a1 - v_b1 <> 100 \* v_suite or v_a2 - v_b2 <> 0 then\s+raise exception/)
+    expect(b.indexOf("'sub', v_op")).toBeLessThan(b.indexOf('delete from public.orders'))
   })
 
   it('records itself in the audit log and checks itself without refusing live data', () => {
