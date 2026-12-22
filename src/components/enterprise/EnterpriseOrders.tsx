@@ -19,6 +19,7 @@ import { day } from '../../lib/enterprise'
 import { may } from '../../lib/enterpriseAdmin'
 import { linesFromOrder } from '../../lib/reorderLists'
 import { SaveAsListButton } from './ReorderListDialogs'
+import { orderPayingLine } from '../../lib/credit'
 
 /* Orders, as the middle of a chain rather than a list.
  *
@@ -54,6 +55,7 @@ interface Order {
   shipping_address: Record<string, string> | null
   requisition_id: string | null
   invoice_id: string | null
+  payment_method?: string | null
   ordered_by: string | null
   cost_centre: string | null
   po_ref: string | null
@@ -241,6 +243,10 @@ function Detail({ order, items, account, refunds, tickets }: {
   const invoice = account.invoices.find(i => i.id === order.invoice_id)
   const centre = account.centres.find(c => c.id === order.cost_centre)
   const asList = linesFromOrder(items, order.cost_centre)
+  /* On account (spec 30): the invoice and its due date, or the estimate before
+     it is invoiced. Nothing for an order that does not name on_account. */
+  const paying = orderPayingLine(order, invoice, account.credit?.net_days,
+    new Date().toISOString().slice(0, 10), day)
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -268,6 +274,7 @@ function Detail({ order, items, account, refunds, tickets }: {
         <Fact label="Authorised by"
               value={req ? `${req.id} — ${account.members.find(m => m.id === req.decided_by)?.name ?? 'nobody'} on ${day(req.decided_on)}`
                 : 'Placed within policy — no approval was needed'} />
+        {paying && <Fact label="Paying" value={paying} />}
         <Fact label="Billed on" value={invoice ? `${invoice.id} · ${invoice.period} · ${money(Number(invoice.total))}` : 'Not yet invoiced'} />
         <Fact label="Cost centre" value={centre ? `${centre.name} (${centre.id})` : 'Not allocated'} />
         <Fact label="Purchase order" value={order.po_ref ?? 'None'} />

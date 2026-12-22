@@ -22,7 +22,7 @@ import {
 import type { Requisition, Policy, Member, PolicyMoney, ReqLine } from '../../lib/enterprise'
 import { useMarket } from '../../lib/MarketContext'
 import { may, roleName } from '../../lib/enterpriseAdmin'
-import { wouldBreach } from '../../lib/credit'
+import { wouldBreach, HOLD_REASON_LABEL } from '../../lib/credit'
 import { showsOffContract } from '../../lib/accountPrices'
 import { OffContractMarker } from '../pricebooks/PriceTag'
 import { linesFromRequisition } from '../../lib/reorderLists'
@@ -231,7 +231,7 @@ export function EnterpriseApprovals() {
                       they look, rather than only on the marketplace's screen. */}
                   {r.state === 'approved' && r.credit_hold && (
                     <div style={{ fontSize: 'var(--text-xs)', color: 'var(--warning)', marginTop: '2px' }}>
-                      Held on credit — not yet with the seller
+                      Held on credit{r.credit_hold_reason ? ` (${HOLD_REASON_LABEL[r.credit_hold_reason]})` : ''} — not yet with the seller
                     </div>
                   )}
                 </Td>

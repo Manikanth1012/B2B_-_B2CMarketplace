@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { ShieldCheck, TriangleAlert, Lock, Landmark } from 'lucide-react'
 import {
   SectionCard, EmptyState, Btn, StatusPill, Table, Td, toast,
-  Modal, FormField, TextArea, fmtInt, PageHeader, RowActions,
+  Modal, FormField, TextArea, fmtInt, fmtDate, PageHeader, RowActions,
 } from './shared'
 import { Tabs } from '../ui/Tabs'
 import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
@@ -15,7 +15,7 @@ import type { CreditBook } from '../../lib/creditRepo'
 import {
   BAND_LABEL, BAND_TONE, BAND_MEANING, utilisation, isOver, pressure, PRESSURE_TONE,
   positionLine, securityLine, sellerCover, reviewIn, reviewOverdue, reviewQueue,
-  creditBook, creditProblems,
+  creditBook, creditProblems, hasPaying, netLabel, HOLD_REASON_LABEL, HOLD_REASON_TONE,
 } from '../../lib/credit'
 import type { Position } from '../../lib/credit'
 import { rankingIn } from '../../lib/money'
@@ -130,10 +130,14 @@ function Rollup({ book, today }: { book: CreditBook; today: string }) {
 
 function Held({ book, onRelease }: { book: CreditBook; onRelease: (id: string) => void }) {
   const { fmtIn } = useMarket()
+  /* The Reason column once spec 30 records one; before that, as it was. */
+  const reasons = book.held.some(h => 'credit_hold_reason' in h)
   return (
     <SectionCard title="Purchases held on credit"
       subtitle="Held, not refused. A buyer at their limit is a customer whose finance team should be told — refusing sends them elsewhere and approving quietly is how a receivables book gets away from you.">
-      <Table headers={['Requisition', 'Account', 'Amount', 'Why it is held', 'Actions']}>
+      <Table headers={reasons
+        ? ['Requisition', 'Account', 'Amount', 'Reason', 'Why it is held', 'Actions']
+        : ['Requisition', 'Account', 'Amount', 'Why it is held', 'Actions']}>
         {book.held.map(h => (
           <tr key={h.id}>
             <Td kind="id">
@@ -145,6 +149,13 @@ function Held({ book, onRelease }: { book: CreditBook; onRelease: (id: string) =
               <div className="c-sub">{h.title}</div>
             </Td>
             <Td kind="num"><strong>{fmtIn(h.amount, h.currency)}</strong></Td>
+            {reasons && (
+              <Td kind="status">
+                {h.credit_hold_reason
+                  ? <StatusPill status={HOLD_REASON_TONE[h.credit_hold_reason]} label={HOLD_REASON_LABEL[h.credit_hold_reason]} />
+                  : <span className="c-sub">—</span>}
+              </Td>
+            )}
             <Td kind="text" style={{ maxWidth: '54ch' }}>
               <span className="c-td__clamp" style={{ WebkitLineClamp: 3 }} title={h.credit_note ?? undefined}>{h.credit_note}</span>
             </Td>
@@ -173,11 +184,15 @@ function Buyers({ book, today }: { book: CreditBook; today: string }) {
 
   const live = new Map(book.assessments.filter(a => a.account_id && !a.superseded_by)
     .map(a => [a.account_id!, a]))
+  /* Overdue and Terms once the view carries them (spec 30). */
+  const paying = book.positions.some(p => hasPaying(p))
 
   return (
     <SectionCard title="Business accounts, worst first"
       subtitle="Ordered by money already out, then by a decision nobody has revisited. An account over its limit is somebody to ring this morning; an overdue review is somebody to look at this week.">
-      <Table headers={['Account', 'Exposure', 'Limit', 'Used', 'Review', 'Assessment']}>
+      <Table headers={paying
+        ? ['Account', 'Exposure', 'Limit', 'Used', 'Overdue', 'Terms', 'Review', 'Assessment']
+        : ['Account', 'Exposure', 'Limit', 'Used', 'Review', 'Assessment']}>
         {rows.map(p => {
           const a = live.get(p.account_id) ?? null
           const u = utilisation(p)
@@ -226,6 +241,18 @@ function Buyers({ book, today }: { book: CreditBook; today: string }) {
                 <StatusPill status={PRESSURE_TONE[pr]}
                   label={Number.isFinite(u) ? `${Math.round(u * 100)}%` : 'no limit'} />
               </Td>
+
+              {paying && (
+                <Td kind="text" nowrap>
+                  {(p.overdue_count ?? 0) > 0
+                    ? <>
+                        <span className="c-text-danger c-w-700">{fmtInt(p.overdue_count ?? 0)} overdue</span>
+                        <div className="c-sub">oldest due {fmtDate(p.oldest_overdue_due ?? null)}</div>
+                      </>
+                    : <span className="c-sub">none</span>}
+                </Td>
+              )}
+              {paying && <Td kind="text" nowrap>{netLabel(p.net_days ?? 30)}</Td>}
 
               <Td kind="text" nowrap style={{ maxWidth: '16ch' }}>
                 {a
