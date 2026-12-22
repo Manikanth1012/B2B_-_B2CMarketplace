@@ -22,8 +22,13 @@ vi.mock('../../lib/partnerDetailsRepo', () => ({
   inviteColleague: vi.fn(), removeColleague: vi.fn(), restoreColleague: vi.fn(),
 }))
 
+vi.mock('../KnowledgeBase', () => ({
+  KnowledgeBase: ({ feedbackAs }: { feedbackAs?: { actor: string; org: string } }) =>
+    <div>{feedbackAs ? `Feedback as ${feedbackAs.actor} of ${feedbackAs.org}` : 'No feedback'}</div>,
+}))
+
 import { PartnerPerformance } from './PartnerPerformance'
-import { PartnerTeam, PartnerAudit } from './PartnerMisc'
+import { PartnerTeam, PartnerAudit, PartnerKnowledgeBase } from './PartnerMisc'
 
 afterEach(cleanup)
 
@@ -105,6 +110,13 @@ describe("a second seller's own screens", () => {
     seed(false)
     render(<PartnerAudit partnerId="PTR-1009" />)
     expect(await screen.findByText(/Nothing has been recorded against your account yet/)).toBeTruthy()
+    noNimbus()
+  })
+
+  it('Knowledge base feedback is raised as the signed-in person at their own company', async () => {
+    seed(true)
+    render(<PartnerKnowledgeBase partnerId="PTR-1009" />)
+    expect(await screen.findByText('Feedback as Wanjiru Kamau of Beacon Telematics')).toBeTruthy()
     noNimbus()
   })
 })

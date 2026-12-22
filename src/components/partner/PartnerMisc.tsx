@@ -6,6 +6,7 @@ import {
 } from '../operator/shared'
 import { Callout } from '../OnboardingJourney'
 import { Spinner } from '../ui/Spinner'
+import { KnowledgeBase } from '../KnowledgeBase'
 import { loadPartnerDetail } from '../../lib/partnerRepo'
 import { orderedHistory, type LifecycleEvent } from '../../lib/partnerLifecycle'
 import { loadMyDetails, inviteColleague, removeColleague, restoreColleague } from '../../lib/partnerDetailsRepo'
@@ -69,12 +70,12 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
      early return runs on some renders and not others. */
   const teamPage = usePaging(team ?? [])
 
-  if (!team) return <div style={{ textAlign: 'center', padding: '40px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
+  if (!team) return <div className="dash__loading"><Spinner size={24} label="Loading your team" /></div>
 
   const gaps = securityGaps(team)
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div className="dash">
       <PageHeader title="Your Team"
         description={`People at ${company ?? 'your company'}. Only the seller admin can publish listings and act on onboarding.`}
         actions={<Btn variant="primary" onClick={() => setInviting(blankInvite())}>
@@ -98,8 +99,8 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
           {teamPage.rows.map(m => (
             <tr key={m.email}>
               <Td>
-                <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-                  <div aria-hidden="true" style={{ width: '32px', height: '32px', borderRadius: '50%', background: 'var(--brand-navy)', color: 'var(--text-inverse)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 'var(--text-xs)', flexShrink: 0 }}>
+                <div className="cpe-person">
+                  <div aria-hidden="true" className="cpe-person__avatar">
                     {m.name.split(' ').map(w => w[0]).join('')}
                   </div>
                   <div>
@@ -124,7 +125,7 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
             </tr>
           ))}
         </Table>
-        <div style={{ padding: '0 18px 12px' }}><Pager page={teamPage} noun="people" /></div></>
+        <div className="dash__foot"><Pager page={teamPage} noun="people" /></div></>
       </SectionCard>
 
       {/* ---------------------------------------------------------- invite */}
@@ -133,7 +134,7 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
         onClose={() => setInviting(null)}
         title="Invite a colleague"
         footer={
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div className="c-row">
             <Btn variant="secondary" onClick={() => setInviting(null)}>Cancel</Btn>
             <Btn variant="primary" disabled={busy} onClick={() => void send()}>
               {busy ? 'Sending…' : 'Send the invitation'}
@@ -141,7 +142,7 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
           </div>
         }>
         {inviting && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div className="c-vstack">
             <Callout tone="info">
               They join as <strong>invited</strong> and can do nothing until they set a password and sign in.
               The marketplace never sees your team list — only which of you acted on an order.
@@ -186,7 +187,7 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
         onClose={() => setViewing(null)}
         title={viewing ? viewing.name : ''}
         footer={
-          <div style={{ display: 'flex', gap: '8px', justifyContent: 'space-between', width: '100%' }}>
+          <div className="c-row c-justify-between c-w-full">
             <div>
               {viewing && viewing.id !== me?.id && team && (
                 viewing.status === 'removed'
@@ -198,8 +199,8 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
           </div>
         }>
         {viewing && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px 20px' }}>
+          <div className="c-vstack">
+            <div className="cpe-facts">
               <Fact label="Email" value={viewing.email} />
               <Fact label="Job title" value={viewing.job_title} />
               <Fact label="Role" value={ROLE_LABEL[viewing.role]} />
@@ -212,7 +213,7 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
               <Fact label="Time zone" value={viewing.timezone} />
             </div>
 
-            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+            <div className="c-text-sm c-text-subtle c-lh-body">
               {ROLE_SCOPE[viewing.role]}
             </div>
 
@@ -259,8 +260,8 @@ export function PartnerTeam({ partnerId }: { partnerId: string }) {
 function Fact({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <div className="c-sub" style={{ fontSize: 'var(--text-xs)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em' }}>{label}</div>
-      <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text)', marginTop: '1px' }}>{value}</div>
+      <div className="cpe-fact__label">{label}</div>
+      <div className="cpe-fact__value">{value}</div>
     </div>
   )
 }
@@ -322,5 +323,25 @@ export function PartnerAudit({ partnerId }: { partnerId: string }) {
             </>}
       </SectionCard>
     </div>
+  )
+}
+
+/* The seller knowledge base. Feedback on an article is raised as the signed-in
+   person at their own company; it used to be raised as Rajesh Kumar of Nimbus
+   Sensors whoever was signed in. Until both are known, no feedback is offered
+   rather than feedback under somebody else's name. */
+export function PartnerKnowledgeBase({ partnerId }: { partnerId: string }) {
+  const company = useCompanyName(partnerId)
+  const [actor, setActor] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    loadMyDetails(partnerId)
+      .then(d => { if (live) setActor(d.me?.name ?? d.authEmail ?? null) })
+      .catch(() => { if (live) setActor(null) })
+    return () => { live = false }
+  }, [partnerId])
+  return (
+    <KnowledgeBase persona="partner" title="Knowledge base"
+      feedbackAs={actor && company ? { actor, org: company } : undefined} />
   )
 }
