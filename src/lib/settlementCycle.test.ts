@@ -184,6 +184,15 @@ describe('settle', () => {
     expect(r.payable).toBe(1150)
   })
 
+  it('takes a debt carried in off the payout, and carries what is still owed', () => {
+    const cleared = settle({ earned: 1000, held: 0, carriedIn: -300, terms: terms() })
+    expect(cleared.payable).toBe(700)
+    expect(cleared.carriedOut).toBe(0)
+    const short = settle({ earned: 100, held: 0, carriedIn: -300, terms: terms() })
+    expect(short.payable).toBe(0)
+    expect(short.carriedOut).toBe(-200)
+  })
+
   it('carries the whole balance when it is under the minimum, and says why', () => {
     const t = terms({ minimum_payout: 250, payout_currency: 'KES', contract_ref: 'MSA-2025-1009' })
     const r = settle({ earned: 90, held: 0, carriedIn: 0, terms: t })

@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { owedOn } from '../../lib/settlementCycle'
 import { Pager, usePaging } from '../Pager'
 import { Wallet, Download, FileText, TriangleAlert as AlertTriangle } from 'lucide-react'
 import {
@@ -91,7 +92,7 @@ export function PartnerSettlement({ partnerId }: { partnerId: string }) {
   const statements = snap.statements
   const current = statements[0] ?? null
   const unpaid = statements.filter(s => s.status !== 'paid')
-  const due = unpaid.reduce((a, s) => a + Number(s.net), 0)
+  const due = unpaid.reduce((a, s) => a + owedOn(s), 0)
   const dueBy = byCurrency(unpaid.map(s => money(Number(s.payout_net), s.payout_currency)))
   const failing = statements.filter(s =>
     !reconcileStatement(s, snap.lines.filter(l => l.statement_id === s.id)).ok)

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { owedOn } from '../../lib/settlementCycle'
 import { supabase } from '../../lib/supabase'
 import { piiSource } from '../../lib/piiRepo'
 import type { OperatorProfile, OperatorTicket, SettlementStatement, Category, OperatorListing } from '../../types'
@@ -144,7 +145,7 @@ export function OperatorDashboard(
   const insight = inversionInsight(verticals, categories)
   const gmvTrendNum = profile.gmv ? (profile.forecast_gmv - profile.gmv) / profile.gmv * 100 : 0
 
-  const dueGroups = byCurrency(statements.map(st => money(Number(st.net), st.currency ?? reportingCurrency)))
+  const dueGroups = byCurrency(statements.map(st => money(owedOn(st), st.currency ?? reportingCurrency)))
   const due = groupsToKpi(dueGroups, fmtIn, '—', rank)
   const heldGroups = byCurrency((held ?? []).map(o => money(o.total, o.currency)))
   const refundGroups = byCurrency(refundsDue.map(r => money(r.amount, r.currency)))

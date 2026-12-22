@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { owedOn } from '../../lib/settlementCycle'
 import { SectionCard, Table, Td, fmtMoney, fmtInt, Btn, PageHeader } from '../operator/shared'
 import { loadSellerRecord } from '../../lib/partnerRepo'
 import type { SellerRecord } from '../../lib/partnerRepo'
@@ -112,7 +113,7 @@ export function PartnerDashboard({ partnerId, onNavigate }: {
 
   /* Payouts: statements not yet paid, each in its own money. */
   const unpaid = rec.statements.filter(s => s.status !== 'paid')
-  const payouts = groupsToKpi(byCurrency(unpaid.map(s => money(Number(s.net), s.currency))), fmtIn, '—', rank)
+  const payouts = groupsToKpi(byCurrency(unpaid.map(s => money(owedOn(s), s.currency))), fmtIn, '—', rank)
   const disputed = rec.statements.filter(s => s.disputed)
 
   const open = book.orders.filter(toFulfil)

@@ -12,11 +12,15 @@
  * says exactly how:
  *
  *   1. A statement that would pay below zero carries the shortfall forward, the
- *      way `carry_shortfall` was written to: net 0, nothing paid this cycle,
- *      and the shortfall carried to the next period rather than invoiced.
- *      `guard_statement_not_negative` does it itself while a run is in progress
- *      (the session flag `settlement.carry_shortfall`, set by the run and only
- *      for its own duration). Outside a run the guard refuses exactly as before.
+ *      way `carry_shortfall` was written to: nothing paid this cycle, and the
+ *      shortfall carried to the next period rather than invoiced. Its net stays
+ *      the true sum of its lines (negative), so the row reconciles; only the
+ *      payout is floored at zero. `guard_statement_not_negative` does it itself
+ *      while a run or a note application is in progress (the session flag
+ *      `settlement.carry_shortfall`, set by `run_settlements_core` and
+ *      `apply_notes` and put back after), and appends its sentence to the
+ *      run's note rather than replacing it. Otherwise it still refuses to take
+ *      a statement below zero; a carried one may be signed off and paid.
  *   1a. The shortfall is recovered, not just recorded. A seller is never paid
  *      twice. The payout leg of every new statement (`settlement_payout_leg`,
  *      used by the run, by `apply_settlement_adjustments` and by the guard) is
@@ -25,12 +29,22 @@
  *      what is still owed is carried out (a negative `carried_out`) to the next
  *      period, and the next, until it is recovered. A period with no sales but
  *      a debt carried in still raises a statement, so the debt keeps moving
- *      rather than being dropped. A positive `carried_in` (the holdback) is
+ *      rather than being dropped; a period with no sales and no debt raises
+ *      nothing (a positive carry alone no longer raises an empty statement).
+ *      Wholesale recovery is bounded by the same leg, so it never creates a
+ *      debt: a debt is recovered before wholesale charges. A positive `carried_in` (the holdback) is
  *      left as it was: it was never part of the payout leg. Statements already
  *      raised are not recomputed.
  *   1b. `carry_shortfall` deducted the wrong way (it added the shortfall to
  *      `carried_out`, which pays it to the seller next period). Corrected to
- *      the same leg. Nothing calls it; it is kept for the operator, corrected.
+ *      the same leg; operator only, as before. `creditRepo.ts` wraps it; no
+ *      screen calls the wrapper.
+ *   1c. Notes go on a seller's latest statement only
+ *      (`apply_settlement_adjustments` refuses any other: "Notes go on the
+ *      latest statement, <id>."), because a later statement has already read
+ *      what an earlier one carried. Both it and `apply_notes` refuse anyone but
+ *      the operator or the scheduler (42501); `apply_settlement_adjustments` is
+ *      granted to no role.
  *   2. One seller's fault never stops the others. Each period of each seller is
  *      settled in its own subtransaction; an error rolls back that period only,
  *      is recorded on the run (`skipped`, with `failed: true`, and `failed` in
@@ -38,17 +52,24 @@
  *      and the run carries on. A run with failures is `partial` (some settled)
  *      or `failed` (none), and is kept so the failure is on record.
  *   3. The run catches up every closed period a seller has not been settled
- *      for, oldest first, up to its date: from the earlier of the period after
- *      their last statement and their oldest unsettled line, to the latest
- *      closed period. A period that already has a statement is passed over.
- *      Monthly sellers whose last statement is 31 Aug get Sep, Oct and Nov.
- *      The result lists the statements raised, in order (`statements`).
+ *      for, oldest first, up to its date: from the day after their latest
+ *      statement (or, with none, their oldest unsettled line) to the latest
+ *      closed period. Never behind the latest statement: unsettled lines dated
+ *      on or before it (orphans) are not settled backwards and never move the
+ *      chain; each seller's count and net is a NOTICE and is listed on the
+ *      result (`orphan_lines`) for a later data pass. Monthly sellers whose
+ *      last statement is 31 Aug get Sep, Oct and Nov. The result lists the
+ *      statements raised, in order (`statements`). A withholding certificate a
+ *      run raises for a quarter that has already ended is 'pending' (a new
+ *      status), not 'filed': nobody has filed it.
  *   4. Notes and wholesale charges are applied to each statement as soon as it
  *      is raised (`apply_notes`, inside the period's subtransaction) rather than
  *      by `run_settlements` after the whole run, so the next period's
  *      `carried_in` reads a figure that is final. `run_settlements` now only
  *      calls the core.
- *   5. B5: `settlement_run.finished_at` is set whenever a run completes. Runs
+ *   5. B5: `settlement_run.finished_at` is set whenever a run completes. A
+ *      same-day re-run adds to the run's count and never deletes a run row that
+ *      has statements against it. Runs
  *      already on file that are 'complete' with no `finished_at` (the seeded
  *      Feb to Jul 2026 runs) are backfilled with their `started_at`.
  *
@@ -112,31 +133,43 @@ grant execute on function public.settlement_payout_leg(numeric, numeric, numeric
 
 /* ============================== 2. the guard carries during a run === */
 
-/* Copied from 20260808500000 (its latest definition). Changed: while a run is
-   in progress (`settlement.carry_shortfall` = 'on', set by the run) a
+/* Copied from 20260808500000 (its latest definition). Changed: while a run or
+   a note application is in progress (`settlement.carry_shortfall` = 'on', set
+   by `run_settlements_core` and `apply_notes` for their own duration) a
    statement below zero is carried instead of refused, as `carry_shortfall`
-   describes: net 0, nothing paid, the shortfall carried to the next period
-   (with anything already owed, through `settlement_payout_leg`). Outside a
-   run it refuses exactly as before. */
+   describes. Its net stays the true sum of its lines, negative, so the row
+   reconciles; only the payout is floored at zero, and what is owed is carried
+   out (`settlement_payout_leg`) to be taken from later periods. The guard's
+   sentence is appended to whatever the run noted, never in place of it.
+   Outside a run a statement may still not be taken below zero; one already
+   carried may be signed off and paid with its net unchanged. */
 create or replace function public.guard_statement_not_negative()
 returns trigger language plpgsql security definer set search_path to 'public' as $$
 <<guard>>
 declare
   v_in_run boolean := coalesce(current_setting('settlement.carry_shortfall', true), '') = 'on';
-  v_short  numeric;
   v_leg    record;
+  v_note   text;
 begin
+  /* The note without any sentence this guard wrote before; it is written
+     again below if the statement is still short. */
+  v_note := nullif(btrim(regexp_replace(coalesce(new.note, ''),
+              'Short by .*(nothing paid this cycle|given back this period)\.', '', 'g')), '');
+
   if new.net >= 0 then
-    /* A statement carried short and then recomputed above zero (a credit
-       note landed) is no longer short. What it carries was recomputed with
-       it (`apply_settlement_adjustments`); only the note is stale. */
-    if v_in_run and tg_op = 'UPDATE' and coalesce(old.note, '') like 'Short by %' then
-      new.note := null;
+    /* Recomputed above zero (a credit note landed): no longer short. What it
+       carries was recomputed with it (`apply_settlement_adjustments`). */
+    if v_in_run and coalesce(new.note, '') like '%Short by %' then
+      new.note := v_note;
     end if;
     return new;
   end if;
 
   if not v_in_run then
+    /* A statement carried short being signed off or paid: its net is not moving. */
+    if tg_op = 'UPDATE' and new.net = old.net then
+      return new;
+    end if;
     /* Implicit concatenation, not `||`. RAISE takes a literal format string and
        refuses an expression, which is easy to forget because every other string in
        plpgsql accepts one. */
@@ -147,20 +180,18 @@ begin
       new.id, round(new.net, 2), new.currency, new.partner_name;
   end if;
 
-  v_short := round(-new.net, 2);
   select * into v_leg from public.settlement_payout_leg(
     new.net, new.reserve_withheld, new.reserve_released, new.carried_in, new.held_back, new.fx_rate);
-  new.net := 0;
   new.payout_net  := v_leg.payout_net;
   new.carried_out := v_leg.carried_out;
   if v_leg.carried_out < 0 then
-    new.note := format(
-      'Short by %s %s: %s %s carried to the next period. The seller is paid nothing this cycle rather than being invoiced.',
-      v_short, new.currency, round(-v_leg.carried_out, 2), new.currency);
+    new.note := concat_ws(' ', v_note, format(
+      'Short by %s %s; %s %s carried to the next period, nothing paid this cycle.',
+      round(-new.net, 2), new.currency, round(-v_leg.carried_out, 2), new.currency));
   else
-    new.note := format(
-      'Short by %s %s, covered by the reserve given back this period; nothing carried.',
-      v_short, new.currency);
+    new.note := concat_ws(' ', v_note, format(
+      'Short by %s %s, covered by the reserve given back this period.',
+      round(-new.net, 2), new.currency));
   end if;
   return new;
 end guard $$;
@@ -222,6 +253,9 @@ declare
   v_failed   jsonb := '[]'::jsonb;
   v_raised   jsonb := '[]'::jsonb;
   v_partners integer := 0;
+  v_orph_n   integer;
+  v_orph_net numeric;
+  v_orphans  jsonb := '[]'::jsonb;
 begin
   if public.current_persona() is distinct from 'operator' and not public.is_scheduler() then
     raise exception 'Only the marketplace runs settlement.';
@@ -275,17 +309,46 @@ begin
       continue;
     end if;
 
-    /* Every closed period not yet settled, oldest first: from the earlier of
-       the period after the last statement and the oldest unsettled line, to
-       the latest closed period (`per`). */
+    /* Every closed period not yet settled, oldest first, to the latest closed
+       period (`per`). With a statement on file the walk starts the day after
+       the latest one, never behind it: a period raised behind the chain would
+       carry a figure no later statement reads. With none, it starts at the
+       oldest unsettled line. */
     v_latest := per.period_start;
     select max(s.period_end) into v_last
       from public.settlement_statements s
      where s.partner_id = t.partner_id and s.period_end is not null and s.period_end <= per.period_end;
-    select min(l.occurred_on) into v_lines
-      from public.settlement_lines l
-     where l.partner_id = t.partner_id and l.statement_id is null and l.occurred_on <= per.period_end;
-    v_cursor := greatest(least(coalesce(v_last + 1, v_latest), coalesce(v_lines, v_latest), v_latest), t.starts_on);
+    if v_last is not null then
+      v_cursor := greatest(v_last + 1, t.starts_on);
+      /* Unsettled lines dated on or before the latest statement (orphans) are
+         not settled backwards and never move the chain. Said, and listed on
+         the result, for a data pass to decide. */
+      select count(*), coalesce(sum(l.net), 0) into v_orph_n, v_orph_net
+        from public.settlement_lines l
+       where l.partner_id = t.partner_id and l.statement_id is null and l.occurred_on <= v_last;
+      if v_orph_n > 0 then
+        raise notice 'SETTLEMENT: % (%) has % unsettled lines, net % USD, dated on or before its latest statement (%). Not settled; left for the data pass.',
+          pt.name, t.partner_id, v_orph_n, round(v_orph_net, 2), v_last;
+        v_orphans := v_orphans || jsonb_build_object(
+          'partner_id', t.partner_id, 'partner', pt.name, 'lines', v_orph_n,
+          'net', round(v_orph_net, 2), 'on_or_before', v_last);
+      end if;
+      if v_last >= per.period_end then
+        stmt_id := null;
+        select id into stmt_id from public.settlement_statements
+         where partner_id = t.partner_id and period_start = per.period_start and period_end = per.period_end;
+        skips := skips || jsonb_build_object(
+          'partner_id', t.partner_id, 'partner', pt.name, 'reason',
+          format('%s to %s was already settled as %s.', per.period_start, per.period_end,
+                 coalesce(stmt_id, 'a statement ending ' || v_last)),
+          'statement_id', stmt_id, 'already', true);
+      end if;
+    else
+      select min(l.occurred_on) into v_lines
+        from public.settlement_lines l
+       where l.partner_id = t.partner_id and l.statement_id is null and l.occurred_on <= per.period_end;
+      v_cursor := greatest(least(coalesce(v_lines, v_latest), v_latest), t.starts_on);
+    end if;
     v_steps := 0;
     v_any := false;
 
@@ -340,9 +403,10 @@ begin
          order by period_end desc limit 1;
         carried := coalesce(carried, 0);
 
-        /* A debt carried in (negative) raises a statement even with no
-           sales, so what is owed keeps moving forward until it is recovered. */
-        if agg.lines = 0 and carried = 0 then
+        /* Only a debt carried in (negative) raises a statement with no sales,
+           so what is owed keeps moving forward until it is recovered. A
+           positive carry with no sales raises nothing, as nothing is paid. */
+        if agg.lines = 0 and carried >= 0 then
           if per.period_start = v_latest then
             skips := skips || jsonb_build_object(
               'partner_id', t.partner_id, 'partner', pt.name, 'reason',
@@ -516,8 +580,10 @@ begin
             date_trunc('quarter', per.closed_on)::date,
             (date_trunc('quarter', per.closed_on) + interval '3 months' - interval '1 day')::date,
             (d.value ->> 'amount')::numeric, 'USD',
+            /* A quarter that has ended is due to be filed, not filed: nobody
+               has filed it. 'filed' is for the desk once the return is in. */
             case when (date_trunc('quarter', per.closed_on) + interval '3 months')::date > current_date
-                 then 'accruing' else 'filed' end,
+                 then 'accruing' else 'pending' end,
             format('Accrued by %s.', run_id))
           on conflict (partner_id, rule_id, period_start, period_end)
           do update set amount = public.withholding_certificate.amount + excluded.amount;
@@ -556,28 +622,33 @@ begin
 
   perform set_config('settlement.carry_shortfall', coalesce(v_prev, ''), true);
 
-  if settled = 0 and jsonb_array_length(v_failed) = 0 then
+  /* A run row is removed only when it holds nothing: a same-day re-run that
+     settles nothing must not orphan the first run's statements, and one that
+     does settle adds to the count rather than overwriting it. */
+  if settled = 0 and jsonb_array_length(v_failed) = 0
+     and not exists (select 1 from public.settlement_statements s where s.run_id = core.run_id) then
     delete from public.settlement_run where id = run_id;
   else
-    update public.settlement_run
-       set considered = core.considered, settled = core.settled, skipped = skips,
+    update public.settlement_run r
+       set considered = core.considered, settled = r.settled + core.settled, skipped = skips,
            status = case when jsonb_array_length(core.v_failed) = 0 then 'complete'
                          when core.settled > 0 then 'partial' else 'failed' end,
            finished_at = now(),
            note = format('%s statements for %s of %s partners on %s.%s',
-                         core.settled, core.v_partners, core.considered, p_as_of,
+                         r.settled + core.settled, core.v_partners, core.considered, p_as_of,
                          case when jsonb_array_length(core.v_failed) > 0
                               then format(' %s could not be settled and wait for the next run.',
                                           jsonb_array_length(core.v_failed))
                               else '' end)
-     where id = run_id;
+     where r.id = core.run_id;
   end if;
 
   return jsonb_build_object(
-    'run_id', case when settled > 0 or jsonb_array_length(v_failed) > 0 then run_id end,
+    'run_id', case when settled > 0 or jsonb_array_length(v_failed) > 0
+                     or exists (select 1 from public.settlement_run r where r.id = core.run_id) then run_id end,
     'ran_on', p_as_of, 'considered', considered,
     'settled', settled, 'partners_settled', v_partners,
-    'statements', v_raised, 'failed', v_failed, 'skipped', skips);
+    'statements', v_raised, 'failed', v_failed, 'orphan_lines', v_orphans, 'skipped', skips);
 end core $function$
 ;
 
@@ -608,10 +679,20 @@ grant execute on function public.run_settlements(date, text, text, text) to auth
 /* ================================ 4. notes, and the operator's carry === */
 
 /* `apply_settlement_adjustments`, copied from 20260810180000 (its latest
-   definition). Changed only: the payout leg and what is carried out come from
-   `settlement_payout_leg`, so a debt carried in is deducted here too; the
-   body is labelled `asa`. Only statements not yet signed off are touched, as
-   before. */
+   definition). Changed:
+     - only the marketplace (operator or scheduler) may run it (42501), and no
+       role is granted it: its callers are definer functions;
+     - notes go on a seller's latest statement only. A later statement has
+       already read what an earlier one carried, so changing the earlier one
+       would pay twice or never recover a debt;
+     - the payout leg and what is carried out come from
+       `settlement_payout_leg`, so a debt carried in is deducted here too;
+     - the room for recovering wholesale charges is the leg's own figure
+       before wholesale (net, less reserve retained, plus reserve returned,
+       less a debt carried in), so a recovery can never create a new debt.
+       Decided: a debt is recovered before wholesale charges are;
+     - the body is labelled `asa`.
+   Only statements not yet signed off are touched, as before. */
 create or replace function public.apply_settlement_adjustments(p_statement text)
 returns jsonb language plpgsql security definer set search_path = public as $$
 <<asa>>
@@ -629,12 +710,32 @@ declare
   take      numeric;
   taken     numeric := 0;
   held_off  boolean := false;
+  v_later   text;
 begin
+  if public.current_persona() is distinct from 'operator' and not public.is_scheduler() then
+    raise exception using errcode = '42501', message = 'Only the marketplace applies notes to a statement.';
+  end if;
+
   select * into st from public.settlement_statements where id = p_statement;
   if st.id is null then return jsonb_build_object('ok', false, 'why', 'No such statement.'); end if;
   if st.status in ('approved', 'paid') then
     return jsonb_build_object('ok', false, 'why',
       format('%s is %s. A note cannot be added to a statement that has been signed off.', p_statement, st.status));
+  end if;
+
+  /* The seller's latest statement only: the running period's open one if
+     there is one, otherwise the latest closed one. Void ones do not count. */
+  select s2.id into v_later
+    from public.settlement_statements s2
+   where s2.partner_id = st.partner_id and s2.id <> st.id and s2.status <> 'void'
+     and s2.period_end > st.period_end
+     and (s2.status <> 'open' or st.status = 'open')
+   order by s2.period_end desc
+   limit 1;
+  if v_later is not null then
+    return jsonb_build_object('ok', false, 'why',
+      format('Notes go on the latest statement, %s. %s has a later statement, which has already read what it carried.',
+             v_later, p_statement));
   end if;
 
   update public.settlement_note
@@ -662,7 +763,7 @@ begin
   end if;
 
   base := round(st.gross - st.commission - st.fees - st.refunds - st.withholding + adj, 2);
-  room := round(base - st.held_back + st.carried_in, 2);
+  room := round(base - st.reserve_withheld + st.reserve_released + least(coalesce(st.carried_in, 0), 0), 2);
 
   if coalesce(st.disputed, false) then
     held_off := true;
@@ -726,16 +827,41 @@ end asa $$;
 
 
 
-revoke all on function public.apply_settlement_adjustments(text) from public, anon;
-grant execute on function public.apply_settlement_adjustments(text) to authenticated;
+revoke all on function public.apply_settlement_adjustments(text) from public, anon, authenticated;
+
+/* `apply_notes`, copied from 20260810100000 (its latest definition, a SQL
+   wrapper). Changed: plpgsql, labelled `an`; only the marketplace may run it
+   (42501); and it carries a shortfall the way the run does, so an operator's
+   debit note that takes the latest statement below zero is carried rather
+   than refused (the flag is put back as it was found). */
+create or replace function public.apply_notes(p_statement text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<an>>
+declare
+  v_prev text;
+  v_res  jsonb;
+begin
+  if public.current_persona() is distinct from 'operator' and not public.is_scheduler() then
+    raise exception using errcode = '42501', message = 'Only the marketplace applies notes to a statement.';
+  end if;
+  v_prev := current_setting('settlement.carry_shortfall', true);
+  perform set_config('settlement.carry_shortfall', 'on', true);
+  v_res := public.apply_settlement_adjustments(p_statement);
+  perform set_config('settlement.carry_shortfall', coalesce(v_prev, ''), true);
+  return v_res;
+end an $$;
+
+revoke all on function public.apply_notes(text) from public, anon;
+grant execute on function public.apply_notes(text) to authenticated;
 
 /* `carry_shortfall`, copied from 20260808500000 (its latest definition).
    Corrected: it added the shortfall to `carried_out`, and the next period
    adds `carried_out` to what is payable, so it would have paid the shortfall
    to the seller. It now carries it the way the run does
-   (`settlement_payout_leg`): owed, negative, to be deducted. Nothing calls it
-   (the guard never lets a negative statement be stored for it to find); it is
-   kept, corrected, for the operator. Labelled. */
+   (`settlement_payout_leg`): owed, negative, to be deducted. Its net is left
+   as the true sum of its lines; only the payout is floored. Operator only, as
+   before. `creditRepo.ts` wraps it (`carryShortfall`); no screen calls that
+   wrapper. Labelled. */
 create or replace function public.carry_shortfall(p_statement text)
 returns jsonb language plpgsql security definer set search_path to 'public' as $$
 <<cs>>
@@ -758,7 +884,6 @@ begin
     st.net, st.reserve_withheld, st.reserve_released, st.carried_in, st.held_back, st.fx_rate);
   update public.settlement_statements
      set carried_out = v_leg.carried_out,
-         net = 0,
          payout_net = v_leg.payout_net
    where id = p_statement;
 
@@ -769,6 +894,12 @@ end cs $$;
 
 revoke all on function public.carry_shortfall(text) from public, anon;
 grant execute on function public.carry_shortfall(text) to authenticated;
+
+/* A certificate for a quarter that has ended, raised by a run, is due to be
+   filed rather than filed: 'pending'. */
+alter table public.withholding_certificate drop constraint if exists withholding_certificate_status_check;
+alter table public.withholding_certificate add constraint withholding_certificate_status_check
+  check (status in ('accruing', 'pending', 'filed', 'issued'));
 
 /* ========================================== 5. runs already on file === */
 
@@ -801,6 +932,9 @@ declare
   v_i2     integer;
   v_fin    timestamptz;
   v_want   numeric;
+  v_c      text;
+  v_refused boolean;
+  v_other  boolean;
 begin
   /* Every block below is a dry run, rolled back with ZZ999. A seller the run
      refuses on live data (a guard, a missing payout rate) is said in a NOTICE
@@ -815,6 +949,10 @@ begin
       join public.partners pr on pr.id = t.partner_id
      where pr.status = 'live'
        and exists (select 1 from public.products p where p.partner_id = t.partner_id)
+       /* Closed periods only: a seller with a statement still running (an
+          open yearly one, say) is not a clean subject. */
+       and not exists (select 1 from public.settlement_statements s
+                        where s.partner_id = t.partner_id and s.period_end >= date_trunc('month', current_date)::date)
      order by t.partner_id
      limit 1;
     if v_a is null then
@@ -827,7 +965,8 @@ begin
            starts_on = least(t.starts_on, date '2026-01-01')
      where t.partner_id = v_a;
     select max(s.period_end) into v_last from public.settlement_statements s
-     where s.partner_id = v_a and s.period_end is not null;
+     where s.partner_id = v_a and s.period_end is not null
+       and s.period_end < date_trunc('month', current_date)::date;
     v_m1 := date_trunc('month', coalesce(v_last + 1, current_date - interval '1 month'))::date;
     if (v_m1 + interval '1 month' - interval '1 day')::date >= current_date then
       raise notice 'SETTLEMENT SELF-CHECK: % has no closed month left to settle, so the shortfall check did not run.', v_a;
@@ -850,6 +989,12 @@ begin
       raise exception 'the run stopped for one seller: %', sqlerrm;
     end;
 
+    for v_f in select e.value from jsonb_array_elements(v_res -> 'orphan_lines') e(value) loop
+      raise notice 'SETTLEMENT SELF-CHECK: % (%) has % orphan lines, net % USD, on or before %; not settled.',
+        v_f.value ->> 'partner', v_f.value ->> 'partner_id', v_f.value ->> 'lines',
+        v_f.value ->> 'net', v_f.value ->> 'on_or_before';
+    end loop;
+
     for v_f in select e.value from jsonb_array_elements(v_res -> 'failed') e(value) loop
       raise notice 'SETTLEMENT SELF-CHECK: on live data the run could not settle % (%) for % to %: %',
         v_f.value ->> 'partner', v_f.value ->> 'partner_id', v_f.value ->> 'period_start',
@@ -857,9 +1002,9 @@ begin
     end loop;
 
     select count(*) into v_n from public.settlement_statements s
-     where s.run_id = v_res ->> 'run_id' and (s.net < 0 or s.payout_net < 0);
+     where s.run_id = v_res ->> 'run_id' and s.payout_net < 0;
     if v_n > 0 then
-      raise exception 'the run stored % statements below zero', v_n;
+      raise exception 'the run stored % payouts below zero', v_n;
     end if;
 
     select count(*) into v_n from public.partner_settlement_terms;
@@ -880,10 +1025,15 @@ begin
         v_a, coalesce(v_res -> 'failed', v_res -> 'skipped');
       raise exception using errcode = 'ZZ999', message = 'nothing to check';
     end if;
-    if v_s1.net <> 0 or v_s1.payout_net <> 0 or v_s1.carried_out >= 0
-       or coalesce(v_s1.note, '') not like 'Short by %' then
-      raise exception 'the shortfall was not carried: net %, payout %, carried out %',
-        v_s1.net, v_s1.payout_net, v_s1.carried_out;
+    /* Net stays the true (negative) sum of the lines; only the payout is floored. */
+    if v_s1.net >= 0 or v_s1.payout_net <> 0 or v_s1.carried_out >= 0
+       or coalesce(v_s1.note, '') not like '%Short by %' then
+      raise exception 'the shortfall was not carried: net %, payout %, carried out %, note %',
+        v_s1.net, v_s1.payout_net, v_s1.carried_out, v_s1.note;
+    end if;
+    if v_s1.carried_out <> round(v_s1.net - v_s1.reserve_withheld + v_s1.reserve_released
+                                 + least(v_s1.carried_in, 0), 2) then
+      raise exception 'the carried statement does not reconcile: net %, carried out %', v_s1.net, v_s1.carried_out;
     end if;
 
     raise notice 'SETTLEMENT SELF-CHECK: % short in % carried % (%), and the run went on to all % sellers (% statements, % refused on live data).',
@@ -902,6 +1052,10 @@ begin
       join public.partners pr on pr.id = t.partner_id
      where pr.status = 'live'
        and exists (select 1 from public.products p where p.partner_id = t.partner_id)
+       /* Closed periods only: a seller with a statement still running (an
+          open yearly one, say) is not a clean subject. */
+       and not exists (select 1 from public.settlement_statements s
+                        where s.partner_id = t.partner_id and s.period_end >= date_trunc('month', current_date)::date)
      order by t.partner_id
      limit 1;
     if v_a is null then
@@ -913,7 +1067,8 @@ begin
            starts_on = least(t.starts_on, date '2026-01-01')
      where t.partner_id = v_a;
     select max(s.period_end) into v_last from public.settlement_statements s
-     where s.partner_id = v_a and s.period_end is not null;
+     where s.partner_id = v_a and s.period_end is not null
+       and s.period_end < date_trunc('month', current_date)::date;
     v_m1 := date_trunc('month', coalesce(v_last + 1, current_date - interval '2 month'))::date;
     v_m2 := (v_m1 + interval '1 month')::date;
     if (v_m2 + interval '1 month' - interval '1 day')::date >= current_date then
@@ -953,9 +1108,9 @@ begin
         v_s1.carried_out, v_s2.payout_net, v_want, v_s2.carried_out;
     end if;
     select count(*) into v_n from public.settlement_statements s
-     where s.run_id = v_res ->> 'run_id' and (s.net < 0 or s.payout_net < 0);
+     where s.run_id = v_res ->> 'run_id' and s.payout_net < 0;
     if v_n > 0 then
-      raise exception 'the run stored % statements below zero', v_n;
+      raise exception 'the run stored % payouts below zero', v_n;
     end if;
 
     raise notice 'SETTLEMENT SELF-CHECK: % carried % into % and was paid % instead of %.',
@@ -974,6 +1129,10 @@ begin
       join public.partners pr on pr.id = t.partner_id
      where pr.status = 'live'
        and exists (select 1 from public.products p where p.partner_id = t.partner_id)
+       /* Closed periods only: a seller with a statement still running (an
+          open yearly one, say) is not a clean subject. */
+       and not exists (select 1 from public.settlement_statements s
+                        where s.partner_id = t.partner_id and s.period_end >= date_trunc('month', current_date)::date)
      order by t.partner_id
      limit 1;
     if v_a is null then
@@ -985,7 +1144,8 @@ begin
            starts_on = least(t.starts_on, date '2026-01-01')
      where t.partner_id = v_a;
     select max(s.period_end) into v_last from public.settlement_statements s
-     where s.partner_id = v_a and s.period_end is not null;
+     where s.partner_id = v_a and s.period_end is not null
+       and s.period_end < date_trunc('month', current_date)::date;
     v_m1 := date_trunc('month', coalesce(v_last + 1, current_date - interval '2 month'))::date;
     v_m2 := (v_m1 + interval '1 month')::date;
     v_m3 := (v_m2 + interval '1 month')::date;
@@ -1040,9 +1200,9 @@ begin
       end if;
     end if;
     select count(*) into v_n from public.settlement_statements s
-     where s.run_id = v_res ->> 'run_id' and (s.net < 0 or s.payout_net < 0);
+     where s.run_id = v_res ->> 'run_id' and s.payout_net < 0;
     if v_n > 0 then
-      raise exception 'the run stored % statements below zero', v_n;
+      raise exception 'the run stored % payouts below zero', v_n;
     end if;
 
     raise notice 'SETTLEMENT SELF-CHECK: % carried % into %, paid nothing and carried % on.',
@@ -1054,15 +1214,53 @@ begin
 
   /* ---- d. a seller missing two closed periods gets both, oldest first ---- */
   begin
-    select t.partner_id into v_b
-      from public.partner_settlement_terms t
-      join public.partners pr on pr.id = t.partner_id
-     where pr.status = 'live'
-       and exists (select 1 from public.products p where p.partner_id = t.partner_id)
-     order by t.partner_id desc
-     limit 1;
+    /* A seller other than the one above, whose latest closed statement leaves
+       at least two closed months unsettled. Closed months only: a statement
+       still running (an open yearly one) never counts. */
+    v_b := null;
+    for v_f in
+      select t.partner_id
+        from public.partner_settlement_terms t
+        join public.partners pr on pr.id = t.partner_id
+       where pr.status = 'live' and t.partner_id is distinct from v_a
+         and exists (select 1 from public.products p where p.partner_id = t.partner_id)
+         and not exists (select 1 from public.settlement_statements s
+                          where s.partner_id = t.partner_id and s.period_end >= date_trunc('month', current_date)::date)
+       order by t.partner_id desc
+    loop
+      select max(s.period_end) into v_last from public.settlement_statements s
+       where s.partner_id = v_f.partner_id and s.period_end is not null
+         and s.period_end < date_trunc('month', current_date)::date;
+      if date_trunc('month', coalesce(v_last + 1, current_date - interval '3 month')) + interval '2 month'
+         <= date_trunc('month', current_date) then
+        v_b := v_f.partner_id;
+        exit;
+      end if;
+      if v_c is null then
+        v_c := v_f.partner_id;
+      end if;
+    end loop;
+
+    /* None on live data: make one, in this rolled-back block. The eligible
+       seller's statements from two months back are re-dated a century back,
+       out of the chain, so its latest statement now ends before the two
+       closed months. Undone by the rollback. */
+    if v_b is null and v_c is not null then
+      begin
+        update public.settlement_statements s
+           set period_start = (s.period_start - interval '100 years')::date,
+               period_end   = (s.period_end - interval '100 years')::date,
+               closed_on    = (s.closed_on - interval '100 years')::date,
+               due_on       = (s.due_on - interval '100 years')::date
+         where s.partner_id = v_c
+           and s.period_end >= (date_trunc('month', current_date) - interval '2 month')::date;
+        v_b := v_c;
+      exception when others then
+        raise notice 'SETTLEMENT SELF-CHECK: could not move %''s recent statements out of the way (%), so the catch-up check did not run.', v_c, sqlerrm;
+      end;
+    end if;
     if v_b is null then
-      raise notice 'SETTLEMENT SELF-CHECK: no live seller with a product, so the catch-up check did not run.';
+      raise notice 'SETTLEMENT SELF-CHECK: no second live seller with a product and closed months, so the catch-up check did not run.';
       raise exception using errcode = 'ZZ999', message = 'nothing to check';
     end if;
 
@@ -1072,8 +1270,9 @@ begin
      where t.partner_id = v_b;
 
     select max(s.period_end) into v_last from public.settlement_statements s
-     where s.partner_id = v_b and s.period_end is not null;
-    v_m1 := date_trunc('month', coalesce(v_last + 1, current_date - interval '2 month'))::date;
+     where s.partner_id = v_b and s.period_end is not null
+       and s.period_end < date_trunc('month', current_date)::date;
+    v_m1 := date_trunc('month', coalesce(v_last + 1, current_date - interval '3 month'))::date;
     v_m2 := (v_m1 + interval '1 month')::date;
     if (v_m2 + interval '1 month' - interval '1 day')::date >= current_date then
       raise notice 'SETTLEMENT SELF-CHECK: % has fewer than two closed months unsettled, so the catch-up check did not run.', v_b;
@@ -1093,7 +1292,9 @@ begin
 
     v_res := public.run_settlements(current_date, 'Persona fixes self-check', 'manual', v_b);
 
-    if jsonb_array_length(v_res -> 'failed') > 0 or coalesce((v_res ->> 'settled')::integer, 0) < 2 then
+    select * into v_s1 from public.settlement_statements s where s.partner_id = v_b and s.period_start = v_m1;
+    select * into v_s2 from public.settlement_statements s where s.partner_id = v_b and s.period_start = v_m2;
+    if v_s1.id is null or v_s2.id is null then
       raise notice 'SETTLEMENT SELF-CHECK: the run did not settle both of %''s months on live data (%), so the catch-up check did not run.',
         v_b, coalesce(v_res -> 'failed', v_res -> 'skipped');
       raise exception using errcode = 'ZZ999', message = 'nothing to check';
@@ -1103,11 +1304,19 @@ begin
            min(e.ordinality) filter (where (e.value ->> 'period_start')::date = v_m2)
       into v_i1, v_i2
       from jsonb_array_elements(v_res -> 'statements') with ordinality e(value, ordinality);
-    if v_i1 is null or v_i2 is null then
-      raise exception 'the run missed one of %''s two closed months (%, %): %', v_b, v_m1, v_m2, v_res -> 'statements';
+    if v_i1 is null or v_i2 is null or v_i1 > v_i2 then
+      raise exception 'the run did not settle % then % in order: %', v_m1, v_m2, v_res -> 'statements';
     end if;
-    if v_i1 > v_i2 then
-      raise exception 'the run settled % before %', v_m2, v_m1;
+
+    /* The chain across the catch-up: each period carries in what the one
+       before it carried out. */
+    select s.carried_out into v_want from public.settlement_statements s
+     where s.partner_id = v_b and s.period_end < v_m1 order by s.period_end desc limit 1;
+    if v_s1.carried_in <> coalesce(v_want, 0) then
+      raise exception '% carried in % instead of the % carried out before it', v_s1.id, v_s1.carried_in, coalesce(v_want, 0);
+    end if;
+    if v_s2.carried_in <> v_s1.carried_out then
+      raise exception '% carried in % instead of the % carried out of %', v_s2.id, v_s2.carried_in, v_s1.carried_out, v_s1.id;
     end if;
     select count(*) into v_n from public.settlement_lines l
      where l.id in ('SL-ZZPF-M1', 'SL-ZZPF-M2') and l.statement_id is null;
@@ -1120,7 +1329,29 @@ begin
       raise exception 'the run % has no finished_at', v_res ->> 'run_id';
     end if;
 
-    raise notice 'SETTLEMENT SELF-CHECK: % caught up % and % in order, finished_at set.',
+    /* Outside a run the guard still refuses to take a statement below zero. */
+    v_refused := false;
+    v_other := false;
+    begin
+      update public.settlement_statements set net = -1 where id = v_s1.id;
+    exception when others then
+      v_refused := sqlerrm like '%would pay%';
+      if not v_refused then
+        v_other := true;
+        raise notice 'SETTLEMENT SELF-CHECK: taking % below zero was refused by something else (%), so the guard was not proven.', v_s1.id, sqlerrm;
+      end if;
+    end;
+    if not v_refused and not v_other then
+      raise exception 'outside a run the guard let % go below zero', v_s1.id;
+    end if;
+
+    /* And notes go on the latest statement only. */
+    v_res := public.apply_settlement_adjustments(v_s1.id);
+    if coalesce((v_res ->> 'ok')::boolean, true) or coalesce(v_res ->> 'why', '') not like 'Notes go on the latest statement, %' then
+      raise exception 'notes were accepted on % although % follows it: %', v_s1.id, v_s2.id, v_res;
+    end if;
+
+    raise notice 'SETTLEMENT SELF-CHECK: % caught up % and % in order, chained, finished_at set; the guard refuses outside a run; notes go on the latest statement only.',
       v_b, to_char(v_m1, 'Mon YYYY'), to_char(v_m2, 'Mon YYYY');
     raise exception using errcode = 'ZZ999', message = 'rolling the catch-up check back';
   exception when sqlstate 'ZZ999' then

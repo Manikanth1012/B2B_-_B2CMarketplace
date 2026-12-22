@@ -252,6 +252,6 @@ describe('the certificate', () => {
   })
 
   it('has a word for every state it can be in', () => {
-    expect(Object.keys(CERTIFICATE_STATE).sort()).toEqual(['accruing', 'filed', 'issued'])
+    expect(Object.keys(CERTIFICATE_STATE).sort()).toEqual(['accruing', 'filed', 'issued', 'pending'])
   })
 })

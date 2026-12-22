@@ -229,7 +229,7 @@ describe('what was actually deducted', () => {
     for (const c of certs) {
       expect(Number(c.amount), `${c.partner_id}'s ${c.rule_id} certificate is for nothing`).toBeGreaterThan(0)
       expect(c.form, `${c.partner_id}'s ${c.rule_id} deduction names no document`).toBeTruthy()
-      expect(['accruing', 'filed', 'issued']).toContain(c.status)
+      expect(['accruing', 'pending', 'filed', 'issued']).toContain(c.status)
     }
   })
 })

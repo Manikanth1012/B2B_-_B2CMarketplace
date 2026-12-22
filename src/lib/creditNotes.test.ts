@@ -452,3 +452,21 @@ describe('the words on a state', () => {
     expect(STATE_MEANING.disputed).toMatch(/does not settle/)
   })
 })
+
+describe('latestStatement', () => {
+  const st = (id: string, period_end: string, status: string, partner_id = 'PTR-1') => ({ id, partner_id, period_end, status })
+  it('is the latest closed statement when nothing is running', async () => {
+    const { latestStatement } = await import('./creditNotes')
+    const rows = [st('ss-09', '2026-09-30', 'pending'), st('ss-10', '2026-10-31', 'pending'), st('ss-11', '2026-11-30', 'void'), st('x', '2026-12-31', 'pending', 'PTR-2')]
+    expect(latestStatement(rows, 'PTR-1')?.id).toBe('ss-10')
+  })
+  it('is the running period’s open statement when there is one', async () => {
+    const { latestStatement } = await import('./creditNotes')
+    const rows = [st('Q3', '2026-09-30', 'pending'), st('Q4', '2026-12-31', 'open')]
+    expect(latestStatement(rows, 'PTR-1')?.id).toBe('Q4')
+  })
+  it('is nothing for a seller with no statements', async () => {
+    const { latestStatement } = await import('./creditNotes')
+    expect(latestStatement([], 'PTR-1')).toBeNull()
+  })
+})

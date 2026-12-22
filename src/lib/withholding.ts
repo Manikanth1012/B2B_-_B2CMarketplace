@@ -199,7 +199,7 @@ export function payeeWarnings(
 
 /* --------------------------------------------------------- the certificate -- */
 
-export type CertificateStatus = 'accruing' | 'filed' | 'issued'
+export type CertificateStatus = 'accruing' | 'pending' | 'filed' | 'issued'
 
 export interface Certificate {
   id: string
@@ -225,6 +225,7 @@ export interface Certificate {
 
 export const CERTIFICATE_STATE: Record<CertificateStatus, string> = {
   accruing: 'Still accruing',
+  pending: 'Quarter closed, not yet filed',
   filed: 'Filed with the authority',
   issued: 'Certificate issued',
 }
@@ -240,6 +241,8 @@ export function certificateLine(c: Certificate): string {
   switch (c.status) {
     case 'accruing':
       return `The quarter is still running. Your ${c.form} is issued after it closes on ${c.period_end}.`
+    case 'pending':
+      return `The quarter closed on ${c.period_end} and the return has not been filed yet. Your ${c.form} follows once it is.`
     case 'filed':
       return `Filed with the authority${c.filed_on ? ` on ${c.filed_on}` : ''}. The ${c.form} follows once they process the return.`
     case 'issued':

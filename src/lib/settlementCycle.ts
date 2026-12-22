@@ -287,10 +287,14 @@ export function settle(
     }
   }
 
+  /* What is still owed after this period, as the database carries it
+     (`settlement_payout_leg`): net after tax, less the reserve retained, plus
+     the reserve returned, less a debt carried in. Below zero, it carries on. */
+  const owed = round2(afterTax - rw + rr + Math.min(carriedIn, 0))
   return {
     ...common,
     payable: base > 0 ? base : 0,
-    carriedOut: held,
+    carriedOut: owed < 0 ? owed : held,
     belowMinimum: false,
     why: reasonFor({ held, reserve, terms }),
   }
@@ -490,4 +494,14 @@ function ordinal(n: number): string {
   const s = ['th', 'st', 'nd', 'rd']
   const v = n % 100
   return n + (s[(v - 20) % 10] ?? s[v] ?? s[0])
+}
+
+/**
+ * What a statement still owes the seller, for totals of what is due. A
+ * statement that came out short keeps its true, negative net (it reconciles
+ * to its lines) and pays nothing; what it owes back is carried, not netted
+ * against other statements' totals.
+ */
+export function owedOn(s: { net: number | string }): number {
+  return Math.max(0, Number(s.net))
 }

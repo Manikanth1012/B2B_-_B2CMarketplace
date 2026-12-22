@@ -12,7 +12,7 @@
  */
 
 import { supabase } from './supabase'
-import type { Note, NoteReason, NotePolicy, NoteKind } from './creditNotes'
+import type { Note, NoteReason, NotePolicy, NoteKind, StatementEnd } from './creditNotes'
 
 const NOTE_NUM = ['amount', 'tax', 'tax_rate']
 
@@ -32,6 +32,7 @@ export interface OpenStatement {
   currency: string
   net: number
   adjustments: number
+  period_end: string | null
 }
 
 export interface NoteBook {
@@ -40,27 +41,31 @@ export interface NoteBook {
   policy: NotePolicy | null
   sellers: { id: string; name: string; status: string }[]
   open: OpenStatement[]
+  /* Every statement's end, to tell which one is each seller's latest. */
+  ends: StatementEnd[]
   loadError?: string
 }
 
 /* ------------------------------------------------------------ the operator -- */
 
 export async function loadNoteBook(): Promise<NoteBook> {
-  const [n, r, p, s, st] = await Promise.all([
+  const [n, r, p, s, st, ends] = await Promise.all([
     supabase.from('settlement_note').select('*').order('raised_on', { ascending: false }),
     supabase.from('note_reason').select('*').order('sort_order'),
     supabase.from('note_policy').select('*').eq('id', 'standard').maybeSingle(),
     supabase.from('partners').select('id,name,status').order('name'),
     supabase.from('settlement_statements')
-      .select('id,partner_id,partner_name,period,status,currency,net,adjustments')
+      .select('id,partner_id,partner_name,period,status,currency,net,adjustments,period_end')
       .in('status', ['open', 'pending'])
       .order('period', { ascending: false }),
+    supabase.from('settlement_statements').select('id,partner_id,period_end,status').neq('status', 'void'),
   ])
 
   const errors: string[] = []
   if (n.error) errors.push(`the notes: ${n.error.message}`)
   if (r.error) errors.push(`the reasons: ${r.error.message}`)
   if (p.error) errors.push(`the policy: ${p.error.message}`)
+  if (ends.error) errors.push(`which statement is each seller's latest: ${ends.error.message}`)
 
   return {
     notes: ((n.data ?? []) as Note[]).map(x => num(x, NOTE_NUM)),
@@ -71,6 +76,7 @@ export async function loadNoteBook(): Promise<NoteBook> {
       : null,
     sellers: (s.data ?? []) as NoteBook['sellers'],
     open: ((st.data ?? []) as OpenStatement[]).map(x => num(x, ['net', 'adjustments'])),
+    ends: (ends.data ?? []) as StatementEnd[],
     ...(errors.length ? { loadError: `Some of the note book did not load (${errors.join('; ')}).` } : {}),
   }
 }

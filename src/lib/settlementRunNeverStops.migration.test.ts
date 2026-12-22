@@ -40,11 +40,13 @@ describe('the settlement run never stops for one seller, as a migration', () => 
     const g = fn('guard_statement_not_negative')
     expect(g).toContain('<<guard>>')
     expect(g).toContain("current_setting('settlement.carry_shortfall', true)")
-    expect(g).toContain('new.net := 0')
+    expect(g).not.toContain('new.net := 0')
+    expect(g).toContain("new.note := concat_ws(' ', v_note,")
+    expect(g).toMatch(/if tg_op = 'update' and new\.net = old\.net then\s+return new;/)
     expect(g).toContain('from public.settlement_payout_leg(')
     expect(g).toContain('new.carried_out := v_leg.carried_out')
     // outside a run it still refuses
-    expect(g).toMatch(/if not v_in_run then\s+raise exception/)
+    expect(g).toMatch(/if not v_in_run then\s+(\/\*[^]*?\*\/\s+)?if tg_op/)
   })
 
   it('settles each period in its own subtransaction and records a failure instead of stopping', () => {
@@ -117,7 +119,8 @@ describe('the settlement run never stops for one seller, as a migration', () => 
     expect(cs).toContain('<<cs>>')
     expect(cs).not.toContain('coalesce(carried_out, 0) + v_short')
     expect(cs).toContain('set carried_out = v_leg.carried_out')
-    expect(sql).toMatch(/Nothing calls it/)
+    expect(cs).not.toContain('net = 0')
+    expect(sql).toMatch(/`creditRepo\.ts` wraps it/)
   })
 
   it('backfills finished_at on complete runs that have none', () => {
@@ -130,13 +133,58 @@ describe('the settlement run never stops for one seller, as a migration', () => 
     expect(last).toContain('the remainder was not carried on')
     expect(last).toContain('on live data the run could not settle')
     expect(last).toContain("raise exception 'the run stopped for one seller: %'")
-    expect(last).toContain('statements below zero')
+    expect(last).toContain('payouts below zero')
+  })
+
+  it('walks from the day after the latest statement and reports orphan lines instead of settling them', () => {
+    const c = fn('run_settlements_core')
+    expect(c).toContain('v_cursor := greatest(v_last + 1, t.starts_on)')
+    expect(c).toContain("'orphan_lines', v_orphans")
+    expect(c).toMatch(/raise notice 'settlement: % \(%\) has % unsettled lines/)
+  })
+
+  it('raises an empty statement only for a debt', () => {
+    expect(fn('run_settlements_core')).toContain('if agg.lines = 0 and carried >= 0 then')
+  })
+
+  it('never deletes a run row with statements, and adds to its count on a re-run', () => {
+    const c = fn('run_settlements_core')
+    expect(c).toContain('not exists (select 1 from public.settlement_statements s where s.run_id = core.run_id)')
+    expect(c).toContain('settled = r.settled + core.settled')
+  })
+
+  it('leaves a past quarter’s certificate pending, not filed', () => {
+    expect(fn('run_settlements_core')).toContain("then 'accruing' else 'pending' end")
+    expect(code).toContain("check (status in ('accruing', 'pending', 'filed', 'issued'))")
+  })
+
+  it('lets only the marketplace apply notes, only on the latest statement, within the payout leg', () => {
+    const a = fn('apply_settlement_adjustments')
+    expect(a).toContain("errcode = '42501'")
+    expect(a).toContain("format('notes go on the latest statement, %s.")
+    expect(a).toContain('room := round(base - st.reserve_withheld + st.reserve_released + least(coalesce(st.carried_in, 0), 0), 2)')
+    const n = fn('apply_notes')
+    expect(n).toContain('<<an>>')
+    expect(n).toContain("errcode = '42501'")
+    expect(n).toContain("perform set_config('settlement.carry_shortfall', 'on', true)")
+    expect(code).toContain('revoke all on function public.apply_settlement_adjustments(text) from public, anon, authenticated;')
+    expect(code).not.toContain('grant execute on function public.apply_settlement_adjustments')
+    expect(code).toContain('revoke all on function public.apply_notes(text) from public, anon;')
+  })
+
+  it('self-checks the catch-up on closed periods, the chain, the guard outside a run and the latest-statement rule', () => {
+    const last = code.slice(code.lastIndexOf('do $$'))
+    expect(last).toContain("interval '100 years'")
+    expect(last).toContain('outside a run the guard let % go below zero')
+    expect(last).toContain('notes were accepted on % although % follows it')
+    expect(last).toContain('orphan lines')
+    expect(last).toContain('the carried statement does not reconcile')
   })
 
   it('checks that statements already raised are unchanged', () => {
     const last = code.slice(code.lastIndexOf('do $$'))
     expect(last).toContain("raise exception 'a settlement statement changed'")
     expect(last).toContain('the run went on to all')
-    expect(last).toContain('in order, finished_at set')
+    expect(last).toContain('in order, chained, finished_at set')
   })
 })
