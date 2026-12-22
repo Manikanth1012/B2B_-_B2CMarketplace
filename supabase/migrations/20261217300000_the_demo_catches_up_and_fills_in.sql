@@ -1439,3 +1439,179 @@ exception when others then
   raise warning 'DATA PASS area 5 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
   insert into dp_log (area, what, n) values ('5', 'FAILED: ' || sqlerrm, -1);
 end a5 $$;
+
+/* ========================================== 6. Harbourpoint (ENT-2014) === */
+
+/* Its enquiries are raised in 5. Here: two colleagues and their sessions; a
+   requisition waiting for approval; numbers and SIMs on its two Beacon
+   subscriptions; two negotiated prices and a preferred seller; notification
+   preferences; documents on its onboarding steps, with the overdue mandate
+   step done; and a cost centre on the orders that had none. */
+do $$
+<<a6>>
+declare
+  v_hp   uuid;
+  v_us   integer := 0;
+  v_ss   integer := 0;
+  v_rq   integer := 0;
+  v_nr   integer := 0;
+  v_ap   integer := 0;
+  v_pf   integer := 0;
+  v_np   integer := 0;
+  v_ob   integer := 0;
+  v_cc   integer := 0;
+  v_k    integer;
+begin
+  insert into public.enterprise_users
+    (id, account_id, user_id, name, email, title, role, can_raise, approves_finance, approves_it, approve_limit,
+     cost_centre, phone, mfa, status, sort_order, user_ref, joined, timezone, language, date_format,
+     mfa_method, must_reset, last_sign_in, password_changed, out_of_office, delegate_id, invited_by, invited_on)
+  values
+    ('EU-2014-02', 'ENT-2014', null, 'Daniel Kiptoo', 'daniel.kiptoo@harbourpoint.co.ke', 'Logistics manager',
+     'buyer-ENT-2014', true, false, false, null, 'CC-2014-LOG', '+254 722 410 388', true, 'active', 41,
+     'USR-2014-02', current_date - 120, 'Africa/Nairobi (EAT)', 'English', 'DD MMM YYYY',
+     'Authenticator app', false, now() - interval '2 days', current_date - 90, false, null, 'EU-2014-01', current_date - 121),
+    ('EU-2014-03', 'ENT-2014', null, 'Achieng Otieno', 'achieng.otieno@harbourpoint.co.ke', 'Finance controller',
+     'finance-approver-ENT-2014', false, true, false, 25000, 'CC-2014-HQ', '+254 733 902 115', true, 'active', 42,
+     'USR-2014-03', current_date - 95, 'Africa/Nairobi (EAT)', 'English', 'DD MMM YYYY',
+     'Authenticator app', false, now() - interval '5 hours', current_date - 60, false, null, 'EU-2014-01', current_date - 96)
+  on conflict (id) do nothing;
+  get diagnostics v_us = row_count;
+
+  insert into public.enterprise_sessions
+    (id, account_id, member_id, device, browser, location, ip, started, last_seen, current, trusted, sort_order)
+  values
+    ('SES-2014-1', 'ENT-2014', 'EU-2014-01', 'ThinkPad X1', 'Edge 131', 'Nairobi, Kenya', '41.90.64.18',
+     now() - interval '3 hours', now() - interval '10 minutes', true, true, 1),
+    ('SES-2014-2', 'ENT-2014', 'EU-2014-01', 'Galaxy S24', 'Chrome 131', 'Nairobi, Kenya', '41.90.64.18',
+     now() - interval '4 days', now() - interval '1 day', false, true, 2),
+    ('SES-2014-3', 'ENT-2014', 'EU-2014-02', 'MacBook Air', 'Safari 18', 'Mombasa, Kenya', '197.232.11.40',
+     now() - interval '2 days', now() - interval '2 days' + interval '3 hours', false, false, 3)
+  on conflict (id) do nothing;
+  get diagnostics v_ss = row_count;
+
+  /* Waiting for approval: over the KSh 130,000 threshold, so finance signs it. */
+  begin
+    if not exists (select 1 from public.enterprise_requisitions q where q.id = 'REQ-D2612-20') then
+      insert into public.enterprise_requisitions
+        (id, account_id, raised_by, raised_on, raised_at, title, vertical, cost_centre, amount, model, reason,
+         need, policy_note, state, po_ref, sort_order, currency, quantity, credit_hold)
+      select 'REQ-D2612-20', 'ENT-2014', 'EU-2014-02', current_date - 1, 'Yesterday',
+             'Asset trackers for the new delivery vans', 'iot', 'CC-2014-LOG', round(pp.price * 12, 2), 'oneoff',
+             'Twelve vans join the fleet in January and each needs a tracker before it goes out.',
+             'finance', 'Above the KSh 130,000 threshold, so it needs finance approval.', 'pending',
+             'PO-HP-2026-12A', 0, 'KES', 1, false
+        from public.product_prices pp where pp.product_id = 'SKU-5005' and pp.currency = 'KES';
+      insert into public.enterprise_requisition_lines
+        (id, requisition_id, product_id, name, seller, partner_id, quantity, unit_price, line_total, sort_order)
+      select 'RL-D2612-20-1', 'REQ-D2612-20', p.id, p.name, p.seller, p.partner_id, 12, pp.price, round(pp.price * 12, 2), 1
+        from public.products p join public.product_prices pp on pp.product_id = p.id and pp.currency = 'KES'
+       where p.id = 'SKU-5005';
+      v_rq := 1;
+    end if;
+  exception when others then
+    raise warning 'DATA PASS 6: the pending requisition was not raised: %', sqlerrm;
+    insert into dp_log (area, what, n) values ('6', 'FAILED (pending requisition): ' || sqlerrm, -1);
+  end;
+
+  /* Numbers and SIMs on its two Beacon subscriptions. */
+  insert into public.number_resource
+    (id, kind, value, range_id, market, purpose, state, account_id, holder_name, paired_with,
+     subscription_id, plan, bss_ref, assigned_on, activated_on, note)
+  select x.id, x.kind, x.value, x.range_id, 'KE', x.purpose, 'assigned', 'ENT-2014', 'Harbourpoint Retail',
+         x.paired, x.sub, x.plan, 'TMF652-' || upper(substr(md5(x.id), 1, 10)),
+         date '2025-09-01', date '2025-09-02', null
+    from (values
+      ('MSISDN-711900101', 'msisdn', '711900101', 'RNG-KE-M2M', 'iot', 'ICCID-8925402000000000101', 'ESUB-2014-01', 'Beacon managed SIM estate'),
+      ('ICCID-8925402000000000101', 'iccid', '8925402000000000101', 'RNG-KE-SIM', 'iot', 'MSISDN-711900101', 'ESUB-2014-01', 'Beacon managed SIM estate'),
+      ('MSISDN-711900102', 'msisdn', '711900102', 'RNG-KE-M2M', 'iot', 'ICCID-8925402000000000102', 'ESUB-2014-01', 'Beacon managed SIM estate'),
+      ('ICCID-8925402000000000102', 'iccid', '8925402000000000102', 'RNG-KE-SIM', 'iot', 'MSISDN-711900102', 'ESUB-2014-01', 'Beacon managed SIM estate'),
+      ('MSISDN-711900103', 'msisdn', '711900103', 'RNG-KE-M2M', 'iot', 'ICCID-8925402000000000103', 'ESUB-2014-01', 'Beacon managed SIM estate'),
+      ('ICCID-8925402000000000103', 'iccid', '8925402000000000103', 'RNG-KE-SIM', 'iot', 'MSISDN-711900103', 'ESUB-2014-01', 'Beacon managed SIM estate'),
+      ('MSISDN-711300151', 'msisdn', '711300151', 'RNG-KE-RTL', 'retail', 'ICCID-8925401000000000151', 'ESUB-2014-02', 'Beacon wholesale voice bundle'),
+      ('ICCID-8925401000000000151', 'iccid', '8925401000000000151', 'RNG-KE-RTLSIM', 'retail', 'MSISDN-711300151', 'ESUB-2014-02', 'Beacon wholesale voice bundle'),
+      ('MSISDN-711300152', 'msisdn', '711300152', 'RNG-KE-RTL', 'retail', 'ICCID-8925401000000000152', 'ESUB-2014-02', 'Beacon wholesale voice bundle'),
+      ('ICCID-8925401000000000152', 'iccid', '8925401000000000152', 'RNG-KE-RTLSIM', 'retail', 'MSISDN-711300152', 'ESUB-2014-02', 'Beacon wholesale voice bundle')
+    ) as x(id, kind, value, range_id, purpose, paired, sub, plan)
+   where exists (select 1 from public.number_range r where r.id = x.range_id)
+  on conflict do nothing;
+  get diagnostics v_nr = row_count;
+
+  /* Negotiated prices, each in its own attempt: the price guard decides. */
+  begin
+    insert into public.account_prices
+      (id, account_id, product_id, currency, unit_price, starts_on, ends_on, source, note, set_by, set_at)
+    values ('AP-DP-2014-1', 'ENT-2014', 'SKU-7010', 'KES', 300, current_date - 14, null, 'negotiated',
+            'Agreed at the estate review for 200 SIMs and more.', 'Anika Sharma', now() - interval '14 days')
+    on conflict (id) do nothing;
+    if found then v_ap := v_ap + 1; end if;
+  exception when others then
+    raise notice 'DATA PASS 6: the SIM price was refused: %', sqlerrm;
+  end;
+  begin
+    insert into public.account_prices
+      (id, account_id, product_id, currency, unit_price, starts_on, ends_on, source, note, set_by, set_at)
+    values ('AP-DP-2014-2', 'ENT-2014', 'SKU-4003', 'KES', 20999, current_date - 14, null, 'negotiated',
+            'Store handsets, agreed for the 2026 refresh.', 'Anika Sharma', now() - interval '14 days')
+    on conflict (id) do nothing;
+    if found then v_ap := v_ap + 1; end if;
+  exception when others then
+    raise notice 'DATA PASS 6: the handset price was refused: %', sqlerrm;
+  end;
+
+  insert into public.account_preferences (id, account_id, kind, partner_id, product_id, note, added_by, added_on)
+  values ('PREF-DP-2014-S', 'ENT-2014', 'seller', 'PTR-1009', null,
+          'Runs our SIM estate and the store voice lines.', 'Grace Wanjiru', current_date - 14)
+  on conflict (id) do nothing;
+  get diagnostics v_pf = row_count;
+
+  /* Notification preferences for the lead's sign-in. */
+  select u.user_id into v_hp from public.enterprise_users u where u.id = 'EU-2014-01';
+  if v_hp is not null then
+    insert into public.notification_preferences (id, rule_id, scope, user_id, partner_id, enabled, kinds, updated_on)
+    select 'NP-2014-' || r.id, r.id, 'user', v_hp, null, (r.enabled or r.mandatory), r.kinds, current_date - 30
+      from public.notification_rules r
+     where r.persona = 'enterprise' and array_length(r.kinds, 1) > 0
+    on conflict (id) do nothing;
+    get diagnostics v_np = row_count;
+  end if;
+
+  /* Onboarding: the documents each step was decided on, and the mandate. */
+  update public.enterprise_onboarding o
+     set state = 'done', done_on = current_date - 10, done_by = 'Ruben Oyelaran'
+   where o.id = 'BO-2014-4' and o.state <> 'done';
+  get diagnostics v_k = row_count;
+  v_ob := v_ob + v_k;
+  update public.enterprise_onboarding o
+     set documents = case o.gate_id
+       when 'verify'  then '[{"name":"Certificate of incorporation","kind":"PDF","size":"0.9 MB"},{"name":"CR12 — directors and shareholders","kind":"PDF","size":"0.4 MB"}]'::jsonb
+       when 'tax'     then '[{"name":"KRA PIN certificate","kind":"PDF","size":"0.2 MB"},{"name":"VAT registration","kind":"PDF","size":"0.3 MB"}]'::jsonb
+       when 'credit'  then '[{"name":"Audited accounts FY2025","kind":"PDF","size":"2.4 MB"},{"name":"Two trade references","kind":"PDF","size":"0.6 MB"}]'::jsonb
+       when 'mandate' then '[{"name":"Direct debit mandate, signed","kind":"PDF","size":"0.5 MB"}]'::jsonb
+       when 'policy'  then '[{"name":"Purchase order policy letter","kind":"PDF","size":"0.2 MB"}]'::jsonb
+       else o.documents end
+   where o.account_id = 'ENT-2014' and o.state = 'done'
+     and coalesce(jsonb_array_length(o.documents), 0) = 0
+     and o.gate_id in ('verify', 'tax', 'credit', 'mandate', 'policy');
+  get diagnostics v_k = row_count;
+  v_ob := v_ob + v_k;
+
+  /* A cost centre on every order, by what was bought. */
+  update public.orders o
+     set cost_centre = case when o.vertical = 'iot' then 'CC-2014-LOG'
+                            when o.vertical = 'security' then 'CC-2014-HQ'
+                            else 'CC-2014-RET' end
+   where o.account_id = 'ENT-2014' and o.cost_centre is null;
+  get diagnostics v_cc = row_count;
+
+  raise notice 'DATA PASS 6 (Harbourpoint): % colleagues, % sessions, % pending requisition, % numbers and SIMs, % account prices, % preferred seller, % notification preferences, % onboarding changes, % orders given a cost centre.',
+    v_us, v_ss, v_rq, v_nr, v_ap, v_pf, v_np, v_ob, v_cc;
+  insert into dp_log (area, what, n) values
+    ('6', 'colleagues', v_us), ('6', 'sessions', v_ss), ('6', 'pending requisition', v_rq),
+    ('6', 'numbers and SIMs', v_nr), ('6', 'account prices', v_ap), ('6', 'preferred seller', v_pf),
+    ('6', 'notification preferences', v_np), ('6', 'onboarding steps changed', v_ob),
+    ('6', 'orders given a cost centre', v_cc);
+exception when others then
+  raise warning 'DATA PASS area 6 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
+  insert into dp_log (area, what, n) values ('6', 'FAILED: ' || sqlerrm, -1);
+end a6 $$;
