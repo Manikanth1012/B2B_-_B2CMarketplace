@@ -1231,3 +1231,211 @@ exception when others then
   raise warning 'DATA PASS area 3 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
   insert into dp_log (area, what, n) values ('3', 'FAILED: ' || sqlerrm, -1);
 end a3 $$;
+
+/* ================================================ 5. Beacon (PTR-1009) === */
+
+/* Beacon's screens were blank. Its orders are Harbourpoint's two (1e). Here:
+   where it may sell, what it was asked (through raise_quote, signed in as
+   Harbourpoint, and answered with send_quote, signed in as Beacon), its
+   integrations, a dispute, messages, refunds, rewards, reviews, notification
+   preferences and two colleagues. */
+do $$
+<<a5>>
+declare
+  v_hp     uuid;
+  v_bc     uuid;
+  v_e      text;
+  v_line   text;
+  v_ref    text;
+  v_tot    numeric;
+  v_per    numeric;
+  v_pm     integer := 0;
+  v_enq    integer := 0;
+  v_ep     integer := 0;
+  v_ds     integer := 0;
+  v_msg    integer := 0;
+  v_rf     integer := 0;
+  v_rw     integer := 0;
+  v_rv     integer := 0;
+  v_np     integer := 0;
+  v_pu     integer := 0;
+begin
+  /* Its live listings are sold in Kenya, where it is approved. */
+  insert into public.product_markets (product_id, market_code)
+  select p.id, 'KE' from public.products p
+   where p.partner_id = 'PTR-1009' and p.status = 'live'
+  on conflict (product_id, market_code) do nothing;
+  get diagnostics v_pm = row_count;
+
+  /* Enquiries: Harbourpoint asks, Beacon answers one of them. */
+  select u.user_id into v_hp from public.enterprise_users u where u.id = 'EU-2014-01';
+  select pr.id into v_bc from public.profiles pr where pr.persona = 'partner' and pr.partner_id = 'PTR-1009' order by pr.id limit 1;
+  if v_hp is not null then
+    perform set_config('request.jwt.claims', json_build_object('sub', v_hp, 'role', 'authenticated')::text, true);
+    if not exists (select 1 from public.enquiries q where q.account_id = 'ENT-2014' and q.subject = 'Sixty more managed SIMs for the new stores') then
+      v_e := public.raise_quote('Sixty more managed SIMs for the new stores',
+               '[{"product_id": "SKU-7010", "quantity": 60, "target_unit_price": 290}]'::jsonb,
+               current_date + 30, 'Two stores open in February. Can you hold this year''s price per SIM?');
+      v_enq := v_enq + 1;
+    end if;
+    if not exists (select 1 from public.enquiries q where q.account_id = 'ENT-2014' and q.subject = 'Second voice bundle for the Mombasa store') then
+      v_e := public.raise_quote('Second voice bundle for the Mombasa store',
+               '[{"product_id": "SKU-7009", "quantity": 2}]'::jsonb, current_date + 21, null);
+      v_enq := v_enq + 1;
+    end if;
+    if not exists (select 1 from public.enquiries q where q.account_id = 'ENT-2014' and q.subject = 'eTIMS numbers on our invoice copies') then
+      v_e := public.raise_sales('eTIMS numbers on our invoice copies',
+               'Our auditors want the control unit number printed on every invoice copy we download. Is that on the PDF?',
+               'email');
+      v_enq := v_enq + 1;
+    end if;
+    perform set_config('request.jwt.claims', null, true);
+  end if;
+  if v_bc is not null then
+    select q.id into v_e from public.enquiries q
+     where q.account_id = 'ENT-2014' and q.subject = 'Sixty more managed SIMs for the new stores' and q.status = 'submitted';
+    if v_e is not null then
+      select l.id into v_line from public.enquiry_lines l where l.enquiry_id = v_e order by l.sort_order limit 1;
+      perform set_config('request.jwt.claims', json_build_object('sub', v_bc, 'role', 'authenticated')::text, true);
+      perform public.send_quote(v_e, jsonb_build_object(v_line, 300), current_date + 21,
+                'We can do KSh 300 a SIM for sixty, on the same contract terms.');
+      perform set_config('request.jwt.claims', null, true);
+    end if;
+  end if;
+
+  /* Integrations. */
+  insert into public.partner_endpoints
+    (id, partner_id, name, url, method, auth, enabled, events, created_at, env, retry, timeout_ms, note, sort_order)
+  values
+    ('EP-1009-01', 'PTR-1009', 'Provisioning webhook', 'https://api.beacon-reseller.example/provision', 'POST',
+     'HMAC-SHA256', true, array['order.created', 'order.cancelled'], now() - interval '40 days', 'Production',
+     '3 attempts, exponential backoff', 5000, 'Activates SIMs on the estate as an order lands.', 1),
+    ('EP-1009-02', 'PTR-1009', 'Renewal reports', 'https://api.beacon-reseller.example/renewals', 'POST',
+     'Bearer token', true, array['subscription.renewed', 'subscription.updated'], now() - interval '40 days', 'Sandbox',
+     '2 attempts', 4000, 'Mirrors the renewals Beacon reports for IoT Care.', 2)
+  on conflict (id) do nothing;
+  get diagnostics v_ep = row_count;
+
+  /* A dispute: Harbourpoint says the voice bundle is not live. */
+  select o.order_ref, o.total into v_ref, v_tot from public.orders o where o.requisition_id = 'REQ-D2612-05' limit 1;
+  if v_ref is not null then
+    insert into public.disputes
+      (id, partner_id, order_ref, product_id, category_id, reason, detail, claimant, raised, amount, owner,
+       status, due_on, sort_order, currency, kind, subject_ref, account_id)
+    values
+      ('DSP-DP-1009-1', 'PTR-1009', v_ref, 'SKU-7009', 'partner', 'Not activated',
+       'The voice bundle for the Mombasa store was ordered over a week ago and none of the lines are live.',
+       'Harbourpoint Retail', current_date - 2, v_tot, 'seller', 'awaiting_seller', current_date + 5, 1, 'KES',
+       'order', v_ref, 'ENT-2014')
+    on conflict (id) do nothing;
+    get diagnostics v_ds = row_count;
+  end if;
+
+  /* Messages with the marketplace. */
+  insert into public.partner_messages
+    (id, partner_id, subject, topic, body, raised_by, raised_at, status, priority, ref,
+     answered_by, answered_at, answer, sort_order)
+  values
+    ('PMS-DP-1009-1', 'PTR-1009', 'Fourth-quarter statement', 'settlement',
+     'Our statements are quarterly. Can you confirm the October to December statement is raised in the first week of January?',
+     'Beacon Reseller Co', current_date - 4, 'open', 'normal', 'ss-1009-202607', null, null, null, 1),
+    ('PMS-DP-1009-2', 'PTR-1009', 'Provisioning webhook timeouts', 'technical',
+     'Our provisioning endpoint timed out twice yesterday. Is the marketplace retrying?',
+     'Beacon Reseller Co', current_date - 12, 'answered', 'urgent', 'EP-1009-01', 'Partner desk', current_date - 11,
+     'Yes: three attempts with backoff, and both calls went through on the second attempt. Nothing was lost.', 2)
+  on conflict (id) do nothing;
+  get diagnostics v_msg = row_count;
+
+  /* Refunds on its IoT Care plan: one to decide, one decided. */
+  insert into public.refunds
+    (id, order_ref, product_id, item, category_id, partner_id, seller, first_party, customer, buyer_type,
+     user_id, amount, refunded, currency, reason, detail, requested, decider, sla_due, state,
+     decided_on, decided_by, decision_note, sort_order)
+  values
+    ('RFN-DP-1009-1', 'SUB-KE-770920', 'SKU-7011', 'Beacon IoT Care — 5 devices', 'iot', 'PTR-1009',
+     'Beacon Reseller Co', false, 'Wanjiru Kamau', 'consumer', '7c9e1f42-3b8a-4d61-9e05-2a7f6b4c8d13',
+     649, null, 'KES', 'duplicate', 'November''s plan was charged twice on my bill.', current_date - 1, 'seller',
+     current_date + 1, 'requested', null, null, null, 1),
+    ('RFN-DP-1009-2', 'SUB-KE-450121', 'SKU-7011', 'Beacon IoT Care — 5 devices', 'iot', 'PTR-1009',
+     'Beacon Reseller Co', false, 'Otieno Odhiambo', 'consumer', 'e5b3c7a1-9d42-4f68-b015-7c3e9a2b4d81',
+     4.99, 4.99, 'USD', 'not-activated', 'Two of the five devices never showed up on the plan in November.',
+     current_date - 15, 'seller', current_date - 13, 'refunded', current_date - 14, 'Beacon Reseller Co',
+     'Refunded in full: the devices were not added to the plan until December.', 2)
+  on conflict (id) do nothing;
+  get diagnostics v_rf = row_count;
+
+  /* Rewards earned on what Beacon sells. */
+  select coalesce(min(r.per_unit), 1) into v_per from public.loyalty_point_rates r where r.currency = 'KES';
+  insert into public.loyalty_ledger
+    (id, member, when_date, type, points, ref, rule_id, funder, seller_id, value, note, user_id, currency)
+  select v.id, v.member, to_char(v.on_day, 'DD Mon YYYY'), 'earn', v.points, v.ref, 'ERN-04', 'operator',
+         'PTR-1009', round(v.points / v_per, 2), v.note, v.uid, 'KES'
+    from (values
+      ('LTX-DP-1009-1', 'LM-4030', current_date - 40, 6, 'SC-SUB-KE-770920-202611',
+       'IoT earn on Beacon IoT Care — Nov 2026', '7c9e1f42-3b8a-4d61-9e05-2a7f6b4c8d13'::uuid),
+      ('LTX-DP-1009-2', 'LM-450031', current_date - 42, 6, 'SC-SUB-KE-450121-202611',
+       'IoT earn on Beacon IoT Care — Nov 2026', 'e5b3c7a1-9d42-4f68-b015-7c3e9a2b4d81'::uuid),
+      ('LTX-DP-1009-3', 'LM-4102', current_date - 21, 744, 'INV-2014-202611-KES-S',
+       'IoT earn on the Beacon managed SIM estate — Nov 2026', null::uuid)
+    ) as v(id, member, on_day, points, ref, note, uid)
+   where exists (select 1 from public.loyalty_members m where m.id = v.member and m.currency = 'KES')
+  on conflict (id) do nothing;
+  get diagnostics v_rw = row_count;
+
+  /* Reviews of its listings. */
+  insert into public.product_reviews
+    (id, product_id, rating, title, body, author, submitted, status, reply_by, reply_at, reply_text,
+     user_id, customer_id, account_id, order_ref, linked_on)
+  values
+    ('REV-DP-1009-1', 'SKU-7011', 4, 'Easy to set up',
+     'Added the alarm, the cameras and the water meter in an evening. The app could say more about data use.',
+     'Wanjiru K.', current_date - 10, 'published', 'Beacon Reseller Co', current_date - 8,
+     'Thank you. Data use per device is coming to the app in January.',
+     '7c9e1f42-3b8a-4d61-9e05-2a7f6b4c8d13', 'me-449288', null, null, current_date - 10),
+    ('REV-DP-1009-2', 'SKU-7011', 3, 'Works, slowly',
+     'Devices took a week to appear on the plan. Fine since.',
+     'Otieno O.', current_date - 3, 'pending', null, null, null,
+     'e5b3c7a1-9d42-4f68-b015-7c3e9a2b4d81', 'cp-e5b3c7a19d424f68b0157c3e9a2b4d81', null, null, current_date - 3),
+    ('REV-DP-1009-3', 'SKU-7010', 5, 'Our whole fleet runs on it',
+     'Two hundred and twenty SIMs across three sites and the vans. Swaps are done the same day.',
+     'Harbourpoint Retail', current_date - 30, 'published', null, null, null,
+     null, null, 'ENT-2014', null, current_date - 30)
+  on conflict (id) do nothing;
+  get diagnostics v_rv = row_count;
+
+  /* Notification preferences: every seller rule, on its own channels. */
+  insert into public.notification_preferences (id, rule_id, scope, user_id, partner_id, enabled, kinds, updated_on)
+  select 'NP-1009-' || r.id, r.id, 'partner', null, 'PTR-1009', true, r.kinds, current_date - 30
+    from public.notification_rules r
+   where r.persona = 'partner' and array_length(r.kinds, 1) > 0
+  on conflict (id) do nothing;
+  get diagnostics v_np = row_count;
+
+  /* Two colleagues, invited and since signed in. */
+  insert into public.partner_users
+    (id, partner_id, name, email, job_title, role, status, joined, language, timezone, date_format, digest, sort_order)
+  values
+    ('PU-1009-2', 'PTR-1009', 'Kevin Mutua', 'kevin.mutua@beacon-reseller.example', 'Provisioning lead', 'fulfilment',
+     'invited', current_date - 60, 'English', 'Africa/Nairobi (EAT)', 'DD MMM YYYY', 'Daily, 07:00', 2),
+    ('PU-1009-3', 'PTR-1009', 'Faith Njeri', 'faith.njeri@beacon-reseller.example', 'Finance manager', 'finance',
+     'invited', current_date - 60, 'English', 'Africa/Nairobi (EAT)', 'DD MMM YYYY', 'Monthly, on the run date', 3)
+  on conflict (id) do nothing;
+  get diagnostics v_pu = row_count;
+  update public.partner_users u
+     set status = 'active', mfa = true, sessions = 1, must_reset = false,
+         joined = current_date - 58, pwd_changed = current_date - 58, pwd_strength = 'strong',
+         last_active = 'Yesterday'
+   where u.id in ('PU-1009-2', 'PU-1009-3') and u.status = 'invited';
+
+  raise notice 'DATA PASS 5 (Beacon): % markets, % enquiries raised, % endpoints, % dispute, % messages, % refunds, % reward rows, % reviews, % notification preferences, % colleagues.',
+    v_pm, v_enq, v_ep, v_ds, v_msg, v_rf, v_rw, v_rv, v_np, v_pu;
+  insert into dp_log (area, what, n) values
+    ('5', 'product_markets rows (KE)', v_pm), ('5', 'enquiries raised to or by Harbourpoint', v_enq),
+    ('5', 'endpoints', v_ep), ('5', 'disputes', v_ds), ('5', 'messages', v_msg), ('5', 'refunds', v_rf),
+    ('5', 'reward rows', v_rw), ('5', 'reviews', v_rv), ('5', 'notification preferences', v_np),
+    ('5', 'team members', v_pu);
+exception when others then
+  perform set_config('request.jwt.claims', null, true);
+  raise warning 'DATA PASS area 5 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
+  insert into dp_log (area, what, n) values ('5', 'FAILED: ' || sqlerrm, -1);
+end a5 $$;
