@@ -942,3 +942,221 @@ exception when others then
   raise warning 'DATA PASS area 4 FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
   insert into dp_log (area, what, n) values ('4', 'FAILED: ' || sqlerrm, -1);
 end a4 $$;
+
+/* =============================================== 2. bills and statements === */
+
+/* 2a. Shopper bills. Every subscription charge for a period before December
+   goes on a bill: the bill of its own month where that is still open, else
+   the shopper's bill for that month (from August) in the charge's money,
+   raised here if there is none. A bill carries the plan charge of the
+   shopper's last bill in that money, the subscriptions net of the tax their
+   prices include, and the market's tax. August to October are paid; of
+   November's, Priya's is still open (due 15 Dec) and the others are paid.
+   Older bills still open from July and August are paid. December's charges
+   wait for the bill raised on 1 January. */
+do $$
+<<a2a>>
+declare
+  b        record;
+  v_rate   numeric;
+  v_plan   numeric;
+  v_subs   numeric;
+  v_tax    numeric;
+  v_fx     numeric;
+  v_fx_at  date;
+  v_issue  date;
+  v_new    integer := 0;
+  v_att    integer := 0;
+  v_paid   integer := 0;
+  v_left   integer := 0;
+begin
+  create temp table dp_ch on commit drop as
+  select c.id, c.user_id, c.currency, c.amount, date_trunc('month', c.period_start)::date as month,
+         null::text as bill_id, null::date as bill_month
+    from public.subscription_charge c
+   where c.bill_id is null and c.user_id is not null and c.period_start < date '2026-12-01';
+
+  /* Its own month's bill, if still open. */
+  update dp_ch d set bill_id = cb.id, bill_month = d.month
+    from public.consumer_bills cb
+   where cb.user_id = d.user_id and cb.currency = d.currency
+     and cb.period = to_char(d.month, 'FMMonth YYYY') and cb.status <> 'paid';
+
+  /* Otherwise the bill of its month, from August. */
+  update dp_ch d set bill_month = greatest(d.month, date '2026-08-01') where d.bill_id is null;
+  update dp_ch d set bill_id = cb.id
+    from public.consumer_bills cb
+   where d.bill_id is null and cb.user_id = d.user_id and cb.currency = d.currency
+     and cb.period = to_char(d.bill_month, 'FMMonth YYYY') and cb.status <> 'paid';
+  update dp_ch d
+     set bill_id = case d.user_id
+                     when 'd5a4012b-56dc-4ade-ab33-a00b55a5f32e' then 'BILL-' || to_char(d.bill_month, 'YYYY-MM')
+                     when '7c9e1f42-3b8a-4d61-9e05-2a7f6b4c8d13' then 'BILL-449288-' || to_char(d.bill_month, 'YYYY-MM') || '-' || d.currency
+                     when 'e5b3c7a1-9d42-4f68-b015-7c3e9a2b4d81' then 'BILL-450031-' || to_char(d.bill_month, 'YYYY-MM') || '-' || d.currency
+                     else 'BILL-' || left(d.user_id::text, 8) || '-' || to_char(d.bill_month, 'YYYY-MM') || '-' || d.currency end
+   where d.bill_id is null;
+
+  for b in
+    select d.bill_id, d.user_id, d.currency, d.bill_month, sum(d.amount) as charged
+      from dp_ch d
+     where not exists (select 1 from public.consumer_bills cb where cb.id = d.bill_id)
+     group by d.bill_id, d.user_id, d.currency, d.bill_month
+     order by d.bill_id
+  loop
+    v_issue := (b.bill_month + interval '1 month')::date;
+    select pr.market into v_plan from (select null::numeric as market) pr;  -- placeholder reset
+    v_plan := 0;
+    select cb.plan_charge into v_plan from public.consumer_bills cb
+     where cb.user_id = b.user_id and cb.currency = b.currency
+     order by cb.fx_as_of desc nulls last, cb.id desc limit 1;
+    v_plan := coalesce(v_plan, 0);
+    select mk.tax_rate into v_rate
+      from public.markets mk
+     where mk.code = (select cb.market from public.consumer_bills cb where cb.user_id = b.user_id order by cb.id desc limit 1);
+    if v_rate is null then
+      raise notice 'DATA PASS 2a: no market on file for the shopper of %; not raised.', b.bill_id;
+      continue;
+    end if;
+    v_subs := round(b.charged / (1 + v_rate / 100), 2);
+    v_tax := round((v_plan + v_subs) * v_rate / 100, 2);
+    if b.currency = 'USD' then
+      v_fx := 1; v_fx_at := v_issue;
+    else
+      v_fx := null;
+      select f.rate, f.as_of into v_fx, v_fx_at from public.fx_rates f
+       where f.base = 'USD' and f.quote = b.currency and f.as_of <= v_issue
+       order by f.as_of desc limit 1;
+    end if;
+
+    insert into public.consumer_bills
+      (id, period, issued, due, plan_charge, subscriptions, oneoff, tax, total, status, paid_on, pages,
+       user_id, tax_rate, market, currency, fx_rate, fx_as_of)
+    select b.bill_id, to_char(b.bill_month, 'FMMonth YYYY'), to_char(v_issue, 'DD Mon YYYY'),
+           to_char(v_issue + 14, 'DD Mon YYYY'), v_plan, v_subs, 0, v_tax, v_plan + v_subs + v_tax,
+           case when b.bill_month = date '2026-11-01' and b.user_id = 'd5a4012b-56dc-4ade-ab33-a00b55a5f32e'
+                then 'open' else 'paid' end,
+           case when b.bill_month = date '2026-11-01' and b.user_id = 'd5a4012b-56dc-4ade-ab33-a00b55a5f32e'
+                then null else to_char(v_issue + 8, 'DD Mon YYYY') end,
+           3, b.user_id, v_rate,
+           (select cb.market from public.consumer_bills cb where cb.user_id = b.user_id order by cb.id desc limit 1),
+           b.currency, v_fx, v_fx_at
+    on conflict (id) do nothing;
+    v_new := v_new + 1;
+  end loop;
+
+  update public.subscription_charge c
+     set bill_id = d.bill_id, applied_on = to_date(cb.issued, 'DD Mon YYYY')
+    from dp_ch d
+    join public.consumer_bills cb on cb.id = d.bill_id
+   where c.id = d.id and c.bill_id is null;
+  get diagnostics v_att = row_count;
+
+  /* Bills still open from July and August are paid, twelve days after issue. */
+  update public.consumer_bills cb
+     set status = 'paid', paid_on = to_char(to_date(cb.issued, 'DD Mon YYYY') + 12, 'DD Mon YYYY')
+   where cb.status = 'open' and to_date(cb.issued, 'DD Mon YYYY') < date '2026-10-01';
+  get diagnostics v_paid = row_count;
+
+  select count(*) into v_left from public.subscription_charge c
+   where c.bill_id is null and c.period_start < date '2026-12-01';
+
+  raise notice 'DATA PASS 2a (shopper bills): % bills raised for Aug to Nov, % charges billed, % older open bills paid; % charges before December still unbilled.',
+    v_new, v_att, v_paid, v_left;
+  insert into dp_log (area, what, n) values
+    ('2', 'shopper bills raised (Aug to Nov)', v_new),
+    ('2', 'subscription charges billed', v_att),
+    ('2', 'older open shopper bills paid', v_paid);
+exception when others then
+  raise warning 'DATA PASS area 2a FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
+  insert into dp_log (area, what, n) values ('2', 'FAILED (shopper bills): ' || sqlerrm, -1);
+end a2a $$;
+
+/* 2b. Orphan settlement lines: unsettled, and dated on or before the latest
+   statement a seller has for a closed period, so the run will never settle
+   them backwards. Each moves to the day after that statement, the seller's
+   open period, with late_from keeping the day it happened (spec 15's late
+   rule). The next run of that seller's cycle settles them. */
+do $$
+<<a2b>>
+declare
+  v_n   integer := 0;
+  v_by  text;
+begin
+  with lastp as (
+    select s.partner_id, max(s.period_end) as last_end
+      from public.settlement_statements s
+     where s.partner_id is not null and s.period_end < current_date
+     group by s.partner_id),
+  moved as (
+    update public.settlement_lines l
+       set occurred_on = lp.last_end + 1,
+           late_from   = coalesce(l.late_from, l.occurred_on)
+      from lastp lp
+     where l.partner_id = lp.partner_id
+       and l.statement_id is null
+       and l.held_reason is null
+       and l.occurred_on <= lp.last_end
+    returning l.partner_id)
+  select count(*), string_agg(distinct m.partner_id, ', ') into v_n, v_by from moved m;
+
+  raise notice 'DATA PASS 2b (orphan lines): % unsettled lines moved into their seller''s open period (%); the audit counted 78 unsettled lines in all.',
+    v_n, coalesce(v_by, 'none');
+  insert into dp_log (area, what, n) values ('2', 'orphan settlement lines moved to the open period', v_n);
+exception when others then
+  raise warning 'DATA PASS area 2b FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
+  insert into dp_log (area, what, n) values ('2', 'FAILED (orphan lines): ' || sqlerrm, -1);
+end a2b $$;
+
+/* 2c. Withholding certificates for quarters that have ended get a number and
+   the date the return was filed. One whose quarter is fully settled, and
+   whose issue date has passed, is issued; a run's catch-up certificate
+   ('pending') becomes filed. And Beacon's paid statements record who
+   approved them. */
+do $$
+<<a2c>>
+declare
+  v_iss integer := 0;
+  v_fil integer := 0;
+  v_ap  integer := 0;
+begin
+  with c0 as (
+    select c.id,
+           (c.status = 'filed'
+            and c.period_end + 46 <= current_date
+            and exists (select 1 from public.settlement_statements s
+                         where s.partner_id = c.partner_id and s.period_end >= c.period_end)) as issue
+      from public.withholding_certificate c
+     where c.status in ('filed', 'pending') and c.period_end < current_date and c.certificate_no is null)
+  update public.withholding_certificate c
+     set status = case when c0.issue then 'issued' else 'filed' end,
+         certificate_no = case c.form
+           when 'Form 16A' then upper(substr(md5(c.id), 1, 7))
+           when 'GSTR-8 statement' then 'AA29' || to_char(c.period_end + 31, 'MMYY')
+                                        || lpad((abs(hashtext(c.id)) % 10000000)::text, 7, '0')
+           when 'KRA WHT certificate' then 'KRAWHT' || to_char(c.period_end, 'YYYY')
+                                           || lpad((abs(hashtext(c.id)) % 1000000)::text, 6, '0')
+           else 'WHT-' || upper(substr(md5(c.id), 1, 8)) end,
+         filed_on  = coalesce(c.filed_on, least(c.period_end + 31, current_date)),
+         issued_on = case when c0.issue then coalesce(c.issued_on, c.period_end + 46) else c.issued_on end
+    from c0
+   where c.id = c0.id;
+  select count(*) filter (where c.status = 'issued'), count(*) filter (where c.status = 'filed')
+    into v_iss, v_fil
+    from public.withholding_certificate c where c.certificate_no is not null;
+
+  update public.settlement_statements s
+     set approved_by = 'Anika Sharma',
+         approved_at = ((coalesce(s.closed_on, s.period_end) + 6) + time '11:00') at time zone 'UTC'
+   where s.partner_id = 'PTR-1009' and s.status = 'paid' and s.approved_by is null;
+  get diagnostics v_ap = row_count;
+
+  raise notice 'DATA PASS 2c (certificates, approvals): % certificates issued and % filed, with numbers; % of Beacon''s paid statements given an approver.',
+    v_iss, v_fil, v_ap;
+  insert into dp_log (area, what, n) values
+    ('2', 'withholding certificates issued with a number', v_iss),
+    ('2', 'withholding certificates filed with a number', v_fil),
+    ('2', 'Beacon paid statements given an approver', v_ap);
+exception when others then
+  raise warning 'DATA PASS area 2c FAILED and was rolled back: % (%)', sqlerrm, sqlstate;
+  insert into dp_log (area, what, n) values ('2', 'FAILED (certificates): ' || sqlerrm, -1);
+end a2c $$;
