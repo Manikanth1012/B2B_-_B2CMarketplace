@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   windowEnd, windowDays, longDate, buyerBadge, sellerChip, confirmLabel, reasonsFor, detailProblem,
-  canReport, defaultRefunds, refundProblem, refundPayload, termsProblem, isProtectionHold,
+  canReport, defaultRefunds, refundProblem, refundPayload, termsProblem, isProtectionHold, effectiveOutcome,
 } from './protection'
 import { summarise } from './jobLog'
 
@@ -52,6 +52,10 @@ describe('buyer protection, pure', () => {
     expect(refundProblem('partial', items, { a: 40 })).toBeNull()
     expect(refundProblem('refunded', items, {})).toBeNull()
     expect(refundPayload(items, { a: 40.004, b: 0 })).toEqual([{ item: 'a', amount: 40 }])
+    // Every item in full is a refund in full.
+    expect(effectiveOutcome('partial', items, { a: 100, b: 20 })).toBe('refunded')
+    expect(effectiveOutcome('partial', items, { a: 100, b: 10 })).toBe('partial')
+    expect(effectiveOutcome('upheld_seller', items, { a: 100, b: 20 })).toBe('upheld_seller')
   })
 
   it('checks terms as the database does', () => {

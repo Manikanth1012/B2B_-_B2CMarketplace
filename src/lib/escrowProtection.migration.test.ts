@@ -54,6 +54,7 @@ describe('buyer protection, as a migration', () => {
     expect(removed(before, after).sort()).toEqual([
       'v_fees := 0; v_fflat := 0;',
       'v_comm := round(v_gross * v_crate / 100, 2);',
+      'v_fees := least(v_fee_left, greatest(v_gross - v_comm, 0));',
       'commission      = case when wi.v_hold is null then wi.v_money.o_commission else 0 end,',
       'net             = case when wi.v_hold is null then wi.v_money.o_net else 0 end,',
       'tax_basis       = wi.v_basis',
@@ -66,7 +67,38 @@ describe('buyer protection, as a migration', () => {
     expect(after).toContain('protection_id   = wi.v_prot')
     expect(after).toContain("pr.partner_id = v_seller and pr.state in ('protected', 'disputed')")
     expect(after).toContain('if v_prot is not null and v_hold is null then')
-    expect(after).toContain('v_comm := round(greatest(v_gross - round(v_prf / v_fx, 2), 0) * v_crate / 100, 2);')
+    expect(after).toContain('v_comm := round((v_gross - v_rel) * v_crate / 100, 2);')
+    expect(after).toContain('v_fees := least(v_fee_left, greatest(v_gross - v_rel - v_comm, 0));')
+    expect(after).toContain('commission_relief = case when wi.v_hold is null then wi.v_rel else 0 end')
+    // A scope refunded in full under protection is never written again (I1).
+    expect(after).toMatch(/continue when exists \(select 1 from public\.order_protection pr[\s\S]{0,200}pr\.state = 'refunded'\);/)
+  })
+
+  it('keeps commission on what was kept through every repricing: the run and the retax', () => {
+    const lg = strip(read('20261220100000_reverse_charge_and_exempt_in_the_ledger.sql'))
+    expect(code).toContain('add column if not exists commission_relief numeric(14,2) not null default 0;')
+    expect(removed(fnIn(lg, 'apply_category_plan_rates'), fn('apply_category_plan_rates'))).toEqual([
+      'commission = round(l.gross * pr.rate / 100, 2),',
+      'net = l.gross - round(l.gross * pr.rate / 100, 2) - l.fees - l.refunds',
+    ])
+    expect(fn('apply_category_plan_rates')).toContain('commission = round(greatest(l.gross - l.commission_relief, 0) * pr.rate / 100, 2),')
+    expect(removed(fnIn(lg, 'settlement_line_retax_figures'), fn('settlement_line_retax_figures'))).toEqual([
+      'o_commission := round(o_gross * v_l.commission_rate / 100, 2);',
+    ])
+    expect(fn('settlement_line_retax_figures')).toContain('o_commission := round(greatest(o_gross - v_l.commission_relief, 0) * v_l.commission_rate / 100, 2);')
+    // The self-check reprices a part-refunded line and checks the kept amount.
+    expect(code).toContain('v_n := public.apply_category_plan_rates(v_seller, v_line.occurred_on, v_line.occurred_on);')
+  })
+
+  it("prices protections through the ledger gap's tax basis, and routes a full part refund to a full one", () => {
+    const items = fn('protection_order_items')
+    expect(items).toContain('public.order_tax_basis(o.order_ref) as basis')
+    expect(items).toContain('then round(i.price * i.quantity / (1 + b.rt / 100.0), 2)')
+    expect(fn('protection_items_of')).toContain('public.protection_order_items(pr.order_id, pr.part_id, pr.partner_id)')
+    expect(fn('open_order_protection')).toContain('from public.protection_order_items(p_order, p_part, v_ppartner) x;')
+    const d = fn('decide_protection_dispute')
+    expect(d).toMatch(/if v_full then\s+v_outcome := 'refunded';/)
+    expect(d).toContain("set status = 'resolved', outcome = v_outcome")
   })
 
   it('replaces drop_dead_held_lines and guard_dispute with only the stated changes', () => {
@@ -81,24 +113,27 @@ describe('buyer protection, as a migration', () => {
   })
 
   it('runs fourteen jobs with protection between risk and settlements, the other thirteen in order', () => {
-    const spec32 = strip(read('20261219100000_usage_billing.sql'))
-    const before = fnIn(spec32, 'run_nightly')
+    const spec36 = strip(read('20261220200000_device_financing.sql'))
+    const before = fnIn(spec36, 'run_nightly')
     const after = fnIn(code, 'run_nightly', '$fn$')
     const jobs = (s: string) => /foreach j in array array\[([^\]]*)\]/.exec(s)![1].split(',').map(x => x.trim().replace(/'/g, ''))
     const was = jobs(before), now = jobs(after)
-    expect(now).toHaveLength(14)
+    expect(was).toHaveLength(14)
+    expect(now).toHaveLength(15)
     expect(now.filter(j => j !== 'protection')).toEqual(was)
-    expect(now.slice(now.indexOf('risk'), now.indexOf('risk') + 3)).toEqual(['risk', 'protection', 'settlements'])
+    expect(now.slice(now.indexOf('risk'), now.indexOf('risk') + 4)).toEqual(['risk', 'protection', 'financing', 'settlements'])
+    expect(after).toContain("when 'financing'                then public.run_financing(p_as_of)")
     expect(after).toContain("when 'protection'               then public.release_due_protections(p_as_of)")
     // Only when the night on file is spec 32's copy; said otherwise.
-    expect(code).toContain('if position(v_13 in v_def) = 0 and position(v_14 in v_def) = 0 then')
+    expect(code).toContain('if position(v_14 in v_def) = 0 and position(v_15 in v_def) = 0 then')
     expect(code).toContain("execute 'revoke all on function public.run_nightly(date) from public, anon, authenticated'")
   })
 
   it('does not touch the run, the payout leg, the posting, the mapping or the ledger accounts', () => {
     for (const name of ['run_settlements_core', 'settlement_payout_leg', 'post_settlement_line',
                         'settlement_line_unbalanced', 'release_held_settlement_lines', 'retry_settlement_holds',
-                        'open_dispute', 'release_source_on_resolution', 'apply_refund_to_settlement']) {
+                        'open_dispute', 'release_source_on_resolution', 'apply_refund_to_settlement',
+                        'settlement_line_retax', 'reprice_open_periods', 'settle_to_date']) {
       expect(code, name).not.toContain(`create or replace function public.${name}(`)
     }
     expect(code).not.toMatch(/insert into public\.gl_(mapping|accounts)/)
@@ -159,8 +194,8 @@ describe('buyer protection, as a migration', () => {
   it('raises in the self-check only for its own objects; live data is said and skipped', () => {
     const last = code.slice(code.lastIndexOf('do $$'))
     expect(last).toContain("raise notice 'spec 33 self-check: no live seller")
-    expect(last).toContain("raise notice 'spec 33 self-check: run_nightly is not spec 32''s copy")
-    expect(last).toContain('settle_to_date refused on live data')
+    expect(last).toContain("raise notice 'spec 33 self-check: run_nightly is not spec 36''s copy")
+    expect(last).toContain("public.run_settlements_core(current_date, 'spec 33 self-check', 'manual', v_seller)")
     expect(last).not.toMatch(/exception when others then\s+null;/)
   })
 })

@@ -78,6 +78,18 @@ describe('OperatorProtection', () => {
     await waitFor(() => expect(repo.decide).toHaveBeenCalledWith('PRT-2', 'partial', [{ item: 'i1', amount: 40 }], 'A cable was missing.'))
   })
 
+  it('records a part refund of every item in full as a refund in full', async () => {
+    seed()
+    render(<OperatorProtection today="2026-12-24" />)
+    fireEvent.click(within((await screen.findByText('ORD-D1')).closest('tr')!).getByRole('button', { name: 'Decide' }))
+    await screen.findByText(/Sensor × 1/)
+    fireEvent.click(screen.getByLabelText('Refund in part'))
+    expect(screen.getByText(/recorded as a refund in full/)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText(/Why/), { target: { value: 'All back.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Record the decision' }))
+    await waitFor(() => expect(repo.decide).toHaveBeenCalledWith('PRT-2', 'refunded', null, 'All back.'))
+  })
+
   it('sends the other outcomes without amounts', async () => {
     seed()
     render(<OperatorProtection today="2026-12-24" />)

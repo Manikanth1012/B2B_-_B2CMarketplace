@@ -9,10 +9,10 @@ import {
 } from '../lib/protection'
 import type { ProblemReason, Protection } from '../lib/protection'
 import { confirmProtection, raiseProtectionDispute, withdrawProtectionDispute } from '../lib/protectionRepo'
+import { localToday } from '../lib/credit'
 
-const todayIso = () => new Date().toISOString().slice(0, 10)
 
-export function ProtectionPanel({ protections, canWrite = true, onChanged, today = todayIso() }: {
+export function ProtectionPanel({ protections, canWrite = true, onChanged, today = localToday() }: {
   protections: Protection[]
   /** False for a business member who cannot raise requisitions: badge only. */
   canWrite?: boolean
@@ -21,6 +21,7 @@ export function ProtectionPanel({ protections, canWrite = true, onChanged, today
 }) {
   const [confirming, setConfirming] = useState<Protection | null>(null)
   const [reporting, setReporting] = useState<Protection | null>(null)
+  const [withdrawing, setWithdrawing] = useState<Protection | null>(null)
   const [reason, setReason] = useState<ProblemReason>('faulty')
   const [detail, setDetail] = useState('')
   const [busy, setBusy] = useState(false)
@@ -37,7 +38,7 @@ export function ProtectionPanel({ protections, canWrite = true, onChanged, today
     const r = await confirmProtection(confirming.id)
     setBusy(false)
     if (!r.ok) { setError(r.error); return }
-    setSaid(`Thank you. ${seller(confirming)} is paid for ${confirming.order_ref}.`)
+    setSaid(`Thank you. ${seller(confirming)} will be paid for ${confirming.order_ref} in their next statement.`)
     setConfirming(null)
     onChanged?.()
   }
@@ -55,12 +56,15 @@ export function ProtectionPanel({ protections, canWrite = true, onChanged, today
     onChanged?.()
   }
 
-  async function doWithdraw(p: Protection) {
+  async function doWithdraw() {
+    const p = withdrawing
+    if (!p) return
     setBusy(true); setError(null)
     const r = await withdrawProtectionDispute(p.id)
     setBusy(false)
+    setWithdrawing(null)
     if (!r.ok) { setError(r.error); return }
-    setSaid(`Withdrawn. ${seller(p)} is paid for ${p.order_ref}.`)
+    setSaid(`Withdrawn. ${seller(p)} will be paid for ${p.order_ref} in their next statement.`)
     onChanged?.()
   }
 
@@ -90,7 +94,7 @@ export function ProtectionPanel({ protections, canWrite = true, onChanged, today
                   </Btn>
                 )}
                 {p.state === 'disputed' && p.dispute_status !== 'resolved' && (
-                  <Btn size="sm" variant="tertiary" loading={busy} onClick={() => void doWithdraw(p)}>
+                  <Btn size="sm" variant="tertiary" onClick={() => { setError(null); setWithdrawing(p) }}>
                     Withdraw the problem
                   </Btn>
                 )}
@@ -111,6 +115,17 @@ export function ProtectionPanel({ protections, canWrite = true, onChanged, today
           ? `Confirm that ${confirming.order_ref} from ${seller(confirming)} ${confirming.kind === 'shipped' ? 'arrived' : 'is working'} as described. ${seller(confirming)} will then be paid, and a later problem goes through a refund request.${error ? ` ${error}` : ''}`
           : ''}
         confirmLabel="Yes, pay the seller"
+      />
+
+      <ConfirmDialog
+        open={!!withdrawing}
+        onClose={() => setWithdrawing(null)}
+        onConfirm={() => void doWithdraw()}
+        title="Withdraw the problem"
+        message={withdrawing
+          ? `Withdraw the problem on ${withdrawing.order_ref} and pay ${seller(withdrawing)}? This accepts the delivery and cannot be undone; a later problem goes through a refund request.`
+          : ''}
+        confirmLabel={withdrawing ? `Withdraw and pay ${seller(withdrawing)}` : 'Withdraw'}
       />
 
       <Dialog
@@ -144,7 +159,7 @@ export function ProtectionPanel({ protections, canWrite = true, onChanged, today
               <label className="c-field__label" htmlFor="protection-detail">Say what happened</label>
               <textarea id="protection-detail" className="c-input" rows={3} value={detail}
                 onChange={e => setDetail(e.target.value)} />
-              <div className="c-field__hint">At least six words. You can add photos to the case once it is raised.</div>
+              <div className="c-field__hint">At least six words: what arrived, what is wrong, what you expected. The seller or the marketplace may ask you for photos or other evidence.</div>
               {error && <span role="alert" className="c-field__error">{error}</span>}
             </div>
           </div>

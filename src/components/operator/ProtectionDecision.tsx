@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { Btn, Drawer } from '../ui'
 import { PageLoading } from '../ui/PageLoading'
 import { Callout } from '../OnboardingJourney'
-import { defaultRefunds, OUTCOME_LABEL, refundPayload, refundProblem } from '../../lib/protection'
+import { defaultRefunds, effectiveOutcome, OUTCOME_LABEL, refundPayload, refundProblem } from '../../lib/protection'
 import type { Outcome, ScopeItem } from '../../lib/protection'
 import { decideProtection, loadScopeItems } from '../../lib/protectionRepo'
 
@@ -46,13 +46,15 @@ export function ProtectionDecision({ protectionId, title, currency, onClose, onD
   }, [protectionId])
 
   const problem = items ? refundProblem(outcome, items, amounts) : null
+  /* Every item in full is a refund in full (the database routes it so too). */
+  const sent = items ? effectiveOutcome(outcome, items, amounts) : outcome
 
   async function decide() {
     if (!protectionId || !items) return
     if (!note.trim()) { setError('Say why. The buyer and the seller both read the decision.'); return }
     if (problem) { setError(problem); return }
     setBusy(true); setError(null)
-    const r = await decideProtection(protectionId, outcome, outcome === 'partial' ? refundPayload(items, amounts) : null, note.trim())
+    const r = await decideProtection(protectionId, sent, sent === 'partial' ? refundPayload(items, amounts) : null, note.trim())
     setBusy(false)
     if (!r.ok) { setError(r.error); return }
     onDecided()
@@ -107,6 +109,9 @@ export function ProtectionDecision({ protectionId, title, currency, onClose, onD
               </table>
             </div>
             {outcome === 'partial' && problem && <span role="alert" className="c-field__error">{problem}</span>}
+            {outcome === 'partial' && !problem && sent === 'refunded' && (
+              <span role="status" className="c-field__hint">Every item is refunded in full, so this is recorded as a refund in full: nothing is sold and nothing is posted.</span>
+            )}
 
             <div className="c-field">
               <label className="c-field__label" htmlFor="protection-note">Why <span className="c-field__req">*</span></label>

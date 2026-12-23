@@ -54,6 +54,8 @@ describe('ProtectionPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Report it' }))
     await waitFor(() => expect(repo.raise).toHaveBeenCalledWith('PRT-1001', 'faulty', 'The screen arrived cracked and dark'))
     expect(await screen.findByText(/Reported as DSP-2301/)).toBeTruthy()
+    // It does not promise photos the buyer cannot add.
+    expect(screen.queryByText(/add photos/)).toBeNull()
   })
 
   it('uses Working as described for an activated scope', () => {
@@ -68,11 +70,17 @@ describe('ProtectionPanel', () => {
     expect(screen.queryByRole('button', { name: 'Report a problem' })).toBeNull()
   })
 
-  it('shows the dispute and its date, with no confirm, and the release afterwards', () => {
+  it('shows the dispute and its date, with no confirm, a confirmed withdraw, and the release afterwards', async () => {
     const { rerender } = render(<ProtectionPanel protections={[P({ state: 'disputed', dispute_id: 'DSP-2301', dispute_due: '2027-01-08', dispute_status: 'awaiting_marketplace' })]} today="2027-01-02" />)
     expect(screen.getByText('Disputed – the marketplace decides by 8 Jan')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Received as described' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Withdraw the problem' })).toBeTruthy()
+    // Withdrawing pays the seller, so it asks first.
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw the problem' }))
+    expect(repo.withdraw).not.toHaveBeenCalled()
+    expect(screen.getByText(/pay Nimbus Sensors\? This accepts the delivery/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw and pay Nimbus Sensors' }))
+    await waitFor(() => expect(repo.withdraw).toHaveBeenCalledWith('PRT-1001'))
     rerender(<ProtectionPanel protections={[P({ state: 'released', released_on: '2027-01-03', released_how: 'confirmed' })]} today="2027-01-04" />)
     expect(screen.getByText('Released to the seller')).toBeTruthy()
   })

@@ -176,6 +176,13 @@ export function refundProblem(outcome: Outcome, items: ScopeItem[], amounts: Rec
   return null
 }
 
+/** What a part refund really is: every item in full is a refund in full
+ *  (nothing was sold, nothing posts), as decide_protection_dispute routes it. */
+export function effectiveOutcome(outcome: Outcome, items: ScopeItem[], amounts: Record<string, number>): Outcome {
+  if (outcome !== 'partial' || items.length === 0) return outcome
+  return items.every(i => Math.abs((amounts[i.item_id] ?? 0) - i.total) < 0.005) ? 'refunded' : outcome
+}
+
 /** The amounts sent with a part refund: only the items with something on them. */
 export function refundPayload(items: ScopeItem[], amounts: Record<string, number>): { item: string; amount: number }[] {
   return items
