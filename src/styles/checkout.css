@@ -77,3 +77,10 @@
 @media (prefers-reduced-motion: reduce) {
   .drawer { transition: none; }
 }
+
+/* ---- Device plan terms (spec 36) ---- */
+.co-term { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
+.co-term--on { border-color: var(--brand-accent); background: var(--bg-alt); }
+.co-term__facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--space-2); margin: var(--space-2) 0 0; font-size: var(--text-xs); }
+.co-term__facts dt { color: var(--text-tertiary); }
+.co-term__facts dd { margin: 0; font-weight: 600; }

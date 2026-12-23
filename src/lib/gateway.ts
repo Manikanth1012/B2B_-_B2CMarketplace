@@ -17,6 +17,9 @@ import type { Check } from './enterprise'
 export type MethodKind =
   | 'card' | 'netbanking' | 'upi' | 'mobile_money' | 'bank_transfer'
   | 'mobile_wallet' | 'carrier_billing' | 'emi' | 'bnpl'
+  /* A device plan through an integrated financier (spec 36). Its page is the
+     financing step (FinancingGateway), never the simulated rails below. */
+  | 'financing'
 
 export interface PaymentMethod {
   id: string
@@ -440,6 +443,8 @@ export function fieldsFor(method: PaymentMethod, savedLabel: string | null): Fie
           options: (method.tenures ?? []).map(t => `${t} months`),
           hint: 'Your bank decides which of these it will offer you, and states any interest before you confirm.' },
       ]
+    case 'financing':
+      return []
     case 'bnpl':
       return [
         { key: 'msisdn', label: 'Mobile number', kind: 'text',
@@ -523,6 +528,8 @@ export function validateFields(method: PaymentMethod, values: Record<string, str
       if (!tenureOf(values.tenure)) return { ok: false, reason: 'Choose how long you want to spread it over.' }
       return { ok: true }
     }
+    case 'financing':
+      return { ok: true }
     case 'bnpl': {
       const n = digits(values.msisdn ?? '')
       if (n.length < 9 || n.length > 12) return { ok: false, reason: 'That is not a mobile number we can text a code to.' }
@@ -573,6 +580,7 @@ export function instrumentLabel(
     case 'carrier_billing': return `the Aventa bill for ${mask(values.msisdn ?? '')}`
     case 'emi': return `EMI on the card ending ${digits(values.number ?? '').slice(-4)}`
     case 'bnpl': return `instalments on ${mask(values.msisdn ?? '')}`
+    case 'financing': return 'a device plan with the financier'
   }
 }
 
@@ -886,6 +894,15 @@ export function confirmFor(
       }
     }
 
+    /* Never shown: a device plan goes through the financing step. */
+    case 'financing':
+      return {
+        title: 'Continue with the financier',
+        blurb: 'The financier decides and sets the plan.',
+        fields: [], shown: null,
+        facts: [{ label: 'You owe', value: 'The financier, not Aventa' }, { label: 'Reference', value: reference }],
+        action: 'Continue',
+      }
     case 'bnpl': {
       const months = tenureOf(values.tenure) ?? longestTenure(method) ?? 3
       const each = instalmentOf(amount, months)

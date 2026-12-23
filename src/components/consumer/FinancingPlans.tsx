@@ -1,0 +1,137 @@
+/**
+ * Account › Plans (spec 36): the buyer's device plans, as their financier
+ * reports them. A mirror, not our ledger: every figure says whose it is.
+ * Changes to a plan are the financier's to make, so this page links to them.
+ */
+import { useEffect, useState } from 'react'
+import { SectionCard, EmptyState, Table, Td, TableRow, Btn, fmtDate, fmtDateTime, toast } from '../operator/shared'
+import { StatusBadge } from '../ui/StatusBadge'
+import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { Drawer } from '../ui/Drawer'
+import { Tabs } from '../ui/Tabs'
+import { Callout } from '../OnboardingJourney'
+import { Fact } from '../enterprise/teamPieces'
+import { planStatus, arrearsText, reportedLine } from '../../lib/financing'
+import { loadMyPlans, requestPayoff } from '../../lib/financingRepo'
+import type { PlanBook, FinancingPlan } from '../../lib/financingRepo'
+
+const money = (n: number | null | undefined, cur: string) =>
+  n == null ? '—' : `${cur} ${Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+export function FinancingPlans({ load = loadMyPlans }: { load?: () => Promise<PlanBook> }) {
+  const [book, setBook] = useState<PlanBook | null>(null)
+  const [open, setOpen] = useState<string | null>(null)
+  const [tab, setTab] = useState('schedule')
+  const [busy, setBusy] = useState(false)
+
+  const refresh = () => load().then(setBook)
+  useEffect(() => { void refresh() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!book) return <div className="c-spinner-block--sm"><div className="spinner c-auto-x" /></div>
+  if (!book.available) {
+    return (
+      <SectionCard title="Device plans">
+        <EmptyState message="Device plans are not set up on this site yet." />
+      </SectionCard>
+    )
+  }
+
+  const providerOf = (p: FinancingPlan) => book.providers.find(x => x.id === p.provider_id)
+  const name = (p: FinancingPlan) => providerOf(p)?.name ?? p.provider_id
+  const plan = book.plans.find(p => p.id === open) ?? null
+  const schedule = plan ? book.instalments.filter(i => i.plan_id === plan.id) : []
+
+  const payoff = async (p: FinancingPlan) => {
+    setBusy(true)
+    const r = await requestPayoff(p.id)
+    setBusy(false)
+    if (!r.ok) { toast(r.reason, 'error'); return }
+    toast(r.amount != null ? `${name(p)} quotes ${money(r.amount, p.currency)} to pay off, valid until ${fmtDate(r.validUntil)}` : `${name(p)} will send the figure shortly`, 'info')
+    await refresh()
+  }
+
+  return (
+    <div className="c-vstack">
+      <SectionCard title="Device plans" subtitle="Plans you pay monthly to a financier. The financier is the lender; Aventa was paid in full.">
+        {book.error && <Callout tone="warning">{book.error}</Callout>}
+        {book.plans.length === 0 ? <EmptyState message="You have no device plans." /> : (
+          <Table headers={['Device order', 'Financier', 'Term', { label: 'Monthly', align: 'right' }, 'Status', 'Next payment']}>
+            {book.plans.map(p => {
+              const s = planStatus(p.state)
+              return (
+                <TableRow key={p.id} onClick={() => { setOpen(p.id); setTab('schedule') }} style={{ cursor: 'pointer' }}>
+                  <Td kind="id">{p.order_refs.join(', ') || p.id}</Td>
+                  <Td kind="text">{name(p)}{providerOf(p)?.kind === 'sandbox' ? ' (sandbox)' : ''}</Td>
+                  <Td kind="text">{p.term_months} months</Td>
+                  <Td kind="num">{money(p.monthly_amount, p.currency)}</Td>
+                  <Td kind="status"><StatusBadge tone={s.tone}>{s.label}</StatusBadge></Td>
+                  <Td kind="date">{p.next_due_on ? `${fmtDate(p.next_due_on)} · ${money(p.next_due_amount, p.currency)}` : '—'}</Td>
+                </TableRow>
+              )
+            })}
+          </Table>
+        )}
+      </SectionCard>
+
+      <Drawer open={!!plan} onClose={() => setOpen(null)} title={plan ? `Plan with ${name(plan)}` : ''}
+        description={plan ? reportedLine(name(plan), plan.reported_at ? fmtDateTime(plan.reported_at) : null) : undefined}
+        footer={plan && (
+          <div className="c-flex c-gap-2">
+            {(plan.state === 'active' || plan.state === 'in_arrears') && (
+              <Btn variant="secondary" loading={busy} onClick={() => void payoff(plan)}>Pay off early</Btn>
+            )}
+            {(plan.manage_url ?? providerOf(plan)?.manage_url) && (
+              <a className="c-btn c-btn--secondary" href={plan.manage_url ?? providerOf(plan)?.manage_url ?? '#'} target="_blank" rel="noreferrer">Manage with {name(plan)}</a>
+            )}
+          </div>
+        )}>
+        {plan && (
+          <div className="c-vstack">
+            {providerOf(plan)?.kind === 'sandbox' && <StatusBadge tone="warning">Sandbox: simulated financier</StatusBadge>}
+            {plan.state === 'in_arrears' && plan.arrears_amount != null && (
+              <Callout tone="warning" title="Missed payment">
+                {arrearsText(name(plan), money(plan.arrears_amount, plan.currency), fmtDate(plan.arrears_due_on))}
+              </Callout>
+            )}
+            {plan.payoff_amount != null && (
+              <Callout tone="info" title="Pay-off quote">
+                {name(plan)} quotes {money(plan.payoff_amount, plan.currency)} to pay off, valid until {fmtDate(plan.payoff_valid_until)}. Pay {name(plan)} to settle; the plan closes when they say so.
+              </Callout>
+            )}
+            <KpiRow>
+              <KpiCard label="Paid so far" value={money(plan.paid_to_date, plan.currency)} />
+              <KpiCard label="Left to pay" value={money(plan.outstanding, plan.currency)} />
+              <KpiCard label="Next payment" value={money(plan.next_due_amount, plan.currency)} context={plan.next_due_on ? fmtDate(plan.next_due_on) : 'None due'} />
+            </KpiRow>
+            <Tabs ariaLabel="Plan" value={tab} onChange={setTab}
+              tabs={[{ id: 'schedule', label: 'Schedule', count: schedule.length }, { id: 'facts', label: 'Facts' }]} />
+            {tab === 'schedule' && (schedule.length === 0
+              ? <EmptyState message="The schedule starts when your device is delivered." />
+              : (
+                <Table headers={['#', 'Due', { label: 'Amount', align: 'right' }, 'State']}>
+                  {schedule.map(i => (
+                    <tr key={i.seq}>
+                      <Td kind="num">{i.seq}</Td>
+                      <Td kind="date">{fmtDate(i.due_on)}</Td>
+                      <Td kind="num">{money(i.amount, plan.currency)}</Td>
+                      <Td kind="status"><StatusBadge tone={i.state === 'paid' ? 'success' : i.state === 'missed' ? 'warning' : 'neutral'}>{i.state}</StatusBadge></Td>
+                    </tr>
+                  ))}
+                </Table>
+              ))}
+            {tab === 'facts' && (
+              <div className="c-vstack">
+                <Fact label="APR" value={`${plan.apr_pct.toFixed(1)}%`} />
+                <Fact label="Total payable" value={money(plan.total_payable, plan.currency)} />
+                <Fact label="Price" value={money(plan.principal, plan.currency)} />
+                <Fact label="Cooling-off ends" value={plan.cooling_off_ends ? fmtDate(plan.cooling_off_ends) : 'From delivery'} />
+                <Fact label="Order" value={plan.order_refs.join(', ')} />
+                <Fact label="Lender" value={name(plan)} />
+              </div>
+            )}
+          </div>
+        )}
+      </Drawer>
+    </div>
+  )
+}
