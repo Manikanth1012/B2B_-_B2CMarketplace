@@ -1685,6 +1685,7 @@ begin
        and o.created_at >= public.billing_floor() and coalesce(o.tax_rate, 0) > 0
        and l.orig_gross = round(i.price * i.quantity, 2)
        and l.gross = round(l.orig_gross / l.fx_rate, 2)
+       and round(round(i.price * i.quantity / (1 + o.tax_rate / 100.0), 2) / l.fx_rate, 2) < l.gross
        and l.commission = round(l.gross * l.commission_rate / 100, 2)
        and l.tax = round(l.gross * o.tax_rate / (100 + o.tax_rate), 2)
        and public.settlement_line_tax_basis(l.id) = 'standard'
@@ -1817,6 +1818,7 @@ begin
        and o.created_at >= public.billing_floor() and coalesce(o.tax_rate, 0) > 0
        and l.orig_gross = round(i.price * i.quantity, 2)
        and l.gross = round(l.orig_gross / l.fx_rate, 2)
+       and round(round(i.price * i.quantity / (1 + o.tax_rate / 100.0), 2) / l.fx_rate, 2) < l.gross
        and public.settlement_line_tax_basis(l.id) = 'standard'
        and not exists (select 1 from public.settlement_lines c where c.refund_of = l.id)
        and not exists (select 1 from public.settlement_line_faults f
@@ -1990,6 +1992,7 @@ begin
     end if;
     for v_row in
       select l.id, public.settlement_line_carried_basis(l.id) as carried,
+             coalesce((select a.o_on_account from public.settlement_line_account(l.id) a), false) as on_account,
              public.settlement_line_tax_basis(l.id) as wanted,
              exists (select 1 from public.settlement_line_faults f
                       where f.id in ('retax:' || l.id, 'posting:' || l.id) and f.resolved_at is null) as faulted
@@ -1998,6 +2001,7 @@ begin
          and l.order_ref in (select o.order_ref from public.orders o where o.invoice_id = v_inv)
        order by l.id
     loop
+      continue when not v_row.on_account;
       if v_row.faulted then
         raise notice 'LEDGER GAP SELF-CHECK: % on % has a fault on live data, so its basis was not checked.', v_row.id, v_inv;
       elsif v_row.wanted <> v_txt or v_row.carried <> v_txt then
@@ -2043,7 +2047,9 @@ begin
                       and l.order_ref in (select o.order_ref from public.orders o where o.invoice_id = i.id)) as legacy,
            exists (select 1 from public.settlement_lines l
                      join public.settlement_line_faults f on f.id = 'retax:' || l.id and f.resolved_at is null
-                    where l.order_ref in (select o.order_ref from public.orders o where o.invoice_id = i.id)) as faulted
+                    where l.order_ref in (select o.order_ref from public.orders o where o.invoice_id = i.id)) as faulted,
+           exists (select 1 from public.orders o
+                    where o.invoice_id = i.id and o.payment_method is distinct from 'on_account') as other_method
       from public.enterprise_invoices i
      where i.tax_basis <> 'standard'
        and exists (select 1 from public.orders o where o.invoice_id = i.id)
@@ -2056,7 +2062,8 @@ begin
         (case when v_row.held then 'a line is held' end),
         (case when v_row.legacy then 'a line was written before spec 15' end),
         (case when v_row.faulted then 'a retax fault is open' end),
-        (case when not (v_row.held or v_row.legacy or v_row.faulted)
+        (case when v_row.other_method then 'an order on it was not bought on account, so its lines keep their tax' end),
+        (case when not (v_row.held or v_row.legacy or v_row.faulted or v_row.other_method)
               then 'no held, legacy or faulted line, so the orders'' items differ from the invoice''s lines (an item that is free, the marketplace''s own, or changed since)' end));
   end loop;
   for v_row in

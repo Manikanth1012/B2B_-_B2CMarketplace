@@ -129,3 +129,59 @@ export function priceLine(input: {
   const m = lineMoney({ gross, taxRate: input.taxRate, commissionRate: input.commissionRate, fees, refunds })
   return { held: false, origGross: orig, gross, fees, refunds, ...m }
 }
+
+/* Reverse charge and exemption (20261220100000). A line on account takes the
+   tax basis its invoice charges: under reverse charge the buyer accounts for
+   the tax, under exemption none is due, and either way the money from the
+   sale is the untaxed price. */
+
+export type TaxBasis = 'standard' | 'reverse_charge' | 'exempt'
+
+/** The untaxed price of an order line, exactly as the invoice line is
+    written: round(price × quantity / (1 + r/100), 2), r the order's rate
+    (else the market's). */
+export function untaxedGross(price: number, quantity: number, rate: number): number {
+  return round2((price * quantity) / (1 + (rate || 0) / 100))
+}
+
+/** A line's figures at another gross (`settlement_line_retax_figures`):
+    commission at the line's own rate; the percentage part of the fee scaled
+    by the new gross over the old with the flat fee kept, never more than the
+    gross less commission; tax at the order's rate on a standard line, else
+    0; refunds kept. */
+export function retaxedLine(
+  line: { gross: number; commissionRate: number; fees: number; feeFlat: number; refunds: number },
+  target: { gross: number; basis: TaxBasis; taxRate: number },
+): { gross: number; tax: number; commission: number; fees: number; feeFlat: number; refunds: number; net: number } {
+  const gross = round2(target.gross)
+  const commission = round2((gross * line.commissionRate) / 100)
+  const scaled = line.gross !== 0
+    ? round2(line.feeFlat + round2(((line.fees - line.feeFlat) * gross) / line.gross))
+    : line.fees
+  const fees = round2(Math.min(scaled, Math.max(round2(gross - commission), 0)))
+  const feeFlat = Math.min(line.feeFlat, fees)
+  const tax = target.basis === 'standard' ? round2((gross * target.taxRate) / (100 + target.taxRate)) : 0
+  return { gross, tax, commission, fees, feeFlat, refunds: line.refunds, net: round2(gross - commission - fees - line.refunds) }
+}
+
+/** The correcting line (`SL-TB-`) for a settled line: the difference between
+    what the original and its earlier corrections carry and what the wanted
+    basis gives. Negative when tax nobody collected comes out. Its net is what
+    seller payable moves by. */
+export function taxCorrection(
+  carried: { gross: number; tax: number; commission: number; fees: number },
+  wanted: { gross: number; tax: number; commission: number; fees: number },
+): { gross: number; tax: number; commission: number; fees: number; net: number } {
+  const gross = round2(wanted.gross - carried.gross)
+  const tax = round2(wanted.tax - carried.tax)
+  const commission = round2(wanted.commission - carried.commission)
+  const fees = round2(wanted.fees - carried.fees)
+  return { gross, tax, commission, fees, net: round2(gross - commission - fees) }
+}
+
+/** What the seller is told under a line that carried no tax. */
+export function taxBasisLabel(basis: string | null | undefined): string | null {
+  if (basis === 'reverse_charge') return 'Reverse charge — the buyer accounts for the tax'
+  if (basis === 'exempt') return 'Exempt — no tax due'
+  return null
+}

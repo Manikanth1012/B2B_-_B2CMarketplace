@@ -9,6 +9,14 @@ import type { SellerStatements } from '../../lib/ledgerRepo'
 import { reconcileStatement, revenueSplit, toCsv } from '../../lib/ledger'
 import type { Statement, SettlementLine } from '../../lib/ledger'
 import { adjustmentNoun } from '../../lib/wholesale'
+import { taxBasisLabel } from '../../lib/settlementLines'
+import { PageLoading } from '../ui/PageLoading'
+
+/* A line on a reverse-charge or exempt invoice carried no tax (20261220100000):
+   its gross is the untaxed price, so the Tax column has nothing to show. A
+   correcting line (source tax_basis) shows its own, negative, figures. */
+const untaxed = (l: SettlementLine) => l.source !== 'tax_basis' && !!taxBasisLabel(l.tax_basis)
+const basisWords = (b: string | null | undefined) => (b === 'reverse_charge' ? 'reverse charge' : b === 'exempt' ? 'exempt' : 'standard rate')
 
 /* The seller's half of the reconciliation.
  *
@@ -36,7 +44,7 @@ export function PartnerStatementLines({ partnerId }: { partnerId: string }) {
     { resetKey: showingId ?? '' },
   )
 
-  if (!snap) return <div style={{ textAlign: 'center', padding: '30px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
+  if (!snap) return <PageLoading label="Loading your statement lines…" />
 
   const held = snap.lines.filter(l => l.held_reason)
 
@@ -65,14 +73,14 @@ export function PartnerStatementLines({ partnerId }: { partnerId: string }) {
   const download = () => {
     const rows: string[][] = [[
       'statement', 'period', 'order', 'product_id', 'product', 'quantity',
-      'gross', 'tax', 'commission_rate', 'commission', 'fees', 'refunds', 'net',
+      'gross', 'tax', 'commission_rate', 'commission', 'fees', 'refunds', 'net', 'tax_basis',
     ]]
     for (const l of snap.lines) {
       const s = snap.statements.find(x => x.id === l.statement_id)
       rows.push([l.statement_id, s?.period ?? '', l.order_ref, l.product_id, l.product_name,
         String(l.quantity), Number(l.gross).toFixed(2), Number(l.tax).toFixed(2),
         String(l.commission_rate), Number(l.commission).toFixed(2), Number(l.fees).toFixed(2),
-        Number(l.refunds).toFixed(2), Number(l.net).toFixed(2)])
+        Number(l.refunds).toFixed(2), Number(l.net).toFixed(2), l.tax_basis ?? 'standard'])
     }
     const blob = new Blob([toCsv(rows)], { type: 'text/csv' })
     const a = document.createElement('a')
@@ -84,7 +92,7 @@ export function PartnerStatementLines({ partnerId }: { partnerId: string }) {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div className="c-stack">
       {snap.loadError && <Callout tone="danger" title="Some of this did not load">{snap.loadError}</Callout>}
 
       {failing.length > 0 && (
@@ -147,12 +155,22 @@ export function PartnerStatementLines({ partnerId }: { partnerId: string }) {
             <tr key={l.id}>
               <Td kind="id">{l.order_ref}</Td>
               <Td>
-                {l.product_name}
-                <div className="c-sub">{l.product_id}</div>
+                {l.source === 'tax_basis' ? (
+                  <>
+                    Tax correction for {l.order_ref} ({basisWords(l.tax_basis)})
+                    <CorrectedLine line={l} lines={snap.lines} onOpen={setOpenId} />
+                  </>
+                ) : (
+                  <>
+                    {l.product_name}
+                    <div className="c-sub">{l.product_id}</div>
+                    {untaxed(l) && <div><StatusPill status="info" label={taxBasisLabel(l.tax_basis) ?? ''} /></div>}
+                  </>
+                )}
               </Td>
               <Td kind="num">{fmtInt(l.quantity)}</Td>
               <Td kind="num">${fmtMoney(Number(l.gross))}</Td>
-              <Td kind="num">${fmtMoney(Number(l.tax))}</Td>
+              <Td kind="num">{untaxed(l) ? '—' : `$${fmtMoney(Number(l.tax))}`}</Td>
               <Td kind="num">
                 ${fmtMoney(Number(l.commission))}
                 <div className="c-sub">at {l.commission_rate}%</div>
@@ -178,7 +196,8 @@ export function PartnerStatementLines({ partnerId }: { partnerId: string }) {
 
         <div className="c-sub" style={{ padding: '14px 20px', fontSize: 'var(--text-xs)', lineHeight: 1.7 }}>
           Tax is shown so you can see what of the gross was never yours or ours — it is collected on the
-          authority’s behalf and does not change your share.
+          authority’s behalf and does not change your share. On reverse-charge and exempt sales no tax was
+          collected, so none is in the gross and there is none for you to remit.
           {/* Two things sit between the lines and the payout, and both are at
               statement level. Naming only withholding left the arithmetic short
               by exactly the note, which reads to a seller as a statement that
@@ -200,6 +219,23 @@ export function PartnerStatementLines({ partnerId }: { partnerId: string }) {
           )}
         </div>
       </SectionCard>
+    </div>
+  )
+}
+
+/* A correcting line names the sale it corrects and takes the seller to the
+   statement that sale was settled on (20261220100000). */
+function CorrectedLine({ line, lines, onOpen }: {
+  line: SettlementLine; lines: readonly SettlementLine[]; onOpen: (statementId: string) => void
+}) {
+  const original = lines.find(x => x.id === line.refund_of)
+  const where = original?.statement_id
+  return (
+    <div className="c-sub">
+      Tax not collected: {basisWords(line.tax_basis)}.{' '}
+      {where
+        ? <Btn variant="tertiary" size="sm" onClick={() => onOpen(where)}>See the sale on {where}</Btn>
+        : <>The sale it corrects is {line.refund_of ?? 'not on file'}.</>}
     </div>
   )
 }

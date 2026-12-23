@@ -87,6 +87,12 @@ export interface SettlementLine {
   late_from?: string | null
   orig_currency?: string | null
   orig_gross?: number | null
+  /* 20261220100000: how the line was taxed (an untaxed line on a reverse-charge
+     or exempt invoice carries no tax in its gross), what wrote it, and, for a
+     correcting line (source tax_basis) or a refund line, the line it corrects. */
+  tax_basis?: 'standard' | 'reverse_charge' | 'exempt' | null
+  source?: 'order' | 'subscription' | 'refund' | 'tax_basis' | null
+  refund_of?: string | null
 }
 
 export interface Statement {

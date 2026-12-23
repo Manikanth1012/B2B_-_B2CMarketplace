@@ -14,7 +14,7 @@ export interface UnsettledLine {
   held_for: string | null
   order_ref: string
   product_name: string
-  source: 'order' | 'subscription' | 'refund' | null
+  source: 'order' | 'subscription' | 'refund' | 'tax_basis' | null
   gross: number
   net: number
   refunds: number
