@@ -93,7 +93,7 @@ Recommended first:
 
 Also worth considering:
 - [x] Business-unit hierarchy with inherited roles and per-unit approval rules (M) — done, spec 31, 2026-12-22
-- [ ] Device financing / instalment plans with credit check (L)
+- [ ] Device financing / instalment plans with credit check (L) — asked 2026-12-23, to start once the work in flight (demo data, usage billing) is done, ahead of the rest of the queue. Builds on the existing EMI method (tenures, floor and ceiling at checkout). Spec 36 being written (docs/superpowers/specs/2026-12-23-device-financing-design.md); its migration is stamped after the latest one when it is built.
 - [ ] Trade-in with instant valuation, credit at checkout (M)
 - [ ] IoT self-serve console: activate/suspend SIMs, usage (L)
 - [ ] Usage-based and tiered billing for subscriptions (L) — spec 32 written, built after spec 31
