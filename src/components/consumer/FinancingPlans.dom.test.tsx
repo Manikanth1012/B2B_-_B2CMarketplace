@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 
 vi.mock('../../lib/supabase', () => ({ supabase: {} }))
-const repo = vi.hoisted(() => ({ loadMyPlans: vi.fn(), requestPayoff: vi.fn() }))
+const repo = vi.hoisted(() => ({ loadMyPlans: vi.fn(), requestPayoff: vi.fn(), acceptOffer: vi.fn(), cancelApplication: vi.fn() }))
 vi.mock('../../lib/financingRepo', () => repo)
 
 import { FinancingPlans } from './FinancingPlans'
@@ -52,6 +52,21 @@ describe('Account › Plans', () => {
     fireEvent.click(await screen.findByText('ORD-1'))
     fireEvent.click(screen.getByRole('button', { name: 'Pay off early' }))
     await vi.waitFor(() => expect(repo.requestPayoff).toHaveBeenCalledWith('FP-1'))
+  })
+
+  it('shows an open application, and accepts the approved offer from here', async () => {
+    const accept = vi.fn(async () => ({ ok: true as const, state: 'accepted' }))
+    repo.loadMyPlans.mockResolvedValue({ ...book([]), open: [{
+      id: 'FA-9', user_id: 'u', provider_id: 'sandbox', connection_id: 'sandbox-IN', product_id: 'p', market: 'IN', currency: 'INR',
+      attempt_id: 'PA-9', payment_ref: 'PAY-9', order_refs: ['ORD-9'], amount: 15000, term_months: 12, state: 'approved', sandbox: true,
+      consent_at: '2026-12-24T09:00:00Z', provider_ref: null, redirect_url: null, decision_category: null, decision_reason: null,
+      offer: { monthly: 1355.75, apr: 16, total_payable: 16468 }, offer_expires_at: '2026-12-25T09:00:00Z', decide_by: null,
+      hold_until: '2026-12-25T09:00:00Z', reported_at: null, created_at: '2026-12-24T09:00:00Z', closed_reason: null }] })
+    render(<FinancingPlans accept={accept} />)
+    expect(await screen.findByText('Aventa Sandbox Financier approved your plan')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Accept Aventa Sandbox Financier’s offer' }))
+    await vi.waitFor(() => expect(accept).toHaveBeenCalledWith('FA-9'))
+    expect(screen.getByRole('button', { name: 'Cancel the application' })).toBeTruthy()
   })
 
   it('says device plans are not set up before the migration', async () => {

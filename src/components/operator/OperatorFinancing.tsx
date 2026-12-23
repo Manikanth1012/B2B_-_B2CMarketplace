@@ -18,9 +18,10 @@ import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Tabs } from '../ui/Tabs'
 import { Drawer } from '../ui/Drawer'
 import { Callout } from '../OnboardingJourney'
+import { PageLoading } from '../ui/PageLoading'
 import { aprConsistent, applicationStatus, planStatus, canSimulate, canGoLive, fundedByLine } from '../../lib/financing'
 import {
-  loadFinancingBook, saveConnection, testConnection, simulateDecision, retryEvent, retryCall, acceptDifference,
+  loadFinancingBook, saveConnection, testConnection, simulateDecision, retryEvent, retryCall, acceptDifference, recordPayout,
 } from '../../lib/financingRepo'
 import type { FinancingBook, Connection } from '../../lib/financingRepo'
 
@@ -52,15 +53,19 @@ export function OperatorFinancing({ load = loadFinancingBook }: { load?: () => P
   const [ask, setAsk] = useState<Ask | null>(null)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
+  /* Record payout (spec 36, decision 11): a financier that pays by statement. */
+  type Line = { application_ref: string; kind: 'funding' | 'clawback' | 'discount_back' | 'fee'; amount: string; discount: string }
+  const blankLine = (): Line => ({ application_ref: '', kind: 'funding', amount: '', discount: '0' })
+  const [payout, setPayout] = useState<null | { connection: string; paid_on: string; bank_ref: string; memo: string; lines: Line[] }>(null)
 
   const refresh = () => load().then(b => { setBook(b); if (b.error) toast(b.error, 'error') })
   useEffect(() => { void refresh() }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!book) return <div className="c-spinner-block--sm"><div className="spinner c-auto-x" /></div>
+  if (!book) return <PageLoading label="Loading financing…" />
 
   if (!book.available) {
     return (
-      <div className="c-vstack">
+      <div className="c-stack">
         <PageHeader title="Financing" description="Device plans through third-party financiers." />
         <SectionCard title="Not set up yet">
           <EmptyState message="The device financing migration has not been applied to this database, so there are no financiers to connect yet. Checkout offers its other ways to pay." />
@@ -97,7 +102,7 @@ export function OperatorFinancing({ load = loadFinancingBook }: { load?: () => P
   const late = book.plans.filter(p => p.funding_state === 'late_funding').length
 
   return (
-    <div className="c-vstack">
+    <div className="c-stack">
       <PageHeader title="Financing"
         description="Device plans through third-party financiers. The financier decides credit, owns the loan and collects it; the marketplace integrates and pre-screens for eligibility only." />
 
@@ -129,8 +134,11 @@ export function OperatorFinancing({ load = loadFinancingBook }: { load?: () => P
                     <div className="c-flex c-gap-2">
                       <Btn size="sm" variant="secondary" loading={busy === `t-${c.id}`}
                         onClick={() => void run(`t-${c.id}`, () => testConnection(c.id), 'Test sent')}>Test</Btn>
-                      <Btn size="sm" disabled={!canGoLive(c, false)} title={canGoLive(c, false) ? undefined : 'Run a passing test before going live.'}
-                        onClick={() => void run(`l-${c.id}`, () => saveConnection({ id: c.id, mode: 'live' }), 'Live')}>Go live</Btn>
+                      {/* The sandbox runs in the database and never goes live. */}
+                      {!sandboxProv && (
+                        <Btn size="sm" disabled={!canGoLive(c, false)} title={canGoLive(c, false) ? undefined : 'Run a passing test before going live.'}
+                          onClick={() => void run(`l-${c.id}`, () => saveConnection({ id: c.id, mode: 'live' }), 'Live: test it again in live mode before it is offered')}>Go live</Btn>
+                      )}
                       {c.paused_at
                         ? <Btn size="sm" variant="secondary" onClick={() => void run(`p-${c.id}`, () => saveConnection({ id: c.id, paused: false }), 'Resumed')}>Resume</Btn>
                         : <Btn size="sm" variant="secondary" onClick={() => { setReason(''); setAsk({ title: `Pause ${provName(c.provider_id)} in ${c.market}`, label: 'Why it is paused', run: r => saveConnection({ id: c.id, paused: true, pause_reason: r }) }) }}>Pause</Btn>}
@@ -146,7 +154,7 @@ export function OperatorFinancing({ load = loadFinancingBook }: { load?: () => P
       {tab === 'rates' && (
         <SectionCard title="Rate card" subtitle="What each financier offers. A row whose stated APR disagrees with its own figures is not offered at checkout.">
           {book.products.length === 0 ? <EmptyState message="No rate card yet." /> : (
-            <Table headers={['Financier', 'Market', 'Term', { label: 'Rate', align: 'right' }, { label: 'APR', align: 'right' }, 'Fees', 'Paid for by', { label: 'Discount', align: 'right' }, 'Range', 'APR check']}>
+            <Table headers={['Financier', 'Market', 'Term', { label: 'Rate', align: 'right' }, { label: 'APR (nominal)', align: 'right' }, 'Fees', 'Paid for by', { label: 'Discount', align: 'right' }, 'Range', 'APR check']}>
               {book.products.map(p => {
                 const ok = aprConsistent(p)
                 return (
@@ -183,7 +191,7 @@ export function OperatorFinancing({ load = loadFinancingBook }: { load?: () => P
               {apps.map(a => {
                 const s = applicationStatus(a.state)
                 return (
-                  <TableRow key={a.id} onClick={() => setOpen(a.id)} style={{ cursor: 'pointer' }}>
+                  <TableRow key={a.id} onClick={() => setOpen(a.id)}>
                     <Td kind="id">{a.id}</Td>
                     <Td kind="text">{provName(a.provider_id)}{a.sandbox ? ' (sandbox)' : ''}</Td>
                     <Td kind="num">{money(a.amount, a.currency)}</Td>
@@ -287,7 +295,25 @@ export function OperatorFinancing({ load = loadFinancingBook }: { load?: () => P
               <KpiCard label="Mismatched lines" value={String(mismatched)} status={late ? `${late} plans late for funding` : 'None late for funding'} />
             </KpiRow>
           )}
-          <SectionCard title="Payouts and their lines" subtitle="A line posts only once it matches, or finance accepts its difference with a reason.">
+          <SectionCard title="Payouts" subtitle="A negative net is a debit: the financier took back more than it paid."
+            action={book.connections.length > 0 ? (
+              <Btn size="sm" onClick={() => setPayout({ connection: book.connections[0].id, paid_on: new Date().toISOString().slice(0, 10), bank_ref: '', memo: '', lines: [blankLine()] })}>Record payout</Btn>
+            ) : undefined}>
+            {book.payouts.length === 0 ? <EmptyState message="No payouts yet." /> : (
+              <Table headers={['Bank reference', 'Financier', 'Paid on', 'Source', { label: 'Net', align: 'right' }]}>
+                {book.payouts.map(p => (
+                  <tr key={p.id}>
+                    <Td kind="id">{p.bank_ref}</Td>
+                    <Td kind="text">{provName(p.provider_id)} · {p.market}</Td>
+                    <Td kind="date">{fmtDate(p.paid_on)}</Td>
+                    <Td kind="text">{p.source}</Td>
+                    <Td kind="num">{p.net < 0 ? `Debit ${money(-p.net, p.currency)}` : money(p.net, p.currency)}</Td>
+                  </tr>
+                ))}
+              </Table>
+            )}
+          </SectionCard>
+          <SectionCard title="Payout lines" subtitle="A line posts only once it matches, or finance accepts its difference with a reason. A line before activation waits, matched, and posts when the plan starts.">
             {book.lines.length === 0 ? <EmptyState message="No payouts yet." /> : (
               <Table headers={['Payout', 'Paid on', 'Application', 'Kind', { label: 'Amount', align: 'right' }, { label: 'Expected', align: 'right' }, 'Match', '']}>
                 {book.lines.map(l => {
@@ -319,7 +345,7 @@ export function OperatorFinancing({ load = loadFinancingBook }: { load?: () => P
       <Drawer open={!!app} onClose={() => setOpen(null)} title={app ? `Application ${app.id}` : ''}
         description={app ? `${provName(app.provider_id)} · ${money(app.amount, app.currency)} over ${app.term_months} months` : undefined}>
         {app && (
-          <div className="c-vstack">
+          <div className="c-stack">
             {app.sandbox && <StatusBadge tone="warning">Sandbox: simulated financier</StatusBadge>}
             {app.state === 'referred' && <Callout tone="info" title={`Waiting on ${provName(app.provider_id)}`}>The financier decides a referral; the order is held until {fmtDateTime(app.hold_until)}.</Callout>}
             {app.decision_reason && <Callout tone="warning" title="The financier's reason">{app.decision_reason}</Callout>}
@@ -348,6 +374,65 @@ export function OperatorFinancing({ load = loadFinancingBook }: { load?: () => P
           </div>
         )}
       </Drawer>
+
+      <Modal open={!!payout} onClose={() => setPayout(null)} title="Record payout"
+        footer={<Btn loading={busy === 'payout'}
+          disabled={!payout || payout.bank_ref.trim().length < 3 || payout.memo.trim().length < 5
+            || payout.lines.some(l => !l.application_ref.trim() || !(Number(l.amount) >= 0) || l.amount === '')}
+          onClick={() => {
+            if (!payout) return
+            const c = book.connections.find(x => x.id === payout.connection)
+            if (!c) return
+            void run('payout', () => recordPayout({
+              provider_id: c.provider_id, market: c.market, paid_on: payout.paid_on,
+              bank_ref: payout.bank_ref.trim(), memo: payout.memo.trim(),
+              lines: payout.lines.map(l => ({ application_ref: l.application_ref.trim(), kind: l.kind, amount: Number(l.amount), discount: Number(l.discount || 0) })),
+            }), 'Payout recorded').then(() => setPayout(null))
+          }}>Record</Btn>}>
+        {payout && (
+          <div className="c-stack">
+            <FormField label="Financier and market" required>
+              <Select value={payout.connection} onChange={e => setPayout({ ...payout, connection: e.target.value })}>
+                {book.connections.map(c => <option key={c.id} value={c.id}>{provName(c.provider_id)} · {c.market}</option>)}
+              </Select>
+            </FormField>
+            <FormField label="Paid on" required>
+              <TextInput type="date" value={payout.paid_on} onChange={e => setPayout({ ...payout, paid_on: e.target.value })} />
+            </FormField>
+            <FormField label="Bank reference" required hint="As it appears on the bank statement.">
+              <TextInput value={payout.bank_ref} onChange={e => setPayout({ ...payout, bank_ref: e.target.value })} />
+            </FormField>
+            <FormField label="Memo" required hint="Where the payout came from, for example the statement it was on.">
+              <TextInput value={payout.memo} onChange={e => setPayout({ ...payout, memo: e.target.value })} />
+            </FormField>
+            {payout.lines.map((l, i) => {
+              const set = (patch: Partial<Line>) => setPayout({ ...payout, lines: payout.lines.map((x, j) => (j === i ? { ...x, ...patch } : x)) })
+              return (
+                <div key={i} className="c-flex c-gap-2">
+                  <FormField label={`Line ${i + 1}: application`} required compact>
+                    <TextInput value={l.application_ref} onChange={e => set({ application_ref: e.target.value })} />
+                  </FormField>
+                  <FormField label="Kind" compact>
+                    <Select value={l.kind} onChange={e => set({ kind: e.target.value as Line['kind'] })}>
+                      <option value="funding">Funding</option>
+                      <option value="clawback">Clawback</option>
+                      <option value="discount_back">Discount back</option>
+                      <option value="fee">Fee</option>
+                    </Select>
+                  </FormField>
+                  <FormField label="Amount" required compact>
+                    <TextInput inputMode="decimal" value={l.amount} onChange={e => set({ amount: e.target.value })} />
+                  </FormField>
+                  <FormField label="Discount" compact>
+                    <TextInput inputMode="decimal" value={l.discount} onChange={e => set({ discount: e.target.value })} />
+                  </FormField>
+                </div>
+              )
+            })}
+            <div><Btn size="sm" variant="secondary" onClick={() => setPayout({ ...payout, lines: [...payout.lines, blankLine()] })}>Add a line</Btn></div>
+          </div>
+        )}
+      </Modal>
 
       <Modal open={!!ask} onClose={() => setAsk(null)} title={ask?.title ?? ''}
         footer={<Btn disabled={reason.trim().length < 5} loading={busy === 'ask'}

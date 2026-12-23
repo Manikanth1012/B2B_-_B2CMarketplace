@@ -131,18 +131,32 @@ export async function loadProvider(id: string): Promise<Provider | null> {
 
 /* ---------------------------------------------------------------- plans -- */
 
-export interface PlanBook { available: boolean; plans: FinancingPlan[]; instalments: Instalment[]; providers: Provider[]; error?: string }
+export interface PlanBook {
+  available: boolean; plans: FinancingPlan[]; instalments: Instalment[]; providers: Provider[]
+  /** Applications still open: waiting on the financier, or approved with an offer to accept. */
+  open?: FinancingApplication[]
+  error?: string
+}
+
+/* The plan's columns a buyer is granted: not the merchant discount (spec 36, I6). */
+export const PLAN_COLUMNS = 'id, application_id, user_id, provider_id, market, currency, payment_ref, order_refs, principal, '
+  + 'term_months, apr_pct, monthly_amount, total_payable, upfront_fee, monthly_fee, funded_by, state, funding_state, '
+  + 'activated_on, cooling_off_ends, refunded_total, paid_to_date, outstanding, next_due_on, next_due_amount, '
+  + 'arrears_amount, arrears_due_on, payoff_amount, payoff_valid_until, manage_url, reported_at, created_at, closed_at'
 
 export async function loadMyPlans(): Promise<PlanBook> {
-  const [plans, inst, prov] = await Promise.all([
-    supabase.from('financing_plans').select('*').order('created_at', { ascending: false }),
+  const [plans, inst, prov, open] = await Promise.all([
+    supabase.from('financing_plans').select(PLAN_COLUMNS).order('created_at', { ascending: false }),
     supabase.from('financing_plan_instalments').select('*').order('seq'),
     supabase.from('financing_providers').select('id, name, kind, complaints_url, help_phone, manage_url'),
+    supabase.from('financing_applications_protected').select('*')
+      .in('state', ['submitted', 'pending', 'referred', 'approved']).order('created_at', { ascending: false }),
   ]) as Res[]
   if (plans.error && isMissing(plans.error, plans.status)) return { available: false, plans: [], instalments: [], providers: [] }
-  const errs = [plans, inst, prov].filter(r => r.error).map(r => msg(r.error))
+  const errs = [plans, inst, prov, open].filter(r => r.error).map(r => msg(r.error))
   return {
     available: true,
+    open: ((open.data ?? []) as Record<string, unknown>[]).map(toApp),
     plans: ((plans.data ?? []) as Record<string, unknown>[]).map(toPlan),
     instalments: ((inst.data ?? []) as Instalment[]).map(i => ({ ...i, amount: Number(i.amount) })),
     providers: (prov.data ?? []) as Provider[],
@@ -197,7 +211,7 @@ export async function loadFinancingBook(): Promise<FinancingBook> {
     supabase.from('financing_connections').select('*').order('id'),
     supabase.from('financing_products').select('*').order('market').order('term_months'),
     supabase.from('financing_applications_protected').select('*').order('created_at', { ascending: false }).limit(500),
-    supabase.from('financing_plans').select('*').order('created_at', { ascending: false }).limit(500),
+    supabase.from('financing_plans').select(PLAN_COLUMNS).order('created_at', { ascending: false }).limit(500),
     supabase.from('financing_outbox').select('*').order('created_at', { ascending: false }).limit(300),
     supabase.from('financing_events').select('id, provider_id, market, event_id, type, received_at, application_ref, state, error, duplicates').order('received_at', { ascending: false }).limit(300),
     supabase.from('financing_payouts').select('*').order('paid_on', { ascending: false }).limit(200),
@@ -233,4 +247,9 @@ export const simulateDecision = (id: string, decision: 'approve' | 'decline') =>
 export const retryEvent = (id: number, action: 'retry' | 'ignore', reason?: string) => call('retry_financing_event', { p_event: id, p_action: action, p_reason: reason ?? null })
 export const retryCall = (id: string, action: 'retry' | 'drop', reason?: string) => call('retry_financing_call', { p_outbox: id, p_action: action, p_reason: reason ?? null })
 export const acceptDifference = (line: string, note: string) => call('accept_payout_difference', { p_line: line, p_note: note })
+/** Cancel an open application (the buyer leaves it): closes its payment, which closes the application. */
+export async function cancelApplication(attemptId: string): Promise<Done> {
+  const r = await supabase.rpc('settle_payment_attempt', { p_attempt: attemptId, p_outcome: 'cancelled' }) as Res
+  return r.error ? { ok: false, reason: msg(r.error) } : { ok: true }
+}
 export const recordPayout = (p: Record<string, unknown>) => call('record_financing_payout', { p })

@@ -8,7 +8,7 @@
 // stored. Sandbox connections are answered inside the database and are never
 // in the queue this reads.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4'
-import { adapterFor, secretNames } from '../_shared/financing/adapter.ts'
+import { adapterFor, safeEqual, secretNames } from '../_shared/financing/adapter.ts'
 import type { CallKind } from '../_shared/financing/adapter.ts'
 
 interface Due {
@@ -18,7 +18,7 @@ interface Due {
 
 Deno.serve(async (req: Request) => {
   const expected = Deno.env.get('FINANCING_DISPATCH_SECRET')
-  if (!expected || req.headers.get('x-dispatch-secret') !== expected) {
+  if (!expected || !safeEqual(req.headers.get('x-dispatch-secret') ?? '', expected)) {
     return new Response('Forbidden', { status: 403 })
   }
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {

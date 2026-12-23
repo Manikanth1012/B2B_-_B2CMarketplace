@@ -13,9 +13,15 @@ import type { FinancingBook } from '../../lib/financingRepo'
 
 const book = (): FinancingBook => ({
   available: true,
-  providers: [{ id: 'sandbox', name: 'Aventa Sandbox Financier', kind: 'sandbox', complaints_url: null, help_phone: null, manage_url: null }],
+  providers: [
+    { id: 'sandbox', name: 'Aventa Sandbox Financier', kind: 'sandbox', complaints_url: null, help_phone: null, manage_url: null },
+    { id: 'acme', name: 'Acme Finance', kind: 'live', complaints_url: null, help_phone: null, manage_url: null },
+  ],
   connections: [{ id: 'sandbox-IN', provider_id: 'sandbox', market: 'IN', mode: 'sandbox', status: 'untested', endpoint: 'sandbox://in-database',
     merchant_id: null, auth_method: 'none', secret_hint: null, webhook_secret_hint: null, funding_days: 5, last_test_at: null,
+    last_test_ok: null, last_test_note: null, last_error: null, paused_at: null, pause_reason: null },
+    { id: 'acme-IN', provider_id: 'acme', market: 'IN', mode: 'sandbox', status: 'untested', endpoint: 'https://acme.example',
+    merchant_id: 'M1', auth_method: 'api_key', secret_hint: '••••ab12', webhook_secret_hint: null, funding_days: 5, last_test_at: null,
     last_test_ok: null, last_test_note: null, last_error: null, paused_at: null, pause_reason: null }],
   products: [
     { id: 'p12', provider_id: 'sandbox', market: 'IN', currency: 'INR', term_months: 12, interest_rate_pct: 15.24, apr_pct: 16, upfront_fee: 199,
@@ -48,14 +54,37 @@ const book = (): FinancingBook => ({
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 describe('Operator › Financing', () => {
-  it('Connections: Go live waits for a passing test; Test calls the database', async () => {
+  it('Connections: Go live waits for a passing test, the sandbox never goes live, Test calls the database', async () => {
     repo.loadFinancingBook.mockResolvedValue(book())
     repo.testConnection.mockResolvedValue({ ok: true })
     render(<OperatorFinancing />)
-    expect(await screen.findByText('Not tested')).toBeTruthy()
-    expect((screen.getByRole('button', { name: 'Go live' }) as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: 'Test' }))
+    expect((await screen.findAllByText('Not tested')).length).toBe(2)
+    const goLive = screen.getAllByRole('button', { name: 'Go live' })
+    expect(goLive).toHaveLength(1)
+    expect((goLive[0] as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Test' })[0])
     await vi.waitFor(() => expect(repo.testConnection).toHaveBeenCalledWith('sandbox-IN'))
+  })
+
+  it('Reconciliation: records a payout a financier sent by statement, with a reference and a memo', async () => {
+    repo.loadFinancingBook.mockResolvedValue(book())
+    repo.recordPayout.mockResolvedValue({ ok: true })
+    render(<OperatorFinancing />)
+    fireEvent.click(await screen.findByRole('tab', { name: /Reconciliation/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Record payout' }))
+    const record = screen.getByRole('button', { name: 'Record' }) as HTMLButtonElement
+    expect(record.disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText(/Bank reference/), { target: { value: 'STMT-77' } })
+    fireEvent.change(screen.getByLabelText(/Memo/), { target: { value: 'December statement' } })
+    fireEvent.change(screen.getByLabelText(/Line 1: application/), { target: { value: 'FA-A' } })
+    fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: '18800' } })
+    fireEvent.change(screen.getByLabelText(/^Discount/), { target: { value: '1200' } })
+    expect(record.disabled).toBe(false)
+    fireEvent.click(record)
+    await vi.waitFor(() => expect(repo.recordPayout).toHaveBeenCalledWith(expect.objectContaining({
+      provider_id: 'sandbox', market: 'IN', bank_ref: 'STMT-77', memo: 'December statement',
+      lines: [{ application_ref: 'FA-A', kind: 'funding', amount: 18800, discount: 1200 }],
+    })))
   })
 
   it('Rate card: shows the APR check, and a row that does not match is not offered', async () => {

@@ -657,25 +657,25 @@ select v.id, 'sandbox', v.market, mk.currency, v.term, v.rate, v.apr, v.fee, 0,
     ('sandbox-IN-6',  'IN',  6,  0.000,  0.00,   0.00, 6.00, 'marketplace', 5000.00, 200000.00, 50000.00,
      'Representative example: 50,000 over 6 months at 0% APR is 6 payments of 8,333.33 (the last 8,333.35). Total payable 50,000. Interest paid by Aventa.'),
     ('sandbox-IN-12', 'IN', 12, 15.240, 16.00, 199.00, 2.00, 'buyer',       5000.00, 200000.00, 50000.00,
-     'Representative example: 50,000 over 12 months at 15.24% a year, with a 199 fee, is 12 payments of 4,518.58. Total payable 54,421.96. Representative APR 16.0%.'),
+     'Representative example: 50,000 over 12 months at 15.24% a year, with a 199 fee, is 12 payments of 4,518.58. Total payable 54,421.96. Representative APR (nominal) 16.0%.'),
     ('sandbox-IN-24', 'IN', 24, 17.590, 18.00, 199.00, 2.00, 'buyer',       5000.00, 200000.00, 50000.00,
-     'Representative example: 50,000 over 24 months at 17.59% a year, with a 199 fee, is 24 payments of 2,486.31. Total payable 59,870.44. Representative APR 18.0%.'),
+     'Representative example: 50,000 over 24 months at 17.59% a year, with a 199 fee, is 24 payments of 2,486.31. Total payable 59,870.44. Representative APR (nominal) 18.0%.'),
     ('sandbox-AE-3',  'AE',  3,  0.000,  0.00,   0.00, 4.00, 'promotion',    500.00,  15000.00,  5000.00,
      'Representative example: 5,000 over 3 months at 0% APR is 3 payments of 1,666.67 (the last 1,666.66). Total payable 5,000. Launch offer.'),
     ('sandbox-AE-6',  'AE',  6,  0.000,  0.00,   0.00, 6.00, 'marketplace',  500.00,  15000.00,  5000.00,
      'Representative example: 5,000 over 6 months at 0% APR is 6 payments of 833.33 (the last 833.35). Total payable 5,000. Interest paid by Aventa.'),
     ('sandbox-AE-12', 'AE', 12, 15.650, 16.00,   9.00, 2.00, 'buyer',        500.00,  15000.00,  5000.00,
-     'Representative example: 5,000 over 12 months at 15.65% a year, with a 9 fee, is 12 payments of 452.83. Total payable 5,442.96. Representative APR 16.0%.'),
+     'Representative example: 5,000 over 12 months at 15.65% a year, with a 9 fee, is 12 payments of 452.83. Total payable 5,442.96. Representative APR (nominal) 16.0%.'),
     ('sandbox-AE-24', 'AE', 24, 17.810, 18.00,   9.00, 2.00, 'buyer',        500.00,  15000.00,  5000.00,
-     'Representative example: 5,000 over 24 months at 17.81% a year, with a 9 fee, is 24 payments of 249.16. Total payable 5,988.84. Representative APR 18.0%.'),
+     'Representative example: 5,000 over 24 months at 17.81% a year, with a 9 fee, is 24 payments of 249.16. Total payable 5,988.84. Representative APR (nominal) 18.0%.'),
     ('sandbox-KE-3',  'KE',  3,  0.000,  0.00,   0.00, 4.00, 'promotion',   5000.00, 300000.00, 50000.00,
      'Representative example: 50,000 over 3 months at 0% APR is 3 payments of 16,666.67 (the last 16,666.66). Total payable 50,000. Launch offer.'),
     ('sandbox-KE-6',  'KE',  6,  0.000,  0.00,   0.00, 6.00, 'marketplace', 5000.00, 300000.00, 50000.00,
      'Representative example: 50,000 over 6 months at 0% APR is 6 payments of 8,333.33 (the last 8,333.35). Total payable 50,000. Interest paid by Aventa.'),
     ('sandbox-KE-12', 'KE', 12, 14.850, 16.00, 299.00, 2.00, 'buyer',       5000.00, 300000.00, 50000.00,
-     'Representative example: 50,000 over 12 months at 14.85% a year, with a 299 fee, is 12 payments of 4,509.38. Total payable 54,411.56. Representative APR 16.0%.'),
+     'Representative example: 50,000 over 12 months at 14.85% a year, with a 299 fee, is 12 payments of 4,509.38. Total payable 54,411.56. Representative APR (nominal) 16.0%.'),
     ('sandbox-KE-24', 'KE', 24, 17.380, 18.00, 299.00, 2.00, 'buyer',       5000.00, 300000.00, 50000.00,
-     'Representative example: 50,000 over 24 months at 17.38% a year, with a 299 fee, is 24 payments of 2,481.25. Total payable 59,849.00. Representative APR 18.0%.')
+     'Representative example: 50,000 over 24 months at 17.38% a year, with a 299 fee, is 24 payments of 2,481.25. Total payable 59,849.00. Representative APR (nominal) 18.0%.')
   ) as v(id, market, term, rate, apr, fee, disc, funded, lo, hi, rep, example)
   join public.markets mk on mk.code = v.market
 on conflict (id) do nothing;
@@ -799,8 +799,9 @@ grant execute on function public.financing_retry_delay(integer) to authenticated
 
 /* The plan's figures: the annuity at the nominal rate, rounded to cents, the
    fees added, and an exact figure at 0% (the last instalment takes the
-   rounding). APR: twelve times the monthly rate at which the payments are
-   worth the credit (price less the upfront fee). Mirrored by
+   rounding). APR, labelled nominal everywhere it is shown: twelve times the
+   monthly rate at which the payments are worth the credit (price less the
+   upfront fee). Not the effective annual rate (1 + i)^12 - 1. Mirrored by
    src/lib/financing.ts (financingQuote). */
 create or replace function public.financing_quote_for(p_amount numeric, p_term integer, p_rate numeric,
                                                       p_upfront numeric, p_monthly_fee numeric)
@@ -3851,7 +3852,7 @@ begin
         jsonb_build_object('kind', 'prose', 'heading', 'What is sent',
           'text', 'Only after you tick the consent box: your name, email, mobile and delivery city, and the order''s lines and amount. Identity documents and income are given on the financier''s own page.'),
         jsonb_build_object('kind', 'prose', 'heading', 'The figures',
-          'text', 'Checkout shows the APR, the monthly amount, the total payable, the cost of credit, any fees, the term and a representative example before you apply. The financier confirms the binding figures before you accept. The cooling-off days are shown on your plan.'),
+          'text', 'Checkout shows the APR (nominal: twelve times the monthly rate, fees included), the monthly amount, the total payable, the cost of credit, any fees, the term and a representative example before you apply. The financier confirms the binding figures before you accept. The cooling-off days are shown on your plan.'),
         jsonb_build_object('kind', 'prose', 'heading', 'The demonstration',
           'text', 'On this site the financier is a simulated sandbox: no credit is given, and no credit check is made.')),
       'published', n, array['consumer'], '', array[]::text[]);

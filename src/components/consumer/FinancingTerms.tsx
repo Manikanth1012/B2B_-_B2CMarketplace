@@ -38,7 +38,7 @@ export function FinancingTerms({ rows, amount, fmt, chosen, onChoose }: {
                 <span className="c-text-xs c-text-muted">{fundedByLine(r)}</span>
               </div>
               <dl className="co-term__facts">
-                <div><dt>APR</dt><dd>{q.apr.toFixed(1)}%</dd></div>
+                <div><dt>APR (nominal)</dt><dd>{q.apr.toFixed(1)}%</dd></div>
                 <div><dt>Total payable</dt><dd>{fmt(q.total_payable)}</dd></div>
                 <div><dt>Cost of credit</dt><dd>{fmt(q.cost_of_credit)}</dd></div>
                 <div><dt>Fees</dt><dd>{fees}</dd></div>

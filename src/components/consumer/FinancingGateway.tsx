@@ -123,7 +123,7 @@ export function FinancingGateway({ attempt, term, money, onSettled }: {
               {quote && (
                 <div className="pgw-facts">
                   <div className="pgw-fact"><span className="c-text-muted">Monthly</span><span className="c-w-600">{money(quote.monthly)}</span></div>
-                  <div className="pgw-fact"><span className="c-text-muted">APR</span><span className="c-w-600">{quote.apr.toFixed(1)}%</span></div>
+                  <div className="pgw-fact"><span className="c-text-muted">APR (nominal)</span><span className="c-w-600">{quote.apr.toFixed(1)}%</span></div>
                   <div className="pgw-fact"><span className="c-text-muted">Total payable</span><span className="c-w-600">{money(quote.total_payable)}</span></div>
                   <div className="pgw-fact"><span className="c-text-muted">Term</span><span className="c-w-600">{term.term_months} months</span></div>
                 </div>
@@ -151,7 +151,15 @@ export function FinancingGateway({ attempt, term, money, onSettled }: {
           )}
 
           {app?.state === 'referred' && (
-            <Callout tone="warning" title="Referred">{referralText(provider, hhmm(app.hold_until))}</Callout>
+            <>
+              <Callout tone="warning" title="Referred">{referralText(provider, hhmm(app.hold_until))}</Callout>
+              <div className="pgw-note">You can leave this page: their decision arrives in your notifications and in My account, Plans.</div>
+              <Btn variant="secondary" size="sm" disabled={busy} onClick={() => void leave('cancelled', null)}>Cancel the application and pay another way</Btn>
+            </>
+          )}
+
+          {app && !term.sandbox && app.redirect_url && ['submitted', 'pending'].includes(app.state) && (
+            <a className="c-btn c-btn--primary" href={app.redirect_url} target="_blank" rel="noreferrer">Open {provider}&rsquo;s application page</a>
           )}
 
           {app?.state === 'approved' && offer && (
@@ -161,7 +169,7 @@ export function FinancingGateway({ attempt, term, money, onSettled }: {
               </Callout>
               <div className="pgw-facts">
                 <div className="pgw-fact"><span className="c-text-muted">Monthly{differs('monthly') ? ' (changed)' : ''}</span><span className="c-w-600">{money(Number(offer.monthly))}</span></div>
-                <div className="pgw-fact"><span className="c-text-muted">APR{differs('apr') ? ' (changed)' : ''}</span><span className="c-w-600">{Number(offer.apr).toFixed(1)}%</span></div>
+                <div className="pgw-fact"><span className="c-text-muted">APR (nominal){differs('apr') ? ' (changed)' : ''}</span><span className="c-w-600">{Number(offer.apr).toFixed(1)}%</span></div>
                 <div className="pgw-fact"><span className="c-text-muted">Total payable{differs('total_payable') ? ' (changed)' : ''}</span><span className="c-w-600">{money(Number(offer.total_payable))}</span></div>
                 <div className="pgw-fact"><span className="c-text-muted">Term</span><span className="c-w-600">{Number(offer.term ?? app.term_months)} months</span></div>
                 {app.offer_expires_at && <div className="pgw-fact"><span className="c-text-muted">Offer valid until</span><span className="c-w-600">{hhmm(app.offer_expires_at)}</span></div>}

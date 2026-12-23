@@ -31,10 +31,10 @@ import { StockFlag } from './StockFlag'
 import { heldRefs } from '../lib/riskRepo'
 import { HELD_FOR_BUYER } from '../lib/risk'
 import { lineFlag, blockedSentence, stockBlock } from '../lib/baskets'
-import { basketProblem, prescreenProblem, termsFor } from '../lib/financing'
+import { devicePlanProblem as devicePlanFor, termsFor } from '../lib/financing'
 import type { RateCardRow, Prescreen } from '../lib/financing'
 import { loadRateCard, prescreen as runPrescreen } from '../lib/financingRepo'
-import { FinancingTerms } from './consumer/FinancingTerms'
+import { DevicePlanChoice } from './consumer/DevicePlanChoice'
 import { FinancingGateway } from './consumer/FinancingGateway'
 
 /* One icon per rail, so the list reads at a glance rather than as six identical
@@ -201,14 +201,9 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
   }, [marketCode, financingOffered, total])
   const deviceTerms = termsFor(total, rateCard ?? [])
   /* Why a device plan cannot be chosen for this basket, or null. */
-  const devicePlanProblem = (): string | null => {
-    const basket = basketProblem(cartItems.map(i => ({ category_id: i.product?.category_id, model: i.product?.model })),
-      rateCard?.[0]?.category_ids ?? ['device'])
-    if (basket) return basket
-    if (rateCard && rateCard.length > 0 && deviceTerms.length === 0) return 'No device plan covers this amount. Pay another way.'
-    if (!rateCard || rateCard.length === 0) return 'Device plans are not available right now. Pay another way.'
-    return prescreenProblem(screened)
-  }
+  const planLines = cartItems.map(i => ({ category_id: i.product?.category_id, model: i.product?.model }))
+  const devicePlanProblem = (): string | null =>
+    devicePlanFor({ lines: planLines, rateCard, amount: total, screened })
   const chosenTerm = deviceTerms.find(t => t.id === planTerm) ?? null
   const baseHandoff = canHandOff({ amount: total, method, offers, recurring, fmt })
   const handoff = method?.kind === 'financing'
@@ -610,8 +605,9 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
 
                 {/* The device plan's terms, with every figure up front (spec 36).
                     Outside the option row, which is a button. */}
-                {method?.kind === 'financing' && !devicePlanProblem() && (
-                  <FinancingTerms rows={deviceTerms} amount={total} fmt={fmt} chosen={planTerm} onChoose={setPlanTerm} />
+                {method?.kind === 'financing' && (
+                  <DevicePlanChoice lines={planLines} rateCard={rateCard} amount={total} screened={screened}
+                    fmt={fmt} chosen={planTerm} onChoose={setPlanTerm} />
                 )}
 
                 {/* What is about to happen, before it happens. A shopper thrown

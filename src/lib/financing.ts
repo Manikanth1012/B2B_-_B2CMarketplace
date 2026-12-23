@@ -277,3 +277,26 @@ export function canGoLive(c: { last_test_ok: boolean | null; mode: string; pause
 export function retryDelayMinutes(failures: number): number | null {
   return ([1, 5, 30, 120, 720][failures - 1]) ?? null
 }
+
+/* ---------------------------------------------------- the checkout row -- */
+
+export const NOT_AVAILABLE = 'Device plans are not available right now. Pay another way.'
+export const NO_TERM_COVERS = 'No device plan covers this amount. Pay another way.'
+
+/**
+ * Why the device-plan row is disabled for this basket, or null: the basket
+ * first (devices only), then the rate card (none before the migration, or
+ * none in force), then the amount, then the pre-screen.
+ */
+export function devicePlanProblem({ lines, rateCard, amount, screened }: {
+  lines: readonly { category_id?: string | null; model?: string | null }[]
+  rateCard: readonly RateCardRow[] | null
+  amount: number
+  screened: Prescreen | null
+}): string | null {
+  const basket = basketProblem(lines, rateCard?.[0]?.category_ids ?? ['device'])
+  if (basket) return basket
+  if (!rateCard || rateCard.length === 0) return NOT_AVAILABLE
+  if (termsFor(amount, rateCard).length === 0) return NO_TERM_COVERS
+  return prescreenProblem(screened)
+}

@@ -11,14 +11,19 @@ import { Drawer } from '../ui/Drawer'
 import { Tabs } from '../ui/Tabs'
 import { Callout } from '../OnboardingJourney'
 import { Fact } from '../enterprise/teamPieces'
-import { planStatus, arrearsText, reportedLine } from '../../lib/financing'
-import { loadMyPlans, requestPayoff } from '../../lib/financingRepo'
-import type { PlanBook, FinancingPlan } from '../../lib/financingRepo'
+import { PageLoading } from '../ui/PageLoading'
+import { planStatus, applicationStatus, arrearsText, reportedLine, referralText } from '../../lib/financing'
+import { loadMyPlans, requestPayoff, acceptOffer, cancelApplication } from '../../lib/financingRepo'
+import type { PlanBook, FinancingPlan, FinancingApplication } from '../../lib/financingRepo'
 
 const money = (n: number | null | undefined, cur: string) =>
   n == null ? '—' : `${cur} ${Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
-export function FinancingPlans({ load = loadMyPlans }: { load?: () => Promise<PlanBook> }) {
+export function FinancingPlans({ load = loadMyPlans, accept = acceptOffer, cancel = cancelApplication }: {
+  load?: () => Promise<PlanBook>
+  accept?: typeof acceptOffer
+  cancel?: typeof cancelApplication
+}) {
   const [book, setBook] = useState<PlanBook | null>(null)
   const [open, setOpen] = useState<string | null>(null)
   const [tab, setTab] = useState('schedule')
@@ -27,7 +32,7 @@ export function FinancingPlans({ load = loadMyPlans }: { load?: () => Promise<Pl
   const refresh = () => load().then(setBook)
   useEffect(() => { void refresh() }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!book) return <div className="c-spinner-block--sm"><div className="spinner c-auto-x" /></div>
+  if (!book) return <PageLoading label="Loading your device plans…" />
   if (!book.available) {
     return (
       <SectionCard title="Device plans">
@@ -36,8 +41,26 @@ export function FinancingPlans({ load = loadMyPlans }: { load?: () => Promise<Pl
     )
   }
 
-  const providerOf = (p: FinancingPlan) => book.providers.find(x => x.id === p.provider_id)
-  const name = (p: FinancingPlan) => providerOf(p)?.name ?? p.provider_id
+  const providerOf = (p: { provider_id: string }) => book.providers.find(x => x.id === p.provider_id)
+  const name = (p: { provider_id: string }) => providerOf(p)?.name ?? p.provider_id
+  const openApps = book.open ?? []
+
+  const acceptApp = async (a: FinancingApplication) => {
+    setBusy(true)
+    const r = await accept(a.id)
+    setBusy(false)
+    if (!r.ok) { toast(r.reason, 'error'); return }
+    toast(`Accepted: your plan with ${name(a)} starts when the device is delivered`)
+    await refresh()
+  }
+  const cancelApp = async (a: FinancingApplication) => {
+    setBusy(true)
+    const r = await cancel(a.attempt_id)
+    setBusy(false)
+    if (!r.ok) { toast(r.reason, 'error'); return }
+    toast('Application cancelled. Nothing was charged.')
+    await refresh()
+  }
   const plan = book.plans.find(p => p.id === open) ?? null
   const schedule = plan ? book.instalments.filter(i => i.plan_id === plan.id) : []
 
@@ -51,15 +74,44 @@ export function FinancingPlans({ load = loadMyPlans }: { load?: () => Promise<Pl
   }
 
   return (
-    <div className="c-vstack">
-      <SectionCard title="Device plans" subtitle="Plans you pay monthly to a financier. The financier is the lender; Aventa was paid in full.">
+    <div className="c-stack">
+      {openApps.length > 0 && (
+        <SectionCard title="Applications" subtitle="Waiting on the financier, or approved with an offer to accept.">
+          <div className="c-stack">
+            {openApps.map(a => {
+              const st = applicationStatus(a.state)
+              const offer = (a.offer ?? {}) as { monthly?: number; apr?: number; total_payable?: number }
+              return (
+                <div key={a.id} className="c-stack">
+                  <div className="c-flex c-gap-2">
+                    <StatusBadge tone={st.tone}>{st.label}</StatusBadge>
+                    <span className="c-text-sm">{name(a)} · {money(a.amount, a.currency)} over {a.term_months} months</span>
+                  </div>
+                  {a.state === 'referred' && <Callout tone="info">{referralText(name(a), fmtDateTime(a.hold_until))}</Callout>}
+                  {a.state === 'approved' && (
+                    <Callout tone="success" title={`${name(a)} approved your plan`}>
+                      {money(Number(offer.monthly ?? 0), a.currency)} a month, APR (nominal) {Number(offer.apr ?? 0).toFixed(1)}%, total payable {money(Number(offer.total_payable ?? a.amount), a.currency)}.
+                      {a.offer_expires_at ? ` The offer is valid until ${fmtDateTime(a.offer_expires_at)}.` : ''}
+                    </Callout>
+                  )}
+                  <div className="c-flex c-gap-2">
+                    {a.state === 'approved' && <Btn loading={busy} onClick={() => void acceptApp(a)}>Accept {name(a)}&rsquo;s offer</Btn>}
+                    <Btn variant="secondary" disabled={busy} onClick={() => void cancelApp(a)}>Cancel the application</Btn>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </SectionCard>
+      )}
+      <SectionCard title="Device plans" subtitle="Plans you pay monthly to a financier. The financier is the lender; Aventa is paid by the financier.">
         {book.error && <Callout tone="warning">{book.error}</Callout>}
         {book.plans.length === 0 ? <EmptyState message="You have no device plans." /> : (
           <Table headers={['Device order', 'Financier', 'Term', { label: 'Monthly', align: 'right' }, 'Status', 'Next payment']}>
             {book.plans.map(p => {
               const s = planStatus(p.state)
               return (
-                <TableRow key={p.id} onClick={() => { setOpen(p.id); setTab('schedule') }} style={{ cursor: 'pointer' }}>
+                <TableRow key={p.id} onClick={() => { setOpen(p.id); setTab('schedule') }}>
                   <Td kind="id">{p.order_refs.join(', ') || p.id}</Td>
                   <Td kind="text">{name(p)}{providerOf(p)?.kind === 'sandbox' ? ' (sandbox)' : ''}</Td>
                   <Td kind="text">{p.term_months} months</Td>
@@ -86,7 +138,7 @@ export function FinancingPlans({ load = loadMyPlans }: { load?: () => Promise<Pl
           </div>
         )}>
         {plan && (
-          <div className="c-vstack">
+          <div className="c-stack">
             {providerOf(plan)?.kind === 'sandbox' && <StatusBadge tone="warning">Sandbox: simulated financier</StatusBadge>}
             {plan.state === 'in_arrears' && plan.arrears_amount != null && (
               <Callout tone="warning" title="Missed payment">
@@ -96,6 +148,7 @@ export function FinancingPlans({ load = loadMyPlans }: { load?: () => Promise<Pl
             {plan.payoff_amount != null && (
               <Callout tone="info" title="Pay-off quote">
                 {name(plan)} quotes {money(plan.payoff_amount, plan.currency)} to pay off, valid until {fmtDate(plan.payoff_valid_until)}. Pay {name(plan)} to settle; the plan closes when they say so.
+                {(plan.manage_url ?? providerOf(plan)?.manage_url) && <> <a href={plan.manage_url ?? providerOf(plan)?.manage_url ?? '#'} target="_blank" rel="noreferrer">Pay {name(plan)}</a></>}
               </Callout>
             )}
             <KpiRow>
@@ -120,8 +173,8 @@ export function FinancingPlans({ load = loadMyPlans }: { load?: () => Promise<Pl
                 </Table>
               ))}
             {tab === 'facts' && (
-              <div className="c-vstack">
-                <Fact label="APR" value={`${plan.apr_pct.toFixed(1)}%`} />
+              <div className="c-stack">
+                <Fact label="APR (nominal)" value={`${plan.apr_pct.toFixed(1)}%`} />
                 <Fact label="Total payable" value={money(plan.total_payable, plan.currency)} />
                 <Fact label="Price" value={money(plan.principal, plan.currency)} />
                 <Fact label="Cooling-off ends" value={plan.cooling_off_ends ? fmtDate(plan.cooling_off_ends) : 'From delivery'} />
