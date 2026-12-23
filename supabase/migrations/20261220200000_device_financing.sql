@@ -2,8 +2,9 @@
  * Device financing through third-party financiers.
  *
  * Spec 36 (docs/superpowers/specs/2026-12-23-device-financing-design.md).
- * Applies after 20261219200000 (the latest migration on main when this was
- * rebased: spec 32's usage billing and the holdback enforcement). Built before escrow (spec 33) and reseller sales (spec 35), so it
+ * Applies after 20261220100000 (the latest migration on main when this was
+ * rebased: the ledger gap, after spec 32's usage billing and the holdback
+ * enforcement). None of them replaces a function this file copies. Built before escrow (spec 33) and reseller sales (spec 35), so it
  * depends on neither: there is no preflight on them, the `financing` job sits
  * just before `settlements`, and GL 1150 and 5050 are reserved here (spec 35
  * keeps 5040).
@@ -1536,7 +1537,10 @@ begin
     if p_state = 'expired' and v_a.provider_ref is not null then
       v_ob := public.financing_enqueue(v_a.id, 'cancel');
     end if;
-    if p_state = 'expired' then
+    /* The basket goes with an expired or cancelled application (from the
+       Plans tab nobody else removes it); the nightly sweep retries one
+       whose release was refused. */
+    if p_state in ('expired', 'cancelled') then
       begin
         v_n := public.financing_release_orders(v_a.payment_ref);
       exception when others then

@@ -33,7 +33,7 @@ const norm = (s: string) => s.replace(/<<\w+>>/g, '').replace(/\bend \w+ \$(func
 describe('device financing, as a migration', () => {
   it('sorts after the latest migration on main', () => {
     const files = readdirSync(dir).filter(f => f.endsWith('.sql')).sort()
-    expect(files.indexOf(FILE)).toBeGreaterThan(files.indexOf('20261219200000_holdback_and_minimum_payout_withhold.sql'))
+    expect(files.indexOf(FILE)).toBeGreaterThan(files.indexOf('20261220100000_reverse_charge_and_exempt_in_the_ledger.sql'))
   })
 
   it('is one transaction that checks itself last, rolled back with ZZ999, and reloads the API', () => {
