@@ -142,14 +142,20 @@ describe('filterNights', () => {
   ]
   const all = { from: '', to: '', job: 'all', status: 'all' as const }
 
-  it('lists the fourteen jobs run_nightly runs, reminders first, tax-rules then usage before invoices, financing before settlements', () => {
-    expect(JOB_NAMES).toHaveLength(14)
+  it('lists the fifteen jobs run_nightly runs, reminders first, tax-rules then usage before invoices, protection after risk, financing before settlements', () => {
+    expect(JOB_NAMES).toHaveLength(15)
     expect(JOB_NAMES[0]).toBe('reminders')
     expect(JOB_NAMES[1]).toBe('agreements')
     expect(JOB_NAMES.indexOf('tax-rules')).toBe(JOB_NAMES.indexOf('usage') - 1)
     expect(JOB_NAMES.indexOf('usage')).toBe(JOB_NAMES.indexOf('invoices') - 1)
-    expect(JOB_NAMES[13]).toBe('settlements')
+    expect(JOB_NAMES[14]).toBe('settlements')
     expect(JOB_NAMES.indexOf('financing')).toBe(JOB_NAMES.indexOf('settlements') - 1)
+    expect(JOB_NAMES.indexOf('risk')).toBe(JOB_NAMES.indexOf('protection') - 1)
+  })
+  it('protection', () => {
+    expect(summarise('protection', { released: 3, closed: 1, reminded: 0, faults: 0 })).toBe('3 protections released, 1 closed')
+    expect(summarise('protection', { released: 1, closed: 0, reminded: 2, faults: 0 })).toBe('1 protection released, 2 buyers reminded')
+    expect(summarise('protection', { released: 0, closed: 0, reminded: 0, faults: 0 })).toBe('No protections due')
   })
   it('usage', () => {
     expect(summarise('usage', { rated: 2, restated: 0, adjustments: 1, skipped: [] })).toBe('2 meters rated, 1 adjustment')
