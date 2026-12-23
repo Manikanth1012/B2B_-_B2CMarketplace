@@ -4,7 +4,7 @@
    invoices and requisitions. Three reuse a task 1 function through `rpc`, with
    the filters a seller or a buyer has no use for (seller, account, market)
    left out. */
-import { RECEIVABLES_AGEING, REFUNDS_DISPUTES, SETTLEMENTS } from './finance'
+import { RECEIVABLES_AGEING, REFUNDS_DISPUTES, SETTLEMENTS, USAGE } from './finance'
 import type { ReportDef } from './types'
 
 const opts = (...values: string[]) => values.map(v => ({ value: v, label: v.replace(/[_-]/g, ' ') }))
@@ -88,7 +88,14 @@ export const FULFILMENT_TIMES: ReportDef = {
   chart: { type: 'column', label: 'month', value: 'parts', title: 'Parts by month' },
 }
 
-export const SELLER_REPORTS: readonly ReportDef[] = [SALES_BY_CATEGORY, SELLER_SETTLEMENTS, SELLER_REFUNDS_DISPUTES, FULFILMENT_TIMES]
+/* Spec 32: the usage report, your own subscriptions only. */
+export const SELLER_USAGE: ReportDef = {
+  ...USAGE, id: 'seller_usage', rpc: 'report_usage', section: 'sales', personas: ['partner'],
+  answers: 'What your metered subscriptions used each month, what was billable and charged, and whether it is invoiced.',
+  filters: notSeller(USAGE),
+}
+
+export const SELLER_REPORTS: readonly ReportDef[] = [SALES_BY_CATEGORY, SELLER_SETTLEMENTS, SELLER_REFUNDS_DISPUTES, FULFILMENT_TIMES, SELLER_USAGE]
 
 /* ------------------------------------------------------- the business -- */
 
@@ -163,4 +170,12 @@ export const REQUISITION_APPROVALS: ReportDef = {
   chart: { type: 'column', label: 'month', value: 'requisitions', title: 'Requisitions by month' },
 }
 
-export const BUSINESS_REPORTS: readonly ReportDef[] = [SPEND_AGAINST_BUDGET, BUSINESS_AGEING, REQUISITION_APPROVALS]
+/* Spec 32: usage on the subscriptions your units can read. */
+export const BUSINESS_USAGE: ReportDef = {
+  ...USAGE, id: 'business_usage', rpc: 'report_usage', section: 'spend', personas: ['enterprise'],
+  answers: 'What your metered subscriptions used each month, what was included and billable, and what it was charged.',
+  filters: ['dateRange', 'currency', 'status'],
+  columns: USAGE.columns.filter(c => c.key !== 'account'),
+}
+
+export const BUSINESS_REPORTS: readonly ReportDef[] = [SPEND_AGAINST_BUDGET, BUSINESS_AGEING, REQUISITION_APPROVALS, BUSINESS_USAGE]

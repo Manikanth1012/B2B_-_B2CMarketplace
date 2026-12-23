@@ -196,6 +196,38 @@ export const EINVOICE_CLEARANCE: ReportDef = {
   chart: { type: 'bar', label: 'status', value: 'documents', title: 'Documents by clearance status' },
 }
 
+/* Spec 32: usage charges by month, account, subscription, meter and seller
+   (report_usage, SECURITY INVOKER: RLS decides the rows). */
+export const USAGE: ReportDef = {
+  id: 'usage',
+  title: 'Usage billing',
+  answers: 'What metered subscriptions used each month, what was included and billable, what it was charged, and whether it is invoiced.',
+  note: 'Quantity is the month as last rated; amount is every charge for it, adjustments included.',
+  section: 'finance',
+  personas: ['operator'],
+  filters: ['dateRange', 'currency', 'seller', 'status'],
+  statusLabel: 'Invoiced',
+  statuses: [{ value: 'invoiced', label: 'invoiced' }, { value: 'pending', label: 'pending' }],
+  columns: [
+    { key: 'month', label: 'Month', kind: 'month' },
+    { key: 'account', label: 'Account', kind: 'text' },
+    { key: 'subscription', label: 'Subscription', kind: 'text' },
+    { key: 'meter', label: 'Meter', kind: 'text' },
+    { key: 'seller', label: 'Seller', kind: 'text' },
+    { key: 'currency', label: 'Currency', kind: 'id' },
+    { key: 'quantity', label: 'Used', kind: 'number' },
+    { key: 'included', label: 'Included', kind: 'number' },
+    { key: 'billable', label: 'Billable', kind: 'number' },
+    { key: 'amount', label: 'Amount', kind: 'money' },
+    { key: 'invoiced', label: 'Invoiced', kind: 'status' },
+  ],
+  kpis: [
+    { id: 'amount', label: 'Charged', key: 'amount' },
+    { id: 'pending', label: 'Not yet invoiced', key: 'amount', only: { key: 'invoiced', values: ['false'] } },
+  ],
+  chart: { type: 'column', label: 'month', value: 'amount', title: 'Usage charged by month' },
+}
+
 export const FINANCE_REPORTS: readonly ReportDef[] = [
-  REVENUE_BY_MARKET, COMMISSION_BY_SELLER, SETTLEMENTS, RECEIVABLES_AGEING, REFUNDS_DISPUTES, EINVOICE_CLEARANCE,
+  REVENUE_BY_MARKET, COMMISSION_BY_SELLER, SETTLEMENTS, RECEIVABLES_AGEING, REFUNDS_DISPUTES, EINVOICE_CLEARANCE, USAGE,
 ]

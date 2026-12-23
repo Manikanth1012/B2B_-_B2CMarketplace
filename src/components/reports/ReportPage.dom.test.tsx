@@ -223,7 +223,7 @@ describe('OperatorReports', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Reports' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Finance' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Operations' })).toBeTruthy()
-    expect(screen.getAllByRole('button', { name: /./ }).filter(b => b.className.includes('op-report__item'))).toHaveLength(10)
+    expect(screen.getAllByRole('button', { name: /./ }).filter(b => b.className.includes('op-report__item'))).toHaveLength(11)
     /* No seller or business report on the operator's list. */
     expect(screen.queryByRole('button', { name: /Spend against budget/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Fulfilment times/ })).toBeNull()

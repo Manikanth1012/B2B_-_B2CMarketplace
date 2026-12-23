@@ -2,7 +2,9 @@
 // seller's and business buyer's report sets (spec 28, task 2).
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { REPORTS } from './reports'
+import { REPORTS as ALL_REPORTS } from './reports'
+/* Up to this migration; the usage reports are spec 32's (20261219100000). */
+const REPORTS = ALL_REPORTS.filter(r => (r.rpc ?? `report_${r.id}`) !== 'report_usage')
 import { rpcOf, totalsReportOf } from './reports/framework'
 
 const dir = new URL('../../supabase/migrations/', import.meta.url)
