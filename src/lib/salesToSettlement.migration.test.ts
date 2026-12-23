@@ -34,10 +34,14 @@ describe('sales reach settlement migration', () => {
     const files = readdirSync(dir).filter(f => f.endsWith('.sql')).sort()
     expect(files.indexOf(FILE)).toBeGreaterThan(files.indexOf('20261215200000_reports.sql'))
     // nothing after it (spec 30 replaces post_settlement_line and settlement_line_unbalanced) redefines the run,
-    // except the one migration that changes it on purpose (one seller never stops the run; missed periods caught up)
-    const deliberate = '20261217200000_settlement_run_never_stops_for_one_seller.sql'
-    expect(files).toContain(deliberate)
-    for (const later of files.filter(f => f > FILE && f !== deliberate)) {
+    // except the migrations that change it on purpose (one seller never stops the run; missed periods caught up;
+    // the holdback and the minimum payout kept back)
+    const deliberate = [
+      '20261217200000_settlement_run_never_stops_for_one_seller.sql',
+      '20261219200000_holdback_and_minimum_payout_withhold.sql',
+    ]
+    for (const d of deliberate) expect(files).toContain(d)
+    for (const later of files.filter(f => f > FILE && !deliberate.includes(f))) {
       const t = readFileSync(new URL(later, dir), 'utf8').toLowerCase()
       expect(t, later).not.toMatch(/create (or replace )?function public\.run_settlements_core\(/)
       expect(t, later).not.toMatch(/create (or replace )?function public\.settle_to_date\(/)
