@@ -1396,8 +1396,22 @@ begin
   select * into v_a from public.financing_applications fa where fa.id = p_application for update;
   select * into v_pr from public.financing_providers pr where pr.id = v_a.provider_id;
 
+  /* The state and what its constraints need move in one statement: an
+     approval or acceptance keeps an offer, a decline says its category. */
+  v_cat := coalesce(p_event ->> 'decision_category', 'other');
+  if v_cat not in ('affordability', 'identity', 'credit_history', 'other') then
+    v_cat := 'other';
+  end if;
+  if p_state in ('approved', 'accepted') then
+    v_offer := coalesce(p_event -> 'offer', v_a.offer, public.financing_quote(v_a.amount, v_a.product_id));
+  else
+    v_offer := v_a.offer;
+  end if;
+
   update public.financing_applications fa
      set state = p_state,
+         offer = ma.v_offer,
+         decision_category = case when p_state = 'declined' then ma.v_cat else fa.decision_category end,
          provider_status = coalesce(p_event ->> 'provider_status', fa.provider_status),
          provider_ref = coalesce(p_event ->> 'provider_ref', fa.provider_ref),
          provider_customer_ref = coalesce(p_event ->> 'customer_ref', fa.provider_customer_ref),
@@ -1411,10 +1425,8 @@ begin
     v_n := public.financing_hold_stock(v_a.id);
 
   elsif p_state = 'approved' then
-    v_offer := coalesce(p_event -> 'offer', public.financing_quote(v_a.amount, v_a.product_id));
     update public.financing_applications fa
-       set offer = v_offer,
-           offer_expires_at = coalesce((p_event ->> 'offer_expires_at')::timestamptz, (v_offer ->> 'offer_expires_at')::timestamptz,
+       set offer_expires_at = coalesce((p_event ->> 'offer_expires_at')::timestamptz, (v_offer ->> 'offer_expires_at')::timestamptz,
                                        now() + interval '30 minutes'),
            decided_at = now(),
            decision_reason = coalesce(p_event ->> 'decision_reason', fa.decision_reason)
@@ -1422,12 +1434,8 @@ begin
     update public.financing_applications fa set hold_until = greatest(fa.hold_until, fa.offer_expires_at) where fa.id = v_a.id;
 
   elsif p_state = 'declined' then
-    v_cat := coalesce(p_event ->> 'decision_category', 'other');
-    if v_cat not in ('affordability', 'identity', 'credit_history', 'other') then
-      v_cat := 'other';
-    end if;
     update public.financing_applications fa
-       set decision_category = v_cat, decision_reason = coalesce(p_event ->> 'decision_reason', fa.decision_reason),
+       set decision_reason = coalesce(p_event ->> 'decision_reason', fa.decision_reason),
            decided_at = now(), closed_reason = 'Declined by ' || v_pr.name
      where fa.id = v_a.id;
     v_n := public.financing_release_stock(v_a.id);
@@ -1535,7 +1543,16 @@ begin
     v_n := public.post_financing_entry('financing.funded', v_a.id, v_usd, v_on, v_a.id,
              format('Device plan %s activated with %s.', v_p.id, v_a.provider_id));
   else
-    update public.financing_plans p set state = p_state where p.id = v_p.id;
+    /* In arrears says how much, in the same statement. */
+    update public.financing_plans p
+       set state = p_state,
+           arrears_amount = case when p_state = 'in_arrears'
+                                 then coalesce((p_event -> 'arrears' ->> 'amount')::numeric, p.arrears_amount, p.next_due_amount, 0)
+                                 else p.arrears_amount end,
+           arrears_due_on = case when p_state = 'in_arrears'
+                                 then coalesce((p_event -> 'arrears' ->> 'due_on')::date, p.arrears_due_on, p.next_due_on)
+                                 else p.arrears_due_on end
+     where p.id = v_p.id;
   end if;
 
   /* Instalments the financier says are paid or missed. */
@@ -1545,10 +1562,6 @@ begin
   end loop;
 
   if p_state = 'in_arrears' then
-    update public.financing_plans p
-       set arrears_amount = coalesce((p_event -> 'arrears' ->> 'amount')::numeric, p.arrears_amount, p.next_due_amount, 0),
-           arrears_due_on = coalesce((p_event -> 'arrears' ->> 'due_on')::date, p.arrears_due_on, p.next_due_on)
-     where p.id = v_p.id;
     update public.financing_plan_instalments i set state = 'missed'
      where i.plan_id = v_p.id and i.state = 'due'
        and i.due_on = (select p.arrears_due_on from public.financing_plans p where p.id = mp.v_p.id);
