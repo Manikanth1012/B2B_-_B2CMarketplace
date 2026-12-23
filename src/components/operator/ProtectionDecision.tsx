@@ -64,7 +64,7 @@ export function ProtectionDecision({ protectionId, title, currency, onClose, onD
       footer={
         <div className="c-cluster c-justify-end">
           <Btn variant="secondary" onClick={onClose}>Cancel</Btn>
-          <Btn variant="primary" loading={busy} disabled={!items} onClick={() => void decide()}>Decide</Btn>
+          <Btn variant="primary" loading={busy} disabled={!items} onClick={() => void decide()}>Record the decision</Btn>
         </div>
       }>
       {loadError ? <Callout tone="danger" title="The items did not load">{loadError}</Callout>
