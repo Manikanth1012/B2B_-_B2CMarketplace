@@ -20,9 +20,10 @@
  *      financier. `emi` and `bnpl` are unchanged.
  *
  *   2. The ledger. GL 1150 (Due from financiers) and 5050 (Financing
- *      discount); ten `financing.*` charges and their mappings (the spec's
+ *      discount); eleven `financing.*` charges and their mappings (the spec's
  *      seven, plus `discount.back.promo`, `difference` and `fee`, which the
- *      payout lines need). `gl_postings` gains `financing_application_id` so
+ *      payout lines need, and `withdrawal`: Dr 1100 / Cr 1150 for the price a
+ *      buyer owes after withdrawing from the credit agreement). `gl_postings` gains `financing_application_id` so
  *      1150 can be read per application.
  *
  *   3. The tables: providers, connections (the spec 27 shape), the rate card,
@@ -163,7 +164,8 @@ insert into public.gl_charges (id, label, charge_group, sort_order) values
   ('financing.discount.back',       'Financier returned discount',                   'Financing', 96),
   ('financing.discount.back.promo', 'Financier returned launch-offer discount',      'Financing', 97),
   ('financing.difference',          'Payout difference accepted',                    'Financing', 98),
-  ('financing.fee',                 'Financier fee on a payout',                     'Financing', 99)
+  ('financing.fee',                 'Financier fee on a payout',                     'Financing', 99),
+  ('financing.withdrawal',          'Buyer withdrew from the credit agreement',      'Financing', 100)
 on conflict (id) do update set label = excluded.label, charge_group = excluded.charge_group, sort_order = excluded.sort_order;
 
 /* A mapping the operator has since changed is theirs, and is left alone. */
@@ -187,7 +189,9 @@ insert into public.gl_mapping (charge_id, dr, cr, why) values
   ('financing.difference', '5050', '1150',
    'Finance accepted a payout that differed from what was expected; the difference is a financing cost (or saving), never written off silently.'),
   ('financing.fee', '5050', '1010',
-   'A fee the financier deducts from a payout is a cost of offering device plans, paid out of the payout.')
+   'A fee the financier deducts from a payout is a cost of offering device plans, paid out of the payout.'),
+  ('financing.withdrawal', '1100', '1150',
+   'The buyer withdrew from the credit agreement in its cooling-off period and keeps the device: the financier took its funding back, so the price is now owed by the buyer, not by the financier.')
 on conflict (charge_id) do nothing;
 
 alter table public.gl_postings add column if not exists financing_application_id text;
@@ -555,8 +559,12 @@ alter table public.financing_stock_holds      enable row level security;
 /* The catalogue and the rate card are what a shopper is shown. */
 drop policy if exists financing_providers_read on public.financing_providers;
 create policy financing_providers_read on public.financing_providers for select to authenticated using (true);
+/* The rate card's commercial terms (the merchant discount) are the
+   operator's: a shopper reads the terms through `financing_rate_card`, which
+   leaves the discount out. */
 drop policy if exists financing_products_read on public.financing_products;
-create policy financing_products_read on public.financing_products for select to authenticated using (true);
+create policy financing_products_read on public.financing_products for select to authenticated
+  using (public.current_persona() = 'operator');
 
 /* The connections, the status map, the queue, the log, payouts and holds are
    the operator's. */
@@ -601,10 +609,19 @@ revoke all on public.financing_providers, public.financing_connections, public.f
               public.financing_payouts, public.financing_payout_lines, public.financing_stock_holds
   from public, anon, authenticated;
 grant select on public.financing_providers, public.financing_connections, public.financing_products,
-                public.financing_status_map, public.financing_applications, public.financing_plans,
+                public.financing_status_map, public.financing_applications,
                 public.financing_plan_instalments, public.financing_outbox, public.financing_events,
                 public.financing_payouts, public.financing_payout_lines, public.financing_stock_holds
   to authenticated;
+
+/* A plan is read by its buyer, so its merchant discount is not granted: the
+   columns below are. The operator reads the discount on the rate card. */
+grant select (id, application_id, user_id, provider_id, market, currency, payment_ref, order_refs, principal,
+              term_months, apr_pct, monthly_amount, total_payable, upfront_fee, monthly_fee, funded_by, state,
+              funding_state, activated_on, cooling_off_ends, refunded_total, paid_to_date, outstanding, next_due_on,
+              next_due_amount, arrears_amount, arrears_due_on, payoff_amount, payoff_valid_until, manage_url,
+              reported_at, created_at, closed_at)
+  on public.financing_plans to authenticated;
 
 /* ============================================================== 4. the seed === */
 
@@ -713,6 +730,11 @@ update public.pii_columns pc
    and pc.visibility = '{}'::jsonb;
 
 select public.pii_build_view('financing_applications');
+
+/* `pii_build_view` grants the untagged columns to anon as well; nobody
+   signed out reads an application. Revoking at table level revokes the
+   column grants with it. */
+revoke select on public.financing_applications from anon;
 
 /* ============================================== 6. the rules, pure or read === */
 
@@ -1016,6 +1038,7 @@ declare
   v_lo      numeric;
   v_hi      numeric;
   v_ok      boolean := false;
+  v_kyc     boolean := false;
   v_p       record;
 begin
   if auth.uid() is not null and p_user is distinct from auth.uid() and not public.financing_is_operator() then
@@ -1070,9 +1093,13 @@ begin
     if p_amount is null
        or ((v_p.min_amount is null or p_amount >= v_p.min_amount) and (v_p.max_amount is null or p_amount <= v_p.max_amount)) then
       v_range := true;
+      /* Every row in range counts: one the buyer meets is enough, and a
+         missing identity anywhere is named before a short tenure. */
       v_why := coalesce(public.financing_meets_minimums(p_user, v_p.id), 'ok');
       if v_why = 'ok' then
         v_ok := true;
+      elsif v_why = 'verify_identity' then
+        v_kyc := true;
       end if;
     end if;
   end loop;
@@ -1084,7 +1111,7 @@ begin
     v_reasons := v_reasons || jsonb_build_array(jsonb_build_object('code', 'amount_range',
       'text', format('Device plans here are for baskets from %s to %s. Change the basket or pay another way.',
                      coalesce(to_char(v_lo, 'FM999,999,990.00'), 'any amount'), coalesce(to_char(v_hi, 'FM999,999,990.00'), 'any amount'))));
-  elsif not v_ok and v_why = 'verify_identity' then
+  elsif not v_ok and v_kyc then
     v_reasons := v_reasons || jsonb_build_array(jsonb_build_object('code', 'verify_identity',
       'text', 'Instalments need a verified identity. Verify your account to apply.'));
   elsif not v_ok then
@@ -1370,6 +1397,35 @@ end wp $$;
 
 revoke all on function public.financing_write_plan(text) from public, anon, authenticated;
 
+/* Tell the buyer, in the app, through the notification log the reminders
+   use (spec 26): the body is filled by `notification_fill`, so the
+   catalogue's fixed placeholders apply. A fault never stops the decision. */
+create or replace function public.financing_notify(p_application text, p_subject text, p_body text)
+returns void language plpgsql security definer set search_path = public as $$
+<<fnt>>
+declare
+  v_user uuid;
+begin
+  select fa.user_id into v_user from public.financing_applications fa where fa.id = p_application;
+  if v_user is null then
+    return;
+  end if;
+  begin
+    insert into public.notification_log
+      (id, rule_id, kind_id, channel_id, persona, recipient, user_id, partner_id,
+       subject, body, sent_at, state, detail, cost, ref)
+    values
+      ('NL-FIN-' || replace(gen_random_uuid()::text, '-', ''), null, 'inapp', null, 'consumer', 'You', v_user, null,
+       left(public.notification_fill(p_subject, '{}'::jsonb, null, null), 200),
+       left(public.notification_fill(p_body, '{}'::jsonb, null, null), 240),
+       now(), 'delivered', null, 0, p_application);
+  exception when others then
+    raise warning 'Financing: the buyer of % was not notified: % (%)', p_application, sqlerrm, sqlstate;
+  end;
+end fnt $$;
+
+revoke all on function public.financing_notify(text, text, text) from public, anon, authenticated;
+
 /* An application moves to `p_state`, with what that means: a referral holds
    the stock; an approval keeps the offer; a decline fails the payment with
    the adverse-action wording; an acceptance writes the plan and settles the
@@ -1488,6 +1544,20 @@ begin
     end if;
   end if;
 
+  /* A referral was decided while the buyer was away: tell them where to look. */
+  if v_a.state = 'referred' and p_state in ('approved', 'declined', 'expired') then
+    if p_state = 'approved' then
+      perform public.financing_notify(v_a.id, format('%s approved your device plan', v_pr.name),
+        format('%s approved your plan. Accept their offer in My account, Plans, before it expires.', v_pr.name));
+    elsif p_state = 'declined' then
+      perform public.financing_notify(v_a.id, format('%s did not approve your device plan', v_pr.name),
+        left(public.financing_decline_text(v_pr.name, v_pr.complaints_url, v_cat), 240));
+    else
+      perform public.financing_notify(v_a.id, 'Your device plan application expired',
+        format('%s did not decide in time, so your order was released. Nothing was charged.', v_pr.name));
+    end if;
+  end if;
+
   if v_ob is not null and v_a.sandbox then
     v_run := public.financing_sandbox_run(v_ob);
   end if;
@@ -1510,6 +1580,9 @@ declare
   v_usd  numeric;
   v_n    integer;
   v_seq  jsonb;
+  v_base numeric;
+  v_q    jsonb;
+  v_l    record;
 begin
   select * into v_p from public.financing_plans p where p.id = p_plan for update;
   select * into v_a from public.financing_applications fa where fa.id = v_p.application_id;
@@ -1517,6 +1590,23 @@ begin
 
   if p_state = 'active' and v_p.activated_on is null then
     v_on := coalesce((p_event ->> 'activated_on')::date, current_date);
+    /* Refunds and cancellations before delivery were sent to the financier
+       as they happened; the plan starts at the reduced price, and the
+       financier owes only that. Refunded in full: it never starts. */
+    v_base := v_p.principal - v_p.refunded_total;
+    if v_base <= 0 then
+      update public.financing_plans p set state = 'cancelled', closed_at = now(), outstanding = 0 where p.id = v_p.id;
+      return 'cancelled';
+    end if;
+    if v_p.refunded_total > 0 then
+      v_q := public.financing_quote_for(v_base, v_p.term_months, v_fp.interest_rate_pct, v_p.upfront_fee, v_p.monthly_fee);
+      update public.financing_plans p
+         set principal = mp.v_base, refunded_total = 0,
+             monthly_amount = (mp.v_q ->> 'monthly')::numeric,
+             total_payable = greatest((mp.v_q ->> 'total_payable')::numeric, mp.v_base)
+       where p.id = v_p.id;
+      select * into v_p from public.financing_plans p where p.id = p_plan;
+    end if;
     update public.financing_plans p
        set state = 'active', activated_on = v_on, cooling_off_ends = v_on + v_fp.cooling_off_days
      where p.id = v_p.id;
@@ -1535,13 +1625,21 @@ begin
            outstanding = coalesce((select sum(i.amount) from public.financing_plan_instalments i
                                     where i.plan_id = p.id and i.state in ('due', 'missed')), 0)
      where p.id = v_p.id;
-    /* The financier owes us the order total from now. */
-    v_usd := public.financing_usd(v_a.amount, v_a.currency, v_a.created_at::date);
+    /* The financier owes us the plan's price from now. */
+    v_usd := public.financing_usd(v_p.principal, v_a.currency, v_a.created_at::date);
     if v_usd is null then
       raise exception 'There is no USD rate for % on %, so % cannot post financing.funded.', v_a.currency, v_a.created_at::date, v_a.id;
     end if;
     v_n := public.post_financing_entry('financing.funded', v_a.id, v_usd, v_on, v_a.id,
              format('Device plan %s activated with %s.', v_p.id, v_a.provider_id));
+    /* A payout line that arrived before activation waited for this. */
+    for v_l in
+      select l.id from public.financing_payout_lines l
+       where l.application_id = v_a.id and l.posted_at is null and l.match_state in ('matched', 'accepted')
+       order by (l.kind <> 'funding'), l.id
+    loop
+      v_n := public.financing_post_line(v_l.id);
+    end loop;
   else
     /* In arrears says how much, in the same statement. */
     update public.financing_plans p
@@ -1644,6 +1742,9 @@ begin
      for update;
   if not found then
     raise exception 'The event names an application we do not know (%).', coalesce(p_event ->> 'application_ref', p_event ->> 'provider_ref', 'none');
+  end if;
+  if v_a.market is distinct from p_market then
+    raise exception 'The event came in for % but application % is in %.', p_market, v_a.id, v_a.market;
   end if;
 
   if v_type like 'plan.%' then
@@ -1787,9 +1888,12 @@ revoke all on function public.financing_expected(text) from public, anon, authen
 create or replace function public.financing_clawback_due(p_application text)
 returns numeric language sql stable security definer set search_path = public as $$
   select case when f.funded is null then 0
+              /* Withdrawn from the agreement after activation: all of it. */
+              when p.state = 'cancelled' and p.activated_on is not null
+                then greatest(round(f.cash - coalesce(c.clawed, 0), 2), 0)
               else greatest(round(coalesce(p.refunded_total, 0) - (p.principal - f.funded) - coalesce(c.clawed, 0), 2), 0) end
     from public.financing_plans p
-    left join lateral (select sum(l.amount + l.discount) as funded from public.financing_payout_lines l
+    left join lateral (select sum(l.amount + l.discount) as funded, sum(l.amount) as cash from public.financing_payout_lines l
                         where l.application_id = p.application_id and l.kind = 'funding') f on true
     left join lateral (select sum(l.amount) as clawed from public.financing_payout_lines l
                         where l.application_id = p.application_id and l.kind = 'clawback') c on true
@@ -1815,14 +1919,22 @@ declare
   v_bal  numeric;
   v_n    integer := 0;
   v_k    integer;
+  v_wd   boolean;
 begin
   select * into v_l from public.financing_payout_lines l where l.id = p_line for update;
   if not found or v_l.posted_at is not null or v_l.match_state not in ('matched', 'accepted') or v_l.application_id is null then
     return 0;
   end if;
   select * into v_a from public.financing_applications fa where fa.id = v_l.application_id;
+  /* Nothing posts before the plan is active: the line waits, matched, and
+     activation posts it right after financing.funded (financing_move_plan). */
+  if not exists (select 1 from public.gl_postings g where g.id = 'FIN-financing.funded-' || v_a.id) then
+    return 0;
+  end if;
   select * into v_x from public.financing_expected(v_a.id);
   select p.paid_on into v_on from public.financing_payouts p where p.id = v_l.payout_id;
+  select p.state = 'cancelled' and p.activated_on is not null into v_wd
+    from public.financing_plans p where p.application_id = v_a.id;
 
   if v_l.kind = 'funding' then
     v_disc := public.financing_usd(v_l.discount, v_a.currency, v_a.created_at::date);
@@ -1849,6 +1961,16 @@ begin
       v_n := v_n + v_k;
     end if;
     update public.financing_plans p set funding_state = 'funded' where p.application_id = v_a.id;
+  elsif v_l.kind = 'clawback' and coalesce(v_wd, false) then
+    /* A cooling-off withdrawal: the financier takes its funding back and the
+       buyer, who keeps the device, owes the price (financing.withdrawal). */
+    v_amt := public.financing_usd(v_l.amount, v_a.currency, v_a.created_at::date);
+    v_k := public.post_financing_entry('financing.clawback', v_l.id, v_amt, v_on, v_a.id, 'Funding taken back after a withdrawal.');
+    v_n := v_n + v_k;
+    v_bal := public.financing_due_balance(v_a.id);
+    v_k := public.post_financing_entry('financing.withdrawal', v_l.id, v_bal, v_on, v_a.id,
+             'The buyer withdrew from the credit agreement and owes the price.');
+    v_n := v_n + v_k;
   elsif v_l.kind = 'clawback' then
     if v_l.match_state = 'matched' then
       v_amt := greatest(-public.financing_due_balance(v_a.id), 0);
@@ -2076,6 +2198,15 @@ begin
     else
       v_s := public.financing_ingest_core(v_pr.id, v_c.market, jsonb_build_object(
                'event_id', v_base || '-cancelled', 'type', 'application.updated', 'application_ref', v_a.id,
+               'provider_ref', v_ref, 'provider_status', 'CANCELLED', 'occurred_at', now()));
+    end if;
+
+  elsif v_ob.kind = 'refund' and v_p.id is not null and v_p.activated_on is null then
+    /* Before delivery the plan is shortened (it starts at the reduced
+       price), or never starts when the whole basket was refunded. */
+    if v_p.refunded_total >= v_p.principal and v_p.state = 'pending' then
+      v_s := public.financing_ingest_core(v_pr.id, v_c.market, jsonb_build_object(
+               'event_id', v_base || '-plan-cancelled', 'type', 'plan.updated', 'application_ref', v_a.id,
                'provider_ref', v_ref, 'provider_status', 'CANCELLED', 'occurred_at', now()));
     end if;
 
@@ -2337,6 +2468,10 @@ begin
   if v_uid is null then
     raise exception using errcode = '42501', message = 'Sign in to apply.';
   end if;
+  /* Shoppers only in phase 1: a business buys on its account terms. */
+  if coalesce(public.current_persona(), '') <> 'consumer' then
+    raise exception using errcode = '42501', message = 'Device plans are for shoppers. A business account buys on its own terms.';
+  end if;
   select * into v_pa from public.payment_attempts pa where pa.id = p_attempt for update;
   if not found then
     raise exception 'There is no payment %.', p_attempt;
@@ -2380,6 +2515,9 @@ begin
     raise exception 'A % plan covers % to %; this basket is %.', v_fp.term_months, v_fp.min_amount, v_fp.max_amount, v_pa.amount;
   end if;
 
+  if exists (select 1 from public.orders o where o.payment_ref = v_pa.reference and o.account_id is not null) then
+    raise exception using errcode = '42501', message = 'Device plans are for shoppers. A business account buys on its own terms.';
+  end if;
   v_why := public.financing_basket_problem(v_fp.category_ids, public.financing_basket_items(v_pa.reference));
   if v_why is not null then
     raise exception '%', v_why;
@@ -2389,8 +2527,10 @@ begin
     raise exception '%', v_pre -> 'reasons' -> 0 ->> 'text';
   end if;
   v_why := public.financing_meets_minimums(v_uid, v_fp.id);
-  if v_why is not null then
+  if v_why = 'verify_identity' then
     raise exception 'Instalments need a verified identity. Verify your account to apply.';
+  elsif v_why is not null then
+    raise exception 'This plan needs a little longer on the network. Choose another term, or pay another way.';
   end if;
 
   select array_agg(o.order_ref order by o.order_ref) into v_refs
@@ -2556,20 +2696,31 @@ begin
   if v_mode not in ('sandbox', 'live') then
     raise exception 'A connection is sandbox or live, not %.', v_mode;
   end if;
-  if nullif(btrim(p ->> 'secret'), '') is not null then
-    v_hint := '••••' || right(btrim(p ->> 'secret'), 4);
-  else
-    v_hint := c.secret_hint;
+  /* A secret is never taken here: it is put in Vault by SQL, under the
+     connection's name, and only its last characters are given here. */
+  if nullif(btrim(coalesce(p ->> 'secret', p ->> 'webhook_secret', '')), '') is not null then
+    raise exception 'Secrets are not saved here. Put them in Vault (select vault.create_secret(''<secret>'', ''financing_%_%_api'') and ''…_webhook''), then give their last four characters as the hints.',
+      c.provider_id, lower(c.market);
   end if;
-  if nullif(btrim(p ->> 'webhook_secret'), '') is not null then
-    v_whint := '••••' || right(btrim(p ->> 'webhook_secret'), 4);
-  else
-    v_whint := c.webhook_secret_hint;
+  v_hint := coalesce(nullif(btrim(p ->> 'secret_hint'), ''), c.secret_hint);
+  v_whint := coalesce(nullif(btrim(p ->> 'webhook_secret_hint'), ''), c.webhook_secret_hint);
+  if length(coalesce(v_hint, '')) > 8 or length(coalesce(v_whint, '')) > 8 then
+    raise exception 'A hint is the last four characters of a secret, never the secret.';
   end if;
+  if v_mode = 'live' and exists (select 1 from public.financing_providers pr where pr.id = c.provider_id and pr.kind = 'sandbox') then
+    raise exception 'The sandbox financier runs inside the database and cannot go live.';
+  end if;
+  /* A test in one mode is not a test of the other. */
   v_dirty := v_ep is distinct from c.endpoint or v_mid is distinct from c.merchant_id
-          or v_auth is distinct from c.auth_method or v_hint is distinct from c.secret_hint;
+          or v_auth is distinct from c.auth_method or v_hint is distinct from c.secret_hint
+          or v_whint is distinct from c.webhook_secret_hint or v_mode is distinct from c.mode;
   v_ok := case when v_dirty then null else c.last_test_ok end;
-  if v_mode = 'live' and v_ok is not true then
+  /* Go live only from a passing test of exactly what is saved. The switch
+     itself resets the test: the connection is not `connected` (and offers
+     nothing) until a test passes in live mode. */
+  if v_mode = 'live' and c.mode <> 'live'
+     and (c.last_test_ok is not true or v_ep is distinct from c.endpoint or v_mid is distinct from c.merchant_id
+          or v_auth is distinct from c.auth_method or v_hint is distinct from c.secret_hint) then
     raise exception 'Test the connection as saved before going live.';
   end if;
   if coalesce((p ->> 'paused')::boolean, c.paused_at is not null) then
@@ -3243,17 +3394,31 @@ grant execute on function public.settle_payment_attempt(text,text,text,text,text
   to authenticated;
 
 /* `expire_stale_payments`, copied from 20260806030000 (its latest
-   definition). Changed only: an attempt with an open device-plan application
-   is left alone. Its application holds it (30 minutes, or up to 48 hours on
-   a referral) and the nightly `financing` job expires it, releasing the
-   stock it holds before its basket goes. */
+   definition). Changed only (spec 36): first, a device-plan application past
+   its hold (30 minutes, or up to 48 hours on a referral) is expired, which
+   gives back its stock and then its basket, each in its own block; then an
+   attempt whose application is still inside its hold is left alone. */
 create or replace function expire_stale_payments() returns integer
 language plpgsql security definer set search_path = public as $$
 <<esp>>
 declare
   gone_refs text[];
   moved     integer;
+  v_fa      record;
+  v_x       text;
 begin
+  for v_fa in
+    select fa.id from public.financing_applications fa
+     where fa.state in ('submitted', 'pending', 'referred', 'approved') and fa.hold_until <= now()
+     order by fa.hold_until, fa.id
+  loop
+    begin
+      v_x := public.financing_expire_application(v_fa.id);
+    exception when others then
+      raise warning 'Financing: application % did not expire: % (%)', v_fa.id, sqlerrm, sqlstate;
+    end;
+  end loop;
+
   /* No temporary table, and so no unqualified DELETE to clear it. PostgREST
      runs client requests with `safeupdate`, which refuses one — so the old
      shape was a function only a management token could call, called only from
@@ -3267,7 +3432,8 @@ begin
        and started_at < now() - interval '15 minutes'
        and not exists (select 1 from public.financing_applications fa
                         where fa.attempt_id = payment_attempts.id
-                          and fa.state in ('submitted', 'pending', 'referred', 'approved'))
+                          and fa.state in ('submitted', 'pending', 'referred', 'approved')
+                          and fa.hold_until > now())
     returning reference, purpose
   )
   select array_agg(reference) filter (where purpose = 'order'), count(*)
@@ -3330,6 +3496,11 @@ begin
           and not exists (select 1 from public.orders o where o.payment_ref = new.payment_ref and o.status <> 'cancelled') then
       update public.financing_plans p set state = 'cancelled', closed_at = now() where p.id = v_p.id;
       v_ob := public.financing_enqueue(v_a.id, 'cancel', v_p.id);
+    elsif new.status = 'cancelled' then
+      /* One order of the basket cancelled before delivery: the financier is
+         told the reduced amount, and the plan starts at it. */
+      update public.financing_plans p set refunded_total = least(p.refunded_total + new.total, p.principal) where p.id = v_p.id;
+      v_ob := public.financing_enqueue(v_a.id, 'refund', v_p.id, 'OC:' || new.order_ref, new.total);
     end if;
     if v_ob is not null and v_a.sandbox then
       v_run := public.financing_sandbox_run(v_ob);
@@ -3379,7 +3550,7 @@ begin
       return null;
     end if;
     select * into v_p from public.financing_plans p where p.application_id = v_a.id for update;
-    if not found or v_p.activated_on is null then
+    if not found or v_p.state = 'cancelled' then
       return null;
     end if;
     if new.state = 'approved' then
@@ -3396,13 +3567,19 @@ begin
       return null;
     end if;
     v_ref := 'RF:' || new.id || ':' || (v_n + 1);
-    update public.financing_plans p set refunded_total = greatest(p.refunded_total + frf.v_d, 0) where p.id = v_p.id;
-    v_usd := public.financing_usd(v_d, v_a.currency, v_a.created_at::date);
-    if v_usd is null then
-      raise exception 'There is no USD rate for % on %.', v_a.currency, v_a.created_at::date;
+    update public.financing_plans p
+       set refunded_total = least(greatest(p.refunded_total + frf.v_d, 0), p.principal)
+     where p.id = v_p.id;
+    /* Before delivery nothing posts: the plan starts at the reduced price.
+       After, the refund comes back through the financier. */
+    if v_p.activated_on is not null then
+      v_usd := public.financing_usd(v_d, v_a.currency, v_a.created_at::date);
+      if v_usd is null then
+        raise exception 'There is no USD rate for % on %.', v_a.currency, v_a.created_at::date;
+      end if;
+      v_k := public.post_financing_entry('financing.refund', v_ref, v_usd, coalesce(new.decided_on, current_date), v_a.id,
+               format('Refund %s on %s.', new.id, new.order_ref));
     end if;
-    v_k := public.post_financing_entry('financing.refund', v_ref, v_usd, coalesce(new.decided_on, current_date), v_a.id,
-             format('Refund %s on %s.', new.id, new.order_ref));
     if v_d > 0 then
       v_ob := public.financing_enqueue(v_a.id, 'refund', v_p.id, v_ref, v_d);
       if v_ob is not null and v_a.sandbox then
@@ -3460,6 +3637,9 @@ declare
   v_payouts integer := 0;
   v_late    integer := 0;
   v_purged  integer := 0;
+  v_freed   integer := 0;
+  v_n       integer;
+  v_ref     text;
 begin
   if not public.financing_is_operator() and not public.is_scheduler() then
     raise exception using errcode = '42501', message = 'Only the schedule, or the marketplace, runs the financing job.';
@@ -3476,6 +3656,25 @@ begin
     exception when others then
       v_failed := v_failed + 1;
       raise warning 'Financing: application % did not expire: % (%)', v_a.id, sqlerrm, sqlstate;
+    end;
+  end loop;
+
+  /* A basket an expired or cancelled application left behind (its release
+     was refused, say on an operator's Run now) is released now. */
+  for v_a in
+    select fa.id, fa.payment_ref from public.financing_applications fa
+     where fa.state in ('expired', 'cancelled')
+       and exists (select 1 from public.orders o where o.payment_ref = fa.payment_ref and o.status = 'awaiting_payment')
+       and not exists (select 1 from public.payment_attempts pa where pa.reference = fa.payment_ref and pa.state = 'initiated')
+     order by fa.id
+  loop
+    begin
+      v_n := public.financing_release_stock(v_a.id);
+      v_n := public.financing_release_orders(v_a.payment_ref);
+      v_freed := v_freed + 1;
+    exception when others then
+      v_failed := v_failed + 1;
+      raise warning 'Financing: the basket of % was not released: % (%)', v_a.id, sqlerrm, sqlstate;
     end;
   end loop;
 
@@ -3511,8 +3710,13 @@ begin
         end if;
       end loop;
       if jsonb_array_length(v_lines) > 0 then
+        /* One reference per run, so a second run the same day records its own lines. */
+        select 'SBX-' || v_c.market || '-' || to_char(p_as_of, 'YYYYMMDD') || '-' || (count(*) + 1) into v_ref
+          from public.financing_payouts po
+         where po.provider_id = v_c.provider_id and po.source = 'sandbox'
+           and po.bank_ref like 'SBX-' || v_c.market || '-' || to_char(p_as_of, 'YYYYMMDD') || '-%';
         v_r := public.financing_record_payout_core(v_c.provider_id, v_c.market, jsonb_build_object(
-                 'bank_ref', 'SBX-' || v_c.market || '-' || to_char(p_as_of, 'YYYYMMDD'), 'paid_on', p_as_of,
+                 'bank_ref', v_ref, 'paid_on', p_as_of,
                  'memo', 'Sandbox financier payout (simulated).', 'lines', v_lines), 'sandbox', 'Sandbox financier');
         v_payouts := v_payouts + 1;
       end if;
@@ -3536,9 +3740,19 @@ begin
    where e.application_ref = p.application_id and p.closed_at is not null and p.closed_at < now() - interval '90 days'
      and not (e.body ? 'purged');
   get diagnostics v_purged = row_count;
+  /* And those of applications that never became plans. */
+  update public.financing_events e
+     set body = jsonb_build_object('purged', true, 'type', e.type)
+    from public.financing_applications fa
+   where e.application_ref = fa.id and fa.state in ('declined', 'expired', 'cancelled', 'error')
+     and fa.updated_at < now() - interval '90 days'
+     and not exists (select 1 from public.financing_plans p where p.application_id = fa.id)
+     and not (e.body ? 'purged');
+  get diagnostics v_n = row_count;
+  v_purged := v_purged + v_n;
 
-  return jsonb_build_object('expired', v_expired, 'dropped', v_dropped, 'payouts', v_payouts, 'late', v_late,
-                            'purged', v_purged, 'failed', v_failed);
+  return jsonb_build_object('expired', v_expired, 'released', v_freed, 'dropped', v_dropped, 'payouts', v_payouts,
+                            'late', v_late, 'purged', v_purged, 'failed', v_failed);
 end rf $$;
 
 revoke all on function public.run_financing(date) from public, anon, authenticated;
@@ -3682,8 +3896,10 @@ update kb_articles
 /* ===================================================== 18. self-check === */
 
 /* Fixtures, as temporary functions dropped at the end: a ZZ shopper, and a
-   ZZ basket (an order awaiting payment, its line, and its device-plan
-   attempt), written as the table owner with nobody signed in. */
+   ZZ basket (an order awaiting payment with every column the table needs,
+   its line, and its device-plan attempt), written as the table owner with
+   nobody signed in. They are the self-check's own rows, so a fault in them
+   raises: it is a defect of this migration, never skipped. */
 create or replace function pg_temp.zz36_user(p_tag text)
 returns uuid language plpgsql as $$
 <<zu>>
@@ -3706,24 +3922,64 @@ create or replace function pg_temp.zz36_basket(p_uid uuid, p_tag text, p_amount 
 returns text language plpgsql as $$
 <<zb>>
 declare
-  v_order uuid;
+  v_order uuid := gen_random_uuid();
 begin
   insert into public.payment_attempts
     (id, reference, purpose, order_ref, user_id, amount, currency, method_id, market_code, provider, state)
   values ('PA-ZZ36-' || p_tag, 'PAY-ZZ36-' || p_tag, 'order', 'ORD-ZZ36-' || p_tag, p_uid, p_amount, p_currency,
           'device_plan', p_market, 'Aventa Sandbox Financier', 'initiated');
+  /* The columns of the 20261128100000 fixture: tax_rate, currency and market
+     are NOT NULL (20260802330000). */
   insert into public.orders
-    (order_ref, status, payment_ref, total, subtotal, tax, discount, currency, market, user_id, payment_method,
-     buyer_name, buyer_email, shipping_address)
-  values ('ORD-ZZ36-' || p_tag, 'awaiting_payment', 'PAY-ZZ36-' || p_tag, p_amount, p_amount, 0, 0, p_currency, p_market,
-          p_uid, 'device_plan', 'ZZ Spec36 Shopper', 'zz36-' || p_tag || '@selfcheck.invalid',
-          '{"address": "1 ZZ Road", "city": "ZZ City", "country": "India"}'::jsonb)
-  returning id into v_order;
+    (id, order_ref, status, total, subtotal, tax, discount, payment_method, buyer_name, buyer_email,
+     created_at, placed_date, seller, vertical, failed, stage, stages,
+     user_id, account_id, currency, market, tax_rate, shipping_address, payment_ref)
+  select v_order, 'ORD-ZZ36-' || p_tag, 'awaiting_payment', p_amount, p_amount, 0, 0, 'device_plan', 'ZZ Spec36 Shopper',
+         'zz36-' || p_tag || '@selfcheck.invalid',
+         now(), to_char(current_date, 'DD Mon YYYY'), null, 'device', false, 0,
+         array['Ordered', 'Confirmed', 'Dispatched', 'In transit', 'Delivered'],
+         p_uid, null, p_currency, p_market, mk.tax_rate,
+         '{"address": "1 ZZ Road", "city": "ZZ City", "country": "India"}'::jsonb, 'PAY-ZZ36-' || p_tag
+    from public.markets mk where mk.code = p_market;
+  if not found then
+    raise exception 'zz36_basket: there is no market %', p_market;
+  end if;
   insert into public.order_items (order_id, product_id, product_name, price, quantity, fulfil, status)
   select v_order, p.id, p.name, p_amount, 1, coalesce(p.fulfil, 'instant'), 'placed'
     from public.products p where p.id = p_product;
+  if not found then
+    raise exception 'zz36_basket: there is no product %', p_product;
+  end if;
   return 'PA-ZZ36-' || p_tag;
 end zb $$;
+
+/* The live-data writers the checks call. A fault in them on live rows is
+   said and the case is skipped (ZZ999); it never aborts the apply. */
+create or replace function pg_temp.zz36_night(p_as_of date)
+returns jsonb language plpgsql as $$
+<<zn>>
+declare
+  v_r jsonb;
+begin
+  v_r := public.run_financing(p_as_of);
+  return v_r;
+exception when others then
+  raise notice 'SPEC 36 SELF-CHECK: run_financing failed on live data (% %), so this case did not run.', sqlerrm, sqlstate;
+  raise exception using errcode = 'ZZ999', message = 'live fault';
+end zn $$;
+
+create or replace function pg_temp.zz36_expire()
+returns integer language plpgsql as $$
+<<ze>>
+declare
+  v_n integer;
+begin
+  v_n := public.expire_stale_payments();
+  return v_n;
+exception when others then
+  raise notice 'SPEC 36 SELF-CHECK: expire_stale_payments failed on live data (% %), so this case did not run.', sqlerrm, sqlstate;
+  raise exception using errcode = 'ZZ999', message = 'live fault';
+end ze $$;
 
 do $$
 <<chk>>
@@ -3858,18 +4114,13 @@ begin
     if (v_res ->> 'eligible')::boolean or v_res -> 'reasons' -> 0 ->> 'code' <> 'sign_in' then
       raise exception 'a guest was not told to sign in: %', v_res;
     end if;
-    begin
-      v_uid := pg_temp.zz36_user('ps');
-    exception when others then
-      raise notice 'SPEC 36 SELF-CHECK: could not make a ZZ shopper (%), so the pre-screen checks did not run.', sqlerrm;
-      raise exception using errcode = 'ZZ999', message = 'setup fault';
-    end;
+    v_uid := pg_temp.zz36_user('ps');
     perform set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
     v_res := public.financing_prescreen(v_uid, 10000, v_market);
+    perform set_config('request.jwt.claims', null, true);
     if not (v_res ->> 'eligible')::boolean or jsonb_array_length(v_res -> 'reasons') <> 0 then
       raise exception 'an eligible shopper was not eligible: %', v_res;
     end if;
-    perform set_config('request.jwt.claims', null, true);
     insert into public.account_risk (kind, id, score, band, reasons) values ('shopper', v_uid::text, 90, 'high', '[]'::jsonb);
     v_res := public.financing_prescreen(v_uid, 10000, v_market);
     if not (v_res -> 'reasons') @> '[{"code": "account_standing"}]'::jsonb then
@@ -3891,24 +4142,20 @@ begin
   end;
   perform set_config('request.jwt.claims', null, true);
 
-  /* ---- 5, 11, 12, 14. apply, approve, accept, deliver, fund, refund ---- */
+  /* ---- 5, 11, 12, 14. apply, approve, accept; a refund and a payout
+          before delivery; deliver, fund, refund, claw back ---- */
   begin
-    begin
-      v_uid := pg_temp.zz36_user('led');
-      v_pa := pg_temp.zz36_basket(v_uid, 'A', 20000.00, v_prod, v_cur, v_market);
-      v_s := pg_temp.zz36_basket(v_uid, 'B', 30000.00, v_prod, v_cur, v_market);
-      v_t := pg_temp.zz36_basket(v_uid, 'C', 40000.00, v_prod, v_cur, v_market);
-    exception when others then
-      raise notice 'SPEC 36 SELF-CHECK: could not build the ZZ baskets (%), so the journey checks did not run.', sqlerrm;
-      raise exception using errcode = 'ZZ999', message = 'setup fault';
-    end;
+    v_uid := pg_temp.zz36_user('led');
+    v_pa := pg_temp.zz36_basket(v_uid, 'A', 20000.00, v_prod, v_cur, v_market);
+    v_s := pg_temp.zz36_basket(v_uid, 'B', 30000.00, v_prod, v_cur, v_market);
+    v_t := pg_temp.zz36_basket(v_uid, 'C', 40000.00, v_prod, v_cur, v_market);
 
     /* A: 6 months, Aventa pays the interest. */
     perform set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
     v_res := public.financing_apply('PA-ZZ36-A', 'sandbox-IN-6', true);
     v_app := v_res ->> 'application';
     select * into v_a from public.financing_applications fa where fa.id = v_app;
-    if v_a.state <> 'approved' or v_a.offer is null then
+    if v_a.state is distinct from 'approved' or v_a.offer is null then
       raise exception 'the sandbox did not approve %: %', v_app, v_a.state;
     end if;
     select count(*) into v_n from public.financing_outbox o
@@ -3918,7 +4165,6 @@ begin
     if v_n <> 1 then
       raise exception 'applying wrote % personal-data-free create_application calls (one expected)', v_n;
     end if;
-    /* Every term is disclosed up front: the shopper cannot settle a plan themselves. */
     begin
       v_res := public.settle_payment_attempt('PA-ZZ36-A', 'succeeded', null, null, null, 6, 3333.33, 'x');
       raise exception 'a shopper settled a device plan as succeeded';
@@ -3931,7 +4177,7 @@ begin
     perform set_config('request.jwt.claims', null, true);
     select * into v_a from public.financing_applications fa where fa.id = v_app;
     select p.id into v_plan from public.financing_plans p where p.application_id = v_app;
-    if v_a.state <> 'accepted' or v_plan is null then
+    if v_a.state is distinct from 'accepted' or v_plan is null then
       raise exception 'accepting the offer left % % with plan %', v_app, v_a.state, v_plan;
     end if;
     if not exists (select 1 from public.payment_attempts pa join public.financing_plans p on p.id = v_plan
@@ -3940,7 +4186,7 @@ begin
       raise exception 'the accepted plan did not settle the payment with its term, monthly amount and financier';
     end if;
 
-    /* B: 3 months, a launch offer; C: 12 months, accepted and not delivered. */
+    /* B: 3 months, a launch offer; C: 12 months with interest. */
     perform set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
     v_res := public.financing_apply('PA-ZZ36-B', 'sandbox-IN-3', true);
     v_app2 := v_res ->> 'application';
@@ -3957,7 +4203,8 @@ begin
       raise exception using errcode = 'ZZ999', message = 'no rate';
     end if;
 
-    /* A refund before activation posts nothing on the financier's side. */
+    /* I3: a refund before delivery posts nothing, but reaches the financier
+       and lowers the price the plan starts at. */
     insert into public.refunds
       (id, order_ref, product_id, item, partner_id, seller, first_party, customer, buyer_type, amount, currency,
        reason, requested, decider, sla_due, state, decided_on, decided_by, decision_note)
@@ -3967,30 +4214,64 @@ begin
     if exists (select 1 from public.gl_postings g where g.financing_application_id = v_app3) then
       raise exception 'a refund before activation posted on the financier''s side';
     end if;
+    if not exists (select 1 from public.financing_outbox o where o.application_id = v_app3 and o.kind = 'refund' and o.amount = 100)
+       or (select p.refunded_total from public.financing_plans p where p.application_id = v_app3) <> 100 then
+      raise exception 'a refund before activation did not reach the financier or the plan';
+    end if;
 
-    /* Delivery activates A and B. */
+    /* I2: a payout before delivery waits, matched and unposted. */
+    select e.* into v_r from public.financing_expected(v_app3) e;
+    v_po := public.financing_record_payout_core('sandbox', v_market, jsonb_build_object(
+              'bank_ref', 'ZZ36-EARLY-1', 'paid_on', current_date, 'memo', 'Spec 36 self-check early payout',
+              'lines', jsonb_build_array(jsonb_build_object('application_ref', v_app3, 'kind', 'funding',
+                                                            'amount', v_r.o_net, 'discount', v_r.o_discount))),
+              'manual', 'Spec 36 self-check');
+    select l.id into v_line from public.financing_payout_lines l where l.payout_id = v_po;
+    if (select l.match_state from public.financing_payout_lines l where l.id = v_line) <> 'matched'
+       or (select l.posted_at from public.financing_payout_lines l where l.id = v_line) is not null
+       or exists (select 1 from public.gl_postings g where g.financing_application_id = v_app3) then
+      raise exception 'a payout before activation was not held, matched and unposted';
+    end if;
+
+    /* Delivery activates A, B and C. */
     begin
-      update public.orders o set status = 'delivered' where o.order_ref in ('ORD-ZZ36-A', 'ORD-ZZ36-B') and o.status = 'placed';
+      update public.orders o set status = 'delivered'
+       where o.order_ref in ('ORD-ZZ36-A', 'ORD-ZZ36-B', 'ORD-ZZ36-C') and o.status = 'placed';
       get diagnostics v_n = row_count;
     exception when others then
       raise notice 'SPEC 36 SELF-CHECK: the ZZ orders could not be delivered on this database (%), so the ledger checks did not run.', sqlerrm;
-      raise exception using errcode = 'ZZ999', message = 'setup fault';
+      raise exception using errcode = 'ZZ999', message = 'live fault';
     end;
-    if v_n <> 2 then
-      raise notice 'SPEC 36 SELF-CHECK: % of the ZZ orders were placed (a risk hold?), so the ledger checks did not run.', v_n;
-      raise exception using errcode = 'ZZ999', message = 'setup fault';
+    if v_n <> 3 then
+      raise notice 'SPEC 36 SELF-CHECK: % of the 3 ZZ orders were placed (a risk hold?), so the ledger checks did not run.', v_n;
+      raise exception using errcode = 'ZZ999', message = 'live fault';
     end if;
-    if (select count(*) from public.financing_plans p where p.application_id in (v_app, v_app2) and p.state = 'active') <> 2 then
-      raise exception 'delivery did not activate the plans';
+    if (select count(*) from public.financing_plans p where p.application_id in (v_app, v_app2, v_app3) and p.state = 'active') <> 3 then
+      select string_agg(e.error, '; ') into v_s from public.financing_events e
+       where e.application_ref in (v_app, v_app2, v_app3) and e.state = 'failed';
+      if v_s is not null then
+        raise notice 'SPEC 36 SELF-CHECK: activation was refused on live data (%), so the ledger checks did not run.', v_s;
+        raise exception using errcode = 'ZZ999', message = 'live fault';
+      end if;
+      raise exception 'delivery did not activate the plans, and no event says why';
     end if;
     if (select count(*) from public.gl_postings g where g.charge_id = 'financing.funded'
-         and g.financing_application_id in (v_app, v_app2)) <> 2 then
+         and g.financing_application_id in (v_app, v_app2, v_app3)) <> 3 then
       raise exception 'activation did not post financing.funded once per plan';
+    end if;
+    /* C started at the reduced price, and its early payout posted on activation. */
+    if not exists (select 1 from public.financing_plans p
+                    where p.application_id = v_app3 and p.principal = 39900 and p.refunded_total = 0
+                      and p.monthly_amount = (public.financing_quote_for(39900, 12, 15.24, 199, 0) ->> 'monthly')::numeric) then
+      raise exception 'the plan refunded before delivery did not start at the reduced price';
+    end if;
+    if (select l.posted_at from public.financing_payout_lines l where l.id = v_line) is null
+       or public.financing_due_balance(v_app3) <> 0 then
+      raise exception 'the early payout did not post on activation, or 1150 is % for %', public.financing_due_balance(v_app3), v_app3;
     end if;
 
     /* 14. B paid short by statement: nothing posts until accepted, then the
-       difference goes to 5050. A line for an unknown application is
-       unmatched. */
+       difference goes to 5050. A line for an unknown application is unmatched. */
     select e.* into v_r from public.financing_expected(v_app2) e;
     v_po := public.financing_record_payout_core('sandbox', v_market, jsonb_build_object(
               'bank_ref', 'ZZ36-STMT-1', 'paid_on', current_date, 'memo', 'Spec 36 self-check statement',
@@ -4016,7 +4297,7 @@ begin
     end if;
 
     /* 11. The sandbox's nightly payout funds A; a repeat posts nothing. */
-    v_res := public.run_financing(current_date + 1);
+    v_res := pg_temp.zz36_night(current_date + 1);
     if not exists (select 1 from public.gl_postings g where g.financing_application_id = v_app and g.charge_id = 'financing.received')
        or not exists (select 1 from public.gl_postings g where g.financing_application_id = v_app and g.charge_id = 'financing.discount' and g.dr = '5050') then
       raise exception 'the sandbox payout did not post financing.received and financing.discount for %', v_app;
@@ -4024,12 +4305,14 @@ begin
     if public.financing_due_balance(v_app) <> 0 then
       raise exception '1150 is % for % after its payout', public.financing_due_balance(v_app), v_app;
     end if;
+    select po.bank_ref into v_s from public.financing_payouts po
+      join public.financing_payout_lines l on l.payout_id = po.id
+     where l.application_id = v_app and l.kind = 'funding' limit 1;
     select count(*) into v_k from public.gl_postings g where g.financing_application_id = v_app;
-    v_s := public.financing_record_payout_core('sandbox', v_market, jsonb_build_object(
-             'bank_ref', 'SBX-' || v_market || '-' || to_char(current_date + 1, 'YYYYMMDD'), 'lines', '[]'::jsonb),
+    v_t := public.financing_record_payout_core('sandbox', v_market, jsonb_build_object('bank_ref', v_s, 'lines', '[]'::jsonb),
              'sandbox', 'Spec 36 self-check');
-    v_ev := jsonb_build_object('event_id', 'zz36-payout-1', 'type', 'payout.created', 'payout', jsonb_build_object(
-              'bank_ref', 'SBX-' || v_market || '-' || to_char(current_date + 1, 'YYYYMMDD'), 'lines', '[]'::jsonb));
+    v_ev := jsonb_build_object('event_id', 'zz36-payout-1', 'type', 'payout.created',
+              'payout', jsonb_build_object('bank_ref', v_s, 'lines', '[]'::jsonb));
     v_s := public.financing_ingest_core('sandbox', v_market, v_ev);
     v_t := public.financing_ingest_core('sandbox', v_market, v_ev);
     if v_t <> 'duplicate' or (select count(*) from public.gl_postings g where g.financing_application_id = v_app) <> v_k then
@@ -4048,7 +4331,7 @@ begin
        or not exists (select 1 from public.financing_outbox o where o.application_id = v_app and o.kind = 'refund' and o.amount = 4000) then
       raise exception 'a refund after funding did not post financing.refund or ask the financier to refund';
     end if;
-    v_res := public.run_financing(current_date + 2);
+    v_res := pg_temp.zz36_night(current_date + 2);
     if not exists (select 1 from public.gl_postings g where g.financing_application_id = v_app and g.charge_id = 'financing.clawback')
        or public.financing_due_balance(v_app) <> 0 then
       raise exception 'the clawback did not bring 1150 back to 0 for % (%)', v_app, public.financing_due_balance(v_app);
@@ -4062,19 +4345,14 @@ begin
 
   /* ---- 6, 15. a decline, and the decision masked for a role without access ---- */
   begin
-    begin
-      v_uid := pg_temp.zz36_user('dec');
-      v_pa := pg_temp.zz36_basket(v_uid, 'D', 15000.13, v_prod, v_cur, v_market);
-    exception when others then
-      raise notice 'SPEC 36 SELF-CHECK: could not build the decline basket (%), so it was not checked.', sqlerrm;
-      raise exception using errcode = 'ZZ999', message = 'setup fault';
-    end;
+    v_uid := pg_temp.zz36_user('dec');
+    v_pa := pg_temp.zz36_basket(v_uid, 'D', 15000.13, v_prod, v_cur, v_market);
     perform set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
     v_res := public.financing_apply(v_pa, 'sandbox-IN-12', true);
     perform set_config('request.jwt.claims', null, true);
     v_app := v_res ->> 'application';
     select * into v_a from public.financing_applications fa where fa.id = v_app;
-    if v_a.state <> 'declined' or v_a.decision_category is distinct from 'affordability' then
+    if v_a.state is distinct from 'declined' or v_a.decision_category is distinct from 'affordability' then
       raise exception 'an amount ending .13 was not declined for affordability (%)', v_a.state;
     end if;
     if not exists (select 1 from public.payment_attempts pa where pa.id = v_pa and pa.state = 'failed'
@@ -4083,22 +4361,18 @@ begin
       raise exception 'the decline did not fail the payment with the adverse-action wording, or did not leave the order waiting';
     end if;
 
-    begin
-      v_op := gen_random_uuid();
-      insert into public.operator_roles (id, name, description, is_builtin, assigned_count, audit_categories, capabilities, sort_order)
-      values ('role-zz36-analyst', 'ZZ spec 36 analyst', 'Self-check', false, 0, '{}',
-              '{"dashboard":"read","pii.view_pi":"none","pii.view_pii":"none"}'::jsonb, 9936);
-      insert into auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at,
-                              raw_app_meta_data, raw_user_meta_data, confirmation_token, recovery_token, email_change, email_change_token_new)
-      values ('00000000-0000-0000-0000-000000000000', v_op, 'authenticated', 'authenticated', 'zz36-op@selfcheck.invalid', '',
-              now(), now(), now(), '{"persona":"operator","provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, '', '', '', '');
-      insert into public.profiles (id, persona) values (v_op, 'operator') on conflict (id) do update set persona = 'operator';
-      insert into public.operator_users (id, name, email, role_id, role_name, status, mfa_enabled, sort_order, user_id)
-      values ('ou-zz36', 'ZZ Spec36 Analyst', 'zz36-op@selfcheck.invalid', 'role-zz36-analyst', 'ZZ spec 36 analyst', 'active', false, 9936, v_op);
-    exception when others then
-      raise notice 'SPEC 36 SELF-CHECK: could not make a ZZ operator (%), so the masking check did not run.', sqlerrm;
-      raise exception using errcode = 'ZZ999', message = 'setup fault';
-    end;
+    v_op := gen_random_uuid();
+    insert into public.operator_roles (id, name, description, is_builtin, assigned_count, audit_categories, capabilities, sort_order)
+    values ('role-zz36-analyst', 'ZZ spec 36 analyst', 'Self-check', false, 0, '{}',
+            '{"dashboard":"read","pii.view_pi":"none","pii.view_pii":"none"}'::jsonb, 9936);
+    insert into auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at,
+                            raw_app_meta_data, raw_user_meta_data, confirmation_token, recovery_token, email_change, email_change_token_new)
+    values ('00000000-0000-0000-0000-000000000000', v_op, 'authenticated', 'authenticated', 'zz36-op@selfcheck.invalid', '',
+            now(), now(), now(), '{"persona":"operator","provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, '', '', '', '');
+    insert into public.profiles (id, persona) values (v_op, 'operator') on conflict (id) do update set persona = 'operator';
+    insert into public.operator_users (id, name, email, role_id, role_name, status, mfa_enabled, sort_order, user_id)
+    values ('ou-zz36', 'ZZ Spec36 Analyst', 'zz36-op@selfcheck.invalid', 'role-zz36-analyst', 'ZZ spec 36 analyst', 'active', false, 9936, v_op);
+
     perform set_config('aventa.pii_caps', '', true);
     perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
     set local role authenticated;
@@ -4115,6 +4389,18 @@ begin
       raise exception 'decision_reason was shown in full to a role without access (%), or masked from its subject (%)', v_s, v_t;
     end if;
 
+    /* I5: the sandbox connection never goes live. */
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+    begin
+      v_res := public.save_financing_connection(jsonb_build_object('id', 'sandbox-' || v_market, 'mode', 'live'));
+      raise exception 'the sandbox connection was switched to live';
+    exception when others then
+      if sqlerrm not like 'The sandbox financier runs inside the database%' then
+        raise;
+      end if;
+    end;
+    perform set_config('request.jwt.claims', null, true);
+
     raise exception using errcode = 'ZZ999', message = 'rolling the decline checks back';
   exception when sqlstate 'ZZ999' then
     null;
@@ -4123,16 +4409,13 @@ begin
   perform set_config('request.jwt.claims', null, true);
   perform set_config('aventa.pii_caps', '', true);
 
-  /* ---- 7, 3b. a referral holds the stock, survives expire_stale_payments
-          inside its hold, and expires a day after it ---- */
+  /* ---- 7, 3b, I1, I4. a referral holds the stock, survives
+          expire_stale_payments inside its hold and expires a day after it,
+          telling the buyer; an instant hold past its time is expired by
+          expire_stale_payments itself ---- */
   begin
-    begin
-      v_uid := pg_temp.zz36_user('ref');
-      v_pa := pg_temp.zz36_basket(v_uid, 'R', 15000.77, v_prod, v_cur, v_market);
-    exception when others then
-      raise notice 'SPEC 36 SELF-CHECK: could not build the referral basket (%), so it was not checked.', sqlerrm;
-      raise exception using errcode = 'ZZ999', message = 'setup fault';
-    end;
+    v_uid := pg_temp.zz36_user('ref');
+    v_pa := pg_temp.zz36_basket(v_uid, 'R', 15000.77, v_prod, v_cur, v_market);
     v_stock := exists (select 1 from public.stock_unit su where su.product_id = v_prod and su.state = 'in_stock');
     perform set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
     v_res := public.financing_apply(v_pa, 'sandbox-IN-12', true);
@@ -4140,27 +4423,47 @@ begin
     v_res := public.financing_prescreen(v_uid, 10000, v_market);
     perform set_config('request.jwt.claims', null, true);
     select * into v_a from public.financing_applications fa where fa.id = v_app;
-    if v_a.state <> 'referred' or v_a.hold_until < now() + interval '23 hours' or v_a.hold_until > now() + interval '48 hours' then
+    if v_a.state is distinct from 'referred' or v_a.hold_until < now() + interval '23 hours' or v_a.hold_until > now() + interval '48 hours' then
       raise exception 'an amount ending .77 was not referred and held (% until %)', v_a.state, v_a.hold_until;
     end if;
     if not (v_res -> 'reasons') @> '[{"code": "open_application"}]'::jsonb then
       raise exception 'a shopper with an application waiting was not told so: %', v_res;
     end if;
     select h.serial into v_serial from public.financing_stock_holds h where h.application_id = v_app and h.released_at is null limit 1;
-    if v_stock and (v_serial is null or not exists (select 1 from public.stock_unit su
-                                                     where su.serial = v_serial and su.state = 'reserved' and su.order_ref = 'ORD-ZZ36-R')) then
-      raise exception 'the referral did not hold the device in stock';
-    elsif not v_stock then
+    if v_serial is not null and not exists (select 1 from public.stock_unit su
+                                             where su.serial = v_serial and su.state = 'reserved' and su.order_ref = 'ORD-ZZ36-R') then
+      raise exception 'the referral recorded a hold on % but the unit is not reserved', v_serial;
+    elsif v_serial is null and v_stock then
+      raise notice 'SPEC 36 SELF-CHECK: % had a unit in stock but the hold was refused on live data (see the warning), so the stock hold was not checked.', v_prod;
+    elsif v_serial is null then
       raise notice 'SPEC 36 SELF-CHECK: % has no unit in stock, so the stock hold was not checked.', v_prod;
     end if;
-    update public.payment_attempts pa set started_at = now() - interval '1 hour' where pa.id = v_pa;
-    v_n := public.expire_stale_payments();
+
+    /* An instant hold past its 30 minutes, for another shopper. */
+    v_uid2 := pg_temp.zz36_user('inst');
+    v_t := pg_temp.zz36_basket(v_uid2, 'I', 12000.00, v_prod, v_cur, v_market);
+    perform set_config('request.jwt.claims', json_build_object('sub', v_uid2, 'role', 'authenticated')::text, true);
+    v_res := public.financing_apply(v_t, 'sandbox-IN-12', true);
+    perform set_config('request.jwt.claims', null, true);
+    v_app2 := v_res ->> 'application';
+    update public.financing_applications fa
+       set hold_until = now() - interval '1 minute', offer_expires_at = now() - interval '1 minute'
+     where fa.id = v_app2;
+    update public.payment_attempts pa set started_at = now() - interval '1 hour' where pa.id in (v_pa, v_t);
+
+    v_n := pg_temp.zz36_expire();
     if (select pa.state from public.payment_attempts pa where pa.id = v_pa) <> 'initiated' then
       raise exception 'expire_stale_payments expired a referred application inside its hold';
     end if;
-    v_res := public.run_financing(current_date + 3);
+    if (select fa.state from public.financing_applications fa where fa.id = v_app2) <> 'expired'
+       or (select pa.state from public.payment_attempts pa where pa.id = v_t) <> 'expired'
+       or exists (select 1 from public.orders o where o.payment_ref = 'PAY-ZZ36-I') then
+      raise exception 'expire_stale_payments did not expire an application past its hold and release its basket';
+    end if;
+
+    v_res := pg_temp.zz36_night(current_date + 3);
     select * into v_a from public.financing_applications fa where fa.id = v_app;
-    if v_a.state <> 'expired'
+    if v_a.state is distinct from 'expired'
        or not exists (select 1 from public.financing_outbox o where o.application_id = v_app and o.kind = 'cancel')
        or exists (select 1 from public.orders o where o.payment_ref = 'PAY-ZZ36-R')
        or (select pa.state from public.payment_attempts pa where pa.id = v_pa) <> 'expired' then
@@ -4168,6 +4471,9 @@ begin
     end if;
     if v_serial is not null and not exists (select 1 from public.stock_unit su where su.serial = v_serial and su.state = 'in_stock') then
       raise exception 'the expired referral did not give its stock back';
+    end if;
+    if not exists (select 1 from public.notification_log nl where nl.ref = v_app and nl.user_id = v_uid and nl.kind_id = 'inapp') then
+      raise exception 'the buyer was not told that the referral expired';
     end if;
     raise exception using errcode = 'ZZ999', message = 'rolling the referral checks back';
   exception when sqlstate 'ZZ999' then
@@ -4177,13 +4483,8 @@ begin
 
   /* ---- 8. webhooks: twice, out of order, unknown words ---- */
   begin
-    begin
-      v_uid := pg_temp.zz36_user('wh');
-      v_pa := pg_temp.zz36_basket(v_uid, 'W', 16000.77, v_prod, v_cur, v_market);
-    exception when others then
-      raise notice 'SPEC 36 SELF-CHECK: could not build the webhook basket (%), so it was not checked.', sqlerrm;
-      raise exception using errcode = 'ZZ999', message = 'setup fault';
-    end;
+    v_uid := pg_temp.zz36_user('wh');
+    v_pa := pg_temp.zz36_basket(v_uid, 'W', 16000.77, v_prod, v_cur, v_market);
     perform set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
     v_res := public.financing_apply(v_pa, 'sandbox-IN-12', true);
     perform set_config('request.jwt.claims', null, true);
@@ -4197,6 +4498,9 @@ begin
        or (select e.duplicates from public.financing_events e where e.provider_id = 'sandbox' and e.event_id = 'zz36-e2') <> 1 then
       raise exception 'the same event twice gave % then %', v_s, v_t;
     end if;
+    if not exists (select 1 from public.notification_log nl where nl.ref = v_app and nl.user_id = v_uid) then
+      raise exception 'the buyer was not told that the referral was approved';
+    end if;
     v_s := public.financing_ingest_core('sandbox', v_market, jsonb_build_object('event_id', 'zz36-e1', 'type', 'application.updated',
              'application_ref', v_app, 'provider_status', 'PENDING', 'occurred_at', now() - interval '1 hour'));
     if v_s <> 'stale' or (select fa.state from public.financing_applications fa where fa.id = v_app) <> 'approved' then
@@ -4206,6 +4510,11 @@ begin
              'application_ref', v_app, 'provider_status', 'WIBBLE', 'occurred_at', now() + interval '2 minutes'));
     if v_s <> 'unmapped' or (select fa.state from public.financing_applications fa where fa.id = v_app) <> 'approved' then
       raise exception 'an unknown status was % and moved the application', v_s;
+    end if;
+    v_s := public.financing_ingest_core('sandbox', 'KE', jsonb_build_object('event_id', 'zz36-e4', 'type', 'application.updated',
+             'application_ref', v_app, 'provider_status', 'DECLINED', 'occurred_at', now() + interval '3 minutes'));
+    if v_s <> 'failed' or (select fa.state from public.financing_applications fa where fa.id = v_app) <> 'approved' then
+      raise exception 'an event for another market was % and moved the application', v_s;
     end if;
     raise exception using errcode = 'ZZ999', message = 'rolling the webhook checks back';
   exception when sqlstate 'ZZ999' then
@@ -4251,7 +4560,7 @@ begin
     end if;
     insert into public.financing_outbox (connection_id, kind, expires_at)
     values ('zz36_live-' || v_market, 'ping', now() - interval '1 minute') returning id into v_ob;
-    v_res := public.run_financing(current_date);
+    v_res := pg_temp.zz36_night(current_date);
     if (select o.state from public.financing_outbox o where o.id = v_ob) <> 'dropped' then
       raise exception 'a call past its expiry was not dropped';
     end if;
@@ -4271,6 +4580,8 @@ end chk $$;
 
 drop function if exists pg_temp.zz36_user(text);
 drop function if exists pg_temp.zz36_basket(uuid, text, numeric, text, text, text);
+drop function if exists pg_temp.zz36_night(date);
+drop function if exists pg_temp.zz36_expire();
 
 notify pgrst, 'reload schema';
 

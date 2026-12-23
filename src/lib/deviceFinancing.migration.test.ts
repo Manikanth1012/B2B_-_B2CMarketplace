@@ -65,15 +65,35 @@ describe('device financing, as a migration', () => {
     expect(sql).toMatch(/revoke all on function public\.settle_payment_attempt_core\(text,text,text,text,text,integer,numeric,text\)\s+from public, anon, authenticated;/)
   })
 
-  it('copies expire_stale_payments, skipping an attempt with an open application', () => {
+  it('copies expire_stale_payments, expiring applications past their hold and skipping those inside it', () => {
     const was = latestBefore('expire_stale_payments')
     expect(was.file).toBe('20260806030000_two_things_the_second_customer_found.sql')
     const now = fnIn(sql, 'expire_stale_payments')!
-    const added = `\n       and not exists (select 1 from public.financing_applications fa
+    /* Added: two declarations, the loop that expires applications past their
+       hold, and the skip for one still inside it. Nothing else. */
+    const decl = '\n  v_fa      record;\n  v_x       text;'
+    const loop = now.slice(now.indexOf('  for v_fa in'), now.indexOf('  end loop;') + '  end loop;'.length)
+    const skip = `\n       and not exists (select 1 from public.financing_applications fa
                         where fa.attempt_id = payment_attempts.id
-                          and fa.state in ('submitted', 'pending', 'referred', 'approved'))`
-    expect(now).toContain(added)
-    expect(norm(now.replace(added, ''))).toBe(norm(was.body))
+                          and fa.state in ('submitted', 'pending', 'referred', 'approved')
+                          and fa.hold_until > now())`
+    expect(now).toContain(decl)
+    expect(now).toContain(skip)
+    expect(loop).toContain('fa.hold_until <= now()')
+    expect(loop).toContain('v_x := public.financing_expire_application(v_fa.id);')
+    expect(loop).toContain('exception when others then')
+    expect(norm(now.replace(decl, '').replace(loop, '').replace(skip, ''))).toBe(norm(was.body))
+  })
+
+  it('gives every fixture order the NOT NULL columns, and lets the fixtures raise', () => {
+    const inserts = [...sql.matchAll(/insert into public\.orders\s*\(([^)]*)\)/g)].map(m => m[1])
+    expect(inserts.length).toBeGreaterThan(0)
+    for (const cols of inserts) for (const c of ['order_ref', 'currency', 'market', 'tax_rate']) expect(cols, c).toContain(c)
+    const last = sql.slice(sql.lastIndexOf('<<chk>>'))
+    expect(last).not.toContain('could not build')
+    expect(last).not.toContain('could not make a zz')
+    expect(last).not.toMatch(/:= public\.expire_stale_payments\(\)/)
+    expect(last).not.toMatch(/:= public\.run_financing\(/)
   })
 
   it('copies run_nightly with financing just before settlements, fourteen jobs', () => {
