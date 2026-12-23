@@ -49,7 +49,7 @@ export const CONSUMER_SHOPPERS: DemoShopper[] = [
 export const PARTNER_SHOPPERS: DemoShopper[] = [
   {
     email: 'rajesh.kumar@nimbussensors.com', password: 'partner123',
-    who: 'Nimbus Sensors', where: 'Bengaluru, India', money: 'Paid in $ · IoT sensors',
+    who: 'Nimbus Sensors', where: 'Bengaluru, India', money: 'Paid in ₹ · IoT sensors',
     market: 'IN',
   },
   {
