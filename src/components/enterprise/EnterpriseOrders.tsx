@@ -20,6 +20,11 @@ import { may } from '../../lib/enterpriseAdmin'
 import { linesFromOrder } from '../../lib/reorderLists'
 import { SaveAsListButton } from './ReorderListDialogs'
 import { orderPayingLine, localToday } from '../../lib/credit'
+import { StatusBadge } from '../ui'
+import { ProtectionPanel } from '../ProtectionPanel'
+import { byOrder, loadProtections } from '../../lib/protectionRepo'
+import { buyerBadge } from '../../lib/protection'
+import type { Protection } from '../../lib/protection'
 
 /* Orders, as the middle of a chain rather than a list.
  *
@@ -84,6 +89,8 @@ export function EnterpriseOrders() {
   const [account, setAccount] = useState<AccountBook | null>(null)
   const [open, setOpen] = useState<string | null>(null)
   const [error, setError] = useState('')
+  /* Buyer protection per order (spec 33); empty before its migration. */
+  const [protections, setProtections] = useState<Record<string, Protection[]>>({})
   const { money } = useAccountMoney(account?.account?.currency)
   const { fmtIn, book: moneyBook } = useMarket()
 
@@ -102,6 +109,8 @@ export function EnterpriseOrders() {
     setRefunds((r.data ?? []) as Refund[])
     setTickets((t.data ?? []) as Ticket[])
     setAccount(a)
+    const prot = await loadProtections(((o.data ?? []) as Order[]).map(x => x.id))
+    setProtections(prot.ok ? byOrder(prot.value) : {})
   }, [])
   useEffect(() => { void reload() }, [reload])
 
@@ -199,13 +208,17 @@ export function EnterpriseOrders() {
                           refund open
                         </div>
                       )}
+                      {(protections[o.id] ?? []).slice(0, 1).map(p => (
+                        <div key={p.id}><StatusBadge tone={buyerBadge(p).tone}>{buyerBadge(p).label}</StatusBadge></div>
+                      ))}
                     </Td>
                   </tr>
                   {open === o.id && (
                     <tr key={`${o.id}-detail`}>
                       <td colSpan={7} style={{ padding: '14px 18px', background: 'var(--bg-alt)', borderBottom: '1px solid var(--border)' }}>
                         <Detail order={o} items={mine} account={account}
-                                refunds={refundsFor(o.order_ref)} tickets={ticketsFor(o.order_ref)} />
+                                refunds={refundsFor(o.order_ref)} tickets={ticketsFor(o.order_ref)}
+                                protections={protections[o.id] ?? []} onChanged={() => void reload()} />
                       </td>
                     </tr>
                   )}
@@ -233,8 +246,9 @@ function Rail({ stage, stages, failed }: { stage: number; stages: string[]; fail
   )
 }
 
-function Detail({ order, items, account, refunds, tickets }: {
+function Detail({ order, items, account, refunds, tickets, protections, onChanged }: {
   order: Order; items: Item[]; account: AccountBook; refunds: Refund[]; tickets: Ticket[]
+  protections: Protection[]; onChanged: () => void
 }) {
   const { money } = useAccountMoney(account.account?.currency)
   /* A configured bundle is one group; an order with none reads as before. */
@@ -289,6 +303,11 @@ function Detail({ order, items, account, refunds, tickets }: {
         <Fact label="Before tax" value={`${money(Number(order.subtotal))} + ${money(Number(order.tax))} tax`} />
         <Fact label="Marketplace" value={order.vertical} />
       </div>
+
+      {/* Buyer protection (spec 33): only a member who can raise requisitions
+          confirms or reports a problem; everyone else sees the badge. */}
+      <ProtectionPanel protections={protections} canWrite={may(account.me, account.roles, 'can_raise')}
+        onChanged={onChanged} />
 
       {order.failed_reason && (
         <Callout tone="danger" title="What went wrong">{order.failed_reason}</Callout>

@@ -29,6 +29,7 @@ const OperatorShelves = lazy(() => import('./OperatorShelves').then(m => ({ defa
 const OperatorNotes = lazy(() => import('./OperatorNotes').then(m => ({ default: m.OperatorNotes })))
 const OperatorOrders = lazy(() => import('./OperatorOrders').then(m => ({ default: m.OperatorOrders })))
 const OperatorBaskets = lazy(() => import('./OperatorBaskets').then(m => ({ default: m.OperatorBaskets })))
+const OperatorProtection = lazy(() => import('./OperatorProtection').then(m => ({ default: m.OperatorProtection })))
 const OperatorDisputes = lazy(() => import('./OperatorDisputes').then(m => ({ default: m.OperatorDisputes })))
 const OperatorCredit = lazy(() => import('./OperatorCredit').then(m => ({ default: m.OperatorCredit })))
 const OperatorContracts = lazy(() => import('./OperatorContracts').then(m => ({ default: m.OperatorContracts })))
@@ -69,7 +70,7 @@ export function OperatorScreens({ view, focus, onNavigate, onSetView }: {
       {view === 'op-accounts' && <OperatorAccounts onNavigate={onSetView} />}
       {view === 'op-partners' && <OperatorPartners focus={focus} />}
       {view === 'op-catalogue' && <OperatorCatalogue focus={focus} />}
-      {view === 'op-settlement' && <OperatorSettlement focus={focus} />}
+      {view === 'op-settlement' && <OperatorSettlement focus={focus} onNavigate={onSetView} />}
       {view === 'op-inventory' && <OperatorInventory />}
       {view === 'op-renewals' && <OperatorRenewals />}
       {view === 'op-numbers' && <OperatorNumbers />}
@@ -98,6 +99,7 @@ export function OperatorScreens({ view, focus, onNavigate, onSetView }: {
       {view === 'op-orders' && <OperatorOrders />}
       {view === 'op-baskets' && <OperatorBaskets />}
       {view === 'op-disputes' && <OperatorDisputes />}
+      {view === 'op-protection' && <OperatorProtection />}
       {view === 'op-credit' && <OperatorCredit />}
       {view === 'op-contracts' && <OperatorContracts />}
       {view === 'op-pricebooks' && <OperatorPriceBooks />}

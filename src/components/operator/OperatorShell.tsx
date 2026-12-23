@@ -97,6 +97,7 @@ const NAV_SECTIONS: { label: string; items: NavItem[] }[] = [
          a clock on it, and merging the two makes every question look like a
          claim. */
       { id: 'op-disputes', label: 'Disputes', icon: <Scale size={18} /> },
+      { id: 'op-protection', label: 'Buyer protection', icon: <ShieldCheck size={18} /> },
       { id: 'op-contracts', label: 'Agreements', icon: <FileSignature size={18} /> },
       { id: 'op-pricebooks', label: 'Price books', icon: <BookMarked size={18} /> },
     ]

@@ -4,6 +4,7 @@ import { SectionCard, Table, Td, StatusPill, EmptyState, Btn, fmtDate, fmtMoney,
 import { Callout } from '../OnboardingJourney'
 import { loadNotYetSettled, retryHolds, retrySummary } from '../../lib/settlementHoldsRepo'
 import type { Got, NotYetSettled as Book, UnsettledLine } from '../../lib/settlementHoldsRepo'
+import { loadProtectionHoldIds } from '../../lib/protectionRepo'
 
 /* Operator › Settlement › Not yet settled (spec 15).
  *
@@ -25,11 +26,17 @@ const KIND_LABEL: Record<string, string> = {
   refund: 'Refund', posting: 'Ledger posting', retax: 'Tax basis (reverse charge or exempt)',
 }
 
-export function NotYetSettled() {
+export function NotYetSettled({ onOpenProtection }: { onOpenProtection?: () => void } = {}) {
   const [book, setBook] = useState<Got<Book> | null>(null)
   const [busy, setBusy] = useState(false)
+  /* Spec 33: lines held under buyer protection have their own queue. */
+  const [protectedIds, setProtectedIds] = useState<Set<string>>(new Set())
 
-  const reload = useCallback(async () => setBook(await loadNotYetSettled()), [])
+  const reload = useCallback(async () => {
+    const [b, ids] = await Promise.all([loadNotYetSettled(), loadProtectionHoldIds()])
+    setProtectedIds(ids)
+    setBook(b)
+  }, [])
   useEffect(() => { void reload() }, [reload])
 
   if (!book) return <p role="status" className="c-sub">Loading what is not yet settled…</p>
@@ -42,7 +49,8 @@ export function NotYetSettled() {
       : <Callout tone="danger" title="What is not yet settled did not load">{book.error}</Callout>
   }
 
-  const b = book.value
+  const b = { ...book.value, held: book.value.held.filter(l => !protectedIds.has(l.id)) }
+  const underProtection = book.value.held.length - b.held.length
   const seller = (l: UnsettledLine) => {
     const id = l.partner_id ?? l.held_for
     return id ? (b.partners[id] ?? id) : '—'
@@ -58,6 +66,12 @@ export function NotYetSettled() {
 
   return (
     <>
+      {underProtection > 0 && (
+        <Callout tone="info" title={`${underProtection} ${underProtection === 1 ? 'line is' : 'lines are'} under buyer protection`}>
+          They are paid by the buyer and released when the buyer confirms or the window passes, so they are not listed here.{' '}
+          {onOpenProtection && <Btn size="sm" variant="tertiary" onClick={onOpenProtection}>See Buyer protection</Btn>}
+        </Callout>
+      )}
       <SectionCard
         title="Held"
         subtitle={b.held.length === 0

@@ -93,6 +93,8 @@ export interface SettlementLine {
   tax_basis?: 'standard' | 'reverse_charge' | 'exempt' | null
   source?: 'order' | 'subscription' | 'refund' | 'tax_basis' | null
   refund_of?: string | null
+  /* Spec 33 (20261221100000): set while the line is held under buyer protection. */
+  protection_id?: string | null
 }
 
 export interface Statement {

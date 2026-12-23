@@ -26,6 +26,9 @@ import { useBundleNames } from './bundles/useBundleNames'
 import { loadProductShelves } from '../lib/storefrontRepo'
 import { categoryIcon } from './ui'
 import { orderLineImage } from '../lib/orderLineImage'
+import { ProtectionPanel } from './ProtectionPanel'
+import { byOrder, loadProtections } from '../lib/protectionRepo'
+import type { Protection } from '../lib/protection'
 
 /* An order is read in the money it was placed in, not in whatever market the
    shopper has the storefront set to now. Switching to Kenya does not restate
@@ -41,6 +44,8 @@ export function OrdersView() {
   /* What each order is actually doing, part by part. The single `stages` rail
      the card used to draw was one of the two journeys a mixed basket is on. */
   const [parts, setParts] = useState<Part[]>([])
+  /* Buyer protection per order (spec 33); empty before its migration. */
+  const [protections, setProtections] = useState<Record<string, Protection[]>>({})
   const [loading, setLoading] = useState(true)
   const [detailOrder, setDetailOrder] = useState<Order | null>(null)
   const [ticketOrder, setTicketOrder] = useState<Order | null>(null)
@@ -101,6 +106,9 @@ export function OrdersView() {
       setParts(((pt ?? []) as Record<string, unknown>[]).map(r => ({
         ...r, order_id: String(r.order_id), sort_order: Number(r.sort_order ?? 0),
       })) as unknown as Part[])
+
+      const prot = await loadProtections(ords.map(o => o.id))
+      setProtections(prot.ok ? byOrder(prot.value) : {})
     }
     setLoading(false)
   }, [])
@@ -242,6 +250,8 @@ export function OrdersView() {
                   </div>
                 )}
               </div>
+
+              <ProtectionPanel protections={protections[order.id] ?? []} onChanged={() => void loadOrders()} />
 
               {/* Footer */}
               <div className="ord-card__foot">

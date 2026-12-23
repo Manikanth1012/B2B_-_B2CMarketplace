@@ -20,6 +20,10 @@ import type { OrderBook } from '../../lib/fulfilmentRepo'
 import { toCsv } from '../../lib/ledger'
 import { saveBlob } from '../../lib/billPdf'
 import { useMarket } from '../../lib/MarketContext'
+import { StatusBadge } from '../ui'
+import { byOrder, loadProtections } from '../../lib/protectionRepo'
+import { sellerChip } from '../../lib/protection'
+import type { Protection } from '../../lib/protection'
 
 /* The screen ran on `PARTNER_ORDERS` in `data.ts`: six invented orders in
    dollars, whose stage buttons moved a number in React state and were gone on
@@ -38,14 +42,19 @@ export function PartnerOrders({ partnerId }: { partnerId: string }) {
   const [pasted, setPasted] = useState('')
   const [busy, setBusy] = useState(false)
   const file = useRef<HTMLInputElement>(null)
+  /* Buyer protection on the seller's own scopes (spec 33): "the buyer has paid". */
+  const [protections, setProtections] = useState<Record<string, Protection[]>>({})
 
   /* Amounts are frozen on the order in the buyer's own currency — a rupee order
      and a dirham one sit in this table together and neither is converted. */
   const { fmtIn, book: moneyBook } = useMarket()
 
   const reload = useCallback(async () => {
-    setBook(await loadSellerOrders(partnerId))
+    const b = await loadSellerOrders(partnerId)
+    setBook(b)
     setLoading(false)
+    const prot = await loadProtections(b.orders.map(o => o.id))
+    setProtections(prot.ok ? byOrder(prot.value.filter(p => p.partner_id === partnerId)) : {})
   }, [partnerId])
   useEffect(() => { void reload() }, [reload])
 
@@ -192,6 +201,9 @@ export function PartnerOrders({ partnerId }: { partnerId: string }) {
                         : isOpen(o) ? <StatusPill status="open" />
                         : <StatusPill status="resolved" />}
                       <div className="c-sub">{o.stages[o.stage] ?? ''}</div>
+                      {(protections[o.id] ?? []).map(p => (
+                        <div key={p.id}><StatusBadge tone={sellerChip(p).tone}>{sellerChip(p).label}</StatusBadge></div>
+                      ))}
                     </Td>
                     <Td>
                       {/* The stage button moves the order on; RowActions keeps it
