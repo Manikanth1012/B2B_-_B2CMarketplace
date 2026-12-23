@@ -1115,4 +1115,464 @@ $fn$;
 
 grant execute on function api_spec(text) to anon, authenticated;
 
--- @@PART3@@
+/* ======================================================= 5. TMF620 views === */
+
+/* Every view is security_invoker: the integration user's own RLS decides the
+   rows. Each has the filter columns beside `resource`; tmf-api adds `href`,
+   applies `fields` and pages by id. Never sent: cost, floor_price, comm,
+   was_price, list_price, stock, rating, reviews, tags. */
+
+/* Offerings: every live one (to a business account, only those sold to
+   businesses), the caller's own in any state, everything to the desk. A
+   bundle template is an offering with isBundle true, where its own RLS lets
+   it be seen. */
+create or replace view public.tmf620_product_offering with (security_invoker = on) as
+select p.id, p.name, public.tmf_lifecycle(p.status) as lifecycle_status, false as is_bundle,
+       array[p.category_id]::text[] as category_ids,
+       coalesce(pl.codes, '{}'::text[]) as place_ids,
+       coalesce(p.audiences, '{}'::text[]) as market_segments,
+       p.partner_id, p.status,
+       jsonb_strip_nulls(jsonb_build_object(
+         'id', p.id,
+         '@type', 'ProductOffering',
+         'name', p.name,
+         'description', p.description,
+         'lifecycleStatus', public.tmf_lifecycle(p.status),
+         'statusReason', (case p.status when 'paused' then p.paused_reason when 'retired' then p.retired_reason else null end),
+         'validFor', (case when p.go_live_on is null and p.retired_on is null then null
+                           else jsonb_build_object('startDateTime', to_char(p.go_live_on, 'YYYY-MM-DD') || 'T00:00:00Z',
+                                                   'endDateTime', to_char(p.retired_on, 'YYYY-MM-DD') || 'T23:59:59Z') end),
+         'isSellable', p.status = 'live',
+         'isBundle', false,
+         'category', jsonb_build_array(jsonb_build_object('id', c.id, 'name', c.name, '@referredType', 'Category')),
+         'place', pl.place,
+         'marketSegment', ms.seg,
+         'productSpecification', jsonb_build_object('id', 'PS-' || p.id, 'name', p.name, '@referredType', 'ProductSpecification'),
+         'productOfferingPrice', pr.refs)) as resource
+  from public.products p
+  left join public.categories c on c.id = p.category_id
+  left join lateral (
+    select jsonb_agg(jsonb_build_object('id', m.code, 'name', m.name, '@referredType', 'GeographicLocation') order by m.code) as place,
+           array_agg(m.code order by m.code)::text[] as codes
+      from public.product_markets pm join public.markets m on m.code = pm.market_code
+     where pm.product_id = p.id) pl on true
+  left join lateral (
+    select jsonb_agg(jsonb_build_object('id', a.seg, 'name', a.seg, '@referredType', 'MarketSegment') order by a.seg) as seg
+      from unnest(p.audiences) as a(seg)) ms on true
+  left join lateral (
+    select jsonb_agg(x.ref order by x.rid) as refs
+      from (select 'POP-' || pp.product_id || '-' || pp.currency as rid,
+                   jsonb_build_object('id', 'POP-' || pp.product_id || '-' || pp.currency,
+                                      'name', p.name || ' (' || pp.currency || ')', '@referredType', 'ProductOfferingPrice') as ref
+              from public.product_prices pp where pp.product_id = p.id
+            union all
+            select 'POP-AP-' || ap.id,
+                   jsonb_build_object('id', 'POP-AP-' || ap.id, 'name', 'Account price', '@referredType', 'ProductOfferingPrice')
+              from public.account_prices ap
+             where ap.product_id = p.id and ap.account_id = current_account_id()
+               and (ap.ends_on is null or ap.ends_on >= current_date)) x) pr on true
+ where (p.status = 'live' and (coalesce(current_persona(), '') <> 'enterprise' or 'enterprise' = any (p.audiences)))
+    or (p.partner_id is not null and p.partner_id = current_partner_id())
+    or coalesce(current_persona(), '') = 'operator'
+union all
+select bt.id, bt.name, public.tmf_lifecycle(bt.status), true,
+       '{}'::text[], '{}'::text[], bt.audiences, null::text, bt.status,
+       jsonb_strip_nulls(jsonb_build_object(
+         'id', bt.id,
+         '@type', 'ProductOffering',
+         'name', bt.name,
+         'description', bt.description,
+         'lifecycleStatus', public.tmf_lifecycle(bt.status),
+         'isSellable', bt.status = 'live',
+         'isBundle', true,
+         'marketSegment', (select jsonb_agg(jsonb_build_object('id', a.seg, 'name', a.seg, '@referredType', 'MarketSegment') order by a.seg)
+                             from unnest(bt.audiences) as a(seg)),
+         'bundledProductOffering', (
+           select jsonb_agg(jsonb_build_object(
+                    'id', op.id, 'name', op.name, '@referredType', 'ProductOffering',
+                    'bundledProductOfferingOption', jsonb_build_object(
+                      'numberRelOfferLowerLimit', s.min_pick, 'numberRelOfferUpperLimit', s.max_pick))
+                  order by s.sort_order, o.sort_order, op.id)
+             from public.bundle_slots s
+             join public.bundle_options o on o.slot_id = s.id
+             join public.products op on op.id = o.product_id
+            where s.template_id = bt.id),
+         'productOfferingPrice', jsonb_build_array(jsonb_build_object(
+           'id', 'POP-BT-' || bt.id, 'name', 'Bundle discount', '@referredType', 'ProductOfferingPrice'))))
+  from public.bundle_templates bt;
+
+/* One price per offering and currency, the account's own price (to that
+   account only), and the bundle discount. */
+create or replace view public.tmf620_product_offering_price with (security_invoker = on) as
+select 'POP-' || pp.product_id || '-' || pp.currency as id,
+       (case when p.model = 'oneoff' then 'oneTime' else 'recurring' end) as price_type,
+       coalesce(pl.codes, '{}'::text[]) as place_ids,
+       pp.product_id,
+       jsonb_strip_nulls(jsonb_build_object(
+         'id', 'POP-' || pp.product_id || '-' || pp.currency,
+         '@type', 'MarketplaceProductOfferingPrice',
+         '@baseType', 'ProductOfferingPrice',
+         'name', p.name || ' (' || pp.currency || ')',
+         'lifecycleStatus', public.tmf_lifecycle(p.status),
+         'isBundle', false,
+         'priceType', (case when p.model = 'oneoff' then 'oneTime' else 'recurring' end),
+         'recurringChargePeriodType', (case when p.model = 'oneoff' then null when p.billing_period = 'yearly' then 'year' else 'month' end),
+         'recurringChargePeriodLength', (case when p.model = 'oneoff' then null
+                                              when p.billing_period = 'quarterly' then 3
+                                              when p.billing_period = 'half-yearly' then 6 else 1 end),
+         'price', jsonb_build_object('unit', pp.currency, 'value', pp.price),
+         'place', pl.place,
+         'tax', pl.tax,
+         'priceIncludesTax', p.price_includes_tax)) as resource
+  from public.product_prices pp
+  join public.tmf620_product_offering o on o.id = pp.product_id and not o.is_bundle
+  join public.products p on p.id = pp.product_id
+  left join lateral (
+    select jsonb_agg(jsonb_build_object('id', m.code, 'name', m.name, '@referredType', 'GeographicLocation') order by m.code) as place,
+           array_agg(m.code order by m.code)::text[] as codes,
+           (select jsonb_agg(distinct jsonb_build_object('taxCategory', m2.tax_label, 'taxRate', p.tax_rate))
+              from public.markets m2
+             where m2.currency = pp.currency
+               and exists (select 1 from public.product_markets pm2 where pm2.product_id = p.id and pm2.market_code = m2.code)) as tax
+      from public.markets m
+     where m.currency = pp.currency
+       and exists (select 1 from public.product_markets pm where pm.product_id = p.id and pm.market_code = m.code)) pl on true
+union all
+select 'POP-AP-' || ap.id,
+       (case when p.model = 'oneoff' then 'oneTime' else 'recurring' end),
+       '{}'::text[], ap.product_id,
+       jsonb_strip_nulls(jsonb_build_object(
+         'id', 'POP-AP-' || ap.id,
+         '@type', 'ProductOfferingPrice',
+         'name', 'Account price',
+         'lifecycleStatus', public.tmf_lifecycle(p.status),
+         'isBundle', false,
+         'priceType', (case when p.model = 'oneoff' then 'oneTime' else 'recurring' end),
+         'price', jsonb_build_object('unit', ap.currency, 'value', ap.unit_price),
+         'validFor', jsonb_build_object('startDateTime', to_char(ap.starts_on, 'YYYY-MM-DD') || 'T00:00:00Z',
+                                        'endDateTime', to_char(ap.ends_on, 'YYYY-MM-DD') || 'T23:59:59Z')))
+  from public.account_prices ap
+  join public.tmf620_product_offering o on o.id = ap.product_id and not o.is_bundle
+  join public.products p on p.id = ap.product_id
+ where ap.account_id = current_account_id()
+   and (ap.ends_on is null or ap.ends_on >= current_date)
+union all
+select 'POP-BT-' || bt.id, 'discount', '{}'::text[], bt.id,
+       jsonb_build_object(
+         'id', 'POP-BT-' || bt.id,
+         '@type', 'ProductOfferingPrice',
+         'name', 'Bundle discount',
+         'lifecycleStatus', public.tmf_lifecycle(bt.status),
+         'isBundle', true,
+         'priceType', 'discount',
+         'percentage', bt.discount_pct)
+  from public.bundle_templates bt;
+
+/* One specification per product. The brand is the seller's organisation name
+   (partners_protected, where the reader may see the seller; else the name on
+   the listing). Never the contact person. */
+create or replace view public.tmf620_product_specification with (security_invoker = on) as
+select 'PS-' || p.id as id, p.id as product_id, public.tmf_lifecycle(p.status) as lifecycle_status,
+       jsonb_strip_nulls(jsonb_build_object(
+         'id', 'PS-' || p.id,
+         '@type', 'ProductSpecification',
+         'name', p.name,
+         'productNumber', p.id,
+         'brand', coalesce(pt.name, p.seller),
+         'isBundle', false,
+         'lifecycleStatus', public.tmf_lifecycle(p.status),
+         'relatedParty', (case when p.partner_id is null then null else jsonb_build_array(jsonb_build_object(
+           '@type', 'RelatedPartyRefOrPartyRoleRef',
+           'role', 'seller',
+           'partyOrPartyRole', jsonb_build_object('id', p.partner_id, 'name', coalesce(pt.name, p.seller),
+                                                  '@type', 'PartyRef', '@referredType', 'Organization'))) end),
+         'productSpecCharacteristic', (
+           select jsonb_agg(jsonb_build_object(
+                    '@type', 'CharacteristicSpecification',
+                    'name', kv.key, 'valueType', 'string',
+                    'productSpecCharacteristicValue', jsonb_build_array(jsonb_build_object(
+                      'valueType', 'string', 'isDefault', true, 'value', kv.value)))
+                  order by kv.key)
+             from jsonb_each_text(case when jsonb_typeof(p.specs) = 'object' then p.specs else '{}'::jsonb end) kv))) as resource
+  from public.tmf620_product_offering o
+  join public.products p on p.id = o.id and not o.is_bundle
+  left join public.partners_protected pt on pt.id = p.partner_id;
+
+/* A flat tree: products.sub_category is free text with no table. */
+create or replace view public.tmf620_category with (security_invoker = on) as
+select c.id, c.name,
+       jsonb_strip_nulls(jsonb_build_object(
+         'id', c.id,
+         '@type', 'Category',
+         'name', c.name,
+         'description', c.blurb,
+         'isRoot', true,
+         'lifecycleStatus', 'Launched',
+         'productOffering', (select jsonb_agg(jsonb_build_object('id', o.id, 'name', o.name, '@referredType', 'ProductOffering') order by o.id)
+                               from public.tmf620_product_offering o where o.category_ids @> array[c.id]::text[]))) as resource
+  from public.categories c;
+
+/* One catalog per market: its categories are those with a live offering there. */
+create or replace view public.tmf620_catalog with (security_invoker = on) as
+select 'CAT-' || m.code as id, m.code as market_code,
+       jsonb_strip_nulls(jsonb_build_object(
+         'id', 'CAT-' || m.code,
+         '@type', 'Catalog',
+         'name', 'Aventa ' || m.name,
+         'lifecycleStatus', 'Launched',
+         'category', (select jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name, '@referredType', 'Category') order by c.id)
+                        from public.categories c
+                       where exists (select 1 from public.tmf620_product_offering o
+                                      where o.status = 'live' and o.category_ids @> array[c.id]::text[]
+                                        and m.code = any (o.place_ids))),
+         'relatedParty', jsonb_build_array(jsonb_build_object(
+           '@type', 'RelatedPartyRefOrPartyRoleRef',
+           'role', 'marketplace',
+           'partyOrPartyRole', jsonb_build_object('id', 'AVENTA', 'name', 'Aventa', '@type', 'PartyRef',
+                                                  '@referredType', 'Organization'))))) as resource
+  from public.markets m;
+
+/* ======================================================= 6. TMF648 view === */
+
+/* Quotes only: demo and sales enquiries are never TMF648 quotes. RLS on
+   enquiries decides: the account's own, the seller's routed ones, the desk
+   all. No individual is named: notes carry the role word, relatedParty the
+   organisations. */
+create or replace view public.tmf648_quote with (security_invoker = on) as
+select e.id,
+       public.tmf_quote_state(e.status, x.expired) as state,
+       r.external_id,
+       e.created_at as quote_date,
+       e.account_id, e.partner_id,
+       jsonb_strip_nulls(jsonb_build_object(
+         'id', e.id,
+         '@type', (case when x.expired then 'MarketplaceQuote' else 'Quote' end),
+         '@baseType', (case when x.expired then 'Quote' else null end),
+         'externalId', r.external_id,
+         'description', e.subject,
+         'state', public.tmf_quote_state(e.status, x.expired),
+         'quoteDate', public.tmf_ts(e.created_at),
+         'requestedQuoteCompletionDate', to_char(e.needed_by, 'YYYY-MM-DD') || 'T00:00:00Z',
+         'effectiveQuoteCompletionDate', public.tmf_ts(q.quoted_at),
+         'validFor', (case when e.valid_until is null then null
+                           else jsonb_build_object('endDateTime', to_char(e.valid_until, 'YYYY-MM-DD') || 'T23:59:59Z') end),
+         'version', (case when q.n > 0 then q.n::text else null end),
+         'expired', (case when x.expired then true else null end),
+         'note', nt.notes,
+         'relatedParty', jsonb_build_array(
+           jsonb_strip_nulls(jsonb_build_object('@type', 'RelatedParty', 'id', e.account_id, 'name', ea.company,
+                                                'role', 'customer', '@referredType', 'Organization')),
+           (case when e.partner_id is null
+                 then jsonb_build_object('@type', 'RelatedParty', 'id', 'AVENTA', 'name', 'Aventa marketplace',
+                                         'role', 'marketplace', '@referredType', 'Organization')
+                 else jsonb_strip_nulls(jsonb_build_object('@type', 'RelatedParty', 'id', e.partner_id,
+                                                           'name', coalesce(pt.name, li.seller_name),
+                                                           'role', 'seller', '@referredType', 'Organization')) end)),
+         'quoteItem', coalesce(li.items, '[]'::jsonb),
+         'quoteTotalPrice', (case when li.n > 0 and li.all_priced then jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(
+             '@type', 'QuotePrice', 'name', 'Total',
+             'price', jsonb_strip_nulls(jsonb_build_object(
+               '@type', 'Price',
+               'taxIncludedAmount', (case when li.incl is null then null else jsonb_build_object('unit', e.currency, 'value', li.incl) end),
+               'dutyFreeAmount', (case when li.excl is null then null else jsonb_build_object('unit', e.currency, 'value', li.excl) end))))))
+             else null end))) as resource
+  from public.enquiries e
+  cross join lateral (select coalesce(e.status = 'quoted' and e.valid_until < current_date, false) as expired) x
+  left join public.tmf_quote_refs r on r.enquiry_id = e.id
+  left join public.enterprise_accounts ea on ea.id = e.account_id
+  left join public.partners_protected pt on pt.id = e.partner_id
+  left join lateral (
+    select max(ev.at) as quoted_at, count(*)::int as n
+      from public.enquiry_events ev
+     where ev.enquiry_id = e.id and ev.to_status = 'quoted' and ev.action in ('quoted', 'requoted')) q on true
+  left join lateral (
+    select jsonb_agg(jsonb_build_object('id', m.id, '@type', 'Note',
+                                        'author', (case m.author_role when 'buyer' then 'buyer' when 'partner' then 'seller' else 'marketplace' end),
+                                        'date', public.tmf_ts(m.created_at), 'text', m.body)
+                     order by m.created_at, m.id) as notes
+      from public.enquiry_messages m where m.enquiry_id = e.id) nt on true
+  left join lateral (
+    select jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+             'id', l.id, '@type', 'QuoteItem',
+             'quantity', l.quantity, 'action', 'add',
+             'state', public.tmf_quote_state(e.status, x.expired),
+             'productOffering', jsonb_build_object('id', l.product_id, 'name', l.name, '@referredType', 'ProductOffering'),
+             'quoteItemPrice', (case when l.quoted_unit_price is null then null else jsonb_build_array(jsonb_build_object(
+               '@type', 'QuotePrice', 'name', 'Quoted price',
+               'priceType', (case when pr.model = 'oneoff' then 'oneTime' else 'recurring' end),
+               'price', jsonb_build_object('@type', 'Price',
+                 (case when coalesce(pr.price_includes_tax, true) then 'taxIncludedAmount' else 'dutyFreeAmount' end),
+                 jsonb_build_object('unit', e.currency, 'value', round(l.quoted_unit_price * l.quantity, 2))))) end)))
+             order by l.sort_order, l.id) as items,
+           count(*)::int as n,
+           bool_and(l.quoted_unit_price is not null) as all_priced,
+           round(sum(case when coalesce(pr.price_includes_tax, true) then l.quoted_unit_price * l.quantity end), 2) as incl,
+           round(sum(case when not coalesce(pr.price_includes_tax, true) then l.quoted_unit_price * l.quantity end), 2) as excl,
+           min(pr.seller) as seller_name
+      from public.enquiry_lines l left join public.products pr on pr.id = l.product_id
+     where l.enquiry_id = e.id) li on true
+ where e.type = 'quote';
+
+/* A buyer system's own id, per application: looked up (p_enquiry_id null),
+   or recorded right after raise_quote. Returns the enquiry already holding
+   the id when there is one, so a second POST answers the same quote. The
+   application is the caller's own (its integration user), never named. */
+create or replace function public.tmf_set_quote_ref(p_external_id text, p_enquiry_id text default null)
+returns text language plpgsql security definer set search_path = public as $$
+<<qref>>
+declare
+  v_app      text := public.tmf_my_application();
+  v_existing text;
+begin
+  if v_app is null or coalesce(current_persona(), '') <> 'enterprise' then
+    raise exception using errcode = '42501', message = 'Only a business account''s integration can name its own quote ids.';
+  end if;
+  if nullif(btrim(coalesce(p_external_id, '')), '') is null then
+    return p_enquiry_id;
+  end if;
+  if char_length(btrim(p_external_id)) > 120 then
+    raise exception 'Keep externalId to 120 characters.';
+  end if;
+  select r.enquiry_id into v_existing
+    from public.tmf_quote_refs r where r.application_id = v_app and r.external_id = btrim(p_external_id);
+  if v_existing is not null or p_enquiry_id is null then
+    return v_existing;
+  end if;
+  if not exists (select 1 from public.enquiries e
+                  where e.id = p_enquiry_id and e.type = 'quote' and e.account_id = current_account_id()) then
+    raise exception using errcode = '42501', message = 'That quote is not your account''s.';
+  end if;
+  insert into public.tmf_quote_refs (enquiry_id, application_id, external_id)
+  values (p_enquiry_id, v_app, btrim(p_external_id));
+  return p_enquiry_id;
+end qref $$;
+revoke all on function public.tmf_set_quote_ref(text, text) from public, anon;
+grant execute on function public.tmf_set_quote_ref(text, text) to authenticated;
+
+/* ======================================================= 7. TMF668 views === */
+
+/* One per published seller requirement version (spec 21). Drafts, retired
+   versions and business and shopper sets are left out. */
+create or replace view public.tmf668_partnership_specification with (security_invoker = on) as
+select 'PSP-' || s.market || '-v' || v.version as id, v.id as version_id, s.market,
+       jsonb_strip_nulls(jsonb_build_object(
+         'id', 'PSP-' || s.market || '-v' || v.version,
+         '@type', 'MarketplacePartnershipSpecification',
+         '@baseType', 'PartnershipSpecification',
+         'name', 'Selling on Aventa: ' || coalesce(m.name, 'Default'),
+         'validFor', (case when v.effective_from is null then null
+                           else jsonb_build_object('startDateTime', to_char(v.effective_from, 'YYYY-MM-DD') || 'T00:00:00Z') end),
+         'roleSpecification', jsonb_build_array(
+           jsonb_strip_nulls(jsonb_build_object(
+             '@type', 'PartnershipRoleSpecification', 'name', 'seller',
+             'agreementSpecification', (
+               select jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+                        'id', cp.id, 'name', cp.name,
+                        'description', (case when c.name is null then null else 'Category: ' || c.name end),
+                        '@referredType', 'AgreementSpecification')) order by cp.sort_order, cp.id)
+                 from public.commission_plans cp left join public.categories c on c.id = cp.category_id))),
+           jsonb_build_object('@type', 'PartnershipRoleSpecification', 'name', 'marketplace')),
+         'onboardingStep', (
+           select jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+                    'name', st.name, 'owner', st.owner, 'targetDays', st.target_days,
+                    'document', (select jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+                                          'label', d.label, 'regulatoryReference', d.regulatory_reference)) order by d.label, d.id)
+                                   from public.onboarding_requirement_documents d where d.step_id = st.id)))
+                  order by st.sort_order, st.key)
+             from public.onboarding_requirement_steps st where st.version_id = v.id))) as resource
+  from public.onboarding_requirement_versions v
+  join public.onboarding_requirement_sets s on s.id = v.set_id
+  left join public.markets m on m.code = s.market
+ where s.audience = 'seller' and v.state = 'published';
+
+/* The specification a partner or application was stamped with, as a ref. A
+   partner from before spec 21 falls back to the published version of its
+   market, else the default. */
+create or replace function public.tmf668_spec_ref(p_version uuid, p_market text)
+returns jsonb language sql stable set search_path = public as $$
+  select coalesce(
+    (select jsonb_build_object('id', 'PSP-' || s.market || '-v' || v.version,
+                               'name', 'Selling on Aventa: ' || coalesce(m.name, 'Default'),
+                               '@referredType', 'PartnershipSpecification')
+       from public.onboarding_requirement_versions v
+       join public.onboarding_requirement_sets s on s.id = v.set_id
+       left join public.markets m on m.code = s.market
+      where v.id = coalesce(p_version, (
+              select v2.id from public.onboarding_requirement_versions v2
+                join public.onboarding_requirement_sets s2 on s2.id = v2.set_id
+               where s2.audience = 'seller' and v2.state = 'published'
+                 and s2.market in (coalesce(p_market, 'default'), 'default')
+               order by (s2.market = 'default'), v2.version desc limit 1))),
+    jsonb_build_object('id', 'PSP-unstamped', 'name', 'Selling on Aventa', '@referredType', 'PartnershipSpecification'))
+$$;
+revoke all on function public.tmf668_spec_ref(uuid, text) from public;
+grant execute on function public.tmf668_spec_ref(uuid, text) to authenticated, service_role;
+
+/* One per seller: the partner once accepted, else a submitted seller
+   application (only the desk can read those). Drafts and withdrawn
+   applications never show. Read through the protected views only; no
+   contact, bank, tax, documents, or who reviewed a gate. */
+create or replace view public.tmf668_partnership with (security_invoker = on) as
+select pt.id, pt.name,
+       (case pt.status when 'live' then 'live' when 'suspended' then 'suspended' else 'onboarding' end) as onboarding_state,
+       pt.id as partner_id,
+       jsonb_strip_nulls(jsonb_build_object(
+         'id', pt.id,
+         '@type', 'MarketplacePartnership',
+         '@baseType', 'Partnership',
+         'name', pt.name,
+         'specification', public.tmf668_spec_ref(pt.requirement_version_id, pt.market),
+         'partner', jsonb_build_array(
+           jsonb_build_object('@type', 'Partner', 'name', 'seller',
+                              'engagedParty', jsonb_build_object('id', pt.id, 'name', pt.name, '@referredType', 'Organization')),
+           jsonb_build_object('@type', 'Partner', 'name', 'marketplace',
+                              'engagedParty', jsonb_build_object('id', 'AVENTA', 'name', 'Aventa', '@referredType', 'Organization'))),
+         'onboardingState', (case pt.status when 'live' then 'live' when 'suspended' then 'suspended' else 'onboarding' end),
+         'gate', (select jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+                           'name', g.gate_name, 'status', g.status, 'reviewedAt', public.tmf_ts(g.reviewed_at)))
+                         order by g.gate_order, g.id)
+                    from public.onboarding_gates g where g.partner_id = pt.id),
+         'market', (select jsonb_agg(jsonb_build_object('id', pm.market_code, 'state', pm.state) order by pm.market_code)
+                      from public.partner_markets pm where pm.partner_id = pt.id),
+         'categoryAgreement', (
+           select jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+                    'category', jsonb_build_object('id', q.category_id, 'name', c.name),
+                    'plan', jsonb_build_object('id', q.plan_id, 'name', cp.name),
+                    'state', q.state,
+                    'effectiveFrom', to_char(q.effective_from, 'YYYY-MM-DD'))) order by q.category_id, q.state)
+             from public.partner_category_plans q
+             join public.commission_plans cp on cp.id = q.plan_id
+             left join public.categories c on c.id = q.category_id
+            where q.partner_id = pt.id and q.state in ('proposed', 'accepted')))) as resource
+  from public.partners_protected pt
+union all
+select a.id, a.company, 'submitted', null::text,
+       jsonb_build_object(
+         'id', a.id,
+         '@type', 'MarketplacePartnership',
+         '@baseType', 'Partnership',
+         'name', a.company,
+         'specification', public.tmf668_spec_ref(a.requirement_version_id, a.country),
+         'partner', jsonb_build_array(
+           jsonb_build_object('@type', 'Partner', 'name', 'seller',
+                              'engagedParty', jsonb_build_object('id', a.id, 'name', a.company, '@referredType', 'Organization')),
+           jsonb_build_object('@type', 'Partner', 'name', 'marketplace',
+                              'engagedParty', jsonb_build_object('id', 'AVENTA', 'name', 'Aventa', '@referredType', 'Organization'))),
+         'onboardingState', 'submitted')
+  from public.applications_protected a
+ where a.kind_of = 'seller' and a.state = 'submitted' and a.partner_id is null;
+
+do $$
+<<grants>>
+declare
+  v_view text;
+begin
+  foreach v_view in array array['tmf620_product_offering', 'tmf620_product_offering_price', 'tmf620_product_specification',
+                                'tmf620_category', 'tmf620_catalog', 'tmf648_quote',
+                                'tmf668_partnership_specification', 'tmf668_partnership'] loop
+    execute format('revoke all on public.%I from public, anon, authenticated', v_view);
+    execute format('grant select on public.%I to authenticated', v_view);
+  end loop;
+end grants $$;
+
+-- @@PART4@@
