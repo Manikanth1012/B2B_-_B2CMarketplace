@@ -1575,4 +1575,619 @@ begin
   end loop;
 end grants $$;
 
--- @@PART4@@
+/* ============================================ 8. hubs, outbox and events === */
+
+/* ---- topics -------------------------------------------------------------- */
+
+alter table public.event_topics add column if not exists transport text not null default 'endpoint';
+alter table public.event_topics add column if not exists api_id text references public.operator_apis(id) on delete cascade;
+alter table public.event_topics drop constraint if exists event_topics_transport_check;
+alter table public.event_topics add constraint event_topics_transport_check
+  check (transport in ('endpoint', 'tmf_hub') and (transport = 'endpoint' or api_id is not null));
+alter table public.event_topics drop constraint if exists event_topics_domain_check;
+alter table public.event_topics add constraint event_topics_domain_check
+  check (domain in ('fulfilment', 'catalogue', 'finance', 'support', 'identity', 'sales', 'partnership'));
+
+insert into public.event_topics (id, name, title, domain, description, required, payload, sort_order, transport, api_id) values
+ ('TOP-TMF-POC', 'ProductOfferingCreateEvent', 'A product offering was created', 'catalogue',
+  'TMF620 hub event. Sent to catalogue listeners who can see the new offering.', false,
+  '{"eventType":"ProductOfferingCreateEvent","domain":"productCatalogManagement","event":{"productOffering":{"id":"SKU-3011","@type":"ProductOffering","lifecycleStatus":"In design"}}}'::jsonb, 20, 'tmf_hub', 'AP-CAT'),
+ ('TOP-TMF-POS', 'ProductOfferingStateChangeEvent', 'A product offering changed state', 'catalogue',
+  'TMF620 hub event. Every catalogue listener when the offering is or was live; otherwise only its seller and the desk.', false,
+  '{"eventType":"ProductOfferingStateChangeEvent","domain":"productCatalogManagement","event":{"productOffering":{"id":"SKU-3003","@type":"ProductOffering","lifecycleStatus":"Launched"}}}'::jsonb, 21, 'tmf_hub', 'AP-CAT'),
+ ('TOP-TMF-POA', 'ProductOfferingAttributeValueChangeEvent', 'A product offering''s name or price changed', 'catalogue',
+  'TMF620 hub event, for a change of name or shelf price.', false,
+  '{"eventType":"ProductOfferingAttributeValueChangeEvent","domain":"productCatalogManagement","event":{"productOffering":{"id":"SKU-3003","@type":"ProductOffering","name":"PlayForge Cloud Gaming"}}}'::jsonb, 22, 'tmf_hub', 'AP-CAT'),
+ ('TOP-TMF-PPA', 'ProductOfferingPriceAttributeValueChangeEvent', 'A product offering price changed', 'catalogue',
+  'TMF620 hub event, when a price book entry is added, changed or removed.', false,
+  '{"eventType":"ProductOfferingPriceAttributeValueChangeEvent","domain":"productCatalogManagement","event":{"productOfferingPrice":{"id":"POP-SKU-3003-KES","@type":"MarketplaceProductOfferingPrice","price":{"unit":"KES","value":1399}}}}'::jsonb, 23, 'tmf_hub', 'AP-CAT'),
+ ('TOP-TMF-QC', 'QuoteCreateEvent', 'A quote was asked for', 'sales',
+  'TMF648 hub event. Sent to the account''s listeners and the routed seller''s; a desk quote goes to no seller.', false,
+  '{"eventType":"QuoteCreateEvent","domain":"quoteManagement","event":{"quote":{"id":"ENQ-1042","@type":"Quote","state":"inProgress"}}}'::jsonb, 24, 'tmf_hub', 'AP-QUO'),
+ ('TOP-TMF-QS', 'QuoteStateChangeEvent', 'A quote changed state', 'sales',
+  'TMF648 hub event: quoted, accepted, rejected or cancelled.', false,
+  '{"eventType":"QuoteStateChangeEvent","domain":"quoteManagement","event":{"quote":{"id":"ENQ-1042","@type":"Quote","state":"approved"}}}'::jsonb, 25, 'tmf_hub', 'AP-QUO'),
+ ('TOP-TMF-PC', 'PartnershipCreateEvent', 'A partnership began', 'partnership',
+  'TMF668 hub event: a seller application was submitted, or a seller was accepted.', false,
+  '{"eventType":"PartnershipCreateEvent","domain":"partnershipManagement","event":{"partnership":{"id":"PTR-1012","@type":"MarketplacePartnership","onboardingState":"onboarding"}}}'::jsonb, 26, 'tmf_hub', 'AP-PSH'),
+ ('TOP-TMF-PA', 'PartnershipAttributeValueChangeEvent', 'A partnership changed', 'partnership',
+  'TMF668 hub event: onboarding state, a gate, a market or a category agreement.', false,
+  '{"eventType":"PartnershipAttributeValueChangeEvent","domain":"partnershipManagement","event":{"partnership":{"id":"PTR-1012","@type":"MarketplacePartnership","onboardingState":"live"}}}'::jsonb, 27, 'tmf_hub', 'AP-PSH')
+on conflict (id) do update set name = excluded.name, title = excluded.title, domain = excluded.domain,
+  description = excluded.description, payload = excluded.payload, sort_order = excluded.sort_order,
+  transport = excluded.transport, api_id = excluded.api_id;
+
+/* Latest copy: 20260806520000. Changed: a TMF hub topic is refused on a
+   partner endpoint, so each event has one delivery path. */
+create or replace function guard_endpoint_topics()
+returns trigger language plpgsql set search_path = public as $fn$
+<<guard>>
+declare
+  unknown_topics text;
+  hub_topics     text;
+begin
+  select string_agg(e, ', ') into unknown_topics
+    from unnest(new.events) e
+   where not exists (select 1 from event_topics t where t.name = e);
+  if unknown_topics is not null then
+    raise exception 'The marketplace publishes no such event: %. See the topic catalogue.', unknown_topics;
+  end if;
+  select string_agg(e, ', ') into hub_topics
+    from unnest(new.events) e
+   where exists (select 1 from event_topics t where t.name = e and t.transport = 'tmf_hub');
+  if hub_topics is not null then
+    raise exception '% % delivered to TM Forum listeners (POST /hub on the API), not to an endpoint.', hub_topics,
+      (case when position(',' in hub_topics) > 0 then 'are' else 'is' end);
+  end if;
+  return new;
+end guard $fn$;
+
+/* ---- registering and removing a listener --------------------------------- */
+
+create or replace function public.tmf_hub_filters_allowed(p_api_id text)
+returns text[] language sql immutable set search_path = public as $$
+  select case p_api_id
+    when 'AP-CAT' then array['lifecycleStatus', 'name', 'category.id', 'place.id', 'marketSegment', 'isBundle', 'priceType']
+    when 'AP-QUO' then array['state', 'externalId']
+    when 'AP-PSH' then array['onboardingState']
+    else array[]::text[] end
+$$;
+revoke all on function public.tmf_hub_filters_allowed(text) from public;
+grant execute on function public.tmf_hub_filters_allowed(text) to authenticated, service_role;
+
+/**
+ * POST /hub, as the integration user. The query was parsed by tmf-api; this
+ * checks it again against the topics and the whitelist. The signing secret
+ * goes into Vault and is returned once.
+ */
+create or replace function public.tmf_register_hub(p_api_id text, p_environment text, p_callback text,
+                                                   p_query text default null, p_event_types text[] default '{}',
+                                                   p_filters jsonb default '{}'::jsonb)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+<<hub>>
+declare
+  v_app    record;
+  v_bad    text;
+  v_id     text;
+  v_secret text;
+  v_sid    uuid;
+begin
+  select a.id, a.owner_kind, a.partner_id, a.account_id into v_app
+    from public.api_applications a where a.id = public.tmf_my_application();
+  if v_app.id is null then
+    raise exception using errcode = '42501', message = 'Only an application''s integration registers a listener.';
+  end if;
+  if p_api_id not in ('AP-CAT', 'AP-QUO', 'AP-PSH') or p_environment not in ('sandbox', 'production') then
+    raise exception using errcode = '22P02', message = 'No such API or environment for a listener.';
+  end if;
+  if not exists (select 1 from public.operator_api_subscriptions s
+                  where s.application_id = v_app.id and s.api_id = p_api_id
+                    and s.environment = p_environment and s.state = 'active') then
+    raise exception using errcode = '42501', message = 'The application holds no active subscription to this API.';
+  end if;
+  if coalesce(p_callback, '') !~ '^https://[^\s]+$' or char_length(p_callback) > 2000 then
+    raise exception using errcode = '22P02', message = 'The callback must be an https URL.';
+  end if;
+  select string_agg(x, ', ') into v_bad from unnest(coalesce(p_event_types, '{}')) x
+   where not exists (select 1 from public.event_topics t where t.name = x and t.api_id = p_api_id and t.transport = 'tmf_hub');
+  if v_bad is not null then
+    raise exception using errcode = '22P02', message = 'This API publishes no such event: ' || v_bad;
+  end if;
+  if jsonb_typeof(coalesce(p_filters, '{}'::jsonb)) <> 'object' then
+    raise exception using errcode = '22P02', message = 'Filters are an object.';
+  end if;
+  select string_agg(k, ', ') into v_bad from jsonb_object_keys(coalesce(p_filters, '{}'::jsonb)) k
+   where not (k = any (public.tmf_hub_filters_allowed(p_api_id)));
+  if v_bad is not null then
+    raise exception using errcode = '22P02', message = 'Unsupported filter: ' || v_bad;
+  end if;
+  if (select count(*) from public.tmf_hubs h where h.application_id = v_app.id) >= 10 then
+    raise exception 'An application can register at most 10 listeners. Delete one first.';
+  end if;
+
+  v_id := 'HUB-' || nextval('public.tmf_hub_seq');
+  v_secret := encode(gen_random_bytes(32), 'hex');
+  v_sid := vault.create_secret(v_secret, 'tmf_hub_' || v_id, 'TMF hub signing secret for ' || v_id);
+  insert into public.tmf_hubs (id, application_id, api_id, environment, callback, query, event_types, filters,
+                               secret_id, owner_kind, partner_id, account_id)
+  values (v_id, v_app.id, p_api_id, p_environment, p_callback, nullif(btrim(coalesce(p_query, '')), ''),
+          coalesce(p_event_types, '{}'), coalesce(p_filters, '{}'::jsonb), v_sid,
+          v_app.owner_kind, v_app.partner_id, v_app.account_id);
+  return jsonb_strip_nulls(jsonb_build_object('id', v_id, 'callback', p_callback,
+                                              'query', nullif(btrim(coalesce(p_query, '')), ''), 'secret', v_secret));
+end hub $$;
+revoke all on function public.tmf_register_hub(text, text, text, text, text[], jsonb) from public, anon;
+grant execute on function public.tmf_register_hub(text, text, text, text, text[], jsonb) to authenticated;
+
+/* DELETE /hub/{id} by the integration, or Delete on a Listeners screen by
+   the owner (seller, procurement lead) or the desk. False when there is no
+   such listener for the caller (a 404). */
+create or replace function public.tmf_delete_hub(p_hub_id text)
+returns boolean language plpgsql security definer set search_path = public as $$
+<<del>>
+declare
+  v_hub record;
+begin
+  select h.id, h.application_id, h.owner_kind, h.partner_id, h.account_id, h.secret_id into v_hub
+    from public.tmf_hubs h where h.id = p_hub_id;
+  if v_hub.id is null then
+    return false;
+  end if;
+  if not (v_hub.application_id = public.tmf_my_application()
+          or (coalesce(current_persona(), '') = 'operator' and public.tmf_my_application() is null)
+          or (v_hub.owner_kind = 'partner' and coalesce(current_persona(), '') = 'partner' and v_hub.partner_id = current_partner_id()
+              and public.tmf_my_application() is null)
+          or (v_hub.owner_kind = 'account' and v_hub.account_id = current_account_id() and public.tmf_is_procurement_lead())) then
+    return false;
+  end if;
+  delete from public.tmf_hubs where id = v_hub.id;
+  if v_hub.secret_id is not null then
+    delete from vault.secrets where id = v_hub.secret_id;
+  end if;
+  return true;
+end del $$;
+revoke all on function public.tmf_delete_hub(text) from public, anon;
+grant execute on function public.tmf_delete_hub(text) to authenticated;
+
+/* ---- enqueuing ----------------------------------------------------------- */
+
+/* One row per active hub of the API that should hear it: every hub (p_all),
+   the owner seller's, the account's, and (p_operator) the desk's. A hub's
+   event-type filter is applied here; its attribute filters at send time,
+   on the resource as the listener sees it. Never fails the write it hangs
+   off: a fault is a NOTICE. */
+create or replace function public.tmf_enqueue(p_api_id text, p_kind text, p_resource_id text, p_event text,
+                                              p_partner_id text, p_account_id text, p_all boolean, p_operator boolean)
+returns integer language plpgsql security definer set search_path = public as $$
+<<enq>>
+declare
+  v_n integer := 0;
+begin
+  if p_resource_id is null or not exists (select 1 from public.tmf_hubs h where h.api_id = p_api_id and h.state = 'active') then
+    return 0;
+  end if;
+  begin
+    insert into public.tmf_outbox (hub_id, event_type, resource_kind, resource_id, correlation_id)
+    select h.id, p_event, p_kind, p_resource_id, p_resource_id
+      from public.tmf_hubs h
+     where h.api_id = p_api_id and h.state = 'active'
+       and (cardinality(h.event_types) = 0 or p_event = any (h.event_types))
+       and (coalesce(p_all, false)
+            or (h.owner_kind = 'partner' and p_partner_id is not null and h.partner_id = p_partner_id)
+            or (h.owner_kind = 'account' and p_account_id is not null and h.account_id = p_account_id)
+            or (coalesce(p_operator, false) and h.owner_kind = 'operator'));
+    get diagnostics v_n = row_count;
+  exception when others then
+    raise notice 'TMF: % for % % was not queued: % (%)', p_event, p_kind, p_resource_id, sqlerrm, sqlstate;
+    v_n := 0;
+  end;
+  return v_n;
+end enq $$;
+revoke all on function public.tmf_enqueue(text, text, text, text, text, text, boolean, boolean) from public, anon, authenticated;
+
+create or replace function public.tmf_enqueue_quote() returns trigger
+language plpgsql security definer set search_path = public as $$
+<<eq>>
+declare
+  v_event text;
+begin
+  if new.type <> 'quote' then
+    return null;
+  end if;
+  if tg_op = 'INSERT' then
+    v_event := 'QuoteCreateEvent';
+  elsif new.status is distinct from old.status then
+    v_event := 'QuoteStateChangeEvent';
+  else
+    return null;
+  end if;
+  perform public.tmf_enqueue('AP-QUO', 'quote', new.id, v_event, new.partner_id, new.account_id, false, false);
+  return null;
+end eq $$;
+
+create or replace function public.tmf_enqueue_offering() returns trigger
+language plpgsql security definer set search_path = public as $$
+<<eo>>
+declare
+  v_event text;
+  v_all   boolean;
+begin
+  if tg_op = 'INSERT' then
+    v_event := 'ProductOfferingCreateEvent';
+    v_all := new.status = 'live';
+  elsif new.status is distinct from old.status then
+    v_event := 'ProductOfferingStateChangeEvent';
+    v_all := new.status = 'live' or old.status = 'live';
+  elsif new.name is distinct from old.name or new.price is distinct from old.price then
+    v_event := 'ProductOfferingAttributeValueChangeEvent';
+    v_all := new.status = 'live';
+  else
+    return null;
+  end if;
+  perform public.tmf_enqueue('AP-CAT', 'productOffering', new.id, v_event, new.partner_id, null, v_all, true);
+  return null;
+end eo $$;
+
+create or replace function public.tmf_enqueue_price() returns trigger
+language plpgsql security definer set search_path = public as $$
+<<ep>>
+declare
+  v_product text := coalesce(new.product_id, old.product_id);
+  v_cur     text := coalesce(new.currency, old.currency);
+  v_status  text;
+  v_partner text;
+begin
+  if tg_op = 'UPDATE' and new.price is not distinct from old.price and new.currency is not distinct from old.currency then
+    return null;
+  end if;
+  select p.status, p.partner_id into v_status, v_partner from public.products p where p.id = v_product;
+  perform public.tmf_enqueue('AP-CAT', 'productOfferingPrice', 'POP-' || v_product || '-' || v_cur,
+                             'ProductOfferingPriceAttributeValueChangeEvent', v_partner, null,
+                             coalesce(v_status = 'live', false), true);
+  return null;
+end ep $$;
+
+create or replace function public.tmf_enqueue_bundle() returns trigger
+language plpgsql security definer set search_path = public as $$
+<<eb>>
+declare
+  v_event text;
+  v_all   boolean;
+begin
+  if tg_op = 'INSERT' then
+    v_event := 'ProductOfferingCreateEvent';
+    v_all := new.status = 'live';
+  elsif new.status is distinct from old.status then
+    v_event := 'ProductOfferingStateChangeEvent';
+    v_all := new.status = 'live' or old.status = 'live';
+  elsif new.name is distinct from old.name or new.discount_pct is distinct from old.discount_pct then
+    v_event := 'ProductOfferingAttributeValueChangeEvent';
+    v_all := new.status = 'live';
+  else
+    return null;
+  end if;
+  perform public.tmf_enqueue('AP-CAT', 'productOffering', new.id, v_event, null, null, v_all, true);
+  return null;
+end eb $$;
+
+create or replace function public.tmf_enqueue_application() returns trigger
+language plpgsql security definer set search_path = public as $$
+<<ea>>
+begin
+  if new.kind_of is distinct from 'seller' then
+    return null;
+  end if;
+  if new.state = 'submitted' and (tg_op = 'INSERT' or old.state is distinct from 'submitted') then
+    perform public.tmf_enqueue('AP-PSH', 'partnership', new.id, 'PartnershipCreateEvent', null, null, false, true);
+  elsif tg_op = 'UPDATE' and new.state = 'accepted' and old.state is distinct from 'accepted' and new.partner_id is not null then
+    perform public.tmf_enqueue('AP-PSH', 'partnership', new.partner_id, 'PartnershipAttributeValueChangeEvent',
+                               new.partner_id, null, false, true);
+  end if;
+  return null;
+end ea $$;
+
+create or replace function public.tmf_enqueue_partner() returns trigger
+language plpgsql security definer set search_path = public as $$
+<<epa>>
+begin
+  if tg_op = 'INSERT' then
+    perform public.tmf_enqueue('AP-PSH', 'partnership', new.id, 'PartnershipCreateEvent', new.id, null, false, true);
+  elsif new.status is distinct from old.status then
+    perform public.tmf_enqueue('AP-PSH', 'partnership', new.id, 'PartnershipAttributeValueChangeEvent', new.id, null, false, true);
+  end if;
+  return null;
+end epa $$;
+
+/* Gates, markets and category agreements: a change to the partnership. */
+create or replace function public.tmf_enqueue_partnership_part() returns trigger
+language plpgsql security definer set search_path = public as $$
+<<epp>>
+declare
+  v_partner text := coalesce(new.partner_id, old.partner_id);
+begin
+  perform public.tmf_enqueue('AP-PSH', 'partnership', v_partner, 'PartnershipAttributeValueChangeEvent',
+                             v_partner, null, false, true);
+  return null;
+end epp $$;
+
+do $$
+<<fns>>
+declare
+  v_fn text;
+begin
+  foreach v_fn in array array['tmf_enqueue_quote', 'tmf_enqueue_offering', 'tmf_enqueue_price', 'tmf_enqueue_bundle',
+                              'tmf_enqueue_application', 'tmf_enqueue_partner', 'tmf_enqueue_partnership_part'] loop
+    execute format('revoke all on function public.%I() from public, anon, authenticated', v_fn);
+  end loop;
+end fns $$;
+
+drop trigger if exists z_tmf_enqueue on public.enquiries;
+create trigger z_tmf_enqueue after insert or update of status on public.enquiries
+  for each row execute function public.tmf_enqueue_quote();
+drop trigger if exists z_tmf_enqueue on public.products;
+create trigger z_tmf_enqueue after insert or update of status, name, price on public.products
+  for each row execute function public.tmf_enqueue_offering();
+drop trigger if exists z_tmf_enqueue on public.product_prices;
+create trigger z_tmf_enqueue after insert or update or delete on public.product_prices
+  for each row execute function public.tmf_enqueue_price();
+drop trigger if exists z_tmf_enqueue on public.bundle_templates;
+create trigger z_tmf_enqueue after insert or update of status, name, discount_pct on public.bundle_templates
+  for each row execute function public.tmf_enqueue_bundle();
+drop trigger if exists z_tmf_enqueue on public.applications;
+create trigger z_tmf_enqueue after insert or update of state, partner_id on public.applications
+  for each row execute function public.tmf_enqueue_application();
+drop trigger if exists z_tmf_enqueue on public.partners;
+create trigger z_tmf_enqueue after insert or update of status on public.partners
+  for each row execute function public.tmf_enqueue_partner();
+drop trigger if exists z_tmf_enqueue on public.onboarding_gates;
+create trigger z_tmf_enqueue after insert or update of status on public.onboarding_gates
+  for each row execute function public.tmf_enqueue_partnership_part();
+drop trigger if exists z_tmf_enqueue on public.partner_markets;
+create trigger z_tmf_enqueue after insert or update of state on public.partner_markets
+  for each row execute function public.tmf_enqueue_partnership_part();
+drop trigger if exists z_tmf_enqueue on public.partner_category_plans;
+create trigger z_tmf_enqueue after insert or update of state on public.partner_category_plans
+  for each row execute function public.tmf_enqueue_partnership_part();
+
+/* ---- dispatching (service role only) ------------------------------------- */
+
+/* Up to p_limit due rows, locked so two dispatchers never send one twice,
+   each leased for five minutes and counted as an attempt. The signing secret
+   comes from Vault. */
+create or replace function public.tmf_dispatch_claim(p_limit integer default 20)
+returns table (outbox_id bigint, hub_id text, callback text, signing_secret text, event_id uuid, event_type text,
+               event_time timestamptz, correlation_id text, resource_kind text, resource_id text, api_id text,
+               environment text, filters jsonb, integration_user_id uuid, attempts integer)
+language sql volatile security definer set search_path = public as $$
+  with due as (
+    select o.id
+      from public.tmf_outbox o join public.tmf_hubs h on h.id = o.hub_id
+     where o.state = 'pending' and o.next_attempt_at <= now() and h.state = 'active'
+     order by o.next_attempt_at, o.id
+     limit greatest(1, least(coalesce(p_limit, 20), 100))
+     for update of o skip locked),
+  claimed as (
+    update public.tmf_outbox o
+       set attempts = o.attempts + 1, next_attempt_at = now() + interval '5 minutes'
+      from due where o.id = due.id
+    returning o.id, o.hub_id, o.event_id, o.event_type, o.event_time, o.correlation_id, o.resource_kind,
+              o.resource_id, o.attempts)
+  select c.id, h.id, h.callback, ds.decrypted_secret, c.event_id, c.event_type, c.event_time, c.correlation_id,
+         c.resource_kind, c.resource_id, h.api_id, h.environment, h.filters, a.integration_user_id, c.attempts
+    from claimed c
+    join public.tmf_hubs h on h.id = c.hub_id
+    join public.api_applications a on a.id = h.application_id
+    left join vault.decrypted_secrets ds on ds.id = h.secret_id
+   order by c.id
+$$;
+revoke all on function public.tmf_dispatch_claim(integer) from public, anon, authenticated;
+grant execute on function public.tmf_dispatch_claim(integer) to service_role;
+
+/* The outcome of one send: sent, failed (retried after 1, 5, 30, 120 and 720
+   minutes, then failed for good) or dropped (no longer visible to this
+   listener, or filtered out). A hub failing for 24 hours with no success is
+   disabled, with the reason, for its owner to see. */
+create or replace function public.tmf_dispatch_result(p_outbox_id bigint, p_outcome text,
+                                                      p_http_status integer default null, p_error text default null)
+returns text language plpgsql security definer set search_path = public as $$
+<<res>>
+declare
+  v_row   record;
+  v_wait  integer[] := array[1, 5, 30, 120, 720];
+  v_state text;
+  v_hub   record;
+begin
+  select o.id, o.hub_id, o.attempts, o.state into v_row from public.tmf_outbox o where o.id = p_outbox_id for update;
+  if v_row.id is null then
+    return null;
+  end if;
+  if p_outcome = 'sent' then
+    update public.tmf_outbox set state = 'sent', sent_at = now(), last_http_status = p_http_status, last_error = null
+     where id = v_row.id;
+    update public.tmf_hubs set last_success_at = now(), failing_since = null where id = v_row.hub_id;
+    return 'sent';
+  end if;
+  if p_outcome = 'dropped' then
+    update public.tmf_outbox set state = 'dropped', last_http_status = p_http_status,
+           last_error = left(coalesce(p_error, 'no longer visible to this listener'), 1000)
+     where id = v_row.id;
+    return 'dropped';
+  end if;
+  if p_outcome <> 'failed' then
+    raise exception using errcode = '22P02', message = 'An outcome is sent, failed or dropped.';
+  end if;
+
+  if v_row.attempts >= 6 then
+    v_state := 'failed';
+    update public.tmf_outbox set state = 'failed', last_http_status = p_http_status,
+           last_error = left(coalesce(p_error, 'failed'), 1000)
+     where id = v_row.id;
+  else
+    v_state := 'pending';
+    update public.tmf_outbox set state = 'pending', last_http_status = p_http_status,
+           last_error = left(coalesce(p_error, 'failed'), 1000),
+           next_attempt_at = now() + make_interval(mins => v_wait[greatest(1, v_row.attempts)])
+     where id = v_row.id;
+  end if;
+
+  update public.tmf_hubs set last_failure_at = now(), last_error = left(coalesce(p_error, 'failed'), 1000),
+         failing_since = coalesce(failing_since, now())
+   where id = v_row.hub_id;
+  select h.id, h.failing_since, h.last_success_at into v_hub from public.tmf_hubs h where h.id = v_row.hub_id;
+  if v_hub.failing_since <= now() - interval '24 hours'
+     and (v_hub.last_success_at is null or v_hub.last_success_at <= now() - interval '24 hours') then
+    update public.tmf_hubs
+       set state = 'disabled',
+           disabled_reason = left('Failing for 24 hours without a successful delivery. Last error: ' || coalesce(p_error, 'failed'), 1000)
+     where id = v_hub.id and state = 'active';
+  end if;
+  return v_state;
+end res $$;
+revoke all on function public.tmf_dispatch_result(bigint, text, integer, text) from public, anon, authenticated;
+grant execute on function public.tmf_dispatch_result(bigint, text, integer, text) to service_role;
+
+/* Housekeeping, run by the dispatcher (no new nightly job): expired tokens,
+   sent outbox rows older than 30 days, token attempts older than a day. */
+create or replace function public.tmf_dispatch_purge()
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<purge>>
+declare
+  v_tokens   integer;
+  v_outbox   integer;
+  v_attempts integer;
+begin
+  delete from public.tmf_access_tokens where expires_at < now();
+  get diagnostics v_tokens = row_count;
+  delete from public.tmf_outbox where state = 'sent' and sent_at < now() - interval '30 days';
+  get diagnostics v_outbox = row_count;
+  delete from public.tmf_token_attempts where attempted_at < now() - interval '1 day';
+  get diagnostics v_attempts = row_count;
+  return jsonb_build_object('tokens', v_tokens, 'outbox', v_outbox, 'attempts', v_attempts);
+end purge $$;
+revoke all on function public.tmf_dispatch_purge() from public, anon, authenticated;
+grant execute on function public.tmf_dispatch_purge() to service_role;
+
+/* Retry on the operator's TM Forum tab: a failed row goes back to pending. */
+create or replace function public.tmf_retry_outbox(p_outbox_id bigint)
+returns text language plpgsql security definer set search_path = public as $$
+<<retry>>
+begin
+  if coalesce(current_persona(), '') <> 'operator' then
+    raise exception using errcode = '42501', message = 'Only the marketplace retries a delivery.';
+  end if;
+  if not exists (select 1 from public.tmf_outbox o where o.id = p_outbox_id and o.state = 'failed') then
+    raise exception 'Only a failed delivery can be retried.';
+  end if;
+  update public.tmf_outbox set state = 'pending', attempts = 0, next_attempt_at = now() where id = p_outbox_id;
+  return 'pending';
+end retry $$;
+revoke all on function public.tmf_retry_outbox(bigint) from public, anon;
+grant execute on function public.tmf_retry_outbox(bigint) to authenticated;
+
+/* ---- who is listening ---------------------------------------------------- */
+
+/* Latest copy: 20260806520000. Changed: its columns stay in order; `source`,
+   `application_id` and `account_id` are appended, and TMF hubs are listed
+   beside partner endpoints. */
+create or replace view event_subscribers
+with (security_invoker = on) as
+select t.id as topic_id, t.name as topic, t.title, t.domain, t.required,
+       e.id as endpoint_id, e.partner_id, p.name as partner_name,
+       e.name as endpoint_name, e.url, e.env, e.auth, e.enabled,
+       'endpoint'::text as source, null::text as application_id, null::text as account_id
+  from event_topics t
+  left join partner_endpoints e on t.name = any(e.events)
+  left join partners p on p.id = e.partner_id
+ where t.transport = 'endpoint'
+union all
+select t.id, t.name, t.title, t.domain, t.required,
+       h.id, h.partner_id, p.name,
+       'TMF listener (' || coalesce(a.name, h.application_id) || ')', h.callback,
+       initcap(h.environment), 'HMAC-SHA256 signature', h.state = 'active',
+       'tmf_hub'::text, h.application_id, h.account_id
+  from event_topics t
+  left join tmf_hubs h on h.api_id = t.api_id and (cardinality(h.event_types) = 0 or t.name = any (h.event_types))
+  left join api_applications a on a.id = h.application_id
+  left join partners p on p.id = h.partner_id
+ where t.transport = 'tmf_hub';
+
+grant select on event_subscribers to authenticated;
+
+/* ===================================================== 9. help articles === */
+
+do $$
+<<kb>>
+declare
+  v_id text;
+  n    int;
+begin
+  if to_regclass('public.kb_articles') is null then
+    raise notice 'SPEC 34: no kb_articles table, so the TM Forum help articles were not added.';
+    return;
+  end if;
+  if not exists (select 1 from public.kb_articles where view = 'op-tmf') then
+    select coalesce(max(substring(id from '^KB-O(\d+)$')::int), 0) + 1 into n
+      from public.kb_articles where id ~ '^KB-O\d+$';
+    v_id := 'KB-O' || lpad(n::text, 2, '0');
+    insert into public.kb_articles
+      (id, persona, kind, title, mins, updated, view, roles, tags, summary,
+       body, status, sort_order, personas, audience_note, audience_ids)
+    values (
+      v_id, 'operator', 'howto', 'TM Forum APIs', 5, to_char(current_date, 'DD Mon YYYY'), 'op-tmf',
+      array['OR-ADMIN'], array['api', 'tmf620', 'tmf648', 'tmf668', 'integrations', 'listeners'],
+      'The catalogue, quote and partnership APIs: keys, listeners, the outbox and lockouts.',
+      jsonb_build_array(
+        jsonb_build_object('kind', 'prose', 'heading', 'What is served',
+          'text', 'TMF620 Product Catalogue v5 (read-only), TMF648 Quote Management v4 (business accounts raise, accept, reject and cancel; sellers read) and TMF668 Partnership Management v4 (read-only). A client exchanges its key for a one-hour token and acts as its application''s integration user, so every row it sees is what that user''s access allows.'),
+        jsonb_build_object('kind', 'prose', 'heading', 'Listeners and the outbox',
+          'text', 'A client registers a listener (an https callback) with POST /hub. Events wait in the outbox and are sent every minute, signed, read again as the listener at send time. A failed send is retried after 1, 5, 30, 120 and 720 minutes, then marked failed; Retry on the TM Forum tab sends it again. A listener failing for a day with no success is disabled and its owner sees why.'),
+        jsonb_build_object('kind', 'prose', 'heading', 'Lockouts and production',
+          'text', 'Five failed token requests for a client id in ten minutes lock it for ten minutes; the TM Forum tab lists them. Production access for business accounts and desk applications is decided in the same queue as sellers''.')
+      ),
+      'published', n, array['operator'], '', array[]::text[]);
+  end if;
+  if not exists (select 1 from public.kb_articles where view = 'pt-tmf') then
+    select coalesce(max(substring(id from '^KB-P(\d+)$')::int), 0) + 1 into n
+      from public.kb_articles where id ~ '^KB-P\d+$';
+    v_id := 'KB-P' || lpad(n::text, 2, '0');
+    insert into public.kb_articles
+      (id, persona, kind, title, mins, updated, view, roles, tags, summary,
+       body, status, sort_order, personas, audience_note, audience_ids)
+    values (
+      v_id, 'partner', 'howto', 'TM Forum APIs and listeners', 4, to_char(current_date, 'DD Mon YYYY'), 'pt-tmf',
+      array['PR-OWNER'], array['api', 'tmf620', 'tmf648', 'tmf668', 'listeners'],
+      'Read your catalogue, the quotes routed to you and your partnership over TM Forum APIs.',
+      jsonb_build_array(
+        jsonb_build_object('kind', 'prose', 'heading', 'Keys and tokens',
+          'text', 'Subscribe an application to the Product Catalogue, Quotes (read) or Partnerships API, then exchange its client id and secret at /oauth2/token for a bearer token. Sandbox reads show your real rows; sandbox writes are checked and rolled back.'),
+        jsonb_build_object('kind', 'prose', 'heading', 'Listeners',
+          'text', 'POST /hub with an https callback registers a listener and returns its signing secret once. Each event carries X-Aventa-Signature: sha256=<HMAC of the body>; check it before trusting the event. Your Listeners table shows the last delivery, failures and the last error; Delete removes a listener.'),
+        jsonb_build_object('kind', 'prose', 'heading', 'Quotes',
+          'text', 'You read quotes routed to you through the API. Pricing and sending a quote stay on the Enquiries screen, with the floor warnings.')
+      ),
+      'published', n, array['partner'], '', array[]::text[]);
+  end if;
+  if not exists (select 1 from public.kb_articles where view = 'en-tmf') then
+    select coalesce(max(substring(id from '^KB-B(\d+)$')::int), 0) + 1 into n
+      from public.kb_articles where id ~ '^KB-B\d+$';
+    v_id := 'KB-B' || lpad(n::text, 2, '0');
+    insert into public.kb_articles
+      (id, persona, kind, title, mins, updated, view, roles, tags, summary,
+       body, status, sort_order, personas, audience_note, audience_ids)
+    values (
+      v_id, 'enterprise', 'howto', 'Integrations', 4, to_char(current_date, 'DD Mon YYYY'), 'en-tmf',
+      array['BY-ADMIN'], array['api', 'integrations', 'quotes', 'catalogue', 'tmf648'],
+      'Connect your procurement system to the catalogue and to quotes.',
+      jsonb_build_array(
+        jsonb_build_object('kind', 'prose', 'heading', 'Applications and keys',
+          'text', 'The procurement lead registers an application and gets sandbox keys at once; the secret is shown only then. Production keys are requested with a sentence on what they are for, and the marketplace decides.'),
+        jsonb_build_object('kind', 'prose', 'heading', 'The integration user',
+          'text', 'Each application acts as its own user, "Integration: <name>", listed on Users. Turn off "Can raise quotes" to let it read only. Suspending it on Users stops it at once.'),
+        jsonb_build_object('kind', 'prose', 'heading', 'Quotes over the API',
+          'text', 'POST /quote asks for a price; PATCH accepts, rejects (with a reason) or cancels. Accepting does not add to a requisition: use "Add to requisition" on Enquiries, which checks price, stock and budget.')
+      ),
+      'published', n, array['enterprise'], '', array[]::text[]);
+  end if;
+end kb $$;
+
+-- @@PART5@@
