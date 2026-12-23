@@ -127,6 +127,17 @@ export interface Statement {
      a quarterly seller's statement closes in March and covers January. */
   closed_on?: string | null
   fx_as_of: string
+  /* The payout leg (`payableOf`). Optional because narrower selects and rows
+     read before each column existed carry fewer of them. After
+     20261219200000 a statement with `carry_paid` false kept its holdback and
+     anything under the minimum back, and carried them out to the next one. */
+  period_end?: string | null
+  held_back?: number
+  carried_in?: number
+  carried_out?: number
+  carry_paid?: boolean | null
+  reserve_withheld?: number
+  reserve_released?: number
 }
 
 const n = (v: number | string | null | undefined): number => Number(v ?? 0)

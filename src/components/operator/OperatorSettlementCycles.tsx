@@ -9,8 +9,9 @@ import { Callout } from '../OnboardingJourney'
 import { useMarket } from '../../lib/MarketContext'
 import {
   FREQUENCY_LABEL, cycleLine, holdLine, minimumLine,
-  termsProblem, termsWarnings, periodLabel,
+  termsProblem, termsWarnings, periodLabel, payoutLeg, nextClose,
 } from '../../lib/settlementCycle'
+import { rateOn } from '../../lib/money'
 import type { Terms, Frequency, Align } from '../../lib/settlementCycle'
 import { loadCycleBook, saveTerms, runSettlements, loadWithholdingPositions } from '../../lib/settlementCycleRepo'
 import { positionLine, payeeWarnings } from '../../lib/withholding'
@@ -104,7 +105,7 @@ export function SettlementCycles() {
         )}
       </SectionCard>
 
-      <AccruingCard rows={book.accruing} />
+      <AccruingCard rows={book.accruing} terms={book.terms} />
 
       {editing && (
         <TermsEditor
@@ -128,8 +129,8 @@ function StateChip({ state }: { state: DueRow['state'] }) {
  * A quarterly seller between July and October otherwise looks at a blank
  * screen, and an operator cannot answer "how much is building up" without it.
  * Labelled as accruing everywhere, because it is not owed. */
-function AccruingCard({ rows }: { rows: AccruingRow[] }) {
-  const { fmtIn } = useMarket()
+function AccruingCard({ rows, terms }: { rows: AccruingRow[]; terms: Terms[] }) {
+  const { fmtIn, book } = useMarket()
   if (rows.length === 0) return null
   return (
     <SectionCard
@@ -137,11 +138,19 @@ function AccruingCard({ rows }: { rows: AccruingRow[] }) {
       subtitle="Not owed and not payable — this is what has been sold since the last period closed. It moves every day.">
       <Table headers={['Partner', 'Period', 'Closes', 'Sales', 'Gross', 'Net so far', 'Held back', 'Payable if it closed today']}>
         {rows.map(r => {
-          /* The figure that would actually go out, applying the hold and the
-             minimum to what has accrued. Stated as a conditional because it is
-             one — a sale tomorrow changes it. */
-          const wouldPay = r.net - r.held_back
-          const stuck = wouldPay > 0 && wouldPay < r.minimum_payout
+          /* The figure that would actually go out, applying the hold, what the
+             last period carried in and the minimum to what has accrued, as the
+             run does (`settlement_payout_leg`). The minimum is in the payout
+             currency, so the payment is converted at the latest fix before it
+             is compared. Stated as a conditional because it is one — a sale
+             tomorrow changes it. */
+          const fx = rateOn(book.rates, 'USD', r.payout_currency, r.closed_on)?.rate ?? 1
+          const leg = payoutLeg({
+            net: r.net, carriedIn: r.carried_in, heldBack: r.held_back, fx, minimum: r.minimum_payout,
+          })
+          const stuck = leg.keptUnderMinimum > 0
+          const t = terms.find(x => x.partner_id === r.partner_id)
+          const heldUntil = t ? nextClose(t, r.period_end) : null
           return (
             <tr key={r.partner_id}>
               <Td kind="text"><span className="c-td__clamp" style={{ WebkitLineClamp: 2 }} title={r.partner_name}>{r.partner_name}</span></Td>
@@ -157,9 +166,12 @@ function AccruingCard({ rows }: { rows: AccruingRow[] }) {
               <Td kind="num">{fmtIn(r.gross, 'USD')}</Td>
               <Td kind="num" style={{ fontWeight: 700 }}>{fmtIn(r.net, 'USD')}</Td>
               <Td kind="num">
-                {r.held_back > 0
-                  ? <span style={{ color: 'var(--warning)' }}>{fmtIn(r.held_back, 'USD')}</span>
+                {leg.held > 0
+                  ? <span style={{ color: 'var(--warning)' }}>{fmtIn(leg.held, 'USD')}</span>
                   : <span className="c-sub">—</span>}
+                {leg.held > 0 && (
+                  <div className="c-sub">held back until {heldUntil ?? 'the next statement'}</div>
+                )}
                 {r.hold_days > 0 && r.held_back === 0 && (
                   <div className="c-sub">
                     nothing inside the {r.hold_days}-day window yet
@@ -169,9 +181,10 @@ function AccruingCard({ rows }: { rows: AccruingRow[] }) {
               <Td kind="num">
                 {stuck ? (
                   <span style={{ color: 'var(--warning)' }}>
-                    carries — under {r.minimum_payout.toFixed(2)} {r.payout_currency}
+                    Below the minimum payout, carried to next period
+                    <div className="c-sub">under {r.minimum_payout.toFixed(2)} {r.payout_currency}</div>
                   </span>
-                ) : fmtIn(Math.max(0, wouldPay), 'USD')}
+                ) : fmtIn(leg.payable, 'USD')}
               </Td>
             </tr>
           )
