@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { PageHeader, SectionCard, Table, Td, EmptyState, RowActions, Btn } from '../operator/shared'
 import { Tabs } from '../ui/Tabs'
+import { PageLoading } from '../ui/PageLoading'
 import { Callout } from '../OnboardingJourney'
 import { usageNum } from '../../lib/usage'
 import {
@@ -33,10 +34,10 @@ export function PartnerUsage({ partnerId }: { partnerId: string }) {
   }, [partnerId])
   useEffect(() => { void reload() }, [reload])
 
-  if (!book) return <div style={{ textAlign: 'center', padding: '40px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
+  if (!book) return <PageLoading />
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div className="c-stack">
       <PageHeader title="Usage" description="Price what your buyers use, send what they used, and correct a figure." />
       {!book.available ? (
         <Callout tone="info" title="Usage billing is not switched on yet">

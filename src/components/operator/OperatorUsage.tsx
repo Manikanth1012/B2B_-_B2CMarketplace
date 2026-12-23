@@ -8,6 +8,7 @@ import {
   PageHeader, SectionCard, Table, Td, Id, EmptyState, StatusPill, Modal, FormField, TextInput, Btn, RowActions, toast,
 } from './shared'
 import { Tabs } from '../ui/Tabs'
+import { PageLoading } from '../ui/PageLoading'
 import { Callout } from '../OnboardingJourney'
 import { useMarket } from '../../lib/MarketContext'
 import { monthLabel, usageNum } from '../../lib/usage'
@@ -42,7 +43,7 @@ export function OperatorUsage() {
   }, [])
   useEffect(() => { void reload() }, [reload])
 
-  if (!book) return <div style={{ textAlign: 'center', padding: '40px' }}><div className="spinner" style={{ margin: '0 auto' }} /></div>
+  if (!book) return <PageLoading />
 
   const pending = book.charges.filter(c => c.state === 'pending')
   const old = pending.filter(c => c.covers_month < lastMonth())
@@ -51,7 +52,7 @@ export function OperatorUsage() {
   const offerable = subs.filter(s => s.status !== 'cancelled' && s.product_id && offers.some(o => o.product_id === s.product_id))
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div className="c-stack">
       <PageHeader title="Usage" description="Metered business subscriptions: what is rated, what waits, and every record behind it." />
       {!book.available ? (
         <Callout tone="info" title="Usage billing is not switched on yet">

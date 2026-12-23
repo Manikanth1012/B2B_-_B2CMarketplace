@@ -425,7 +425,7 @@ alter table public.settlement_refund_applied add column if not exists invoice_li
 alter table public.settlement_refund_applied drop constraint if exists settlement_refund_applied_source_ck;
 alter table public.settlement_refund_applied add constraint settlement_refund_applied_source_ck
   check (num_nonnulls(refund_id, invoice_line_id) = 1);
-create unique index if not exists settlement_refund_applied_credit_uq
+create index if not exists settlement_refund_applied_credit_idx
   on public.settlement_refund_applied (invoice_line_id) where invoice_line_id is not null;
 
 /* ===================================================== 3. who reads what === */
@@ -707,6 +707,9 @@ begin
   if nullif(btrim(coalesce(p_offer ->> 'label', '')), '') is null or nullif(btrim(coalesce(p_offer ->> 'unit', '')), '') is null then
     raise exception using errcode = '22023', message = 'Give the meter a name buyers read (such as Data) and a unit (such as GB).';
   end if;
+  if char_length(btrim(p_offer ->> 'label')) > 60 or char_length(btrim(p_offer ->> 'unit')) > 20 then
+    raise exception using errcode = '22023', message = 'A meter''s name is at most 60 characters and its unit at most 20.';
+  end if;
   select jsonb_agg(jsonb_build_object('up_to', case when jsonb_typeof(x.t -> 'up_to') = 'number' then x.t -> 'up_to' else 'null'::jsonb end,
                                       'unit_price', (x.t ->> 'unit_price')::numeric) order by x.n)
     into v_tiers
@@ -759,8 +762,15 @@ begin
   if v_sub.id is null then
     raise exception using errcode = '22023', message = format('There is no subscription %s.', coalesce(p_subscription, '(none)'));
   end if;
+  if v_sub.status = 'cancelled' then
+    raise exception using errcode = '22023', message = format('%s is cancelled, so it takes no new meter.', v_sub.id);
+  end if;
   select coalesce(v_sub.currency, ea.currency) into v_cur from public.enterprise_accounts ea where ea.id = v_sub.account_id;
-  v_from := coalesce(nullif(v_o ->> 'effective_from', '')::date, date_trunc('month', current_date)::date);
+  begin
+    v_from := coalesce(nullif(v_o ->> 'effective_from', '')::date, date_trunc('month', current_date)::date);
+  exception when others then
+    raise exception using errcode = '22023', message = 'The month a meter starts is a date such as 2027-01-01.';
+  end;
   if v_from <> date_trunc('month', v_from)::date then
     raise exception using errcode = '22023', message = 'A meter starts on the first day of a month.';
   end if;
@@ -782,6 +792,12 @@ begin
   if v_tiers is null or v_label is null or v_unit is null then
     raise exception using errcode = '22023',
       message = format('%s has no %s offer in %s, so give the meter''s name, unit and ladder.', coalesce(v_sub.product_id, v_sub.name), p_meter, v_cur);
+  end if;
+  if char_length(v_label) > 60 or char_length(v_unit) > 20 then
+    raise exception using errcode = '22023', message = 'A meter''s name is at most 60 characters and its unit at most 20.';
+  end if;
+  if jsonb_typeof(v_o -> 'included_per_unit') not in ('number', 'null') or jsonb_typeof(v_o -> 'included_fixed') not in ('number', 'null') then
+    raise exception using errcode = '22023', message = 'An allowance is a number.';
   end if;
   v_problems := public.usage_ladder_problems(jsonb_build_object('tiers', v_tiers, 'included_per_unit', v_ipu, 'included_fixed', v_fix));
   if cardinality(v_problems) > 0 then
@@ -850,6 +866,8 @@ declare
   n_dup     integer := 0;
   n_ref     integer := 0;
   v_log     uuid;
+  v_parts   text[] := array[]::text[];
+  v_logp    text;
 begin
   if v_role = 'service_role' then
     v_source := 'integration';
@@ -904,6 +922,15 @@ begin
     if v_why is null and v_ext is null then
       v_why := 'Every record needs an external id, so that sending it twice is harmless.';
     end if;
+    if v_why is null and char_length(v_ext) > 200 then
+      v_why := 'An external id is at most 200 characters.';
+    end if;
+    if v_why is null and v_reason is not null and char_length(v_reason) > 500 then
+      v_why := 'A reason is at most 500 characters.';
+    end if;
+    if v_why is null and v_meter is not null and char_length(v_meter) > 40 then
+      v_why := 'A meter''s name is at most 40 characters.';
+    end if;
     if v_why is null and v_corr is not null then
       select * into v_orig from public.usage_records r where r.id = v_corr;
       if v_orig.id is null then
@@ -927,6 +954,9 @@ begin
       elsif v_source = 'seller' and v_sub.partner_id is distinct from v_partner then
         v_why := format('%s is not one of your subscriptions.', v_sub.id);
       end if;
+      if v_sub.id is not null and v_sub.partner_id is not null and not (v_sub.partner_id = any (v_parts)) then
+        v_parts := v_parts || v_sub.partner_id;
+      end if;
     end if;
     if v_why is null and v_meter is null then
       v_why := 'Name the meter.';
@@ -934,6 +964,8 @@ begin
     if v_why is null then
       if v_qty is null then
         v_why := 'Give a quantity.';
+      elsif v_qty = 'NaN'::numeric or v_qty >= 1e12 or v_qty <= -1e12 then
+        v_why := 'A quantity is a number below 1,000,000,000,000.';
       elsif v_qty < 0 then
         v_why := 'A quantity cannot be negative. Send a correction to lower one.';
       end if;
@@ -985,6 +1017,9 @@ begin
         returning id, late into v_id, v_late;
       exception when unique_violation then
         v_why := 'This record was sent twice at once, or the record it corrects was corrected meanwhile. Send it again.';
+      when others then
+        /* Never fail the batch: anything else is this record's refusal. */
+        v_why := format('This record could not be written: %s', sqlerrm);
       end;
     end if;
 
@@ -1001,8 +1036,14 @@ begin
     end if;
   end loop;
 
+  /* A relayed batch (the integration) is the seller's when every record in it
+     named one seller's subscriptions, so their Ingest log shows it. */
+  v_logp := v_partner;
+  if v_source = 'integration' and cardinality(v_parts) = 1 then
+    v_logp := v_parts[1];
+  end if;
   insert into public.usage_ingest_log (called_by, source, partner_id, received, accepted, duplicate, refused, refusals)
-  values (v_actor, v_source, v_partner, v_i, n_acc, n_dup, n_ref, v_refused)
+  values (v_actor, v_source, v_logp, v_i, n_acc, n_dup, n_ref, v_refused)
   returning id into v_log;
 
   return jsonb_build_object('accepted', n_acc, 'duplicate', n_dup, 'refused', n_ref, 'results', v_out, 'log_id', v_log);
@@ -1290,7 +1331,9 @@ revoke all on function public.close_subscription_invoice(text, numeric) from pub
         month: usage and positive adjustments as `usage` lines, negative
         adjustments as `credit` lines applied only down to a net of 0;
      4. the result gains `usage_lines`, `credit_lines` and `usage_held`.
-   -S2 invoices carry flat lines only, as before. */
+   And (fix round 1): an invoice that carries usage or credit lines and comes
+   to 0.00 is marked paid on issue, so nothing chases it. -S2 invoices carry
+   flat lines only, and a flat invoice is left as before. */
 create or replace function public.bill_account_subscriptions(p_as_of date default current_date)
 returns jsonb language plpgsql security definer set search_path = public as $$
 <<bs>>
@@ -1319,6 +1362,7 @@ declare
   n_usage  integer := 0;
   n_credit integer := 0;
   v_held   jsonb := '[]'::jsonb;
+  v_nuc    integer := 0;
 begin
   if public.current_persona() is distinct from 'operator' and not public.is_scheduler() then
     raise exception 'Only the schedule, or the marketplace, bills subscriptions.';
@@ -1541,6 +1585,11 @@ begin
     end loop;
 
     perform public.close_subscription_invoice(v_id, v_rate);
+    if n_usage + n_credit > v_nuc then
+      update public.enterprise_invoices i set status = 'paid', paid_on = i.issued
+       where i.id = bs.v_id and i.total = 0 and i.status = 'open';
+    end if;
+    v_nuc := n_usage + n_credit;
     n_inv := n_inv + 1;
   end loop;
 
@@ -1612,11 +1661,14 @@ revoke all on function public.bill_account_subscriptions(date) from public, anon
 /* ===================================================== 9. settlement === */
 
 /* A usage credit (a `credit` line carrying a usage charge) reduces the
-   seller's line for the month it corrects, by spec 15's refund rule: while
-   that line is unsettled its refunds; once settled, an `SL-RF-` line in the
-   seller's open period. Converted at that line's rate, as a refund is. Once
-   per credit line, recorded in `settlement_refund_applied`. A held or missing
-   line raises, which `settlement_try` records as a fault to retry. */
+   seller's lines for the month it corrects, by spec 15's refund rule. It is
+   spread over that month's unsettled usage lines (`SL-U-`), newest first, each
+   taking no more than it has left, so no line's net goes below zero; whatever
+   remains (all of it, once the month is settled) is an `SL-RF-` line in the
+   seller's open period. Converted at the corrected line's rate, as a refund
+   is. Once per credit line; each application is a row in
+   `settlement_refund_applied` (`CR-<line>-<n>`). A held line, or no line at
+   all, raises, which `settlement_try` records as a fault to retry. */
 create or replace function public.settle_usage_credit(p_line text)
 returns integer language plpgsql security definer set search_path = public as $$
 <<suc>>
@@ -1624,12 +1676,17 @@ declare
   v_il     public.enterprise_invoice_lines%rowtype;
   v_inv    public.enterprise_invoices%rowtype;
   v_c      public.usage_charges%rowtype;
-  v_line   public.settlement_lines%rowtype;
+  v_line   record;
+  v_last   public.settlement_lines%rowtype;
+  v_fx     numeric;
   v_orig   numeric;
   v_usd    numeric;
+  v_left   numeric;
+  v_room   numeric;
+  v_take   numeric;
+  v_n      integer := 0;
   v_date   record;
   v_id     text;
-  v_target text;
 begin
   select * into v_il from public.enterprise_invoice_lines l where l.id = p_line;
   if v_il.id is null or v_il.kind <> 'credit' or v_il.usage_charge_id is null or v_il.partner_id is null then
@@ -1641,37 +1698,65 @@ begin
   select * into v_c from public.usage_charges c where c.id = v_il.usage_charge_id;
   select * into v_inv from public.enterprise_invoices i where i.id = v_il.invoice_id;
 
-  select l.* into v_line
+  if exists (select 1
+               from public.settlement_lines l
+               join public.enterprise_invoice_lines ul on ul.id = l.invoice_line_id
+               join public.usage_charges uc on uc.id = ul.usage_charge_id
+              where uc.subscription_id = v_c.subscription_id and uc.meter = v_c.meter
+                and uc.covers_month = v_c.covers_month and ul.kind = 'usage' and l.held_reason is not null) then
+    raise exception 'A settlement line for % usage on % is held, so credit line % waits for it.',
+      to_char(v_c.covers_month, 'Mon YYYY'), v_c.subscription_id, p_line;
+  end if;
+  /* The newest of the month's lines: its rate converts the credit, and an
+     SL-RF- line refers to it. */
+  select l.* into v_last
     from public.settlement_lines l
     join public.enterprise_invoice_lines ul on ul.id = l.invoice_line_id
     join public.usage_charges uc on uc.id = ul.usage_charge_id
    where uc.subscription_id = v_c.subscription_id and uc.meter = v_c.meter and uc.covers_month = v_c.covers_month
      and ul.kind = 'usage' and l.source = 'subscription'
-   order by (uc.kind = 'usage') desc, l.occurred_on, l.id
+   order by l.written_at desc nulls last, l.id desc
    limit 1;
-  if v_line.id is null then
+  if v_last.id is null then
     raise exception 'Credit line % corrects % usage on %, which has no settlement line to reduce yet.',
       p_line, to_char(v_c.covers_month, 'Mon YYYY'), v_c.subscription_id;
   end if;
-  if v_line.held_reason is not null then
-    raise exception 'Settlement line % is held (%), so credit line % waits for it.', v_line.id, v_line.held_reason, p_line;
-  end if;
-  if v_inv.currency is distinct from v_line.orig_currency then
-    raise exception 'Credit line % is in % but the usage it corrects settled from %.', p_line, v_inv.currency, v_line.orig_currency;
+  if v_inv.currency is distinct from v_last.orig_currency then
+    raise exception 'Credit line % is in % but the usage it corrects settled from %.', p_line, v_inv.currency, v_last.orig_currency;
   end if;
 
+  v_fx := coalesce(nullif(v_last.fx_rate, 0), 1);
   v_orig := abs(v_il.amount) + round(abs(v_il.amount) * coalesce(v_inv.tax_rate, 0) / 100, 2);
-  v_usd := round(v_orig / coalesce(nullif(v_line.fx_rate, 0), 1), 2);
+  v_usd := round(v_orig / v_fx, 2);
   if v_usd = 0 then
     return 0;
   end if;
+  v_left := v_usd;
 
-  if v_line.statement_id is null then
+  for v_line in
+    select l.id, l.net
+      from public.settlement_lines l
+      join public.enterprise_invoice_lines ul on ul.id = l.invoice_line_id
+      join public.usage_charges uc on uc.id = ul.usage_charge_id
+     where uc.subscription_id = v_c.subscription_id and uc.meter = v_c.meter and uc.covers_month = v_c.covers_month
+       and ul.kind = 'usage' and l.source = 'subscription' and l.statement_id is null
+     order by l.written_at desc nulls last, l.id desc
+  loop
+    exit when v_left <= 0;
+    v_room := greatest(v_line.net, 0);
+    v_take := least(v_room, v_left);
+    continue when v_take <= 0;
     update public.settlement_lines l
-       set refunds = l.refunds + suc.v_usd, net = l.net - suc.v_usd
+       set refunds = l.refunds + suc.v_take, net = l.net - suc.v_take
      where l.id = v_line.id;
-    v_target := v_line.id;
-  else
+    v_n := v_n + 1;
+    insert into public.settlement_refund_applied (id, refund_id, invoice_line_id, line_id, orig_amount, amount_usd)
+    values ('CR-' || p_line || '-' || v_n, null, p_line, v_line.id,
+            case when v_take = v_usd then v_orig else round(v_take * v_fx, 2) end, v_take);
+    v_left := v_left - v_take;
+  end loop;
+
+  if v_left > 0 then
     select * into v_date from public.settlement_line_date(v_il.partner_id,
       least(coalesce(v_inv.issued, current_date), current_date));
     v_id := 'SL-RF-' || p_line;
@@ -1680,16 +1765,16 @@ begin
        gross, tax, commission_rate, commission, fees, refunds, net, occurred_on, sort_order,
        source, part_id, refund_of, orig_currency, orig_gross, fx_rate, fx_as_of, late_from, written_at)
     values
-      (v_id, null, v_il.partner_id, v_line.order_ref, v_line.product_id, v_line.product_name,
-       v_line.category_id, 1, 0, 0, 0, 0, 0, v_usd, -v_usd, v_date.o_occurred_on, 0,
-       'refund', null, v_line.id, v_line.orig_currency, 0, v_line.fx_rate, v_line.fx_as_of,
+      (v_id, null, v_il.partner_id, v_last.order_ref, v_last.product_id, v_last.product_name,
+       v_last.category_id, 1, 0, 0, 0, 0, 0, v_left, -v_left, v_date.o_occurred_on, 0,
+       'refund', null, v_last.id, v_last.orig_currency, 0, v_last.fx_rate, v_last.fx_as_of,
        v_date.o_late_from, now());
     perform public.post_settlement_line(v_id);
-    v_target := v_id;
+    v_n := v_n + 1;
+    insert into public.settlement_refund_applied (id, refund_id, invoice_line_id, line_id, orig_amount, amount_usd)
+    values ('CR-' || p_line || '-' || v_n, null, p_line, v_id,
+            case when v_left = v_usd then v_orig else round(v_left * v_fx, 2) end, v_left);
   end if;
-
-  insert into public.settlement_refund_applied (id, refund_id, invoice_line_id, line_id, orig_amount, amount_usd)
-  values ('CR-' || p_line, null, p_line, v_target, v_orig, v_usd);
   return 1;
 end suc $$;
 
@@ -2495,6 +2580,17 @@ begin
         from public.enterprise_accounts a
        cross join (values ('ENT-ZZ32', 'ZZ32 Metered account'), ('ENT-ZZ32F', 'ZZ32 Flat account')) as x(id, company)
        where a.id = v_tpl;
+    exception when others then
+      /* The copy of a live account: what live data allows. */
+      raise notice 'SPEC 32 SELF-CHECK: the template account % could not be copied on live data (% SQLSTATE %), so checks 2 to 11 did not run.',
+        v_tpl, sqlerrm, sqlstate;
+      raise exception using errcode = 'ZZ999', message = 'setup fault';
+    end setup;
+
+    /* The self-check's own fixtures: nothing on live data shapes them, so a
+       failure here is this migration's defect and raises. */
+    <<own>>
+    begin
       v_root := public.unit_root('ENT-ZZ32');
       v_rootf := public.unit_root('ENT-ZZ32F');
       insert into public.enterprise_units (account_id, parent_id, name) values ('ENT-ZZ32', v_root, 'ZZ32 Unit A') returning id into v_ua;
@@ -2526,9 +2622,12 @@ begin
               true, false, false, null, 'active', v_ua, 9932),
              ('EU-ZZ32-B', 'ENT-ZZ32', v_ubb, 'ZZ32 Buyer B', 'eu-zz32-b@selfcheck.invalid', 'Self-check', 'ZZ32-ROLE',
               true, false, false, null, 'active', v_ub, 9933);
-      insert into public.products (id, category_id, name, partner_id, seller, price, model, status, currency)
-      values ('ZZ32-P', v_cat, 'ZZ32 Metered', v_p, coalesce(v_pname, 'ZZ32 seller'), 0, 'monthly', 'retired', v_cur),
-             ('ZZ32-Q', v_cat, 'ZZ32 Flat', v_q, 'ZZ32 other seller', 0, 'monthly', 'retired', v_cur);
+      insert into public.products (id, category_id, name, partner_id, seller, price, floor_price, list_price, model,
+                                   billing_period, status, retired_on, retired_reason, currency)
+      values ('ZZ32-P', v_cat, 'ZZ32 Metered', v_p, coalesce(v_pname, 'ZZ32 seller'), 0, 0, 0, 'monthly',
+              'monthly', 'retired', v_a, 'Spec 32 self-check', v_cur),
+             ('ZZ32-Q', v_cat, 'ZZ32 Flat', v_q, 'ZZ32 other seller', 0, 0, 0, 'monthly',
+              'monthly', 'retired', v_a, 'Spec 32 self-check', v_cur);
       insert into public.product_meters (product_id, meter, label, unit, currency, included_per_unit, included_fixed, tiers, partner_id, set_by)
       values ('ZZ32-P', 'data', 'Data', 'GB', v_cur, 1, 0, v_tiers, v_p, 'Spec 32 self-check'),
              ('ZZ32-P', 'sms', 'SMS', 'SMS', v_cur, 0, 0, v_sms, v_p, 'Spec 32 self-check');
@@ -2544,9 +2643,8 @@ begin
              ('ZZ32-F2', 'ENT-ZZ32F', 'ZZ32-Q', 'ZZ32 Flat two', 'ZZ32 other seller', v_q, 'security',
               2, 0, 4.10, 'per seat/mo', 8.20, 'CC-ZZ32-F', v_a + 13, (v_a + interval '1 year')::date, 'active', true, null, null, 9935, v_cur);
     exception when others then
-      raise notice 'SPEC 32 SELF-CHECK: the fixtures could not be set up on live data (%), so checks 2 to 11 did not run.', sqlerrm;
-      raise exception using errcode = 'ZZ999', message = 'setup fault';
-    end setup;
+      raise exception 'SPEC 32 SELF-CHECK: the self-check''s own fixtures could not be inserted: % (SQLSTATE %)', sqlerrm, sqlstate;
+    end own;
 
     /* The copy trigger gave the metered subscription both meters from its first month. */
     select count(*) into v_n from public.subscription_meters m where m.subscription_id = 'ZZ32-S1' and m.effective_from = v_a;
@@ -2576,6 +2674,23 @@ begin
       raise exception 'the same external id with another quantity was refused for the wrong reason: %', v_res #>> '{results,2,reason}';
     end if;
     v_r1 := (v_res #>> '{results,0,id}')::uuid;
+
+    /* A bad record never fails the batch: each is refused on its own, and the call is logged. */
+    select count(*) into v_m from public.usage_ingest_log;
+    perform set_config('request.jwt.claims', json_build_object('sub', v_usp, 'role', 'authenticated')::text, true);
+    v_res := public.record_usage(jsonb_build_array(
+      jsonb_build_object('subscription_id', 'ZZ32-S1', 'meter', 'data', 'occurred_on', v_b + 5, 'quantity', 1, 'external_id', repeat('x', 201)),
+      jsonb_build_object('subscription_id', 'ZZ32-S1', 'meter', 'data', 'occurred_on', v_b + 5, 'quantity', 'NaN', 'external_id', 'ZZ32-nan'),
+      jsonb_build_object('subscription_id', 'ZZ32-S1', 'meter', 'data', 'occurred_on', v_b + 5, 'quantity', 'Infinity', 'external_id', 'ZZ32-inf'),
+      jsonb_build_object('subscription_id', 'ZZ32-S1', 'meter', 'data', 'occurred_on', v_b + 5, 'quantity', 1e13, 'external_id', 'ZZ32-big')));
+    perform set_config('request.jwt.claims', null, true);
+    select string_agg(x.value ->> 'status', ',' order by (x.value ->> 'index')::int) into v_txt
+      from jsonb_array_elements(v_res -> 'results') x;
+    if v_txt is distinct from 'refused,refused,refused,refused'
+       or (select count(*) from public.usage_ingest_log) <> v_m + 1
+       or exists (select 1 from public.usage_records r where r.subscription_id = 'ZZ32-S1' and r.external_id in ('ZZ32-nan', 'ZZ32-inf', 'ZZ32-big')) then
+      raise exception 'bad records were not refused one at a time with the batch logged: %', v_res;
+    end if;
 
     /* ---- 3. corrections ---- */
     perform set_config('request.jwt.claims', json_build_object('sub', v_usp, 'role', 'authenticated')::text, true);
@@ -2734,10 +2849,15 @@ begin
     if v_settle then
       v_sl := 'SL-U-' || v_lid;
       select * into v_line from public.settlement_lines l where l.id = v_sl;
-      if v_line.id is null then
-        raise exception 'the usage line wrote no settlement line %', v_sl;
-      end if;
-      if v_line.held_reason is not null then
+      select f.fault into v_err from public.settlement_line_faults f
+       where f.resolved_at is null and f.ref in (v_lid, v_sl) order by f.last_at desc limit 1;
+      if v_line.id is null and v_err is not null then
+        /* The writer faulted for the chosen seller's live set-up (its GL or plan). */
+        raise notice 'SPEC 32 SELF-CHECK: settling % faulted on live data (%), so the rest of check 9 did not run.', v_lid, v_err;
+        v_settle := false;
+      elsif v_line.id is null then
+        raise exception 'the usage line wrote no settlement line % and recorded no fault', v_sl;
+      elsif v_line.held_reason is not null then
         raise notice 'SPEC 32 SELF-CHECK: % is held on live data (%), so the rest of check 9 did not run.', v_sl, v_line.held_reason;
         v_settle := false;
       elsif v_line.fx_rate is distinct from (case when v_i.currency = 'USD' then 1 else v_i.fx_rate end)
@@ -2834,7 +2954,7 @@ begin
     select count(*) into v_n from public.enterprise_invoice_lines l where l.invoice_id = v_inv_b and l.kind = 'usage';
     select count(*) into v_m from public.enterprise_invoice_lines l where l.invoice_id = v_inv_b and l.kind = 'credit' and l.amount = -24.50;
     if v_i.id is null or v_n <> 3 or v_m <> 1 or v_i.recurring <> 11.00 or v_i.oneoff <> -11.00
-       or v_i.tax <> 0 or v_i.total <> 0 then
+       or v_i.tax <> 0 or v_i.total <> 0 or v_i.status <> 'paid' or v_i.paid_on is distinct from v_i.issued then
       raise exception '% has % usage and % credit lines, recurring %, oneoff %, total %', v_inv_b, v_n, v_m, v_i.recurring, v_i.oneoff, v_i.total;
     end if;
     if not exists (select 1 from public.enterprise_invoice_lines l
@@ -2859,14 +2979,23 @@ begin
           raise exception 'the credit on a settled usage line did not write an SL-RF- line';
         end if;
       end if;
+      /* Only this seller's usage and credit lines: the other seller's terms are live data. */
       if exists (select 1 from public.settlement_lines l
-                  where (l.order_ref in (v_inv_a, v_inv_b) or l.refund_of = v_sl) and (l.gross < 0 or l.refunds < 0)) then
+                  where (l.invoice_line_id in (select il.id from public.enterprise_invoice_lines il
+                                                where il.invoice_id in (v_inv_a, v_inv_b) and il.kind in ('usage', 'credit')
+                                                  and il.partner_id = v_p)
+                         or l.refund_of = v_sl)
+                    and (l.gross < 0 or l.refunds < 0 or (l.source = 'subscription' and l.net < 0))) then
         raise exception 'a negative settlement line was written';
       end if;
-      if exists (select 1 from public.settlement_line_faults f
-                  where f.resolved_at is null and (f.ref like 'INV-ZZ32-%' or f.ref like 'SL-%INV-ZZ32-%')) then
-        raise exception 'settling the usage lines recorded a fault: %',
-          (select string_agg(f.fault, '; ') from public.settlement_line_faults f where f.resolved_at is null and f.ref like '%INV-ZZ32-%');
+      select string_agg(f.fault, '; ') into v_err
+        from public.settlement_line_faults f
+        join public.enterprise_invoice_lines il
+          on f.ref in (il.id, 'SL-U-' || il.id, 'SL-RF-' || il.id)
+       where f.resolved_at is null and il.invoice_id in (v_inv_a, v_inv_b)
+         and il.kind in ('usage', 'credit') and il.partner_id = v_p;
+      if v_err is not null then
+        raise exception 'settling the usage lines recorded a fault: %', v_err;
       end if;
     end if;
 

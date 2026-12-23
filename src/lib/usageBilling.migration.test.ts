@@ -224,6 +224,26 @@ describe('usage billing migration', () => {
     }
   })
 
+  it('fix round 1: refuses bad records one at a time, pays a 0.00 usage invoice, spreads a credit, inserts valid fixtures', () => {
+    const rec = fn('record_usage')
+    expect(rec).toContain("v_qty = 'nan'::numeric or v_qty >= 1e12")
+    expect(rec).toContain('char_length(v_ext) > 200')
+    expect(rec).toMatch(/when unique_violation then[\s\S]*?when others then\s+v_why := format\('this record could not be written: %s', sqlerrm\);/)
+    expect(rec).toContain("if v_source = 'integration' and cardinality(v_parts) = 1 then")
+    const bill = fn('bill_account_subscriptions')
+    expect(bill).toContain("set status = 'paid', paid_on = i.issued")
+    expect(bill).toContain('if n_usage + n_credit > v_nuc then')
+    const credit = fn('settle_usage_credit')
+    expect(credit).toContain('v_room := greatest(v_line.net, 0);')
+    expect(credit).toContain("'cr-' || p_line || '-' || v_n")
+    expect(fn('attach_subscription_meter')).toContain("if v_sub.status = 'cancelled' then")
+    expect(fn('save_product_meter')).toContain("> 60 or char_length(btrim(p_offer ->> 'unit')) > 20")
+    /* The self-check's product fixture satisfies the listing checks, and its own fixtures raise. */
+    expect(selfCheck).toContain("'monthly', 'retired', v_a, 'spec 32 self-check', v_cur)")
+    expect(selfCheck).toContain('floor_price, list_price, model,')
+    expect(selfCheck).toContain("raise exception 'spec 32 self-check: the self-check''s own fixtures could not be inserted: % (sqlstate %)', sqlerrm, sqlstate;")
+  })
+
   it('attaches the two demo meters from December 2026 only', () => {
     expect(sql).toContain("where es.id in ('sub-7783', 'sub-7784')")
     expect(sql).toContain("date '2026-12-01'")
