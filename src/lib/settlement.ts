@@ -18,6 +18,7 @@
 
 import { rateOn, roundMinor , round2} from './money'
 import type { Rate, Currency } from './money'
+import { payableOf } from './settlementCycle'
 
 export interface Payout {
   currency: string
@@ -139,13 +140,16 @@ export function payoutAgrees(
     /* A debt carried in from earlier periods comes off the payout, which is
        never below zero (`settlement_payout_leg`). */
     carried_in?: number
+    /* After 20261219200000 the holdback and anything under the minimum are
+       kept back and carried out, and a holdback carried in is paid
+       (`carry_paid` false). The leg is `payableOf`, the one the screens add. */
+    carried_out?: number
+    held_back?: number
+    carry_paid?: boolean | null
   },
   tolerance = 0.01,
 ): boolean {
-  const paid = Math.max(0, Number(statement.net)
-    - Number(statement.reserve_withheld ?? 0)
-    + Number(statement.reserve_released ?? 0)
-    + Math.min(Number(statement.carried_in ?? 0), 0))
+  const paid = payableOf(statement)
   const drift = Math.abs(
     Number(statement.payout_net) - round2(paid * Number(statement.fx_rate)))
   /* The epsilon is not slack in the tolerance — it is the tolerance surviving

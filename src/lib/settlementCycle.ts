@@ -204,6 +204,11 @@ export interface Outcome {
      made — the difference between "you earned nothing" and "you earned $4 and
      it costs more than that to send". */
   belowMinimum: boolean
+  /* The holdback actually kept back (never more than the period had), and
+     what was kept because it was under the minimum. `carriedOut` is the two
+     together, or a debt. */
+  heldBackNow: number
+  keptUnderMinimum: number
   why: string | null
 }
 
@@ -254,15 +259,16 @@ export function reserveOn(
  * combine.
  */
 export function settle(
-  { earned, withheld = 0, held, carriedIn, reserve, terms }: {
+  { earned, withheld = 0, held, carriedIn, reserve, terms, fx = 1 }: {
     earned: number; withheld?: number; held: number; carriedIn: number
     /* Omitted where the seller has no rate on file, which is most of them. */
     reserve?: Reserve
     terms: Terms
+    /* USD to the payout currency, which is what the minimum is stated in. */
+    fx?: number
   },
 ): Outcome {
   const afterTax = round2(earned - withheld)
-  const beforeReserve = round2(afterTax - held + carriedIn)
 
   /* Retained after tax and after the holdback, and returned in the same
      movement — then the minimum is tested, because the minimum is a question
@@ -270,34 +276,78 @@ export function settle(
      reduced would pay out sums already decided against. */
   const rw = reserve?.withheld ?? 0
   const rr = reserve?.released ?? 0
-  const base = round2(beforeReserve + rr - rw)
 
   const common = {
     earned: round2(earned), withheld: round2(withheld), held, carriedIn,
     reserveWithheld: round2(rw), reserveReleased: round2(rr),
   }
 
-  if (base > 0 && base < terms.minimum_payout) {
+  /* The database's enforced leg (`settlement_payout_leg`, a statement raised
+     after 20261219200000): the holdback and anything under the minimum are
+     kept back and carried out; a debt carries on. */
+  const leg = payoutLeg({
+    net: afterTax, withheld: rw, released: rr, carriedIn, heldBack: held,
+    fx, minimum: terms.minimum_payout,
+  })
+
+  if (leg.keptUnderMinimum > 0) {
     return {
       ...common,
       payable: 0,
-      carriedOut: round2(held + base),
+      carriedOut: leg.carriedOut,
       belowMinimum: true,
-      why: `Carried forward — ${base.toFixed(2)} is below the ${terms.minimum_payout.toFixed(2)} ${terms.payout_currency} minimum payout${terms.contract_ref ? ` agreed in ${terms.contract_ref}` : ''}.`,
+      heldBackNow: leg.held,
+      keptUnderMinimum: leg.keptUnderMinimum,
+      why: `Below the minimum payout, carried to next period — ${round2(leg.keptUnderMinimum * fx).toFixed(2)} ${terms.payout_currency} is under the ${terms.minimum_payout.toFixed(2)} ${terms.payout_currency} minimum${terms.contract_ref ? ` agreed in ${terms.contract_ref}` : ''}.`,
     }
   }
 
-  /* What is still owed after this period, as the database carries it
-     (`settlement_payout_leg`): net after tax, less the reserve retained, plus
-     the reserve returned, less a debt carried in. Below zero, it carries on. */
-  const owed = round2(afterTax - rw + rr + Math.min(carriedIn, 0))
   return {
     ...common,
-    payable: base > 0 ? base : 0,
-    carriedOut: owed < 0 ? owed : held,
+    payable: leg.payable,
+    carriedOut: leg.carriedOut,
     belowMinimum: false,
-    why: reasonFor({ held, reserve, terms }),
+    heldBackNow: leg.held,
+    keptUnderMinimum: 0,
+    why: reasonFor({ held: leg.held, reserve, terms }),
   }
+}
+
+/** One statement's payout leg, as the database computes it. */
+export interface Leg {
+  /* In USD, the statement's own currency. */
+  payable: number
+  /* What reaches the bank, in the payout currency. */
+  payoutNet: number
+  /* The holdback plus anything kept under the minimum, or a debt (negative). */
+  carriedOut: number
+  /* The holdback actually kept back: never more than the period had. */
+  held: number
+  keptUnderMinimum: number
+}
+
+/**
+ * The database's `settlement_payout_leg` for a statement raised after the
+ * cut-over (20261219200000): v = net − reserve retained + reserve returned +
+ * carried in (a holdback owed, or a debt). Below zero, nothing is paid and v
+ * carries on as a debt. Otherwise the holdback is kept back (never more than
+ * v), and what is left is paid unless, converted, it is under the minimum:
+ * then nothing is paid and all of it carries to the next period.
+ */
+export function payoutLeg(
+  { net, withheld = 0, released = 0, carriedIn = 0, heldBack = 0, fx = 1, minimum = 0 }: {
+    net: number; withheld?: number; released?: number; carriedIn?: number
+    heldBack?: number; fx?: number; minimum?: number
+  },
+): Leg {
+  const v = round2(net - withheld + released + carriedIn)
+  if (v < 0) return { payable: 0, payoutNet: 0, carriedOut: v, held: 0, keptUnderMinimum: 0 }
+  const held = Math.min(Math.max(heldBack, 0), v)
+  const pay = round2(v - held)
+  if (pay > 0 && round2(pay * fx) < minimum) {
+    return { payable: 0, payoutNet: 0, carriedOut: round2(held + pay), held, keptUnderMinimum: pay }
+  }
+  return { payable: pay, payoutNet: round2(pay * fx), carriedOut: held, held, keptUnderMinimum: 0 }
 }
 
 /* Why the payable is not simply what was earned. Both reasons where both
@@ -373,8 +423,11 @@ export interface Accruing {
  * s.52 CGST is a figure they cannot split, and therefore cannot claim.
  */
 export function projectPayout(
-  { accruing, terms, rules }: {
+  { accruing, terms, rules, fx }: {
     accruing: Accruing; terms: Terms; rules: readonly Rule[]
+    /* USD to the payout currency, for the minimum. The fix at the close is not
+       known yet; a caller passes the latest one it has, or 1. */
+    fx?: number
   },
 ): Outcome & { deductions: Deduction[]; reserve: Reserve } {
   const deductions = deductionsOn({
@@ -397,7 +450,7 @@ export function projectPayout(
   /* The reserve is measured against what the period would otherwise pay, so it
      is computed on that figure rather than on `net` — the same order the run
      applies it in. */
-  const room = round2(accruing.net - totalOf(deductions) - accruing.held_back + accruing.carried_in)
+  const room = round2(accruing.net - totalOf(deductions) - Math.max(accruing.held_back, 0) + accruing.carried_in)
   const reserve = reserveOn({
     gross: accruing.gross,
     room,
@@ -413,6 +466,7 @@ export function projectPayout(
       carriedIn: accruing.carried_in,
       reserve,
       terms,
+      fx,
     }),
     deductions,
     reserve,
@@ -506,22 +560,77 @@ export interface LegFields {
   reserve_withheld?: Num
   reserve_released?: Num
   carried_in?: Num
+  carried_out?: Num
+  held_back?: Num
+  /* False on a statement raised after 20261219200000, whose holdback and
+     anything under the minimum were kept back. True (or absent, on a row read
+     before the column existed) when the holdback was paid with it. */
+  carry_paid?: boolean | null
+}
+
+/** True when the statement kept its holdback and minimum back (raised after
+    the cut-over); its positive carried-out is owed, not already paid. */
+export function withholdsCarry(s: LegFields): boolean {
+  return s.carry_paid === false
 }
 
 /**
  * What a statement pays, in its own currency (USD): the database's
- * `settlement_payout_leg` without the conversion. Net, less the reserve
- * retained, plus the reserve returned, less anything owed from earlier periods
- * (a negative carried-in); never below zero. A positive carried-in (the
- * holdback) is not part of it, as in the database. Totals of what is due or
+ * `settlement_payout_leg` without the conversion. Totals of what is due or
  * paid add this, never net: a statement recovering a debt pays less than its
  * net, and a short one pays nothing.
+ *
+ * Raised after the cut-over: net, less the reserve retained, plus the reserve
+ * returned, plus what was carried in (a holdback owed, or a debt), less what
+ * it carries out (its own holdback and anything under the minimum); never
+ * below zero. Raised before: the same less a debt only; a positive carried-in
+ * was a holdback already paid and its own holdback went out with it.
  */
 export function payableOf(s: LegFields): number {
-  return Math.max(0, round2(n0(s.net) - n0(s.reserve_withheld) + n0(s.reserve_released) + Math.min(n0(s.carried_in), 0)))
+  const base = n0(s.net) - n0(s.reserve_withheld) + n0(s.reserve_released)
+  if (withholdsCarry(s)) {
+    const v = round2(base + n0(s.carried_in))
+    return v < 0 ? 0 : Math.max(0, round2(v - Math.max(n0(s.carried_out), 0)))
+  }
+  return Math.max(0, round2(base + Math.min(n0(s.carried_in), 0)))
 }
 
 /** What a statement took off its payout for earlier periods' debt (0 if none). */
 export function owedFromEarlier(s: LegFields): number {
   return round2(Math.max(0, -n0(s.carried_in)))
+}
+
+/** A holdback or small payment from the period before, paid with this
+    statement (0 if none, and always 0 before the cut-over). */
+export function paidFromEarlier(s: LegFields): number {
+  return withholdsCarry(s) ? round2(Math.max(0, n0(s.carried_in))) : 0
+}
+
+/** The holdback this statement kept back, to be paid with the next one (0
+    before the cut-over, when it was paid at once). */
+export function heldOn(s: LegFields): number {
+  if (!withholdsCarry(s)) return 0
+  return round2(Math.min(Math.max(n0(s.held_back), 0), Math.max(n0(s.carried_out), 0)))
+}
+
+/** "Held back until <date>": the next close after the period, which is when
+    the statement that pays the holdback is raised. */
+export function heldUntilLabel(s: { period_end?: string | null }, terms: Terms | null): string {
+  const until = terms && s.period_end ? nextClose(terms, s.period_end) : null
+  return until ? `Held back until ${until}` : 'Held back until the next statement'
+}
+
+/** The label for money carried in from the period before: a holdback or a
+    sum under the minimum. Paid with this statement only when this one is not
+    itself under the minimum (then it is carried again). */
+export function carriedInLabel(stillUnderMinimum: boolean, which = 'this statement'): string {
+  return stillUnderMinimum
+    ? 'Carried in from last period (held back or under the minimum), carried again'
+    : `Carried in from last period (held back or under the minimum), paid with ${which}`
+}
+
+/** What this statement kept back because it was under the minimum payout. */
+export function keptUnderMinimum(s: LegFields): number {
+  if (!withholdsCarry(s)) return 0
+  return round2(Math.max(0, n0(s.carried_out) - heldOn(s)))
 }

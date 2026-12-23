@@ -525,6 +525,17 @@ export interface SettlementStatement {
   disputed: boolean
   sort_order: number
   partner_id: string | null
+  /* The payout leg (`payableOf`). Optional because rows read before each
+     column existed carry fewer of them. After 20261219200000 a statement
+     with `carry_paid` false kept its holdback and anything under the minimum
+     back, and carried them out to the next one. */
+  period_end?: string | null
+  held_back?: number
+  carried_in?: number
+  carried_out?: number
+  carry_paid?: boolean | null
+  reserve_withheld?: number
+  reserve_released?: number
 }
 
 /* A stock line points at the product and the warehouse rather than naming them.

@@ -199,8 +199,27 @@ describe('settle', () => {
     expect(r.payable).toBe(0)
     expect(r.carriedOut).toBe(90)
     expect(r.belowMinimum).toBe(true)
-    expect(r.why).toMatch(/below the 250\.00 KES minimum/)
+    expect(r.why).toMatch(/^Below the minimum payout, carried to next period/)
+    expect(r.why).toMatch(/under the 250\.00 KES minimum/)
     expect(r.why).toMatch(/MSA-2025-1009/)
+  })
+
+  /* The minimum is in the payout currency (20261219200000): the payment is
+     converted before it is compared, as the run does. */
+  it('tests the minimum after converting to the payout currency', () => {
+    const t = terms({ minimum_payout: 250, payout_currency: 'KES' })
+    expect(settle({ earned: 90, held: 0, carriedIn: 0, terms: t, fx: 129 }).payable).toBe(90)
+    const small = settle({ earned: 1.5, held: 0, carriedIn: 0, terms: t, fx: 129 })
+    expect(small.belowMinimum).toBe(true)
+    expect(small.why).toMatch(/193\.50 KES is under the 250\.00 KES minimum/)
+  })
+
+  it('holds back no more than the period has', () => {
+    const r = settle({ earned: 100, held: 0, carriedIn: -40, terms: terms() })
+    expect(r.payable).toBe(60)
+    const thin = settle({ earned: 100, held: 300, carriedIn: 0, terms: terms() })
+    expect(thin.payable).toBe(0)
+    expect(thin.carriedOut).toBe(100)
   })
 
   /* Testing the minimum before adding the carry-in would strand a partner

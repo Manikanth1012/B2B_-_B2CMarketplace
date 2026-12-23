@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { payableOf, owedFromEarlier } from '../../lib/settlementCycle'
+import { payableOf, owedFromEarlier, paidFromEarlier, heldOn, keptUnderMinimum } from '../../lib/settlementCycle'
 import { Pager, usePaging } from '../Pager'
 import { CircleCheck as CheckCircle, TriangleAlert as AlertTriangle, Download } from 'lucide-react'
 import { SectionCard, Table, Td, Btn, StatusPill, toast, fmtMoney, fmtInt } from '../operator/shared'
@@ -127,6 +127,9 @@ export function PartnerStatementLines({ partnerId }: { partnerId: string }) {
                 {Number(statement.withholding) > 0 ? `, less $${fmtMoney(Number(statement.withholding))} withheld at source` : ''}
                 {' '}= ${fmtMoney(Number(statement.net))} for the period
                 {owedFromEarlier(statement) > 0 ? `, less $${fmtMoney(owedFromEarlier(statement))} owed from earlier periods` : ''}
+                {paidFromEarlier(statement) > 0 ? `, plus $${fmtMoney(paidFromEarlier(statement))} carried in from last period (held back or under the minimum)` : ''}
+                {heldOn(statement) > 0 ? `, less $${fmtMoney(heldOn(statement))} held back until the next statement` : ''}
+                {keptUnderMinimum(statement) > 0 ? `, less $${fmtMoney(keptUnderMinimum(statement))} below the minimum payout, carried to next period` : ''}
                 ; <strong>${fmtMoney(payableOf(statement))}</strong> payable to you.
               </>
             ) : (
