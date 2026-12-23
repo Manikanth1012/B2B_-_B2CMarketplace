@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Route, Package, MessageSquareQuote, ShoppingCart, ShoppingBag, Wallet, FileText,
   BarChart3, Plug, LifeBuoy, Users, History, User,
   Search, Bell as BellIcon, LogOut, Menu, X, Store, BookOpen, RotateCcw, Gift,
-  KeyRound, Monitor, Code2, CalendarClock, FileBarChart,
+  KeyRound, Monitor, Code2, CalendarClock, FileBarChart, Gauge,
 } from 'lucide-react'
 import type { PartnerView } from '../../types/view'
 import { ContextualHelp } from '../ContextualHelp'
@@ -44,6 +44,8 @@ const NAV_SECTIONS: { label: string; items: { id: PartnerView; label: string; ic
       /* Yours to maintain: the marketplace bills its own lines and reports
          nothing on your behalf. */
       { id: 'pt-renewals', label: 'Renewals', icon: <CalendarClock size={18} /> },
+      /* Spec 32: metered pricing, records and corrections, beside renewals. */
+      { id: 'pt-usage', label: 'Usage', icon: <Gauge size={18} /> },
       { id: 'pt-refunds', label: 'Refunds', icon: <RotateCcw size={18} /> },
       { id: 'pt-rewards', label: 'Rewards', icon: <Gift size={18} /> },
       { id: 'pt-settlement', label: 'Settlement', icon: <Wallet size={18} /> },

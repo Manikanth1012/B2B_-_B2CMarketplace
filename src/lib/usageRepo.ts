@@ -133,3 +133,26 @@ export async function recordUsage(records: RecordInput[]): Promise<{ ok: true; r
 
 /** A fresh external id for a record typed in by hand. */
 export const manualId = (prefix = 'manual') => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+
+export interface Listing { id: string; name: string; currency: string; partner_id: string | null }
+
+/** Listings to price usage on: a seller's own, or (no partner given) every one. */
+export async function loadListings(partnerId?: string | null): Promise<Listing[]> {
+  const r = await rows<Listing>('products', q => {
+    let x = q.select('id,name,currency,partner_id').order('name')
+    if (partnerId) x = x.eq('partner_id', partnerId)
+    return x
+  })
+  return r ?? []
+}
+
+/** The subscriptions a caller can record against, from the meters RLS lets them read. */
+export function subChoices(book: UsageBook, names: Record<string, string> = {}): { id: string; name: string; meters: string[] }[] {
+  const by = new Map<string, Set<string>>()
+  for (const m of book.meters) {
+    if (!by.has(m.subscription_id)) by.set(m.subscription_id, new Set())
+    by.get(m.subscription_id)!.add(m.meter)
+  }
+  const named = (id: string) => names[id] ?? book.charges.find(c => c.subscription_id === id)?.subscription_name ?? id
+  return [...by.entries()].map(([id, ms]) => ({ id, name: named(id), meters: [...ms].sort() })).sort((a, b) => a.name.localeCompare(b.name))
+}
