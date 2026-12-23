@@ -6,7 +6,8 @@
  * Spec 33 (docs/superpowers/specs/2026-12-22-escrow-order-protection-design.md).
  * 20261221100000: applies after 20261219100000 (spec 32), 20261219200000 (the
  * holdback), 20261217200000 (the settlement run never stops) and 20261220100000
- * (the ledger gap, whose settlement_write_items is the one copied here).
+ * (the ledger gap, whose settlement_write_items is the one copied here) and
+ * 20261220200000 (device financing, whose run_nightly is the one copied here).
  *
  *   1. `order_protection_terms`, one row per market: on or off, the shipped
  *      and activated windows and the days the marketplace has to decide a
@@ -44,8 +45,9 @@
  *      copy, 20261216100000) also drops the held lines of a refunded
  *      protection.
  *
- *   5. The night: `run_nightly` (latest copy, 20261219100000) gains a
- *      fourteenth job, `protection`, after `risk` and before `settlements`
+ *   5. The night: `run_nightly` (latest copy, 20261220200000) gains a
+ *      fifteenth job, `protection`, after `risk` (spec 36's `financing` stays
+ *      just before `settlements`)
  *      (`release_due_protections`). If the night is not spec 32's copy it is
  *      left alone and said so.
  *
@@ -55,7 +57,7 @@
  *      a confirm, a release or a decision.
  *
  *   7. Help articles: op-protection, pt-protection, a buyer paragraph on the
- *      shopper's and the business's orders help, and op-jobs (fourteen jobs).
+ *      shopper's and the business's orders help, and op-jobs (fifteen jobs).
  *
  * Not changed: `run_settlements_core`, `settlement_payout_leg`, statements,
  * `post_settlement_line`, `settlement_line_unbalanced`, `gl_mapping`,
@@ -1840,21 +1842,22 @@ grant execute on function public.release_due_protections(date) to authenticated;
 
 /* ===================================================== 10. the night === */
 
-/* `run_nightly`, copied from 20261219100000 (its latest definition). Changed
-   only: the `protection` job, after `risk` and before `settlements`, so
-   fourteen. Lines released tonight are in tonight's settlement run; an order
-   the risk job holds tonight is not written tonight. The other thirteen keep
-   their order. Replaced only when the night on file is spec 32's thirteen-job
-   copy (or this one, on a re-run); otherwise it is left as it is and said so. */
+/* `run_nightly`, copied from 20261220200000 (spec 36, its latest definition).
+   Changed only: the `protection` job, after `risk`, so fifteen; `financing`
+   stays just before `settlements` and the other thirteen keep their order.
+   Lines released tonight are in tonight's settlement run; an order the risk
+   job holds tonight is not written tonight. Replaced only when the night on
+   file is spec 36's fourteen-job copy (or this one, on a re-run); otherwise it
+   is left as it is and said so. */
 do $$
 <<night>>
 declare
   v_def text := pg_get_functiondef('public.run_nightly(date)'::regprocedure);
-  v_13  text := 'array[''reminders'', ''agreements'', ''enterprise subscriptions'', ''subscriptions'', ''documents'', ''payments'', ''bundle selections'', ''baskets'', ''tax-rules'', ''usage'', ''invoices'', ''risk'', ''settlements'']';
-  v_14  text := 'array[''reminders'', ''agreements'', ''enterprise subscriptions'', ''subscriptions'', ''documents'', ''payments'', ''bundle selections'', ''baskets'', ''tax-rules'', ''usage'', ''invoices'', ''risk'', ''protection'', ''settlements'']';
+  v_14  text := 'array[''reminders'', ''agreements'', ''enterprise subscriptions'', ''subscriptions'', ''documents'', ''payments'', ''bundle selections'', ''baskets'', ''tax-rules'', ''usage'', ''invoices'', ''risk'', ''financing'', ''settlements'']';
+  v_15  text := 'array[''reminders'', ''agreements'', ''enterprise subscriptions'', ''subscriptions'', ''documents'', ''payments'', ''bundle selections'', ''baskets'', ''tax-rules'', ''usage'', ''invoices'', ''risk'', ''protection'', ''financing'', ''settlements'']';
 begin
-  if position(v_13 in v_def) = 0 and position(v_14 in v_def) = 0 then
-    raise notice 'SPEC 33: run_nightly is not spec 32''s thirteen-job copy, so the protection job was not added. The buyer''s confirm and the operator''s decision still work; re-run this migration once 20261219100000 is applied.';
+  if position(v_14 in v_def) = 0 and position(v_15 in v_def) = 0 then
+    raise notice 'SPEC 33: run_nightly is not spec 36''s fourteen-job copy, so the protection job was not added. The buyer''s confirm and the operator''s decision still work; re-run this migration once 20261220200000 is applied.';
     return;
   end if;
   execute $ddl$
@@ -1872,7 +1875,7 @@ begin
     raise exception 'Only the schedule, or the marketplace, runs the night.';
   end if;
 
-  foreach j in array array['reminders', 'agreements', 'enterprise subscriptions', 'subscriptions', 'documents', 'payments', 'bundle selections', 'baskets', 'tax-rules', 'usage', 'invoices', 'risk', 'protection', 'settlements'] loop
+  foreach j in array array['reminders', 'agreements', 'enterprise subscriptions', 'subscriptions', 'documents', 'payments', 'bundle selections', 'baskets', 'tax-rules', 'usage', 'invoices', 'risk', 'protection', 'financing', 'settlements'] loop
     t0 := clock_timestamp(); res := null; err := null;
     begin
       res := case j
@@ -1889,6 +1892,7 @@ begin
         when 'invoices'                 then public.run_invoicing(p_as_of)
         when 'risk'                     then public.refresh_account_risk(p_as_of)
         when 'protection'               then public.release_due_protections(p_as_of)
+        when 'financing'                then public.run_financing(p_as_of)
         when 'settlements'              then public.settle_to_date(p_as_of)
       end;
     exception when others then
@@ -1907,15 +1911,16 @@ end night $$;
 
 /* ================================================== 11. help articles === */
 
-/* The Scheduled jobs article: fourteen jobs, and Protection after Risk. */
+/* The Scheduled jobs article: fifteen jobs, and Protection after Risk (before
+   spec 36's Financing, which is before Settlements). */
 update public.kb_articles
    set body = replace(replace(replace(body::text,
-                'runs thirteen jobs, one after the other',
-                'runs fourteen jobs, one after the other'),
-                '"The thirteen jobs"',
-                '"The fourteen jobs"'),
-                'Settlements: every closed period',
-                'Protection, after Risk: buyer protection windows that have passed are released to the seller, so the sale is in that night''s settlement; deliveries that failed or were cancelled close their protection, and buyers whose window ends tomorrow are reminded. Disputed deliveries wait for the marketplace. Settlements: every closed period')::jsonb,
+                'runs fourteen jobs, one after the other',
+                'runs fifteen jobs, one after the other'),
+                '"The fourteen jobs"',
+                '"The fifteen jobs"'),
+                'Financing, before Settlements:',
+                'Protection, after Risk: buyer protection windows that have passed are released to the seller, so the sale is in that night''s settlement; deliveries that failed or were cancelled close their protection, and buyers whose window ends tomorrow are reminded. Disputed deliveries wait for the marketplace. Financing, before Settlements:')::jsonb,
        updated = to_char(current_date, 'DD Mon YYYY')
  where view = 'op-jobs'
    and jsonb_typeof(body) = 'array'
@@ -2168,16 +2173,17 @@ begin
   /* ---- 20. the night ---- */
   v_def := pg_get_functiondef('public.run_nightly(date)'::regprocedure);
   if position('''protection''' in v_def) = 0 then
-    raise notice 'SPEC 33 SELF-CHECK: run_nightly is not spec 32''s copy, so the protection job is not in it and case 20 was skipped.';
+    raise notice 'SPEC 33 SELF-CHECK: run_nightly is not spec 36''s copy, so the protection job is not in it and case 20 was skipped.';
   else
     v_txt := substring(v_def from 'foreach j in array array\[([^]]*)\]');
     v_n := coalesce(array_length(string_to_array(v_txt, ','), 1), 0);
-    if v_n <> 14
-       or position('''risk'', ''protection'', ''settlements''' in v_txt) = 0
+    if v_n <> 15
+       or position('''risk'', ''protection'', ''financing'', ''settlements''' in v_txt) = 0
        or position('''tax-rules'', ''usage'', ''invoices'', ''risk''' in v_txt) = 0
        or position('''reminders'', ''agreements'', ''enterprise subscriptions'', ''subscriptions'', ''documents'', ''payments'', ''bundle selections'', ''baskets''' in v_txt) <> 1
-       or position('public.release_due_protections(p_as_of)' in v_def) = 0 then
-      raise exception 'the night does not run fourteen jobs with protection between risk and settlements (% jobs: %)', v_n, v_txt;
+       or position('public.release_due_protections(p_as_of)' in v_def) = 0
+       or position('public.run_financing(p_as_of)' in v_def) = 0 then
+      raise exception 'the night does not run fifteen jobs with protection after risk and financing just before settlements (% jobs: %)', v_n, v_txt;
     end if;
   end if;
 
