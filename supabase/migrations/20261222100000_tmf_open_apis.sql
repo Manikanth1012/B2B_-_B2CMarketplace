@@ -446,4 +446,673 @@ on conflict (id) do update set
   file_bytes = excluded.file_bytes, sha256 = excluded.sha256, operation_count = excluded.operation_count,
   is_tmf_standard = excluded.is_tmf_standard, note = excluded.note, operations = excluded.operations;
 
--- @@PART2@@
+/* ======================================================= 4. the functions === */
+
+/* ---- the two maps (immutable, so views and tests use one copy) ---------- */
+
+/* products_status_check → TMF620 lifecycleStatus. The self-check reads the
+   constraint itself and proves every status has an answer. */
+create or replace function public.tmf_lifecycle(p_status text)
+returns text language sql immutable set search_path = public as $$
+  select case p_status
+    when 'draft'     then 'In design'
+    when 'pending'   then 'In test'
+    when 'rejected'  then 'Rejected'
+    when 'scheduled' then 'Approved'
+    when 'live'      then 'Launched'
+    when 'paused'    then 'Suspended'
+    when 'suspended' then 'Suspended'
+    when 'retired'   then 'Retired'
+    else null end
+$$;
+
+/* A spec 6 quote status → TMF648 state. An expired quoted quote stays
+   approved; the view adds validFor in the past and `expired: true`. */
+create or replace function public.tmf_quote_state(p_status text, p_expired boolean)
+returns text language sql immutable set search_path = public as $$
+  select case p_status
+    when 'submitted' then 'inProgress'
+    when 'quoted'    then 'approved'
+    when 'accepted'  then 'accepted'
+    when 'declined'  then 'rejected'
+    when 'withdrawn' then 'cancelled'
+    else null end
+$$;
+
+/* The PATCH map: only accepted, rejected and cancelled move a quote. */
+create or replace function public.tmf_quote_patch_status(p_state text)
+returns text language sql immutable set search_path = public as $$
+  select case p_state
+    when 'accepted'  then 'accepted'
+    when 'rejected'  then 'declined'
+    when 'cancelled' then 'withdrawn'
+    else null end
+$$;
+
+create or replace function public.tmf_ts(p_at timestamptz)
+returns text language sql stable set search_path = public as $$
+  select to_char(p_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+$$;
+
+revoke all on function public.tmf_lifecycle(text) from public;
+revoke all on function public.tmf_quote_state(text, boolean) from public;
+revoke all on function public.tmf_quote_patch_status(text) from public;
+revoke all on function public.tmf_ts(timestamptz) from public;
+grant execute on function public.tmf_lifecycle(text) to authenticated, service_role;
+grant execute on function public.tmf_quote_state(text, boolean) to authenticated, service_role;
+grant execute on function public.tmf_quote_patch_status(text) to authenticated, service_role;
+grant execute on function public.tmf_ts(timestamptz) to authenticated, service_role;
+
+/* ---- the integration user ---------------------------------------------- */
+
+/* The application the signed-in integration user acts for, or null. Never
+   from a client-supplied id. */
+create or replace function public.tmf_my_application()
+returns text language sql stable security definer set search_path = public as $$
+  select a.id from public.api_applications a
+   where a.integration_user_id = auth.uid() and auth.uid() is not null and a.status = 'active'
+$$;
+revoke all on function public.tmf_my_application() from public, anon;
+grant execute on function public.tmf_my_application() to authenticated;
+
+/* A procurement lead of the caller's account: a live member whose role
+   manages people and sets policy. */
+create or replace function public.tmf_is_procurement_lead()
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce(current_persona() = 'enterprise', false) and exists (
+    select 1 from public.enterprise_users u join public.enterprise_roles r on r.id = u.role
+     where u.user_id = auth.uid() and u.account_id = current_account_id() and u.status = 'active'
+       and r.can_manage_users and r.can_set_policy)
+$$;
+revoke all on function public.tmf_is_procurement_lead() from public, anon;
+grant execute on function public.tmf_is_procurement_lead() to authenticated;
+
+/* The account role an integration user holds: the account's buyer role when
+   it may raise, its viewer role when it may not. The guard on enterprise_users
+   copies can_raise from the role, so the switch is a choice of role. */
+create or replace function public.tmf_integration_role(p_account text, p_can_raise boolean)
+returns text language sql stable security definer set search_path = public as $$
+  select r.id from public.enterprise_roles r
+   where r.account_id = p_account
+     and r.can_raise = p_can_raise
+     and not r.can_manage_users and not r.can_set_policy and not r.approves_finance and not r.approves_it
+   order by (r.id in ('buyer-' || p_account, 'buyer', 'viewer-' || p_account, 'viewer')) desc, r.sort_order, r.id
+   limit 1
+$$;
+revoke all on function public.tmf_integration_role(text, boolean) from public, anon, authenticated;
+
+/**
+ * Binds a new auth user (made by the tmf-api function through the admin API)
+ * to an application, as the persona its owner implies. Service role only.
+ * Refuses an auth user that already has a profile, so it can never take over
+ * a person, and a persona that does not match the owner.
+ */
+create or replace function public.tmf_bind_integration_user(p_application_id text, p_user_id uuid, p_persona text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+<<bind>>
+declare
+  v_app    record;
+  v_expect text;
+  v_role   text;
+  v_eu     text;
+begin
+  select a.id, a.name, a.owner_kind, a.partner_id, a.account_id, a.status, a.integration_user_id, a.integration_can_raise
+    into v_app from public.api_applications a where a.id = p_application_id;
+  if v_app.id is null then
+    raise exception 'No such application: %.', p_application_id;
+  end if;
+  if v_app.status <> 'active' then
+    raise exception '% is suspended, so it has no integration user.', v_app.name;
+  end if;
+  if v_app.integration_user_id is not null then
+    if v_app.integration_user_id = p_user_id then
+      return jsonb_build_object('application_id', v_app.id, 'user_id', p_user_id, 'already_bound', true);
+    end if;
+    raise exception '% already has an integration user.', v_app.name;
+  end if;
+  if not exists (select 1 from auth.users u where u.id = p_user_id) then
+    raise exception 'No such auth user.';
+  end if;
+  if exists (select 1 from public.profiles pr where pr.id = p_user_id) then
+    raise exception using errcode = '42501',
+      message = 'That auth user already has a profile, so it is somebody''s login and cannot become an integration user.';
+  end if;
+  v_expect := case v_app.owner_kind when 'partner' then 'partner' when 'account' then 'enterprise' else 'operator' end;
+  if p_persona is distinct from v_expect then
+    raise exception using errcode = '42501',
+      message = format('An application owned by a %s binds a %s integration user, not %s.',
+                       v_app.owner_kind, v_expect, coalesce(p_persona, 'none'));
+  end if;
+
+  if v_app.owner_kind = 'partner' then
+    insert into public.profiles (id, persona, partner_id) values (p_user_id, 'partner', v_app.partner_id);
+  elsif v_app.owner_kind = 'account' then
+    v_role := public.tmf_integration_role(v_app.account_id, v_app.integration_can_raise);
+    if v_role is null then
+      raise exception 'Account % has no % role an integration user could hold.', v_app.account_id,
+        (case when v_app.integration_can_raise then 'buyer' else 'view-only' end);
+    end if;
+    insert into public.profiles (id, persona, account_id) values (p_user_id, 'enterprise', v_app.account_id);
+    v_eu := 'EU-' || v_app.id;
+    insert into public.enterprise_users (id, account_id, user_id, name, email, title, role, can_raise, status, sort_order)
+    values (v_eu, v_app.account_id, p_user_id, left('Integration: ' || v_app.name, 120),
+            lower(v_app.id) || '@integrations.invalid', 'Integration', v_role, v_app.integration_can_raise, 'active', 9000);
+  else
+    v_role := (select r.id from public.operator_roles r where lower(r.name) = 'read-only analyst' order by r.id limit 1);
+    if v_role is null then
+      raise exception 'There is no Read-Only Analyst operator role for the desk''s integration user.';
+    end if;
+    insert into public.profiles (id, persona) values (p_user_id, 'operator');
+    insert into public.operator_users (id, name, email, role_id, role_name, status, mfa_enabled, sort_order, user_id)
+    values ('ou-' || lower(v_app.id), left('Integration: ' || v_app.name, 120), lower(v_app.id) || '@integrations.invalid',
+            v_role, 'Read-Only Analyst', 'active', false, 9000, p_user_id);
+  end if;
+
+  update public.api_applications set integration_user_id = p_user_id where id = v_app.id;
+  return jsonb_build_object('application_id', v_app.id, 'user_id', p_user_id, 'persona', v_expect,
+                            'enterprise_user_id', v_eu, 'role', v_role, 'already_bound', false);
+end bind $$;
+revoke all on function public.tmf_bind_integration_user(text, uuid, text) from public, anon, authenticated;
+grant execute on function public.tmf_bind_integration_user(text, uuid, text) to service_role;
+
+/* ---- tokens ------------------------------------------------------------- */
+
+/**
+ * The token endpoint's whole decision. Service role only. Never raises on a
+ * bad request, so the attempt row it writes survives: five failures for a
+ * client id in ten minutes lock it for ten minutes.
+ */
+create or replace function public.tmf_issue_token(p_client_id text, p_secret text, p_scopes text[] default null)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+<<issue>>
+declare
+  v_cred    record;
+  v_fails   integer;
+  v_oldest  timestamptz;
+  v_scopes  text[];
+  v_bad     text[];
+  v_token   text;
+  v_minutes integer;
+begin
+  select count(*), min(t.attempted_at) into v_fails, v_oldest
+    from public.tmf_token_attempts t
+   where t.client_id = coalesce(p_client_id, '') and not t.ok and t.attempted_at > now() - interval '10 minutes';
+  if v_fails >= 5 then
+    insert into public.tmf_token_attempts (client_id, ok, outcome) values (coalesce(p_client_id, ''), false, 'locked');
+    return jsonb_build_object('error', 'invalid_client', 'locked', true,
+      'retry_after', greatest(1, ceil(extract(epoch from (v_oldest + interval '10 minutes' - now())))::int),
+      'error_description', 'Too many failed attempts for this client. Try again in a few minutes.');
+  end if;
+
+  select c.id, c.application_id, c.environment, c.secret_hash, a.status as app_status, a.integration_user_id,
+         a.owner_kind
+    into v_cred
+    from public.api_credentials c join public.api_applications a on a.id = c.application_id
+   where c.client_id = p_client_id
+     and c.revoked_at is null
+     and (c.grace_until is null or c.grace_until > now());
+  if v_cred.id is null or coalesce(p_secret, '') = '' or crypt(p_secret, v_cred.secret_hash) <> v_cred.secret_hash then
+    insert into public.tmf_token_attempts (client_id, ok, outcome) values (coalesce(p_client_id, ''), false, 'invalid_client');
+    return jsonb_build_object('error', 'invalid_client', 'error_description', 'Unknown client, wrong secret, or a revoked key.');
+  end if;
+  if v_cred.app_status <> 'active' then
+    insert into public.tmf_token_attempts (client_id, ok, outcome) values (p_client_id, false, 'unauthorized_client');
+    return jsonb_build_object('error', 'unauthorized_client', 'error_description', 'The application is suspended.');
+  end if;
+
+  select coalesce(array_agg(distinct s.scope order by s.scope), '{}') into v_scopes
+    from public.operator_api_subscriptions sub
+    cross join lateral unnest(sub.scopes) as s(scope)
+   where sub.application_id = v_cred.application_id and sub.environment = v_cred.environment
+     and sub.state = 'active';
+  if cardinality(v_scopes) = 0 then
+    insert into public.tmf_token_attempts (client_id, ok, outcome) values (p_client_id, false, 'unauthorized_client');
+    return jsonb_build_object('error', 'unauthorized_client',
+      'error_description', format('The application holds no active %s subscription.', v_cred.environment));
+  end if;
+  if p_scopes is not null and cardinality(p_scopes) > 0 then
+    select array_agg(x) into v_bad from unnest(p_scopes) x where not (x = any (v_scopes));
+    if v_bad is not null then
+      insert into public.tmf_token_attempts (client_id, ok, outcome) values (p_client_id, false, 'invalid_scope');
+      return jsonb_build_object('error', 'invalid_scope',
+        'error_description', 'Not on any active subscription: ' || array_to_string(v_bad, ', '));
+    end if;
+    v_scopes := (select array_agg(distinct x order by x) from unnest(p_scopes) x);
+  end if;
+
+  if v_cred.integration_user_id is null then
+    insert into public.tmf_token_attempts (client_id, ok, outcome) values (p_client_id, true, 'needs_binding');
+    return jsonb_build_object('needs_binding', true, 'application_id', v_cred.application_id,
+      'persona', (case v_cred.owner_kind when 'partner' then 'partner' when 'account' then 'enterprise' else 'operator' end));
+  end if;
+
+  v_minutes := coalesce((select s.token_minutes from public.tmf_settings s where s.id), 60);
+  v_token := encode(gen_random_bytes(32), 'hex');
+  insert into public.tmf_access_tokens (token_hash, credential_id, application_id, environment, scopes, expires_at)
+  values (encode(digest(v_token, 'sha256'), 'hex'), v_cred.id, v_cred.application_id, v_cred.environment, v_scopes,
+          now() + make_interval(mins => v_minutes));
+  update public.api_credentials set last_used_at = now() where id = v_cred.id;
+  insert into public.tmf_token_attempts (client_id, ok, outcome) values (p_client_id, true, 'issued');
+
+  return jsonb_build_object('access_token', v_token, 'token_type', 'Bearer', 'expires_in', v_minutes * 60,
+    'scope', array_to_string(v_scopes, ' '), 'environment', v_cred.environment,
+    'application_id', v_cred.application_id);
+end issue $$;
+revoke all on function public.tmf_issue_token(text, text, text[]) from public, anon, authenticated;
+grant execute on function public.tmf_issue_token(text, text, text[]) to service_role;
+
+/* What a presented token (its sha256) stands for, or no row: expired, a
+   revoked or lapsed key, or a suspended application. Service role only. */
+create or replace function public.tmf_resolve_token(p_token_hash text)
+returns table (application_id text, credential_id text, environment text, scopes text[],
+               integration_user_id uuid, owner_kind text, partner_id text, account_id text, expires_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select t.application_id, t.credential_id, t.environment, t.scopes,
+         a.integration_user_id, a.owner_kind, a.partner_id, a.account_id, t.expires_at
+    from public.tmf_access_tokens t
+    join public.api_applications a on a.id = t.application_id
+    join public.api_credentials c on c.id = t.credential_id
+   where t.token_hash = p_token_hash
+     and t.expires_at > now()
+     and a.status = 'active'
+     and a.integration_user_id is not null
+     and c.revoked_at is null
+     and (c.grace_until is null or c.grace_until > now())
+$$;
+revoke all on function public.tmf_resolve_token(text) from public, anon, authenticated;
+grant execute on function public.tmf_resolve_token(text) to service_role;
+
+/**
+ * Writes the call to api_call_log and answers the verdict from the counts in
+ * the last minute and the UTC day, against the subscription for that version
+ * and environment: ok, limited, quota or unsubscribed (with retry_after).
+ * Called again with p_log_id to stamp the final status and duration.
+ */
+create or replace function public.tmf_log_call(p_token_hash text, p_version_id text, p_method text, p_path text,
+                                               p_status integer default null, p_ms integer default 0,
+                                               p_log_id bigint default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<logc>>
+declare
+  v_tok     record;
+  v_sub     record;
+  v_minute  integer;
+  v_day     integer;
+  v_oldest  timestamptz;
+  v_verdict text := 'ok';
+  v_retry   integer;
+  v_id      bigint;
+  v_day0    timestamptz := (date_trunc('day', now() at time zone 'UTC')) at time zone 'UTC';
+begin
+  select t.application_id, t.credential_id, t.environment into v_tok
+    from public.tmf_access_tokens t where t.token_hash = p_token_hash;
+  if v_tok.application_id is null then
+    return jsonb_build_object('verdict', 'unauthenticated');
+  end if;
+
+  if p_log_id is not null then
+    update public.api_call_log l set status_code = coalesce(p_status, l.status_code), ms = greatest(0, coalesce(p_ms, 0))
+     where l.id = p_log_id and l.application_id = v_tok.application_id;
+    return jsonb_build_object('verdict', 'logged', 'log_id', p_log_id);
+  end if;
+
+  select s.id, s.api_id, s.rate_limit_per_min, s.quota_per_day into v_sub
+    from public.operator_api_subscriptions s
+   where s.application_id = v_tok.application_id and s.version_id = p_version_id
+     and s.environment = v_tok.environment and s.state = 'active'
+   order by s.id limit 1;
+  if v_sub.id is null then
+    v_verdict := 'unsubscribed';
+  else
+    select count(*), min(l.called_at) into v_minute, v_oldest
+      from public.api_call_log l
+     where l.application_id = v_tok.application_id and l.called_at > now() - interval '1 minute'
+       and l.version_id = p_version_id and l.environment = v_tok.environment;
+    select count(*) into v_day
+      from public.api_call_log l
+     where l.application_id = v_tok.application_id and l.called_at >= v_day0
+       and l.version_id = p_version_id and l.environment = v_tok.environment;
+    if v_minute >= v_sub.rate_limit_per_min then
+      v_verdict := 'limited';
+      v_retry := greatest(1, ceil(extract(epoch from (v_oldest + interval '1 minute' - now())))::int);
+    elsif v_day >= v_sub.quota_per_day then
+      v_verdict := 'quota';
+      v_retry := greatest(1, ceil(extract(epoch from (v_day0 + interval '1 day' - now())))::int);
+    end if;
+  end if;
+
+  insert into public.api_call_log (credential_id, application_id, api_id, version_id, environment, method, path,
+                                   status_code, ms, called_by)
+  values (v_tok.credential_id, v_tok.application_id, v_sub.api_id, p_version_id, v_tok.environment,
+          upper(left(coalesce(p_method, 'GET'), 10)), left(coalesce(p_path, '/'), 500),
+          (case v_verdict when 'ok' then coalesce(p_status, 0) when 'unsubscribed' then 403 else 429 end),
+          greatest(0, coalesce(p_ms, 0)), 'tmf-api')
+  returning id into v_id;
+
+  return jsonb_strip_nulls(jsonb_build_object('verdict', v_verdict, 'retry_after', v_retry, 'log_id', v_id));
+end logc $$;
+revoke all on function public.tmf_log_call(text, text, text, text, integer, integer, bigint) from public, anon, authenticated;
+grant execute on function public.tmf_log_call(text, text, text, text, integer, integer, bigint) to service_role;
+
+/* ---- registering applications ------------------------------------------ */
+
+/* Copied in shape from register_application (20260806360000, search path from
+   20260806400000): sandbox keys at once, the secret returned only here. */
+create or replace function public.register_account_application(
+  p_name text, p_description text, p_contact_name text, p_contact_email text, p_can_raise boolean default true
+) returns jsonb language plpgsql security definer set search_path = public, extensions as $fn$
+<<reg>>
+declare
+  v_acct  text := current_account_id();
+  app_id  text;
+  cred_id text;
+  secret  text;
+begin
+  if not public.tmf_is_procurement_lead() then
+    raise exception using errcode = '42501', message = 'Only the account''s procurement lead can register an application.';
+  end if;
+  if coalesce(trim(p_name), '') = '' then
+    raise exception 'Give the application a name — it is how you will tell its keys apart later.';
+  end if;
+  if coalesce(trim(p_description), '') = '' then
+    raise exception 'Say what the application does. A key with no stated purpose is one nobody can safely revoke.';
+  end if;
+  if coalesce(p_contact_email, '') !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
+    raise exception 'A contact email is needed for expiry and failure notices.';
+  end if;
+  if exists (select 1 from public.api_applications a where a.account_id = v_acct and a.name = trim(p_name)) then
+    raise exception 'Your account already has an application called "%".', trim(p_name);
+  end if;
+
+  app_id := 'APP-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+  insert into public.api_applications (id, partner_id, account_id, owner_kind, name, description, contact_name,
+                                       contact_email, created_by, integration_can_raise)
+  values (app_id, null, v_acct, 'account', trim(p_name), trim(p_description), trim(coalesce(p_contact_name, '')),
+          lower(trim(p_contact_email)), coalesce(public.enquiry_actor_name(), 'The procurement lead'),
+          coalesce(p_can_raise, true));
+
+  secret  := mint_secret('sandbox');
+  cred_id := 'CRD-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+  insert into public.api_credentials (id, application_id, environment, client_id, secret_hash,
+                                      secret_prefix, secret_last4, issued_to)
+  values (cred_id, app_id, 'sandbox',
+          'cid_sandbox_' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 20),
+          crypt(secret, gen_salt('bf')), left(secret, 15), right(secret, 4), trim(coalesce(p_contact_name, '')));
+
+  return jsonb_build_object(
+    'application_id', app_id, 'credential_id', cred_id, 'environment', 'sandbox',
+    'client_id', (select c.client_id from public.api_credentials c where c.id = cred_id),
+    'client_secret', secret,
+    'note', 'Copy the secret now. It is stored hashed and cannot be shown again — if you lose it, rotate.');
+end reg $fn$;
+revoke all on function public.register_account_application(text, text, text, text, boolean) from public, anon;
+grant execute on function public.register_account_application(text, text, text, text, boolean) to authenticated;
+
+create or replace function public.register_operator_application(
+  p_name text, p_description text, p_contact_name text, p_contact_email text
+) returns jsonb language plpgsql security definer set search_path = public, extensions as $fn$
+<<reg>>
+declare
+  app_id  text;
+  cred_id text;
+  secret  text;
+begin
+  if coalesce(current_persona(), '') <> 'operator' then
+    raise exception using errcode = '42501', message = 'Only the marketplace can register a desk application.';
+  end if;
+  if coalesce(trim(p_name), '') = '' then
+    raise exception 'Give the application a name — it is how you will tell its keys apart later.';
+  end if;
+  if coalesce(trim(p_description), '') = '' then
+    raise exception 'Say what the application does. A key with no stated purpose is one nobody can safely revoke.';
+  end if;
+  if coalesce(p_contact_email, '') !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then
+    raise exception 'A contact email is needed for expiry and failure notices.';
+  end if;
+  if exists (select 1 from public.api_applications a where a.owner_kind = 'operator' and a.name = trim(p_name)) then
+    raise exception 'The desk already has an application called "%".', trim(p_name);
+  end if;
+
+  app_id := 'APP-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+  insert into public.api_applications (id, partner_id, account_id, owner_kind, name, description, contact_name,
+                                       contact_email, created_by)
+  values (app_id, null, null, 'operator', trim(p_name), trim(p_description), trim(coalesce(p_contact_name, '')),
+          lower(trim(p_contact_email)), coalesce(public.operator_actor_name(), 'Marketplace operator'));
+
+  secret  := mint_secret('sandbox');
+  cred_id := 'CRD-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+  insert into public.api_credentials (id, application_id, environment, client_id, secret_hash,
+                                      secret_prefix, secret_last4, issued_to)
+  values (cred_id, app_id, 'sandbox',
+          'cid_sandbox_' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 20),
+          crypt(secret, gen_salt('bf')), left(secret, 15), right(secret, 4), trim(coalesce(p_contact_name, '')));
+
+  return jsonb_build_object(
+    'application_id', app_id, 'credential_id', cred_id, 'environment', 'sandbox',
+    'client_id', (select c.client_id from public.api_credentials c where c.id = cred_id),
+    'client_secret', secret,
+    'note', 'Copy the secret now. It is stored hashed and cannot be shown again — if you lose it, rotate.');
+end reg $fn$;
+revoke all on function public.register_operator_application(text, text, text, text) from public, anon;
+grant execute on function public.register_operator_application(text, text, text, text) to authenticated;
+
+/* The procurement lead's "Can raise quotes" switch. Before the integration
+   user exists it is remembered; after, it moves the user between the
+   account's buyer and viewer roles (the guard copies can_raise from the role). */
+create or replace function public.set_integration_can_raise(p_application_id text, p_can_raise boolean)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<sw>>
+declare
+  v_app  record;
+  v_role text;
+begin
+  if not public.tmf_is_procurement_lead() then
+    raise exception using errcode = '42501', message = 'Only the account''s procurement lead can change what an integration may do.';
+  end if;
+  select a.id, a.account_id, a.integration_user_id into v_app
+    from public.api_applications a
+   where a.id = p_application_id and a.owner_kind = 'account' and a.account_id = current_account_id();
+  if v_app.id is null then
+    raise exception 'That is not one of your account''s applications.';
+  end if;
+  if p_can_raise is null then
+    raise exception 'Say whether the integration may raise quotes.';
+  end if;
+  update public.api_applications set integration_can_raise = p_can_raise where id = v_app.id;
+  if v_app.integration_user_id is not null then
+    v_role := public.tmf_integration_role(v_app.account_id, p_can_raise);
+    if v_role is null then
+      raise exception 'Your account has no % role for the integration user.', (case when p_can_raise then 'buyer' else 'view-only' end);
+    end if;
+    update public.enterprise_users set role = v_role
+     where account_id = v_app.account_id and user_id = v_app.integration_user_id and role is distinct from v_role;
+  end if;
+  return jsonb_build_object('application_id', v_app.id, 'can_raise', p_can_raise, 'role', v_role);
+end sw $$;
+revoke all on function public.set_integration_can_raise(text, boolean) from public, anon;
+grant execute on function public.set_integration_can_raise(text, boolean) to authenticated;
+
+/* ---- subscribe_application: three owners and the scope matrix --------- */
+
+/* Latest copy: 20260806360000, search path from 20260806400000. Changed: the
+   owner may be a seller, a business account (its procurement lead) or the
+   desk, and who may hold which scope:
+     account   TMF620 and TMF648, catalogue read only;
+     seller    every API, TMF648 read only;
+     operator  TMF620, TMF648 and TMF668, read only.
+   The consumer name and partner id follow the owner. */
+create or replace function subscribe_application(
+  p_application_id text, p_version_id text, p_environment text,
+  p_scopes text[], p_use_case text default null
+) returns jsonb language plpgsql security definer set search_path = public, extensions as $fn$
+<<sub>>
+declare
+  ptr    text := current_partner_id();
+  app    record;
+  ver    record;
+  bad    text[];
+  sub_id text;
+  st     text;
+  cname  text;
+begin
+  select a.id, a.owner_kind, a.partner_id, a.account_id, a.status into app
+    from api_applications a where a.id = p_application_id;
+  if app.id is null or app.status <> 'active'
+     or not ((app.owner_kind = 'partner' and ptr is not null and app.partner_id = ptr)
+          or (app.owner_kind = 'account' and coalesce(current_persona(), '') = 'enterprise'
+              and app.account_id = current_account_id())
+          or (app.owner_kind = 'operator' and coalesce(current_persona(), '') = 'operator')) then
+    raise exception using errcode = '42501', message = 'That is not one of your active applications.';
+  end if;
+  if app.owner_kind = 'account' and not public.tmf_is_procurement_lead() then
+    raise exception using errcode = '42501', message = 'Only the account''s procurement lead can subscribe an application.';
+  end if;
+
+  select v.*, a.name as api_name, a.scopes as api_scopes, a.id as api_id
+    into ver from api_versions v join operator_apis a on a.id = v.api_id where v.id = p_version_id;
+  if ver is null then raise exception 'No such API version.'; end if;
+  if ver.lifecycle = 'retired' then
+    raise exception '% % has been retired and no longer accepts calls.', ver.api_name, ver.version;
+  end if;
+
+  /* A scope the API does not publish is a scope no token could ever carry, so
+     granting it would be issuing a promise nothing can keep. */
+  select array_agg(s) into bad from unnest(p_scopes) s where not (s = any(ver.api_scopes));
+  if bad is not null then
+    raise exception '% does not publish %', ver.api_name, array_to_string(bad, ', ');
+  end if;
+  if coalesce(array_length(p_scopes, 1), 0) = 0 then
+    raise exception 'Choose at least one scope, or the token would be able to do nothing.';
+  end if;
+
+  /* Who may hold which (spec 34, decision 6). */
+  if app.owner_kind = 'account' and ver.api_id not in ('AP-CAT', 'AP-QUO') then
+    raise exception using errcode = '42501', message = format('A business account''s application can subscribe to the catalogue and quotes, not %s.', ver.api_name);
+  end if;
+  if app.owner_kind = 'operator' and ver.api_id not in ('AP-CAT', 'AP-QUO', 'AP-PSH') then
+    raise exception using errcode = '42501', message = format('A desk application can subscribe to the TM Forum catalogue, quote and partnership APIs, not %s.', ver.api_name);
+  end if;
+  select array_agg(s) into bad from unnest(p_scopes) s
+   where (app.owner_kind = 'operator' and s not like '%:read')
+      or (app.owner_kind = 'partner' and ver.api_id = 'AP-QUO' and s <> 'quote:read')
+      or (app.owner_kind = 'account' and ver.api_id = 'AP-CAT' and s not like '%:read');
+  if bad is not null then
+    raise exception using errcode = '42501', message = 'This application may not hold ' || array_to_string(bad, ', ') || '.';
+  end if;
+
+  /* Sandbox is self-service. Production is somebody else's customers. */
+  if p_environment = 'production' then
+    if coalesce(trim(p_use_case), '') = '' then
+      raise exception 'Say what this will be used for in production. The desk decides on that sentence.';
+    end if;
+    st := 'pending';
+  else
+    st := 'active';
+  end if;
+
+  cname := (case app.owner_kind
+    when 'partner'  then (select p.name from partners p where p.id = app.partner_id)
+    when 'account'  then (select ea.company from enterprise_accounts ea where ea.id = app.account_id)
+    else 'Aventa marketplace' end);
+
+  sub_id := 'SUB-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+  insert into operator_api_subscriptions (
+    id, api_id, application_id, version_id, consumer_name, partner_id, version,
+    environment, scopes, volume, status, state, started_at, requested_at, use_case, sort_order
+  )
+  select sub_id, ver.api_id, p_application_id, p_version_id,
+         coalesce(cname, app.id), app.partner_id, ver.version,
+         p_environment, p_scopes, 0,
+         case when st = 'active' then 'active' else 'pending' end, st,
+         case when st = 'active' then now() end, now(), nullif(trim(p_use_case), ''),
+         coalesce((select max(sort_order) from operator_api_subscriptions), 0) + 1;
+
+  return jsonb_build_object(
+    'subscription_id', sub_id, 'state', st,
+    'note', case when st = 'active'
+      then 'Active. Your sandbox keys will authenticate against it now.'
+      else 'Sent to the marketplace. You keep sandbox access while they decide.' end
+  );
+end sub $fn$;
+grant execute on function subscribe_application(text, text, text, text[], text) to authenticated;
+
+/* ---- api_spec: servers and the token URL from tmf_settings -------------- */
+
+/* Latest copy: 20260806330000. Changed: `servers` and `tokenUrl` come from
+   tmf_settings.public_base_url (the placeholder until it is set), no longer
+   the made-up api.aventa.com. The key decides sandbox or production, so there
+   is one server. */
+create or replace function api_spec(p_version_id text)
+returns jsonb language sql stable set search_path = public as $fn$
+  select jsonb_build_object(
+    'openapi', '3.1.0',
+    'info', jsonb_build_object(
+      'title', a.name || ' API',
+      'version', v.version,
+      'summary', a.description,
+      'description', a.description || E'\n\n' || a.why
+        || case when v.lifecycle = 'deprecated'
+             then E'\n\n**Deprecated on ' || v.deprecated_on
+                  || '. Sunset ' || v.sunset_on || '.** ' || coalesce(v.migration_note, '')
+             else '' end,
+      'x-tmf-standard', a.standard,
+      'x-lifecycle', v.lifecycle,
+      'contact', jsonb_build_object('name', 'Aventa developer support', 'email', 'developers@aventa.com')
+    ),
+    'servers', jsonb_build_array(
+      jsonb_build_object('url', public.tmf_base_url() || regexp_replace(v.base_path, '^/tmf-api', ''),
+                         'description', 'Sandbox and production: the key you authenticate with decides')
+    ),
+    'components', jsonb_build_object(
+      'securitySchemes', jsonb_build_object(
+        'oauth2', jsonb_build_object(
+          'type', 'oauth2',
+          'description', 'Client credentials. Exchange the client_id and client_secret issued to your application for a bearer token, then send it as Authorization: Bearer.',
+          'flows', jsonb_build_object(
+            'clientCredentials', jsonb_build_object(
+              'tokenUrl', public.tmf_base_url() || '/oauth2/token',
+              'scopes', (
+                select coalesce(jsonb_object_agg(s, 'Grants ' || s), '{}'::jsonb)
+                  from unnest(a.scopes) s
+              )
+            )
+          )
+        )
+      )
+    ),
+    'security', jsonb_build_array(jsonb_build_object('oauth2', to_jsonb(a.scopes))),
+    'paths', coalesce((
+      select jsonb_object_agg(e.path, e.ops)
+        from (
+          select path, jsonb_object_agg(lower(method), jsonb_build_object(
+            'summary', summary,
+            'description', coalesce(description, summary),
+            'operationId', lower(method) || replace(initcap(replace(replace(path, '/', ' '), '-', ' ')), ' ', ''),
+            'security', jsonb_build_array(jsonb_build_object('oauth2', jsonb_build_array(scope))),
+            'x-scope', scope,
+            'requestBody', case when request_example is null then null else jsonb_build_object(
+              'required', true,
+              'content', jsonb_build_object('application/json', jsonb_build_object('example', request_example))
+            ) end,
+            'responses', jsonb_build_object(
+              case when method = 'POST' then '201' else '200' end,
+              jsonb_build_object(
+                'description', 'Success',
+                'content', jsonb_build_object('application/json', jsonb_build_object('example', response_example))
+              ),
+              '401', jsonb_build_object('description', 'The token is missing, expired or was issued to a revoked credential'),
+              '403', jsonb_build_object('description', 'The token is valid but does not carry ' || scope)
+            )
+          )) as ops
+            from api_endpoints where version_id = v.id
+           group by path
+        ) e
+    ), '{}'::jsonb)
+  )
+  from api_versions v join operator_apis a on a.id = v.api_id
+ where v.id = p_version_id;
+$fn$;
+
+grant execute on function api_spec(text) to anon, authenticated;
+
+-- @@PART3@@
