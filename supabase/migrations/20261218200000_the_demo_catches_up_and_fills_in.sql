@@ -155,7 +155,9 @@ begin
       raise exception 'DATA PASS 13: the stub orders have % attached. Nothing was deleted.', v_bad;
     end if;
 
-    /* Dependants first. The test card payments (taken by no wallet). */
+    /* Dependants first. The test card payments (taken by no wallet): two of
+       them read 'succeeded' (a simulated card, no wallet or ledger movement,
+       the order never got past stage 0); they go with their test order. */
     delete from public.payment_attempts pa
      where pa.purpose = 'order' and pa.ledger_id is null and pa.wallet_id is null
        and pa.reference in (select s.payment_ref from dp_stub s where s.payment_ref is not null);
@@ -498,7 +500,7 @@ begin
     select s.id, s.ref, p.partner_id as vendor
       from public.subscriptions s
       join public.products p on p.id = s.product_id
-     where s.status = 'active' and s.auto_renew and p.partner_id is not null
+     where s.status = 'active' and s.auto_renew and p.partner_id is not null and s.ref is not null
        and s.next_renewal is not null and s.next_renewal <= current_date
        and (s.ends_at is null or s.ends_at > s.next_renewal)
      order by s.ref
@@ -517,6 +519,9 @@ begin
       select s.next_renewal into v_due from public.subscriptions s where s.id = v_s.id;
       exit when v_due is null or v_due > current_date;
       exit when v_s.vendor = 'PTR-1009' and v_due >= date '2026-12-01';
+      /* A subscription that ends before this cycle does not renew. */
+      exit when exists (select 1 from public.subscriptions s2
+                         where s2.id = v_s.id and s2.ends_at is not null and s2.ends_at <= v_due);
       v_k := v_k + 1;
       exit when v_k > 24;
       perform public.report_renewal(v_s.ref, v_due,
@@ -655,6 +660,12 @@ begin
                where pt.order_id = v_oid and pt.seller = l.seller and pt.kind = l.fulfil)
         from dp_shop_line l where l.ref = s.ref
       on conflict (id) do nothing;
+
+      /* With nobody signed in, the parts trigger restates the order from its
+         parts ('placed'); checkout's order is still waiting to be paid until
+         the provider calls back, so it is put back to waiting. */
+      update public.orders o set status = 'awaiting_payment'
+       where o.id = v_oid and o.status is distinct from 'awaiting_payment';
 
       /* The provider calls back. Signed in as the shopper, as the callback is. */
       perform set_config('request.jwt.claims', json_build_object('sub', s.uid, 'role', 'authenticated')::text, true);
