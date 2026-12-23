@@ -2066,6 +2066,16 @@ begin
         (case when not (v_row.held or v_row.legacy or v_row.faulted or v_row.other_method)
               then 'no held, legacy or faulted line, so the orders'' items differ from the invoice''s lines (an item that is free, the marketplace''s own, or changed since)' end));
   end loop;
+  /* An invoice that charges nothing but says neither reverse charge nor
+     exempt is left standard, as the spec says; named so it is not missed. */
+  select count(*), string_agg(i.id, ', ' order by i.id) into v_n, v_txt
+    from public.enterprise_invoices i
+   where i.tax_basis = 'standard' and i.tax_rate = 0
+     and exists (select 1 from public.orders o where o.invoice_id = i.id and o.payment_method = 'on_account');
+  if v_n > 0 then
+    raise notice 'LEDGER GAP SELF-CHECK: % invoices charge no tax but their note names neither reverse charge nor exemption, so their lines keep their tax: %.',
+      v_n, left(v_txt, 1000);
+  end if;
   for v_row in
     select i.id,
            (select coalesce(sum(case when p.dr = v_rcv then p.amount else 0 end), 0)
