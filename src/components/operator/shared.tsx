@@ -12,6 +12,12 @@ export function fmtMoney(n: number): string {
   return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
+/** A dollar amount with its sign in front of the symbol, as money is written:
+    "$52.35", "−$52.35" (a true minus sign, U+2212). */
+export function fmtUsd(n: number): string {
+  return `${n < 0 ? '−' : ''}$${fmtMoney(Math.abs(n))}`
+}
+
 export function fmtInt(n: number): string {
   return n.toLocaleString('en-US')
 }

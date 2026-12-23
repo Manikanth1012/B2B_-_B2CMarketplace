@@ -22,7 +22,7 @@ const day = (iso: string | null) => (iso ? fmtDate(`${iso}T00:00:00`) : '—')
 
 const KIND_LABEL: Record<string, string> = {
   part: 'Delivered part', order: 'Order', invoice_line: 'Subscription invoice line',
-  refund: 'Refund', posting: 'Ledger posting',
+  refund: 'Refund', posting: 'Ledger posting', retax: 'Tax basis (reverse charge or exempt)',
 }
 
 export function NotYetSettled() {
@@ -97,7 +97,7 @@ export function NotYetSettled() {
               <tr key={l.id}>
                 <Td kind="text">{seller(l)}</Td>
                 <Td kind="id"><span className="c-mono">{l.order_ref}</span></Td>
-                <Td kind="text">{l.product_name}{l.source === 'refund' && <span className="c-sub"> · refund</span>}</Td>
+                <Td kind="text">{l.product_name}{l.source === 'refund' && <span className="c-sub"> · refund</span>}{l.source === 'tax_basis' && <span className="c-sub"> · tax correction</span>}</Td>
                 <Td kind="date">{day(l.late_from)}</Td>
                 <Td kind="date">{day(l.occurred_on)}</Td>
                 <Td kind="num">{fmtMoney(l.gross)}</Td>

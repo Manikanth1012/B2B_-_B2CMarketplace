@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { Pager, usePaging } from '../Pager'
 import { CircleCheck as CheckCircle, TriangleAlert as AlertTriangle, Download } from 'lucide-react'
 import {
-  SectionCard, Btn, Select, Table, Td, toast, fmtMoney, fmtInt, PageHeader, RowActions,
+  SectionCard, Btn, Select, Table, Td, toast, fmtMoney, fmtUsd, fmtInt, PageHeader, RowActions,
 } from './shared'
 import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
@@ -270,27 +270,27 @@ export function StatementLines({ statement, book }: {
             <Td kind="id">{l.order_ref}</Td>
             <Td kind="text">
               <span className="c-td__clamp" style={{ WebkitLineClamp: 2 }} title={l.product_name}>{l.product_name}</span>
-              <div className="c-sub">{l.product_id}</div>
+              <div className="c-sub">{l.product_id}{l.source === 'tax_basis' && <> · tax correction of {l.refund_of}</>}</div>
             </Td>
             <Td kind="num">{fmtInt(l.quantity)}</Td>
-            <Td kind="num">${fmtMoney(Number(l.gross))}</Td>
-            <Td kind="num">${fmtMoney(Number(l.tax))}</Td>
-            <Td kind="num">${fmtMoney(Number(l.commission))}</Td>
-            <Td kind="num">${fmtMoney(Number(l.fees))}</Td>
-            <Td kind="num">{Number(l.refunds) ? `$${fmtMoney(Number(l.refunds))}` : '—'}</Td>
-            <Td kind="num"><strong>${fmtMoney(Number(l.net))}</strong></Td>
+            <Td kind="num">{fmtUsd(Number(l.gross))}</Td>
+            <Td kind="num">{fmtUsd(Number(l.tax))}</Td>
+            <Td kind="num">{fmtUsd(Number(l.commission))}</Td>
+            <Td kind="num">{fmtUsd(Number(l.fees))}</Td>
+            <Td kind="num">{Number(l.refunds) ? fmtUsd(Number(l.refunds)) : '—'}</Td>
+            <Td kind="num"><strong>{fmtUsd(Number(l.net))}</strong></Td>
           </tr>
         ))}
         <tr style={{ borderTop: '2px solid var(--border)' }}>
           <Td kind="text"><strong>Statement</strong></Td>
           <Td>{''}</Td>
           <Td kind="num"><strong>{fmtInt(statement.order_count)}</strong></Td>
-          <Td kind="num"><strong>${fmtMoney(Number(statement.gross))}</strong></Td>
+          <Td kind="num"><strong>{fmtUsd(Number(statement.gross))}</strong></Td>
           <Td kind="num">{''}</Td>
-          <Td kind="num"><strong>${fmtMoney(Number(statement.commission))}</strong></Td>
-          <Td kind="num"><strong>${fmtMoney(Number(statement.fees))}</strong></Td>
-          <Td kind="num"><strong>{Number(statement.refunds) ? `$${fmtMoney(Number(statement.refunds))}` : '—'}</strong></Td>
-          <Td kind="num"><strong>${fmtMoney(Number(statement.net))}</strong></Td>
+          <Td kind="num"><strong>{fmtUsd(Number(statement.commission))}</strong></Td>
+          <Td kind="num"><strong>{fmtUsd(Number(statement.fees))}</strong></Td>
+          <Td kind="num"><strong>{Number(statement.refunds) ? fmtUsd(Number(statement.refunds)) : '—'}</strong></Td>
+          <Td kind="num"><strong>{fmtUsd(Number(statement.net))}</strong></Td>
         </tr>
       </Table>
       {Number(statement.withholding) > 0 && (
