@@ -59,6 +59,7 @@ export interface FinancingPlan {
   funded_by: string
   state: string
   funding_state: string
+  refunded_total: number
   activated_on: string | null
   cooling_off_ends: string | null
   paid_to_date: number
@@ -83,7 +84,7 @@ const toApp = (r: Record<string, unknown>): FinancingApplication => ({
 const toPlan = (r: Record<string, unknown>): FinancingPlan => ({
   ...(r as unknown as FinancingPlan),
   principal: Number(r.principal), apr_pct: Number(r.apr_pct), monthly_amount: Number(r.monthly_amount),
-  total_payable: Number(r.total_payable), upfront_fee: Number(r.upfront_fee), paid_to_date: Number(r.paid_to_date),
+  total_payable: Number(r.total_payable), upfront_fee: Number(r.upfront_fee), paid_to_date: Number(r.paid_to_date), refunded_total: Number(r.refunded_total ?? 0),
   outstanding: num(r.outstanding), next_due_amount: num(r.next_due_amount), arrears_amount: num(r.arrears_amount),
   payoff_amount: num(r.payoff_amount),
 })
@@ -165,7 +166,7 @@ export interface Connection {
   last_test_at: string | null; last_test_ok: boolean | null; last_test_note: string | null
   last_error: string | null; paused_at: string | null; pause_reason: string | null
 }
-export interface Product extends Omit<RateCardRow, 'provider' | 'sandbox' | 'complaints_url' | 'help_phone'> { source: string; updated_by: string | null }
+export interface Product extends Omit<RateCardRow, 'provider' | 'sandbox' | 'complaints_url' | 'help_phone'> { merchant_discount_pct: number; source: string; updated_by: string | null }
 export interface OutboxRow { id: string; connection_id: string; kind: string; application_id: string | null; state: string; attempts: number; next_attempt_at: string; last_error: string | null; created_at: string }
 export interface EventRow { id: number; provider_id: string; market: string; event_id: string; type: string; received_at: string; application_ref: string | null; state: string; error: string | null; duplicates: number }
 export interface Payout { id: string; provider_id: string; market: string; currency: string; paid_on: string; bank_ref: string; gross: number; discount: number; clawbacks: number; fees: number; net: number; source: string }

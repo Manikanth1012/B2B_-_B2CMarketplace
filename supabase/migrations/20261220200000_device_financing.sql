@@ -2,8 +2,8 @@
  * Device financing through third-party financiers.
  *
  * Spec 36 (docs/superpowers/specs/2026-12-23-device-financing-design.md).
- * Applies after 20261218200000 (the latest migration on main when this was
- * built). Built before escrow (spec 33) and reseller sales (spec 35), so it
+ * Applies after 20261219200000 (the latest migration on main when this was
+ * rebased: spec 32's usage billing and the holdback enforcement). Built before escrow (spec 33) and reseller sales (spec 35), so it
  * depends on neither: there is no preflight on them, the `financing` job sits
  * just before `settlements`, and GL 1150 and 5050 are reserved here (spec 35
  * keeps 5040).
@@ -54,7 +54,7 @@
  *          does that), and closes the application when the shopper cancels;
  *        `expire_stale_payments` (20260806030000): skips an attempt that has
  *          an open financing application (the nightly job expires those);
- *        `run_nightly` (20261214300000): `financing` before `settlements`.
+ *        `run_nightly` (20261219100000): `financing` before `settlements`.
  *
  *   8. Risk: `device_plan` in the payment-method signal's examples, and a
  *      custom rule `o-device-plan` scored like `o-carrier-emi` (10 points),
@@ -2194,6 +2194,30 @@ end dc $$;
 revoke all on function public.financing_due_calls(integer) from public, anon, authenticated;
 grant execute on function public.financing_due_calls(integer) to service_role;
 
+/* A connection's secret from Vault, for the Edge Functions: only names
+   that are a financing connection's, and only for the service role. */
+create or replace function public.financing_secret(p_name text)
+returns text language plpgsql stable security definer set search_path = public as $$
+<<fsec>>
+declare
+  v_s text;
+begin
+  if not public.financing_is_service() then
+    raise exception using errcode = '42501', message = 'Only the financing functions read a financier secret.';
+  end if;
+  if p_name !~ '^financing_[a-z][a-z0-9_]*_[a-z]{2}_(api|webhook)$' then
+    raise exception 'That is not a financing secret name.';
+  end if;
+  if to_regclass('vault.decrypted_secrets') is null then
+    return null;
+  end if;
+  execute 'select decrypted_secret from vault.decrypted_secrets where name = $1 limit 1' into v_s using p_name;
+  return v_s;
+end fsec $$;
+
+revoke all on function public.financing_secret(text) from public, anon, authenticated;
+grant execute on function public.financing_secret(text) to service_role;
+
 /* What the dispatcher saw. A success is `sent` (a ping, a status or a rate
    card is `confirmed`); a failure waits 1, 5, 30, 120 and 720 minutes, then
    is `failed`. Only the provider's reference and redirect are kept. */
@@ -3519,10 +3543,10 @@ end rf $$;
 
 revoke all on function public.run_financing(date) from public, anon, authenticated;
 
-/* `run_nightly`, copied from 20261214300000 (its latest definition). Changed
-   only: the `financing` job, before `settlements`, so thirteen. Payouts
-   recorded tonight are reconciled before the settlement run. The other
-   twelve keep their order. */
+/* `run_nightly`, copied from 20261219100000 (its latest definition, spec
+   32's). Changed only: the `financing` job, after `risk` and just before
+   `settlements`, so fourteen. Payouts recorded tonight are reconciled before
+   the settlement run. The other thirteen keep their order. */
 create or replace function public.run_nightly(p_as_of date default current_date)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
@@ -3536,7 +3560,7 @@ begin
     raise exception 'Only the schedule, or the marketplace, runs the night.';
   end if;
 
-  foreach j in array array['reminders', 'agreements', 'enterprise subscriptions', 'subscriptions', 'documents', 'payments', 'bundle selections', 'baskets', 'tax-rules', 'invoices', 'risk', 'financing', 'settlements'] loop
+  foreach j in array array['reminders', 'agreements', 'enterprise subscriptions', 'subscriptions', 'documents', 'payments', 'bundle selections', 'baskets', 'tax-rules', 'usage', 'invoices', 'risk', 'financing', 'settlements'] loop
     t0 := clock_timestamp(); res := null; err := null;
     begin
       res := case j
@@ -3549,6 +3573,7 @@ begin
         when 'bundle selections'        then public.delete_unused_bundle_selections(p_as_of)
         when 'baskets'                  then public.run_baskets_night(p_as_of)
         when 'tax-rules'                then jsonb_build_object('applied', public.tax_regime_promote_due())
+        when 'usage'                    then public.rate_usage(p_as_of)
         when 'invoices'                 then public.run_invoicing(p_as_of)
         when 'risk'                     then public.refresh_account_risk(p_as_of)
         when 'financing'                then public.run_financing(p_as_of)
