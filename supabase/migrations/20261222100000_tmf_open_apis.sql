@@ -91,7 +91,7 @@ returns text language sql stable set search_path = public as $$
   select coalesce((select s.public_base_url from public.tmf_settings s where s.id), 'https://<project-ref>.supabase.co/functions/v1/tmf-api')
 $$;
 revoke all on function public.tmf_base_url() from public;
-grant execute on function public.tmf_base_url() to anon, authenticated;
+grant execute on function public.tmf_base_url() to authenticated, service_role;
 
 /* ======================================================== applications === */
 
@@ -1060,7 +1060,7 @@ returns jsonb language sql stable set search_path = public as $fn$
       'contact', jsonb_build_object('name', 'Aventa developer support', 'email', 'developers@aventa.com')
     ),
     'servers', jsonb_build_array(
-      jsonb_build_object('url', public.tmf_base_url() || regexp_replace(v.base_path, '^/tmf-api', ''),
+      jsonb_build_object('url', (select coalesce(s.public_base_url, 'https://<project-ref>.supabase.co/functions/v1/tmf-api') from public.tmf_settings s where s.id) || regexp_replace(v.base_path, '^/tmf-api', ''),
                          'description', 'Sandbox and production: the key you authenticate with decides')
     ),
     'components', jsonb_build_object(
@@ -1070,7 +1070,7 @@ returns jsonb language sql stable set search_path = public as $fn$
           'description', 'Client credentials. Exchange the client_id and client_secret issued to your application for a bearer token, then send it as Authorization: Bearer.',
           'flows', jsonb_build_object(
             'clientCredentials', jsonb_build_object(
-              'tokenUrl', public.tmf_base_url() || '/oauth2/token',
+              'tokenUrl', (select coalesce(s.public_base_url, 'https://<project-ref>.supabase.co/functions/v1/tmf-api') from public.tmf_settings s where s.id) || '/oauth2/token',
               'scopes', (
                 select coalesce(jsonb_object_agg(s, 'Grants ' || s), '{}'::jsonb)
                   from unnest(a.scopes) s
@@ -2190,4 +2190,689 @@ begin
   end if;
 end kb $$;
 
--- @@PART5@@
+/* ========================================================= 10. self-check === */
+
+/* Last, inside a block rolled back with ZZ999. On live data it NOTICEs and
+   skips; a defect in this migration's own objects raises. Each writing call
+   is its own statement into a variable, and what it wrote is read in the
+   next statement (init-plan rule). */
+do $$
+<<sc>>
+declare
+  v_def      text;
+  v_st       text;
+  v_n        integer;
+  v_m        integer;
+  v_txt      text;
+  v_err      text;
+  v_res      jsonb;
+  v_tok      text;
+  v_hash     text;
+  v_base     text;
+  v_cols     text[];
+  v_tpl      text;
+  v_cur      text;
+  v_cat      text;
+  v_other    text;
+  v_live     text;
+  v_live_ptr text;
+  v_live2    text;
+  v_analyst  text;
+  v_have_op  boolean := false;
+  v_q        text;
+  v_q2       text;
+  v_qd       text;
+  v_line     text;
+  v_ap_a     text;
+  v_ap_b     text;
+  v_hub_a    text;
+  v_hub_b    text;
+  v_hub_l    text;
+  v_hub_cs   text;
+  v_hub_ca   text;
+  v_hub_co   text;
+  v_us  uuid := '00000000-0000-4000-8000-0000000034a1';
+  v_ua  uuid := '00000000-0000-4000-8000-0000000034a2';
+  v_ub  uuid := '00000000-0000-4000-8000-0000000034a3';
+  v_uo  uuid := '00000000-0000-4000-8000-0000000034a4';
+  v_ux  uuid := '00000000-0000-4000-8000-0000000034a5';
+  v_ul  uuid := '00000000-0000-4000-8000-0000000034a6';
+  v_uq  uuid := '00000000-0000-4000-8000-0000000034a7';
+  v_svc text := '{"role":"service_role"}';
+begin
+  perform set_config('search_path', 'public, extensions', true);
+
+  /* ---- 5. lifecycle: every status in products_status_check has a TMF word ---- */
+  select pg_get_constraintdef(c.oid) into v_def
+    from pg_constraint c where c.conrelid = 'public.products'::regclass and c.conname = 'products_status_check';
+  if v_def is null then
+    raise exception 'SPEC 34 SELF-CHECK: products_status_check is missing';
+  end if;
+  v_n := 0;
+  for v_st in select m[1] from regexp_matches(v_def, '''([a-z_]+)''', 'g') as m loop
+    v_n := v_n + 1;
+    if public.tmf_lifecycle(v_st) is null then
+      raise exception 'SPEC 34 SELF-CHECK: tmf_lifecycle has no answer for product status %', v_st;
+    end if;
+  end loop;
+  if v_n < 8 then
+    raise exception 'SPEC 34 SELF-CHECK: read only % statuses from products_status_check', v_n;
+  end if;
+  select string_agg(distinct p.status, ', ') into v_txt from public.products p where public.tmf_lifecycle(p.status) is null;
+  if v_txt is not null then
+    raise notice 'SPEC 34 SELF-CHECK: products carry statuses outside the constraint (%); they show with no lifecycleStatus.', v_txt;
+  end if;
+
+  /* ---- 8. the quote maps ---- */
+  select count(distinct public.tmf_quote_state(s, false)), count(*) filter (where public.tmf_quote_state(s, false) is null)
+    into v_n, v_m
+    from unnest(array['submitted', 'quoted', 'accepted', 'declined', 'withdrawn']) s;
+  if v_n <> 5 or v_m <> 0 then
+    raise exception 'SPEC 34 SELF-CHECK: the five quote statuses map onto % TMF states (% unmapped)', v_n, v_m;
+  end if;
+  if public.tmf_quote_state('quoted', true) <> 'approved' then
+    raise exception 'SPEC 34 SELF-CHECK: an expired quoted quote is not approved';
+  end if;
+  select string_agg(s, ',' order by s) into v_txt
+    from unnest(array['accepted', 'rejected', 'cancelled', 'inProgress', 'approved', 'pending', 'declined', 'x']) s
+   where public.tmf_quote_patch_status(s) is not null;
+  if v_txt is distinct from 'accepted,cancelled,rejected' then
+    raise exception 'SPEC 34 SELF-CHECK: the PATCH map accepts %', v_txt;
+  end if;
+
+  /* ---- 12. grants ---- */
+  select string_agg(p.oid::regprocedure::text, ', ') into v_txt
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and (p.proname like 'tmf%' or p.proname in ('register_account_application',
+         'register_operator_application', 'set_integration_can_raise', 'pii_visible_api_applications'))
+     and has_function_privilege('anon', p.oid, 'execute');
+  if v_txt is not null then
+    raise exception 'SPEC 34 SELF-CHECK: anon can execute %', v_txt;
+  end if;
+  select string_agg(p.oid::regprocedure::text, ', ') into v_txt
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public'
+     and p.proname in ('tmf_issue_token', 'tmf_resolve_token', 'tmf_bind_integration_user', 'tmf_log_call',
+                       'tmf_dispatch_claim', 'tmf_dispatch_result', 'tmf_dispatch_purge')
+     and (has_function_privilege('authenticated', p.oid, 'execute') or not has_function_privilege('service_role', p.oid, 'execute'));
+  if v_txt is not null then
+    raise exception 'SPEC 34 SELF-CHECK: not service-role only: %', v_txt;
+  end if;
+  if has_table_privilege('authenticated', 'public.tmf_access_tokens', 'select')
+     or has_table_privilege('anon', 'public.tmf_access_tokens', 'select') then
+    raise exception 'SPEC 34 SELF-CHECK: an API role can read tmf_access_tokens';
+  end if;
+
+  /* ---- 11. personal data: no tmf view reads a tagged column, nor partners or applications ---- */
+  select string_agg(distinct v.relname || ' → ' || t.relname || '.' || a.attname, ', ') into v_txt
+    from pg_class v
+    join pg_rewrite rw on rw.ev_class = v.oid
+    join pg_depend d on d.objid = rw.oid and d.classid = 'pg_rewrite'::regclass and d.refclassid = 'pg_class'::regclass
+    join pg_class t on t.oid = d.refobjid
+    join pg_attribute a on a.attrelid = t.oid and a.attnum = d.refobjsubid
+    join public.pii_columns pc on pc.table_name = t.relname and pc.column_name = a.attname
+   where v.relkind = 'v' and v.relname like 'tmf%' and v.relnamespace = 'public'::regnamespace;
+  if v_txt is not null then
+    raise exception 'SPEC 34 SELF-CHECK: TMF views read tagged columns: %', v_txt;
+  end if;
+  select string_agg(distinct v.relname || ' → ' || t.relname, ', ') into v_txt
+    from pg_class v
+    join pg_rewrite rw on rw.ev_class = v.oid
+    join pg_depend d on d.objid = rw.oid and d.classid = 'pg_rewrite'::regclass and d.refclassid = 'pg_class'::regclass
+    join pg_class t on t.oid = d.refobjid
+   where v.relkind = 'v' and v.relname like 'tmf%' and v.relnamespace = 'public'::regnamespace
+     and t.relname in ('partners', 'applications', 'partner_bank', 'orders', 'enterprise_users', 'api_applications');
+  if v_txt is not null then
+    raise exception 'SPEC 34 SELF-CHECK: TMF views read base tables with personal data: %', v_txt;
+  end if;
+  if to_regclass('public.api_applications_protected') is null
+     or has_column_privilege('authenticated', 'public.api_applications', 'contact_email', 'select') then
+    raise exception 'SPEC 34 SELF-CHECK: api_applications_protected is missing or contact_email is still readable on the base table';
+  end if;
+
+  /* ---- 13. event_subscribers keeps its columns in order ---- */
+  select array_agg(a.attname::text order by a.attnum) into v_cols
+    from pg_attribute a where a.attrelid = 'public.event_subscribers'::regclass and a.attnum > 0 and not a.attisdropped;
+  if v_cols is distinct from array['topic_id', 'topic', 'title', 'domain', 'required', 'endpoint_id', 'partner_id',
+                                   'partner_name', 'endpoint_name', 'url', 'env', 'auth', 'enabled',
+                                   'source', 'application_id', 'account_id'] then
+    raise exception 'SPEC 34 SELF-CHECK: event_subscribers columns are %', v_cols;
+  end if;
+
+  /* ---- 14. the spec's servers and token URL ---- */
+  select s.public_base_url into v_base from public.tmf_settings s where s.id;
+  if v_base is null then
+    raise notice 'SPEC 34 SELF-CHECK: tmf_settings.public_base_url is not set yet, so the specification shows the placeholder (README, Edge Functions step 1).';
+    v_base := 'https://<project-ref>.supabase.co/functions/v1/tmf-api';
+  end if;
+  v_res := public.api_spec('AP-QUO@4.0.0');
+  if v_res #>> '{servers,0,url}' is distinct from v_base || '/quoteManagement/v4'
+     or v_res #>> '{components,securitySchemes,oauth2,flows,clientCredentials,tokenUrl}' is distinct from v_base || '/oauth2/token' then
+    raise exception 'SPEC 34 SELF-CHECK: api_spec(AP-QUO@4.0.0) serves % with token URL %', v_res #>> '{servers,0,url}',
+      v_res #>> '{components,securitySchemes,oauth2,flows,clientCredentials,tokenUrl}';
+  end if;
+
+  /* ---- live-data notices ---- */
+  select count(*) into v_n from public.operator_api_subscriptions s
+   where s.version_id = 'AP-CAT@5.0.0' and 'catalogue:write' = any (s.scopes);
+  if v_n > 0 then
+    raise notice 'SPEC 34 SELF-CHECK: % subscriptions on AP-CAT@5.0.0 hold catalogue:write, which no endpoint uses any more.', v_n;
+  end if;
+  select string_agg(distinct e.id, ', ') into v_txt from public.partner_endpoints e
+   where exists (select 1 from public.event_topics t where t.transport = 'tmf_hub' and t.name = any (e.events));
+  if v_txt is not null then
+    raise notice 'SPEC 34 SELF-CHECK: partner endpoints % name a TMF hub topic; edit them and the guard will ask for a hub instead.', v_txt;
+  end if;
+
+  /* ---- what live data offers to build on ---- */
+  select a.id, a.currency into v_tpl, v_cur from public.enterprise_accounts a order by a.id limit 1;
+  select c.id into v_cat from public.categories c order by c.sort_order, c.id limit 1;
+  select pt.id into v_other from public.partners pt order by pt.id limit 1;
+  select p.id, p.partner_id into v_live, v_live_ptr
+    from public.products p
+   where p.status = 'live' and 'enterprise' = any (p.audiences) and p.partner_id is not null
+     and exists (select 1 from public.partner_markets pm where pm.partner_id = p.partner_id and pm.state = 'approved')
+     and exists (select 1 from public.product_prices pp where pp.product_id = p.id)
+   order by p.id limit 1;
+  select p.id into v_live2
+    from public.products p
+   where p.status = 'live' and 'enterprise' = any (p.audiences) and p.partner_id is not null
+     and p.partner_id is distinct from v_live_ptr
+   order by p.id limit 1;
+  select r.id into v_analyst from public.operator_roles r where lower(r.name) = 'read-only analyst' order by r.id limit 1;
+  if v_tpl is null or v_cat is null or v_other is null then
+    raise notice 'SPEC 34 SELF-CHECK: no business account, category or seller on file, so the fixture checks did not run.';
+    raise notice 'SPEC 34 SELF-CHECK: passed (maps, grants, views and spec only).';
+    return;
+  end if;
+
+  <<fx>>
+  begin
+    perform set_config('request.jwt.claims', null, true);
+    perform set_config('aventa.pii_caps', '', true);
+
+    <<setup>>
+    begin
+      insert into public.enterprise_accounts
+      select (jsonb_populate_record(null::public.enterprise_accounts,
+                to_jsonb(a) || jsonb_build_object('id', x.id, 'company', x.company))).*
+        from public.enterprise_accounts a
+       cross join (values ('ENT-ZZ34A', 'ZZ34 Account A'), ('ENT-ZZ34B', 'ZZ34 Account B')) as x(id, company)
+       where a.id = v_tpl;
+      insert into public.partners
+      select (jsonb_populate_record(null::public.partners,
+                to_jsonb(p) || jsonb_build_object('id', 'PTR-ZZ34', 'name', 'ZZ34 Seller', 'status', 'onboarding',
+                                                  'email', 'ptr-zz34@selfcheck.invalid', 'contact', 'ZZ Contact Person'))).*
+        from public.partners p where p.id = v_other;
+    exception when others then
+      raise notice 'SPEC 34 SELF-CHECK: the template account % or seller % could not be copied on live data (% SQLSTATE %), so the fixture checks did not run.',
+        v_tpl, v_other, sqlerrm, sqlstate;
+      raise exception using errcode = 'ZZ999', message = 'setup fault';
+    end setup;
+
+    /* The self-check's own fixtures: a failure is this migration's defect. */
+    <<own>>
+    begin
+      insert into public.enterprise_roles (id, account_id, name, description, system, can_raise, approves_finance, approves_it,
+                                           approve_limit, can_view_billing, can_reveal_bank, can_manage_users, can_set_policy,
+                                           mfa_required, sort_order)
+      values ('ZZ34-BUY-A',  'ENT-ZZ34A', 'ZZ34 buyer',  'Spec 34 self-check', false, true,  false, false, null, false, false, false, false, false, 9934),
+             ('ZZ34-VIEW-B', 'ENT-ZZ34B', 'ZZ34 viewer', 'Spec 34 self-check', false, false, false, false, null, false, false, false, false, false, 9935);
+      insert into auth.users (instance_id, id, aud, role, email, encrypted_password,
+                              email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data,
+                              confirmation_token, recovery_token, email_change, email_change_token_new)
+      select '00000000-0000-0000-0000-000000000000', x.uid, 'authenticated', 'authenticated', x.mail, '',
+             now(), now(), now(), '{"provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, '', '', '', ''
+        from (values (v_us, 'app-zz34-s@integrations.invalid'), (v_ua, 'app-zz34-a@integrations.invalid'),
+                     (v_ub, 'app-zz34-b@integrations.invalid'), (v_uo, 'app-zz34-o@integrations.invalid'),
+                     (v_ux, 'zz34-person@selfcheck.invalid'), (v_ul, 'app-zz34-l@integrations.invalid'),
+                     (v_uq, 'zz34-quoter@selfcheck.invalid')) as x(uid, mail);
+      insert into public.profiles (id, persona) values (v_ux, 'consumer');
+      insert into public.api_applications (id, partner_id, account_id, owner_kind, name, description, contact_name,
+                                           contact_email, created_by, integration_can_raise)
+      values ('APP-ZZ34-S', 'PTR-ZZ34', null, 'partner', 'ZZ34 seller app', 'Spec 34 self-check', 'ZZ', 'zz@selfcheck.invalid', 'self-check', true),
+             ('APP-ZZ34-A', null, 'ENT-ZZ34A', 'account', 'ZZ34 account app', 'Spec 34 self-check', 'ZZ', 'zz@selfcheck.invalid', 'self-check', true),
+             ('APP-ZZ34-B', null, 'ENT-ZZ34B', 'account', 'ZZ34 other account app', 'Spec 34 self-check', 'ZZ', 'zz@selfcheck.invalid', 'self-check', false),
+             ('APP-ZZ34-O', null, null, 'operator', 'ZZ34 desk app', 'Spec 34 self-check', 'ZZ', 'zz@selfcheck.invalid', 'self-check', true);
+      insert into public.api_credentials (id, application_id, environment, client_id, secret_hash, secret_prefix,
+                                          secret_last4, issued_to, grace_until, revoked_at, revoked_why)
+      values ('CRD-ZZ34-S', 'APP-ZZ34-S', 'sandbox', 'cid_zz34_s', crypt('zz34-secret-s', gen_salt('bf')), 'zz34', '-s', 'ZZ', null, null, null),
+             ('CRD-ZZ34-T', 'APP-ZZ34-S', 'sandbox', 'cid_zz34_t', crypt('zz34-secret-t', gen_salt('bf')), 'zz34', '-t', 'ZZ', now() + interval '1 day', null, null),
+             ('CRD-ZZ34-R', 'APP-ZZ34-S', 'sandbox', 'cid_zz34_r', crypt('zz34-secret-r', gen_salt('bf')), 'zz34', '-r', 'ZZ', null, now(), 'Spec 34 self-check'),
+             ('CRD-ZZ34-A', 'APP-ZZ34-A', 'sandbox', 'cid_zz34_a', crypt('zz34-secret-a', gen_salt('bf')), 'zz34', '-a', 'ZZ', null, null, null),
+             ('CRD-ZZ34-B', 'APP-ZZ34-B', 'sandbox', 'cid_zz34_b', crypt('zz34-secret-b', gen_salt('bf')), 'zz34', '-b', 'ZZ', null, null, null),
+             ('CRD-ZZ34-O', 'APP-ZZ34-O', 'sandbox', 'cid_zz34_o', crypt('zz34-secret-o', gen_salt('bf')), 'zz34', '-o', 'ZZ', null, null, null);
+      insert into public.operator_api_subscriptions (id, api_id, application_id, version_id, consumer_name, partner_id, version,
+                                                     environment, scopes, volume, status, state, started_at, requested_at,
+                                                     rate_limit_per_min, quota_per_day, sort_order)
+      values ('SUB-ZZ34-SC', 'AP-CAT', 'APP-ZZ34-S', 'AP-CAT@5.0.0', 'ZZ34', 'PTR-ZZ34', '5.0.0', 'sandbox', array['catalogue:read'], 0, 'active', 'active', now(), now(), 3, 10000, 99341),
+             ('SUB-ZZ34-SQ', 'AP-QUO', 'APP-ZZ34-S', 'AP-QUO@4.0.0', 'ZZ34', 'PTR-ZZ34', '4.0.0', 'sandbox', array['quote:read'], 0, 'active', 'active', now(), now(), 60, 10000, 99342),
+             ('SUB-ZZ34-SP', 'AP-PSH', 'APP-ZZ34-S', 'AP-PSH@4.0.0', 'ZZ34', 'PTR-ZZ34', '4.0.0', 'sandbox', array['partnership:read'], 0, 'active', 'active', now(), now(), 60, 10000, 99343),
+             ('SUB-ZZ34-AC', 'AP-CAT', 'APP-ZZ34-A', 'AP-CAT@5.0.0', 'ZZ34', null, '5.0.0', 'sandbox', array['catalogue:read'], 0, 'active', 'active', now(), now(), 60, 10000, 99344),
+             ('SUB-ZZ34-AQ', 'AP-QUO', 'APP-ZZ34-A', 'AP-QUO@4.0.0', 'ZZ34', null, '4.0.0', 'sandbox', array['quote:read', 'quote:write'], 0, 'active', 'active', now(), now(), 60, 10000, 99345),
+             ('SUB-ZZ34-BQ', 'AP-QUO', 'APP-ZZ34-B', 'AP-QUO@4.0.0', 'ZZ34', null, '4.0.0', 'sandbox', array['quote:read', 'quote:write'], 0, 'active', 'active', now(), now(), 60, 10000, 99346),
+             ('SUB-ZZ34-OC', 'AP-CAT', 'APP-ZZ34-O', 'AP-CAT@5.0.0', 'ZZ34', null, '5.0.0', 'sandbox', array['catalogue:read'], 0, 'active', 'active', now(), now(), 60, 10000, 99347),
+             ('SUB-ZZ34-OP', 'AP-PSH', 'APP-ZZ34-O', 'AP-PSH@4.0.0', 'ZZ34', null, '4.0.0', 'sandbox', array['partnership:read'], 0, 'active', 'active', now(), now(), 60, 10000, 99348);
+      insert into public.onboarding_gates (id, partner_id, partner_name, gate_name, gate_order, status, owner,
+                                           submitted_by, submitted_at, reviewed_by, reviewed_at, sort_order)
+      values ('GATE-ZZ34-1', 'PTR-ZZ34', 'ZZ34 Seller', 'ZZ34 KYC', 1, 'pending', 'Risk and compliance',
+              'ZZ Submitter Person', now(), 'ZZ Reviewer Person', now(), 99341);
+      insert into public.applications (id, access_code, email, phone, company, contact_name, country, kind, state, kind_of)
+      values ('APL-ZZ34-D', 'zz34-code', 'zz34-applicant@selfcheck.invalid', '+910000000000', 'ZZ34 Draft Co',
+              'ZZ Applicant Person', (select m.code from public.markets m order by m.sort_order, m.code limit 1), 'Devices', 'draft', 'seller');
+    exception when others then
+      raise exception 'SPEC 34 SELF-CHECK: the self-check''s own fixtures could not be inserted: % (SQLSTATE %)', sqlerrm, sqlstate;
+    end own;
+
+    /* ---- 4. binding ---- */
+    perform set_config('request.jwt.claims', v_svc, true);
+    begin
+      perform public.tmf_bind_integration_user('APP-ZZ34-B', v_ux, 'enterprise');
+      v_err := 'accepted';
+    exception when others then
+      v_err := sqlstate;
+    end;
+    if v_err is distinct from '42501' then
+      raise exception 'SPEC 34 SELF-CHECK: binding an auth user that has a profile answered %', v_err;
+    end if;
+    begin
+      perform public.tmf_bind_integration_user('APP-ZZ34-A', v_ua, 'partner');
+      v_err := 'accepted';
+    exception when others then
+      v_err := sqlstate;
+    end;
+    if v_err is distinct from '42501' then
+      raise exception 'SPEC 34 SELF-CHECK: binding with the wrong persona answered %', v_err;
+    end if;
+    v_res := public.tmf_bind_integration_user('APP-ZZ34-S', v_us, 'partner');
+    v_res := public.tmf_bind_integration_user('APP-ZZ34-A', v_ua, 'enterprise');
+    v_res := public.tmf_bind_integration_user('APP-ZZ34-B', v_ub, 'enterprise');
+    select count(*) into v_n from public.enterprise_users u where u.user_id = v_ua;
+    select count(*) into v_m from public.enterprise_users u where u.user_id = v_ub and u.role = 'ZZ34-VIEW-B' and not u.can_raise;
+    if v_n <> 1 or v_m <> 1 then
+      raise exception 'SPEC 34 SELF-CHECK: an account app wrote % enterprise_users rows (and the view-only one %)', v_n, v_m;
+    end if;
+    if v_analyst is null then
+      raise notice 'SPEC 34 SELF-CHECK: there is no Read-Only Analyst operator role, so the desk application checks are skipped.';
+    else
+      v_res := public.tmf_bind_integration_user('APP-ZZ34-O', v_uo, 'operator');
+      select count(*) into v_n from public.operator_users ou where ou.user_id = v_uo and ou.role_id = v_analyst;
+      if v_n <> 1 then
+        raise exception 'SPEC 34 SELF-CHECK: the desk integration user is not on the analyst role';
+      end if;
+      v_have_op := true;
+    end if;
+
+    /* ---- 1. tokens ---- */
+    v_res := public.tmf_issue_token('cid_zz34_s', 'zz34-secret-s', null);
+    v_tok := v_res ->> 'access_token';
+    if v_tok is null or v_res ->> 'environment' is distinct from 'sandbox' then
+      raise exception 'SPEC 34 SELF-CHECK: the right secret issued no sandbox token: %', v_res;
+    end if;
+    v_hash := encode(digest(v_tok, 'sha256'), 'hex');
+    select count(*) into v_n from public.tmf_access_tokens t where t.token_hash = v_hash;
+    select count(*) into v_m from public.tmf_access_tokens t where t.token_hash = v_tok;
+    if v_n <> 1 or v_m <> 0 then
+      raise exception 'SPEC 34 SELF-CHECK: the token is not stored as its hash only (% hash rows, % raw rows)', v_n, v_m;
+    end if;
+    for v_n in 1..5 loop
+      v_res := public.tmf_issue_token('cid_zz34_b', 'wrong', null);
+      if v_res ->> 'error' is distinct from 'invalid_client' then
+        raise exception 'SPEC 34 SELF-CHECK: a wrong secret answered %', v_res;
+      end if;
+    end loop;
+    v_res := public.tmf_issue_token('cid_zz34_b', 'zz34-secret-b', null);
+    select count(*) into v_n from public.tmf_token_attempts t where t.client_id = 'cid_zz34_b' and not t.ok;
+    if coalesce((v_res ->> 'locked')::boolean, false) is not true or v_n <> 6 then
+      raise exception 'SPEC 34 SELF-CHECK: the sixth attempt in ten minutes was not locked (% failures counted): %', v_n, v_res;
+    end if;
+    v_res := public.tmf_issue_token('cid_zz34_r', 'zz34-secret-r', null);
+    if v_res ->> 'error' is distinct from 'invalid_client' then
+      raise exception 'SPEC 34 SELF-CHECK: a revoked credential answered %', v_res;
+    end if;
+    v_res := public.tmf_issue_token('cid_zz34_t', 'zz34-secret-t', null);
+    if v_res ->> 'access_token' is null then
+      raise exception 'SPEC 34 SELF-CHECK: a retiring credential was refused: %', v_res;
+    end if;
+    v_res := public.tmf_issue_token('cid_zz34_s', 'zz34-secret-s', array['quote:write']);
+    if v_res ->> 'error' is distinct from 'invalid_scope' then
+      raise exception 'SPEC 34 SELF-CHECK: a scope not on the subscription answered %', v_res;
+    end if;
+
+    /* ---- 2. resolve ---- */
+    select count(*) into v_n from public.tmf_resolve_token(v_hash);
+    if v_n <> 1 then
+      raise exception 'SPEC 34 SELF-CHECK: a fresh token does not resolve';
+    end if;
+
+    /* ---- 3. rate: three calls a minute on SUB-ZZ34-SC ---- */
+    v_res := public.tmf_log_call(v_hash, 'AP-CAT@5.0.0', 'GET', '/productOffering', 200, 1, null);
+    v_res := public.tmf_log_call(v_hash, 'AP-CAT@5.0.0', 'GET', '/productOffering', 200, 1, null);
+    v_res := public.tmf_log_call(v_hash, 'AP-CAT@5.0.0', 'GET', '/productOffering', 200, 1, null);
+    v_res := public.tmf_log_call(v_hash, 'AP-CAT@5.0.0', 'GET', '/productOffering', 200, 1, null);
+    if v_res ->> 'verdict' is distinct from 'limited' or coalesce((v_res ->> 'retry_after')::int, 0) < 1 then
+      raise exception 'SPEC 34 SELF-CHECK: the fourth call in a minute at three a minute answered %', v_res;
+    end if;
+
+    update public.tmf_access_tokens set issued_at = now() - interval '2 hours', expires_at = now() - interval '1 hour'
+     where token_hash = v_hash;
+    select count(*) into v_n from public.tmf_resolve_token(v_hash);
+    if v_n <> 0 then
+      raise exception 'SPEC 34 SELF-CHECK: an expired token still resolves';
+    end if;
+    v_res := public.tmf_issue_token('cid_zz34_a', 'zz34-secret-a', null);
+    v_hash := encode(digest(v_res ->> 'access_token', 'sha256'), 'hex');
+    update public.api_applications set status = 'suspended', suspended_why = 'Spec 34 self-check' where id = 'APP-ZZ34-A';
+    select count(*) into v_n from public.tmf_resolve_token(v_hash);
+    update public.api_applications set status = 'active', suspended_why = null where id = 'APP-ZZ34-A';
+    if v_n <> 0 then
+      raise exception 'SPEC 34 SELF-CHECK: a token for a suspended application still resolves';
+    end if;
+
+    /* ---- hubs (as each integration user) ---- */
+    perform set_config('request.jwt.claims', json_build_object('sub', v_ua, 'role', 'authenticated')::text, true);
+    v_res := public.tmf_register_hub('AP-QUO', 'sandbox', 'https://zz34.invalid/a', null, '{}', '{}'::jsonb);
+    v_hub_a := v_res ->> 'id';
+    v_res := public.tmf_register_hub('AP-CAT', 'sandbox', 'https://zz34.invalid/ca', null, '{}', '{}'::jsonb);
+    v_hub_ca := v_res ->> 'id';
+    if v_res ->> 'secret' is null or v_hub_a is null then
+      raise exception 'SPEC 34 SELF-CHECK: registering a hub returned no id or secret: %', v_res;
+    end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', v_ub, 'role', 'authenticated')::text, true);
+    v_res := public.tmf_register_hub('AP-QUO', 'sandbox', 'https://zz34.invalid/b', 'eventType=QuoteStateChangeEvent',
+                                     array['QuoteStateChangeEvent'], '{}'::jsonb);
+    v_hub_b := v_res ->> 'id';
+    perform set_config('request.jwt.claims', json_build_object('sub', v_us, 'role', 'authenticated')::text, true);
+    v_res := public.tmf_register_hub('AP-CAT', 'sandbox', 'https://zz34.invalid/cs', null, '{}', '{}'::jsonb);
+    v_hub_cs := v_res ->> 'id';
+    begin
+      v_res := public.tmf_register_hub('AP-CAT', 'sandbox', 'http://zz34.invalid/plain', null, '{}', '{}'::jsonb);
+      v_err := 'accepted';
+    exception when others then
+      v_err := sqlstate;
+    end;
+    if v_err is distinct from '22P02' then
+      raise exception 'SPEC 34 SELF-CHECK: an http callback answered %', v_err;
+    end if;
+    if v_have_op then
+      perform set_config('request.jwt.claims', json_build_object('sub', v_uo, 'role', 'authenticated')::text, true);
+      v_res := public.tmf_register_hub('AP-CAT', 'sandbox', 'https://zz34.invalid/co', null, '{}', '{}'::jsonb);
+      v_hub_co := v_res ->> 'id';
+    end if;
+    perform set_config('request.jwt.claims', null, true);
+
+    /* ---- 13. the hub is listed ---- */
+    select count(*) into v_n from public.event_subscribers es where es.source = 'tmf_hub' and es.endpoint_id = v_hub_a;
+    if v_n < 1 then
+      raise exception 'SPEC 34 SELF-CHECK: event_subscribers does not list hub %', v_hub_a;
+    end if;
+
+    /* ---- 6. catalogue RLS ---- */
+    <<cat>>
+    begin
+      <<catfx>>
+      begin
+        insert into public.products (id, category_id, name, partner_id, seller, price, cost, status, sort_order)
+        values ('ZZ34-DRAFT-S', v_cat, 'ZZ34 own draft', 'PTR-ZZ34', 'ZZ34 Seller', 0, 0, 'draft', 99341),
+               ('ZZ34-DRAFT-X', v_cat, 'ZZ34 other draft', v_other, 'ZZ34 other', 0, 0, 'draft', 99342);
+      exception when others then
+        raise notice 'SPEC 34 SELF-CHECK: draft listings could not be added under this shelf''s live rules (% SQLSTATE %), so the draft part of check 6 and 9 is skipped.', sqlerrm, sqlstate;
+        exit cat;
+      end catfx;
+      perform set_config('request.jwt.claims', json_build_object('sub', v_us, 'role', 'authenticated')::text, true);
+      perform set_config('aventa.pii_caps', '', true);
+      set local role authenticated;
+      select count(*) filter (where o.id = 'ZZ34-DRAFT-S' and o.lifecycle_status = 'In design'),
+             count(*) filter (where o.id = 'ZZ34-DRAFT-X')
+        into v_n, v_m from public.tmf620_product_offering o where o.id in ('ZZ34-DRAFT-S', 'ZZ34-DRAFT-X');
+      reset role;
+      perform set_config('request.jwt.claims', null, true);
+      if v_n <> 1 or v_m <> 0 then
+        raise exception 'SPEC 34 SELF-CHECK: the seller sees its own draft % times and another seller''s % times', v_n, v_m;
+      end if;
+      /* 9: a draft's change reaches only its owner and the desk. */
+      update public.products set name = 'ZZ34 own draft, renamed' where id = 'ZZ34-DRAFT-S';
+      select count(*) filter (where o.hub_id = v_hub_cs), count(*) filter (where o.hub_id = v_hub_ca),
+             count(*) filter (where o.hub_id = v_hub_co)
+        into v_n, v_m, v_def
+        from public.tmf_outbox o where o.resource_id = 'ZZ34-DRAFT-S' and o.event_type = 'ProductOfferingAttributeValueChangeEvent';
+      if v_n <> 1 or v_m <> 0 or (v_have_op and v_def::int <> 1) then
+        raise exception 'SPEC 34 SELF-CHECK: a draft''s change went to its owner % times, another account % times, the desk % times', v_n, v_m, v_def;
+      end if;
+    end cat;
+
+    if v_live is null then
+      raise notice 'SPEC 34 SELF-CHECK: no seller with an approved market and a live business listing, so the account price, quote and price-change checks (6, 7, 9) are skipped.';
+    else
+      /* ---- 6. the account's own price, and never another's ---- */
+      <<ap>>
+      begin
+        <<apfx>>
+        begin
+          insert into public.account_prices (account_id, product_id, currency, unit_price, note, set_by)
+          values ('ENT-ZZ34A', v_live, v_cur, 1.00, 'Spec 34 self-check', 'Self-check') returning id into v_ap_a;
+          insert into public.account_prices (account_id, product_id, currency, unit_price, note, set_by)
+          values ('ENT-ZZ34B', v_live, v_cur, 2.00, 'Spec 34 self-check', 'Self-check') returning id into v_ap_b;
+        exception when others then
+          raise notice 'SPEC 34 SELF-CHECK: an account price on % could not be set on live data (% SQLSTATE %), so the account price part of check 6 is skipped.', v_live, sqlerrm, sqlstate;
+          exit ap;
+        end apfx;
+        perform set_config('request.jwt.claims', json_build_object('sub', v_ua, 'role', 'authenticated')::text, true);
+        perform set_config('aventa.pii_caps', '', true);
+        set local role authenticated;
+        select count(*) filter (where p.id = 'POP-AP-' || v_ap_a), count(*) filter (where p.id = 'POP-AP-' || v_ap_b)
+          into v_n, v_m from public.tmf620_product_offering_price p where p.product_id = v_live;
+        select count(*) into v_def from public.tmf620_product_offering o
+         where o.id = v_live and o.resource -> 'productOfferingPrice' @> jsonb_build_array(jsonb_build_object('id', 'POP-AP-' || v_ap_a));
+        reset role;
+        perform set_config('request.jwt.claims', null, true);
+        if v_n <> 1 or v_m <> 0 or v_def::int <> 1 then
+          raise exception 'SPEC 34 SELF-CHECK: the account sees its own price % times (on the offering %), another account''s % times', v_n, v_def, v_m;
+        end if;
+      end ap;
+
+      /* ---- 9: a live offering's price change reaches every catalogue hub ---- */
+      <<px>>
+      begin
+        <<pxfx>>
+        begin
+          update public.product_prices pp set price = pp.price + 0.01
+           where pp.product_id = v_live and pp.currency = (select min(p2.currency) from public.product_prices p2 where p2.product_id = v_live)
+             and (pp.list_price is null or pp.list_price >= pp.price + 0.01);
+          get diagnostics v_n = row_count;
+        exception when others then
+          raise notice 'SPEC 34 SELF-CHECK: the price of % could not be moved on live data (% SQLSTATE %), so the price-change part of check 9 is skipped.', v_live, sqlerrm, sqlstate;
+          exit px;
+        end pxfx;
+        if v_n = 0 then
+          raise notice 'SPEC 34 SELF-CHECK: % sits at its list price, so the price-change part of check 9 is skipped.', v_live;
+          exit px;
+        end if;
+        select count(distinct o.hub_id) into v_n
+          from public.tmf_outbox o
+         where o.resource_kind = 'productOfferingPrice' and o.resource_id like 'POP-' || v_live || '-%'
+           and o.hub_id in (v_hub_ca, v_hub_cs, coalesce(v_hub_co, v_hub_ca));
+        if v_n <> (case when v_have_op then 3 else 2 end) then
+          raise exception 'SPEC 34 SELF-CHECK: a live offering''s price change reached % of the catalogue hubs', v_n;
+        end if;
+      end px;
+
+      /* ---- 7. a quote, buyer side ---- */
+      insert into public.profiles (id, persona, partner_id) values (v_uq, 'partner', v_live_ptr);
+      perform set_config('request.jwt.claims', json_build_object('sub', v_ua, 'role', 'authenticated')::text, true);
+      perform set_config('aventa.pii_caps', '', true);
+      v_q := public.raise_quote('ZZ34 quote', jsonb_build_array(jsonb_build_object('product_id', v_live, 'quantity', 2)), null, 'ZZ34 note');
+      v_txt := public.tmf_set_quote_ref('ZZ34-EXT-1', v_q);
+      v_def := public.tmf_set_quote_ref('ZZ34-EXT-1', null);
+      set local role authenticated;
+      select q.state, q.external_id into v_st, v_err from public.tmf648_quote q where q.id = v_q;
+      reset role;
+      if v_st is distinct from 'inProgress' or v_err is distinct from 'ZZ34-EXT-1' or v_def is distinct from v_q then
+        raise exception 'SPEC 34 SELF-CHECK: a raised quote is %, external id %, and the same external id answers %', v_st, v_err, v_def;
+      end if;
+      select count(*) filter (where o.hub_id = v_hub_a), count(*) filter (where o.hub_id = v_hub_b)
+        into v_n, v_m from public.tmf_outbox o where o.resource_id = v_q and o.event_type = 'QuoteCreateEvent';
+      if v_n <> 1 or v_m <> 0 then
+        raise exception 'SPEC 34 SELF-CHECK: a new quote reached the account''s hub % times and another account''s % times', v_n, v_m;
+      end if;
+
+      select l.id into v_line from public.enquiry_lines l where l.enquiry_id = v_q order by l.sort_order limit 1;
+      perform set_config('request.jwt.claims', json_build_object('sub', v_uq, 'role', 'authenticated')::text, true);
+      perform set_config('aventa.pii_caps', '', true);
+      perform public.send_quote(v_q, jsonb_build_object(v_line, 10), current_date + 10, null);
+      perform set_config('request.jwt.claims', json_build_object('sub', v_ua, 'role', 'authenticated')::text, true);
+      perform set_config('aventa.pii_caps', '', true);
+      set local role authenticated;
+      select q.state, q.resource ->> 'version', q.resource #>> '{validFor,endDateTime}' into v_st, v_err, v_txt
+        from public.tmf648_quote q where q.id = v_q;
+      reset role;
+      if v_st is distinct from 'approved' or v_err is distinct from '1' or v_txt is null then
+        raise exception 'SPEC 34 SELF-CHECK: a sent quote is % (version %, valid to %)', v_st, v_err, v_txt;
+      end if;
+      select count(*) filter (where o.hub_id = v_hub_a), count(*) filter (where o.hub_id = v_hub_b)
+        into v_n, v_m from public.tmf_outbox o where o.resource_id = v_q and o.event_type = 'QuoteStateChangeEvent';
+      if v_n <> 1 or v_m <> 0 then
+        raise exception 'SPEC 34 SELF-CHECK: a quote''s state change reached the account''s hub % times and another account''s % times', v_n, v_m;
+      end if;
+
+      set local role authenticated;
+      update public.enquiries set status = 'accepted' where id = v_q;
+      select q.state into v_st from public.tmf648_quote q where q.id = v_q;
+      reset role;
+      if v_st is distinct from 'accepted' then
+        raise exception 'SPEC 34 SELF-CHECK: an accepted quote reads %', v_st;
+      end if;
+
+      /* An expired quote's accept is refused with the trigger's sentence. */
+      v_q2 := public.raise_quote('ZZ34 quote two', jsonb_build_array(jsonb_build_object('product_id', v_live, 'quantity', 1)), null, null);
+      select l.id into v_line from public.enquiry_lines l where l.enquiry_id = v_q2 order by l.sort_order limit 1;
+      perform set_config('request.jwt.claims', json_build_object('sub', v_uq, 'role', 'authenticated')::text, true);
+      perform set_config('aventa.pii_caps', '', true);
+      perform public.send_quote(v_q2, jsonb_build_object(v_line, 10), current_date + 1, null);
+      perform set_config('request.jwt.claims', null, true);
+      update public.enquiries set valid_until = current_date - 1 where id = v_q2;
+      perform set_config('request.jwt.claims', json_build_object('sub', v_ua, 'role', 'authenticated')::text, true);
+      perform set_config('aventa.pii_caps', '', true);
+      set local role authenticated;
+      select q.state, q.resource ->> 'expired' into v_st, v_err from public.tmf648_quote q where q.id = v_q2;
+      begin
+        update public.enquiries set status = 'accepted' where id = v_q2;
+        v_txt := 'accepted';
+      exception when others then
+        v_txt := sqlerrm;
+      end;
+      reset role;
+      if v_st is distinct from 'approved' or v_err is distinct from 'true' or v_txt not like 'This quote ran out on%' then
+        raise exception 'SPEC 34 SELF-CHECK: an expired quote reads % (expired %) and its accept answered %', v_st, v_err, v_txt;
+      end if;
+
+      /* can_raise false is refused; another account reads no row. */
+      perform set_config('request.jwt.claims', json_build_object('sub', v_ub, 'role', 'authenticated')::text, true);
+      perform set_config('aventa.pii_caps', '', true);
+      begin
+        perform public.raise_quote('ZZ34 refused', jsonb_build_array(jsonb_build_object('product_id', v_live, 'quantity', 1)), null, null);
+        v_txt := 'accepted';
+      exception when others then
+        v_txt := sqlerrm;
+      end;
+      if v_txt not like '%cannot raise on this account%' then
+        raise exception 'SPEC 34 SELF-CHECK: an integration that cannot raise was answered %', v_txt;
+      end if;
+      set local role authenticated;
+      select count(*) into v_n from public.tmf648_quote q where q.id in (v_q, v_q2);
+      reset role;
+      if v_n <> 0 then
+        raise exception 'SPEC 34 SELF-CHECK: another account''s client reads % of this account''s quotes', v_n;
+      end if;
+
+      /* A desk quote (two sellers) enqueues for no seller hub. */
+      if v_live2 is null then
+        raise notice 'SPEC 34 SELF-CHECK: no second seller with a live business listing, so the desk-quote part of check 9 is skipped.';
+      else
+        perform set_config('request.jwt.claims', json_build_object('sub', v_ua, 'role', 'authenticated')::text, true);
+        perform set_config('aventa.pii_caps', '', true);
+        v_qd := public.raise_quote('ZZ34 desk quote', jsonb_build_array(jsonb_build_object('product_id', v_live, 'quantity', 1),
+                                                                         jsonb_build_object('product_id', v_live2, 'quantity', 1)), null, null);
+        select count(*) filter (where h.owner_kind = 'partner'), count(*) filter (where h.id = v_hub_a)
+          into v_n, v_m
+          from public.tmf_outbox o join public.tmf_hubs h on h.id = o.hub_id where o.resource_id = v_qd;
+        if v_n <> 0 or v_m <> 1 then
+          raise exception 'SPEC 34 SELF-CHECK: a desk quote reached % seller hubs and the account''s hub % times', v_n, v_m;
+        end if;
+      end if;
+      perform set_config('request.jwt.claims', null, true);
+    end if;
+
+    /* ---- 10. partnership ---- */
+    perform set_config('request.jwt.claims', json_build_object('sub', v_us, 'role', 'authenticated')::text, true);
+    perform set_config('aventa.pii_caps', '', true);
+    set local role authenticated;
+    select count(*), count(*) filter (where p.id = 'PTR-ZZ34'),
+           max(case when p.id = 'PTR-ZZ34' then p.resource::text end)
+      into v_n, v_m, v_txt from public.tmf668_partnership p;
+    select count(*) into v_def from public.tmf668_partnership_specification;
+    reset role;
+    if v_n <> 1 or v_m <> 1 then
+      raise exception 'SPEC 34 SELF-CHECK: the seller reads % partnerships (its own %)', v_n, v_m;
+    end if;
+    if v_txt like '%ZZ Reviewer Person%' or v_txt like '%ZZ Submitter Person%' or v_txt like '%ZZ Contact Person%'
+       or v_txt not like '%ZZ34 KYC%' then
+      raise exception 'SPEC 34 SELF-CHECK: the partnership names a person or lost its gate: %', v_txt;
+    end if;
+    if not exists (select 1 from public.onboarding_requirement_versions v join public.onboarding_requirement_sets s on s.id = v.set_id
+                    where s.audience = 'seller' and v.state = 'published') then
+      raise notice 'SPEC 34 SELF-CHECK: no published seller requirement version, so the specification part of check 10 is skipped.';
+    elsif v_def::int < 1 then
+      raise exception 'SPEC 34 SELF-CHECK: a published seller requirement version shows no partnership specification';
+    end if;
+    if v_have_op then
+      perform set_config('request.jwt.claims', json_build_object('sub', v_uo, 'role', 'authenticated')::text, true);
+      perform set_config('aventa.pii_caps', '', true);
+      set local role authenticated;
+      select count(*) into v_n from public.tmf668_partnership p where p.id = 'APL-ZZ34-D';
+      select count(*) into v_m from public.tmf668_partnership p where p.id = 'PTR-ZZ34';
+      reset role;
+      if v_n <> 0 or v_m <> 1 then
+        raise exception 'SPEC 34 SELF-CHECK: the desk sees the draft application % times and the seller % times', v_n, v_m;
+      end if;
+    end if;
+    perform set_config('request.jwt.claims', null, true);
+    select count(*) into v_n from public.tmf668_partnership p where p.id = 'APL-ZZ34-D';
+    if v_n <> 0 then
+      raise exception 'SPEC 34 SELF-CHECK: a draft application shows as a partnership';
+    end if;
+
+    /* ---- 6: no resource carries cost, floor or commission ---- */
+    select count(*) into v_n from (
+      select o.resource from public.tmf620_product_offering o
+      union all select p.resource from public.tmf620_product_offering_price p
+      union all select s.resource from public.tmf620_product_specification s
+      union all select c.resource from public.tmf620_category c
+      union all select k.resource from public.tmf620_catalog k) r
+     where r.resource::text ~ '"(cost|floor_price|comm|was_price|list_price)":';
+    if v_n <> 0 then
+      raise exception 'SPEC 34 SELF-CHECK: % TMF620 resources carry cost, floor, commission or was/list price', v_n;
+    end if;
+    select count(*) into v_n from (
+      select o.resource from public.tmf620_product_offering o
+      union all select p.resource from public.tmf620_product_offering_price p
+      union all select q.resource from public.tmf648_quote q
+      union all select t.resource from public.tmf668_partnership t
+      union all select s.resource from public.tmf668_partnership_specification s) r
+     where r.resource ->> '@type' is null or r.resource ->> 'id' is null;
+    if v_n <> 0 then
+      raise exception 'SPEC 34 SELF-CHECK: % TMF resources have no id or @type', v_n;
+    end if;
+
+    raise exception using errcode = 'ZZ999', message = 'rolled back';
+  exception when sqlstate 'ZZ999' then
+    perform set_config('request.jwt.claims', null, true);
+    perform set_config('aventa.pii_caps', '', true);
+  end fx;
+
+  raise notice 'SPEC 34 SELF-CHECK: passed.';
+end sc $$;
+
+notify pgrst, 'reload schema';
+
+commit;
