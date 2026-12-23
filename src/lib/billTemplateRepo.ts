@@ -11,6 +11,7 @@
  * to look tidy. An operator who ticks "Reward points" should find out here that
  * their seller documents have no reward figures to print, not from a customer.
  */
+import { billSections } from './usage'
 import { supabase } from './supabase'
 import { piiSource } from './piiRepo'
 import { markFor } from './money'
@@ -331,8 +332,8 @@ async function loadSamples(
 
     /* Split, never overlapping: a line counted in both blocks is a bill whose
        summary does not reconcile, which is the one thing a bill may not be. */
-    const recurring = mine.filter(l => l.kind === 'subscription')
-    const oneoff = mine.filter(l => l.kind !== 'subscription')
+    /* Spec 32: usage and credit lines in their own sections. */
+    const { subs: recurring, usage: oneoff, credits } = billSections(mine as (Record<string, string> & { kind: string; amount: string })[])
     const tax = Number(inv.tax ?? 0)
     const total = Number(inv.total ?? 0)
 
@@ -351,13 +352,14 @@ async function loadSamples(
         label: `${l.description}${l.seller ? ` · ${l.seller}` : ''}`,
         detail: `${l.quantity} × ${mark}${money(Number(l.unit_price))}${l.cost_centre ? ` · ${l.cost_centre}` : ''}`,
         amount: Number(l.amount),
+        ...(l.shown ? { shown: l.shown } : {}),
       })),
       usage: oneoff.map(l => ({
         label: `${l.description}${l.seller ? ` · ${l.seller}` : ''}`,
         detail: l.requisition_id ?? l.kind,
         amount: Number(l.amount),
       })),
-      credits: 0,
+      credits,
       paid: inv.status === 'paid' ? total : 0,
       taxRate: Number(inv.tax_rate ?? 0),
       tax, total,

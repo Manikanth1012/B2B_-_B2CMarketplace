@@ -188,6 +188,22 @@ export function disputeNote(line: { description: string; covers_month?: string |
   return `Disputing usage for ${month}: ${line.description}. Please check the quantity against the records.`
 }
 
+/**
+ * An invoice's lines as a bill prints them (spec 32): subscription lines in
+ * the charges, usage and other one-off lines under "Usage and one-off
+ * charges", and credit lines summed into "Credits and adjustments". A
+ * usage-only subscription's flat line, billed at 0.00, reads "Included".
+ */
+export function billSections<L extends { kind: string; amount: number | string; unit_price?: number | string | null }>(lines: readonly L[]): {
+  subs: (L & { shown?: string })[]; usage: L[]; credits: number
+} {
+  const subs = lines.filter(l => l.kind === 'subscription')
+    .map(l => (Number(l.amount) === 0 && Number(l.unit_price ?? 0) === 0 ? { ...l, shown: 'Included' } : l))
+  const usage = lines.filter(l => l.kind !== 'subscription' && l.kind !== 'credit')
+  const credits = Math.round(lines.filter(l => l.kind === 'credit').reduce((a, l) => a + Number(l.amount), 0) * 100) / 100
+  return { subs, usage, credits }
+}
+
 /** How much of an allowance is used, 0–100 and beyond (over the allowance). */
 export function usedPct(used: number, included: number): number | null {
   if (!(included > 0)) return null

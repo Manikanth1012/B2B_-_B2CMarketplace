@@ -123,7 +123,7 @@ export function BillDocument(
       ) : (
         <>
           {on('subs') && facts.lines.map((l, i) => (
-            <Line key={`s${i}`} label={l.label} detail={l.detail} amount={l.amount} mark={facts.currencyMark} />
+            <Line key={`s${i}`} label={l.label} detail={l.detail} amount={l.amount} shown={l.shown} mark={facts.currencyMark} />
           ))}
           {on('usage') && facts.usage.map((l, i) => (
             <Line key={`u${i}`} label={l.label} detail={l.detail} amount={l.amount} mark={facts.currencyMark} />
@@ -291,7 +291,7 @@ function Party({ heading, name, lines, extra }: {
   )
 }
 
-function Line({ label, detail, amount, mark }: { label: string; detail?: string; amount: number; mark: string }) {
+function Line({ label, detail, amount, mark, shown }: { label: string; detail?: string; amount: number; mark: string; shown?: string }) {
   return (
     <div style={{
       display: 'flex', justifyContent: 'space-between', gap: '10px',
@@ -300,7 +300,7 @@ function Line({ label, detail, amount, mark }: { label: string; detail?: string;
       <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
         {label}{detail && <span style={{ color: 'var(--text-tertiary)' }}> · {detail}</span>}
       </span>
-      <span style={{ ...num, fontSize: 'var(--text-xs)', whiteSpace: 'nowrap' }}>{mark}{money(amount)}</span>
+      <span style={{ ...num, fontSize: 'var(--text-xs)', whiteSpace: 'nowrap' }}>{shown ?? `${mark}${money(amount)}`}</span>
     </div>
   )
 }

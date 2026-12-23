@@ -10,6 +10,7 @@
  * arithmetic that has to reconcile, and reconciling is a thing worth testing
  * without a database.
  */
+import { billSections } from './usage'
 import type { BillFacts, Issuer, Template } from './billTemplate'
 import { money } from './billTemplate'
 import { markFor } from './money'
@@ -109,8 +110,9 @@ export function invoiceFacts(
 ): BillFacts {
   const mark = markFor(invoice.currency ?? 'USD', ctx.currencies ?? [])
   const mine = lines.filter(l => l.invoice_id === invoice.id)
-  const recurring = mine.filter(l => l.kind === 'subscription')
-  const oneoff = mine.filter(l => l.kind !== 'subscription')
+  /* Spec 32: usage lines in "Usage and one-off charges", credit lines in
+     "Credits and adjustments", and a usage-only flat line as "Included". */
+  const { subs: recurring, usage: oneoff, credits } = billSections(mine)
   const total = Number(invoice.total)
   const acc = ctx.account
 
@@ -130,13 +132,14 @@ export function invoiceFacts(
       label: `${l.description}${l.seller ? ` · ${l.seller}` : ''}`,
       detail: `${l.quantity} × ${mark}${money(Number(l.unit_price))}${l.cost_centre ? ` · ${l.cost_centre}` : ''}`,
       amount: Number(l.amount),
+      ...(l.shown ? { shown: l.shown } : {}),
     })),
     usage: oneoff.map(l => ({
       label: `${l.description}${l.seller ? ` · ${l.seller}` : ''}`,
       detail: l.requisition_id ?? l.kind,
       amount: Number(l.amount),
     })),
-    credits: 0,
+    credits,
     paid: invoice.status === 'paid' ? total : 0,
     taxRate: Number(invoice.tax_rate ?? 0),
     tax: Number(invoice.tax),

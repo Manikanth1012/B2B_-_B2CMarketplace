@@ -214,7 +214,7 @@ export interface Invoice {
 export interface InvoiceLine {
   id: string
   invoice_id: string
-  kind: 'subscription' | 'oneoff' | 'credit'
+  kind: 'subscription' | 'oneoff' | 'credit' | 'usage'
   description: string
   seller: string
   partner_id: string | null
