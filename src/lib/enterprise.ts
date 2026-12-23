@@ -214,7 +214,7 @@ export interface Invoice {
 export interface InvoiceLine {
   id: string
   invoice_id: string
-  kind: 'subscription' | 'oneoff' | 'credit'
+  kind: 'subscription' | 'oneoff' | 'credit' | 'usage'
   description: string
   seller: string
   partner_id: string | null
@@ -225,6 +225,9 @@ export interface InvoiceLine {
   unit_price: number | null
   amount: number
   sort_order: number
+  /* Spec 32: the month a line bills, and the usage charge a usage or credit line carries. */
+  covers_month?: string | null
+  usage_charge_id?: string | null
 }
 
 export type Check = { ok: true; note?: string } | { ok: false; reason: string }

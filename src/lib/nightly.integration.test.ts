@@ -49,7 +49,7 @@ describe('the night', () => {
     const ran = [...latest.keys()].sort()
     const eight = ['agreements', 'baskets', 'bundle selections', 'documents', 'enterprise subscriptions',
                    'payments', 'settlements', 'subscriptions']
-    expect(ran.filter(j => j !== 'invoices' && j !== 'risk' && j !== 'tax-rules'), 'the night has not run, or ran only some of its jobs').toEqual(eight)
+    expect(ran.filter(j => j !== 'invoices' && j !== 'risk' && j !== 'tax-rules' && j !== 'usage'), 'the night has not run, or ran only some of its jobs').toEqual(eight)
     for (const [job, r] of latest) expect(r.ok, `${job} failed: ${r.error}`).toBe(true)
   })
 

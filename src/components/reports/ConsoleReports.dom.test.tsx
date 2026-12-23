@@ -41,7 +41,7 @@ describe('Seller › Reports', () => {
     render(<PartnerReports />)
     expect(screen.getByRole('heading', { level: 1, name: 'Reports' })).toBeTruthy()
     expect(items().map(b => b.querySelector('.op-report__item-title')!.textContent)).toEqual([
-      'Sales and commission by category', 'Settlements and payouts', 'Refunds and disputes', 'Fulfilment times',
+      'Sales and commission by category', 'Settlements and payouts', 'Refunds and disputes', 'Fulfilment times', 'Usage billing',
     ])
     expect(screen.queryByRole('button', { name: /Revenue by market/ })).toBeNull()
   })
@@ -75,7 +75,7 @@ describe('Business › Reports', () => {
   it('lists only the account\'s three reports', () => {
     render(<EnterpriseReports />)
     expect(items().map(b => b.querySelector('.op-report__item-title')!.textContent)).toEqual([
-      'Spend against budget', 'Invoices and ageing', 'Requisition approval times',
+      'Spend against budget', 'Invoices and ageing', 'Requisition approval times', 'Usage billing',
     ])
   })
 

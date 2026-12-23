@@ -11,9 +11,9 @@ const shape = (d: ReportDef) => d.columns.map(c => `${c.key}:${c.kind}`)
 const kpiKeys = (d: ReportDef) => d.kpis.map(k => `${k.id}=${k.key}`)
 
 describe('the Finance reports', () => {
-  it('are six operator reports with unique ids that name their SQL function', () => {
+  it('are seven operator reports (usage since spec 32) with unique ids that name their SQL function', () => {
     expect(FINANCE_REPORTS.map(r => r.id)).toEqual([
-      'revenue_by_market', 'commission_by_seller', 'settlements', 'receivables_ageing', 'refunds_disputes', 'einvoice_clearance',
+      'revenue_by_market', 'commission_by_seller', 'settlements', 'receivables_ageing', 'refunds_disputes', 'einvoice_clearance', 'usage',
     ])
     expect(new Set(REPORTS.map(r => r.id)).size).toBe(REPORTS.length)
     for (const r of FINANCE_REPORTS) {
@@ -22,7 +22,7 @@ describe('the Finance reports', () => {
       expect(r.personas).toEqual(['operator'])
       expect(r.answers.length).toBeGreaterThan(20)
     }
-    expect(reportsForPersona('operator').filter(r => r.section === 'finance')).toHaveLength(6)
+    expect(reportsForPersona('operator').filter(r => r.section === 'finance')).toHaveLength(7)
     expect(reportsForPersona('partner').filter(r => r.section === 'finance')).toHaveLength(0)
   })
 

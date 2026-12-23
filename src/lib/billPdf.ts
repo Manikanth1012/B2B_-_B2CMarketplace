@@ -112,7 +112,7 @@ export function billPages(
           s.row('Charges for the period — line detail suppressed on this template', mk(facts, net))
           break
         }
-        for (const l of facts.lines) charge(s, l.label, l.detail, l.amount, facts.currencyMark)
+        for (const l of facts.lines) charge(s, l.label, l.shown ? `${l.detail} · ${l.shown}` : l.detail, l.amount, facts.currencyMark)
         break
 
       case 'usage':

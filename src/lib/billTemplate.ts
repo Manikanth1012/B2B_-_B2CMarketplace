@@ -549,7 +549,8 @@ export interface BillFacts {
   /* `name` is the registered entity for the parties block; `mark` is the
      trading name for the masthead. A bill prints both, in different places. */
   billedFrom: { name: string; mark: string; lines: string[]; tax: string | null }
-  lines: { label: string; detail: string; amount: number }[]
+  /* `shown` prints in place of the amount, e.g. "Included" for a usage-only line at 0.00. */
+  lines: { label: string; detail: string; amount: number; shown?: string }[]
   usage: { label: string; detail: string; amount: number }[]
   credits: number
   paid: number
