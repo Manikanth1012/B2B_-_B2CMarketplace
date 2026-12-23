@@ -2710,10 +2710,11 @@ begin
       if v_st is distinct from 'inProgress' or v_err is distinct from 'ZZ34-EXT-1' or v_def is distinct from v_q then
         raise exception 'SPEC 34 SELF-CHECK: a raised quote is %, external id %, and the same external id answers %', v_st, v_err, v_def;
       end if;
-      select count(*) filter (where o.hub_id = v_hub_a), count(*) filter (where o.hub_id = v_hub_b)
-        into v_n, v_m from public.tmf_outbox o where o.resource_id = v_q and o.event_type = 'QuoteCreateEvent';
-      if v_n <> 1 or v_m <> 0 then
-        raise exception 'SPEC 34 SELF-CHECK: a new quote reached the account''s hub % times and another account''s % times', v_n, v_m;
+      select count(*) filter (where o.hub_id = v_hub_a), count(*) filter (where o.hub_id = v_hub_b),
+             count(*) filter (where o.hub_id = v_hub_l)
+        into v_n, v_m, v_def from public.tmf_outbox o where o.resource_id = v_q and o.event_type = 'QuoteCreateEvent';
+      if v_n <> 1 or v_m <> 0 or v_def::int <> 1 then
+        raise exception 'SPEC 34 SELF-CHECK: a new quote reached the account''s hub % times, another account''s % times, the routed seller''s % times', v_n, v_m, v_def;
       end if;
 
       select l.id into v_line from public.enquiry_lines l where l.enquiry_id = v_q order by l.sort_order limit 1;
@@ -2729,10 +2730,11 @@ begin
       if v_st is distinct from 'approved' or v_err is distinct from '1' or v_txt is null then
         raise exception 'SPEC 34 SELF-CHECK: a sent quote is % (version %, valid to %)', v_st, v_err, v_txt;
       end if;
-      select count(*) filter (where o.hub_id = v_hub_a), count(*) filter (where o.hub_id = v_hub_b)
-        into v_n, v_m from public.tmf_outbox o where o.resource_id = v_q and o.event_type = 'QuoteStateChangeEvent';
-      if v_n <> 1 or v_m <> 0 then
-        raise exception 'SPEC 34 SELF-CHECK: a quote''s state change reached the account''s hub % times and another account''s % times', v_n, v_m;
+      select count(*) filter (where o.hub_id = v_hub_a), count(*) filter (where o.hub_id = v_hub_b),
+             count(*) filter (where o.hub_id = v_hub_l)
+        into v_n, v_m, v_def from public.tmf_outbox o where o.resource_id = v_q and o.event_type = 'QuoteStateChangeEvent';
+      if v_n <> 1 or v_m <> 0 or v_def::int <> 1 then
+        raise exception 'SPEC 34 SELF-CHECK: a quote''s state change reached the account''s hub % times, another account''s % times, the routed seller''s % times', v_n, v_m, v_def;
       end if;
 
       set local role authenticated;
