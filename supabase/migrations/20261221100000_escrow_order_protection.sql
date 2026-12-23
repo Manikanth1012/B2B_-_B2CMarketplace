@@ -59,6 +59,14 @@
  *   7. Help articles: op-protection, pt-protection, a buyer paragraph on the
  *      shopper's and the business's orders help, and op-jobs (fifteen jobs).
  *
+ * Also replaced (latest copies, 20261220100000), for the controller's rule
+ * that a part refund takes commission only on what the seller keeps:
+ * `apply_category_plan_rates` (the run's and reprice_open_periods' repricing)
+ * and `settlement_line_retax_figures` charge commission on gross less the
+ * line's `commission_relief`. These are the only two places after the write
+ * that compute commission from gross (run_settlements_core, settle_to_date,
+ * reprice_open_periods and settlement_line_retax reach it only through them).
+ *
  * Not changed: `run_settlements_core`, `settlement_payout_leg`, statements,
  * `post_settlement_line`, `settlement_line_unbalanced`, `gl_mapping`,
  * `gl_accounts`, `release_held_settlement_lines`, `retry_settlement_holds`,
@@ -207,6 +215,12 @@ create index if not exists settlement_lines_protection_idx
 comment on column public.settlement_lines.protection_id is
   'The buyer protection holding this line (spec 33), while it is live. A structural hold (rate, terms, plan) still wins held_reason, but the line keeps protection_id until the protection ends.';
 
+alter table public.settlement_lines add column if not exists commission_relief numeric(14,2) not null default 0;
+alter table public.settlement_lines drop constraint if exists settlement_lines_commission_relief_ck;
+alter table public.settlement_lines add constraint settlement_lines_commission_relief_ck check (commission_relief >= 0);
+comment on column public.settlement_lines.commission_relief is
+  'USD taken out of the commission base (spec 33): a part refund the marketplace decided under buyer protection, so commission is charged only on what the seller keeps. Every repricing (apply_category_plan_rates, settlement_line_retax_figures) charges commission on gross less this.';
+
 alter table public.disputes add column if not exists protection_id text;
 alter table public.disputes drop constraint if exists disputes_protection_id_fkey;
 alter table public.disputes add constraint disputes_protection_id_fkey
@@ -271,25 +285,49 @@ end phr $$;
 
 revoke all on function public.protection_hold_reason(uuid, text, text) from public, anon, authenticated;
 
-/* The items a protection covers, each with what the buyer paid for it (the
-   order's currency, tax added for a shopper's price quoted before tax, as
-   spec 15 prices the line). Free items are left out. */
-create or replace function public.protection_items_of(p_id text)
+/* The priced items of one scope (a part, or a seller's part-less items):
+   what the buyer was charged for each, in the order's currency, as spec 15
+   and the ledger gap price the settlement line. A shopper's price quoted
+   before tax has the tax added; an item on account whose basis is not
+   standard (`order_tax_basis`) is the untaxed price the invoice bills,
+   round(price x quantity / (1 + r/100), 2), r = coalesce(order rate, market
+   rate, 0). Free items are left out. */
+create or replace function public.protection_order_items(p_order uuid, p_part text, p_seller text)
 returns table (item_id uuid, product_id text, product_name text, category_id text, quantity integer, total numeric)
 language sql stable security definer set search_path = public as $$
   select i.id, p.id, coalesce(nullif(i.product_name, ''), p.name), p.category_id, i.quantity,
-         case when o.account_id is null and p.price_includes_tax is false
+         case when b.basis <> 'standard'
+              then round(i.price * i.quantity / (1 + b.rt / 100.0), 2)
+              when o.account_id is null and p.price_includes_tax is false
               then round(i.price * i.quantity, 2) + round(round(i.price * i.quantity, 2) * coalesce(o.tax_rate, 0) / 100, 2)
               else round(i.price * i.quantity, 2) end
-    from public.order_protection pr
-    join public.orders o on o.id = pr.order_id
-    join public.order_items i on i.order_id = pr.order_id
+    from public.orders o
+    cross join lateral (
+      select public.order_tax_basis(o.order_ref) as basis,
+             coalesce(o.tax_rate,
+                      (select mk.tax_rate from public.enterprise_accounts ea
+                         join public.markets mk on mk.code = ea.market
+                        where ea.id = o.account_id), 0) as rt) b
+    join public.order_items i on i.order_id = o.id
     join public.products p on p.id = i.product_id
-   where pr.id = p_id
-     and ((pr.part_id is not null and i.part_id = pr.part_id)
-          or (pr.part_id is null and i.part_id is null and p.partner_id = pr.partner_id))
+   where o.id = p_order
+     and ((p_part is not null and i.part_id = p_part)
+          or (p_part is null and i.part_id is null and p.partner_id = p_seller))
      and i.quantity > 0 and i.price > 0
    order by 6 desc, 1
+$$;
+
+revoke all on function public.protection_order_items(uuid, text, text) from public, anon, authenticated;
+
+/* The items a protection covers, priced as above. */
+create or replace function public.protection_items_of(p_id text)
+returns table (item_id uuid, product_id text, product_name text, category_id text, quantity integer, total numeric)
+language sql stable security definer set search_path = public as $$
+  select x.item_id, x.product_id, x.product_name, x.category_id, x.quantity, x.total
+    from public.order_protection pr
+    cross join lateral public.protection_order_items(pr.order_id, pr.part_id, pr.partner_id) x
+   where pr.id = p_id
+   order by x.total desc, x.item_id
 $$;
 
 revoke all on function public.protection_items_of(text) from public, anon, authenticated;
@@ -730,13 +768,15 @@ begin
                 where i.part_id = p_part and l.held_reason is null) then
       return 0;
     end if;
-    select coalesce(sum(case when v_account is null and p.price_includes_tax is false
-                             then round(i.price * i.quantity, 2) + round(round(i.price * i.quantity, 2) * coalesce(oop.v_rate, 0) / 100, 2)
-                             else round(i.price * i.quantity, 2) end), 0)
-      into v_amount
-      from public.order_items i join public.products p on p.id = i.product_id
-     where i.order_id = p_order and i.part_id = p_part and i.quantity > 0 and i.price > 0;
+    select coalesce(sum(x.total), 0) into v_amount
+      from public.protection_order_items(p_order, p_part, v_ppartner) x;
     if v_amount <= 0 then
+      return 0;
+    end if;
+    /* A dispute and its refunds hold numeric(10,2); a delivery worth more is
+       not protected rather than protected with no way to decide it. */
+    if v_amount > 99999999.99 then
+      raise warning 'Order % part % is worth % %, more than a dispute can hold, so it is not protected.', v_ref, p_part, v_amount, v_cur;
       return 0;
     end if;
     v_on := least(coalesce(v_pdeliv, current_date), current_date);
@@ -778,14 +818,9 @@ begin
                               join public.settlement_lines l on l.order_item_id = i.id
                              where i.order_id = p_order and i.part_id is null and p.partner_id = v_seller
                                and l.held_reason is null);
-      select coalesce(sum(case when v_account is null and p.price_includes_tax is false
-                               then round(i.price * i.quantity, 2) + round(round(i.price * i.quantity, 2) * coalesce(oop.v_rate, 0) / 100, 2)
-                               else round(i.price * i.quantity, 2) end), 0)
-        into v_amount
-        from public.order_items i join public.products p on p.id = i.product_id
-       where i.order_id = p_order and i.part_id is null and p.partner_id = v_seller
-         and i.quantity > 0 and i.price > 0;
-      continue when v_amount <= 0;
+      select coalesce(sum(x.total), 0) into v_amount
+        from public.protection_order_items(p_order, null, v_seller) x;
+      continue when v_amount <= 0 or v_amount > 99999999.99;
       v_id := 'PRT-' || nextval('public.order_protection_seq');
       insert into public.order_protection
         (id, order_id, order_ref, part_id, partner_id, account_id, market, currency, kind, funding,
@@ -959,9 +994,12 @@ create trigger zy_protect_delivered_order
      - `protection_id` written on the line while that protection is live, and
        cleared when it is not;
      - a refund the marketplace decided under protection (`refunds.protection_id`)
-       is taken out of the commission base: commission on gross less that
-       refund, so the seller is not charged commission on money they never
-       kept. Fees and the rest are as before. */
+       is relief from commission (`commission_relief`, USD) on the line the
+       refund is applied to: commission on gross less that refund, and the
+       fee bounded by what the seller keeps, so the line's net never goes
+       below 0 and the seller is not charged commission on money they never
+       kept;
+     - a scope whose protection was refunded in full is skipped. */
 create or replace function public.settlement_write_items(
   p_order uuid, p_part text, p_on date default null, p_skip_no_terms boolean default false)
 returns integer language plpgsql security definer set search_path = public as $$
@@ -1002,7 +1040,7 @@ declare
   v_rf       record;
   v_prot     text;
   v_prf      numeric;
-  v_alloc    jsonb;
+  v_rel      numeric;
   v_lnet     numeric;
   v_basis    text;
   v_rt       numeric;
@@ -1089,6 +1127,11 @@ begin
 
   for v_seller in select distinct s.seller from s15_scope s order by 1 loop
     continue when not exists (select 1 from s15_scope s where s.seller = v_seller and (not s.written or s.held));
+    /* Spec 33: a scope refunded in full under protection is dead. Nothing was
+       sold, so it is never written again (a risk hold lifted, a retry). */
+    continue when exists (select 1 from public.order_protection pr
+                           where pr.order_id = p_order and coalesce(pr.part_id, '') = coalesce(p_part, '')
+                             and pr.partner_id = v_seller and pr.state = 'refunded');
 
     v_hold := null;
     if not exists (select 1 from public.partner_settlement_terms t where t.partner_id = v_seller) then
@@ -1147,7 +1190,6 @@ begin
 
     v_k := 0;
     v_ids := '{}';
-    v_alloc := '{}'::jsonb;
     /* Largest first: the fee lands on the largest line. */
     for v_it in
       select * from s15_scope s where s.seller = v_seller and (not s.written or s.held)
@@ -1155,22 +1197,27 @@ begin
     loop
       v_k := v_k + 1;
       v_orig := v_it.orig;
-      v_fees := 0; v_fflat := 0; v_comm := 0; v_lnet := 0;
+      v_fees := 0; v_fflat := 0; v_comm := 0; v_lnet := 0; v_rel := 0;
       if v_hold is null then
         v_gross := round(v_orig / v_fx, 2);
         v_crate := public.commission_rate_on(public.commission_plan_on(v_seller, v_it.category_id, v_on), v_vol);
-        /* Spec 33: a refund decided under protection on this product, at most
-           the item, shared out over the product's items in this order. */
-        select coalesce(sum(coalesce(r.refunded, r.amount)), 0) into v_prf
-          from public.refunds r
-         where r.protection_id is not null and r.order_ref = v_o.order_ref and r.partner_id = v_seller
-           and r.product_id = v_it.product_id and r.state in ('approved', 'partial', 'refunded');
-        v_prf := greatest(least(v_prf - coalesce((v_alloc ->> v_it.product_id)::numeric, 0), v_orig), 0);
-        v_alloc := v_alloc || jsonb_build_object(v_it.product_id,
-                     coalesce((v_alloc ->> v_it.product_id)::numeric, 0) + v_prf);
-        v_comm := round(greatest(v_gross - round(v_prf / v_fx, 2), 0) * v_crate / 100, 2);
-        /* Never more than the line can bear; the rest goes to the next line. */
-        v_fees := least(v_fee_left, greatest(v_gross - v_comm, 0));
+        /* Spec 33: a refund decided under protection on this product is
+           relief from commission, on the line the refund is applied to
+           (apply_refund_to_settlement takes a product's first line), at most
+           its gross. */
+        v_prf := 0;
+        if v_it.line_id = (select min(s.line_id) from s15_scope s
+                            where s.seller = v_seller and s.product_id = v_it.product_id) then
+          select coalesce(sum(coalesce(r.refunded, r.amount)), 0) into v_prf
+            from public.refunds r
+           where r.protection_id is not null and r.order_ref = v_o.order_ref and r.partner_id = v_seller
+             and r.product_id = v_it.product_id and r.state in ('approved', 'partial', 'refunded');
+        end if;
+        v_rel := least(round(v_prf / v_fx, 2), v_gross);
+        v_comm := round((v_gross - v_rel) * v_crate / 100, 2);
+        /* Never more than the line can bear (what the seller keeps); the rest
+           goes to the next line. */
+        v_fees := least(v_fee_left, greatest(v_gross - v_rel - v_comm, 0));
         v_fee_left := v_fee_left - v_fees;
         v_fflat := least(v_flat_left, v_fees);
         v_flat_left := v_flat_left - v_fflat;
@@ -1202,14 +1249,15 @@ begin
           fx_as_of        = case when wi.v_hold is null then wi.v_fx_at end,
           written_at      = now(),
           tax_basis       = wi.v_basis,
-          protection_id   = wi.v_prot
+          protection_id   = wi.v_prot,
+          commission_relief = case when wi.v_hold is null then wi.v_rel else 0 end
          where l.order_item_id = v_it.item_id and l.held_reason is not null;
       else
         insert into public.settlement_lines
           (id, statement_id, partner_id, order_ref, product_id, product_name, category_id, quantity,
            gross, tax, commission_rate, commission, fees, fee_flat, refunds, net, occurred_on, sort_order,
            source, order_item_id, part_id, orig_currency, orig_gross, fx_rate, fx_as_of,
-           held_reason, held_for, late_from, written_at, tax_basis, protection_id)
+           held_reason, held_for, late_from, written_at, tax_basis, protection_id, commission_relief)
         values
           (v_it.line_id, null, case when v_hold is null then v_seller end, v_o.order_ref,
            v_it.product_id, v_it.product_name, v_it.category_id, v_it.quantity,
@@ -1224,7 +1272,8 @@ begin
            v_k, 'order', v_it.item_id, p_part, v_o.currency, v_orig,
            case when v_hold is null then v_fx end, case when v_hold is null then v_fx_at end,
            v_hold, case when v_hold is null then null else v_seller end,
-           case when v_hold is null then v_date.o_late_from end, now(), v_basis, v_prot);
+           case when v_hold is null then v_date.o_late_from end, now(), v_basis, v_prot,
+           case when v_hold is null then v_rel else 0 end);
       end if;
       /* Counted when inserted or released; a held line still held is not news. */
       if not v_exists or v_hold is null then
@@ -1259,6 +1308,125 @@ begin
 end $$;
 
 revoke all on function public.settlement_write_items(uuid, text, date, boolean) from public, anon, authenticated;
+
+/* `apply_category_plan_rates`, copied from 20261220100000 (the ledger gap,
+   its latest definition). Changed only: commission is charged on gross less
+   `commission_relief` (spec 33), so the run's repricing of a line part
+   refunded under buyer protection keeps commission on what the seller kept.
+   With no relief (every other line) the figures are as before. */
+create or replace function public.apply_category_plan_rates(p_partner text, p_from date, p_to date)
+returns integer language plpgsql security definer set search_path = public as $$
+<<ap>>
+declare
+  v_volume   numeric;
+  v_n        integer := 0;
+begin
+  select coalesce(sum(l.gross), 0) into v_volume
+    from public.settlement_lines l
+   where l.partner_id = p_partner
+     and l.occurred_on > (p_to - interval '12 months')::date and l.occurred_on <= p_to;
+
+  with priced as (
+    select l.id, public.commission_rate_on(g.plan_id, v_volume) as rate
+      from public.settlement_lines l
+      cross join lateral (
+        select q.plan_id, q.seeded
+          from public.partner_category_plans q
+         where q.partner_id = l.partner_id and q.category_id = l.category_id
+           and q.state in ('accepted', 'superseded')
+           and q.effective_from is not null and q.effective_from <= coalesce(l.late_from, l.occurred_on)
+           and (q.ended_at is null or coalesce(l.late_from, l.occurred_on) < q.ended_at)
+         order by q.effective_from desc, q.accepted_at desc nulls last
+         limit 1) g
+     where l.partner_id = p_partner and l.statement_id is null
+       and l.occurred_on between p_from and p_to
+       and l.source is distinct from 'tax_basis'
+       and not g.seeded
+  )
+  update public.settlement_lines l
+     set commission_rate = pr.rate,
+         commission = round(greatest(l.gross - l.commission_relief, 0) * pr.rate / 100, 2),
+         net = l.gross - round(greatest(l.gross - l.commission_relief, 0) * pr.rate / 100, 2) - l.fees - l.refunds
+    from priced pr
+   where l.id = pr.id and pr.rate is not null and l.commission_rate is distinct from pr.rate;
+  get diagnostics v_n = row_count;
+  return v_n;
+end $$;
+
+revoke all on function public.apply_category_plan_rates(text, date, date) from public, anon, authenticated;
+
+/* `settlement_line_retax_figures`, copied from 20261220100000 (its latest
+   definition). Changed only: the re-priced commission is on gross less
+   `commission_relief`. The relief is money the buyer got back, so it is not
+   rescaled with the gross; at most the gross is relieved. */
+create or replace function public.settlement_line_retax_figures(p_line text,
+  out o_basis text, out o_orig numeric, out o_gross numeric, out o_tax numeric,
+  out o_commission numeric, out o_fees numeric, out o_fee_flat numeric)
+language plpgsql stable security definer set search_path = public as $$
+<<srf>>
+declare
+  v_l     public.settlement_lines%rowtype;
+  v_price numeric;
+  v_qty   integer;
+  v_otax  numeric;
+  v_acct  text;
+  v_mrate numeric;
+  v_rt    numeric;
+  v_money record;
+begin
+  select * into v_l from public.settlement_lines l where l.id = p_line;
+  if not found then
+    raise exception 'There is no line %.', p_line;
+  end if;
+  o_basis := public.settlement_line_tax_basis(p_line);
+
+  if (o_basis = 'standard') = (v_l.tax_basis = 'standard') then
+    o_orig := v_l.orig_gross;
+    o_gross := v_l.gross;
+    o_tax := v_l.tax;
+    o_commission := v_l.commission;
+    o_fees := v_l.fees;
+    o_fee_flat := v_l.fee_flat;
+    return;
+  end if;
+
+  select i.price, i.quantity, o.tax_rate, o.account_id into v_price, v_qty, v_otax, v_acct
+    from public.order_items i join public.orders o on o.id = i.order_id
+   where i.id = v_l.order_item_id;
+  if v_price is null then
+    raise exception 'Line % names no order item, so it cannot be priced again.', p_line;
+  end if;
+  if v_l.fx_rate is null or v_l.fx_rate <= 0 then
+    raise exception 'Line % records no USD rate, so it cannot be priced again.', p_line;
+  end if;
+  select mk.tax_rate into v_mrate
+    from public.enterprise_accounts ea join public.markets mk on mk.code = ea.market
+   where ea.id = v_acct;
+  v_rt := coalesce(v_otax, v_mrate, 0);
+
+  if o_basis = 'standard' then
+    o_orig := round(v_price * v_qty, 2);
+  else
+    o_orig := round(v_price * v_qty / (1 + v_rt / 100.0), 2);
+  end if;
+  o_gross := round(o_orig / v_l.fx_rate, 2);
+  if o_basis = 'standard' then
+    select * into v_money from public.settlement_line_money(o_gross, v_otax, v_l.commission_rate, 0, 0);
+    o_tax := v_money.o_tax;
+  else
+    o_tax := 0;
+  end if;
+  o_commission := round(greatest(o_gross - v_l.commission_relief, 0) * v_l.commission_rate / 100, 2);
+  if v_l.gross <> 0 then
+    o_fees := v_l.fee_flat + round((v_l.fees - v_l.fee_flat) * o_gross / v_l.gross, 2);
+  else
+    o_fees := v_l.fees;
+  end if;
+  o_fees := least(o_fees, greatest(o_gross - o_commission, 0));
+  o_fee_flat := least(v_l.fee_flat, o_fees);
+end $$;
+
+revoke all on function public.settlement_line_retax_figures(text) from public, anon, authenticated;
 
 /* `drop_dead_held_lines`, copied from 20261216100000 (its latest definition).
    Changed only: the held lines of a protection refunded in full are dead too. */
@@ -1555,6 +1723,9 @@ declare
   v_e       jsonb;
   v_res     jsonb := null;
   v_dropped integer := 0;
+  v_outcome text := p_outcome;
+  v_full    boolean := true;
+  v_prod    record;
 begin
   if public.current_persona() is distinct from 'operator' then
     raise exception using errcode = '42501', message = 'Only the marketplace decides buyer protection.';
@@ -1601,6 +1772,9 @@ begin
           message = format('%s is more than the item cost (%s %s).', v_amt, v_cur, v_it.total);
       end if;
       v_total := v_total + v_amt;
+      if v_amt < v_it.total then
+        v_full := false;
+      end if;
     end loop;
     if exists (select 1 from jsonb_object_keys(v_given) k(item)
                 where not exists (select 1 from public.protection_items_of(p_id) x where x.item_id::text = k.item)) then
@@ -1608,6 +1782,26 @@ begin
     end if;
     if v_total <= 0 then
       raise exception using errcode = '22023', message = 'A part refund refunds something on at least one item.';
+    end if;
+    /* A product on more than one line: every refund on it lands on its first
+       line (apply_refund_to_settlement), so together they are at most that
+       line's cost, or the line would pay out less than nothing. */
+    for v_prod in
+      select x.product_id, max(x.product_name) as name,
+             sum(coalesce((v_given ->> x.item_id::text)::numeric, 0)) as given,
+             (array_agg(x.total order by 'SL-O-' || replace(x.item_id::text, '-', '')))[1] as first_total
+        from public.protection_items_of(p_id) x
+       group by x.product_id having count(*) > 1
+    loop
+      if v_prod.given > v_prod.first_total then
+        raise exception using errcode = '22023',
+          message = format('%s is on more than one line, and its refunds are taken from the first (%s %s). Refund at most that, or refund in full.',
+                           v_prod.name, v_cur, v_prod.first_total);
+      end if;
+    end loop;
+    /* Every item refunded in full is a refund in full: nothing was sold. */
+    if v_full then
+      v_outcome := 'refunded';
     end if;
   end if;
 
@@ -1618,10 +1812,10 @@ begin
   perform set_config('protection.deciding', 'on', true);
 
   /* The refund rows, in their own statements. */
-  if p_outcome in ('refunded', 'partial') then
+  if v_outcome in ('refunded', 'partial') then
     for v_it in select x.item_id, x.product_id, x.product_name, x.category_id, x.total
                   from public.protection_items_of(p_id) x loop
-      if p_outcome = 'refunded' then
+      if v_outcome = 'refunded' then
         v_amt := v_it.total;
       else
         v_amt := coalesce((v_given ->> v_it.item_id::text)::numeric, 0);
@@ -1645,14 +1839,14 @@ begin
   end if;
 
   update public.disputes d
-     set status = 'resolved', outcome = p_outcome, resolution = v_note, resolved_on = current_date
+     set status = 'resolved', outcome = v_outcome, resolution = v_note, resolved_on = current_date
    where d.id = v_dsp;
 
-  if p_outcome = 'refunded' then
+  if v_outcome = 'refunded' then
     update public.order_protection pr
        set state = 'refunded', decided_by = v_actor, note = v_note, updated_at = now()
      where pr.id = p_id;
-  elsif p_outcome = 'redelivered' then
+  elsif v_outcome = 'redelivered' then
     select * into v_terms from public.protection_terms_for(v_market);
     if v_kind = 'shipped' then
       v_days := v_terms.o_shipped;
@@ -1668,10 +1862,10 @@ begin
   perform set_config('protection.deciding', 'off', true);
 
   /* The lines and the money, in their own statements. */
-  if p_outcome in ('upheld_seller', 'partial') then
+  if v_outcome in ('upheld_seller', 'partial') then
     v_res := public.release_order_protection(p_id, 'decision', v_actor);
     update public.order_protection pr set note = v_note where pr.id = p_id;
-  elsif p_outcome = 'refunded' then
+  elsif v_outcome = 'refunded' then
     v_dropped := public.drop_dead_held_lines(v_part, v_order);
   elsif v_part is not null then
     perform public.settlement_try('part', v_part);
@@ -1680,7 +1874,7 @@ begin
   end if;
 
   perform public.notify_protection('protection.decided', p_id);
-  return jsonb_build_object('id', p_id, 'outcome', p_outcome, 'dispute_id', v_dsp, 'refunds', v_k,
+  return jsonb_build_object('id', p_id, 'outcome', v_outcome, 'dispute_id', v_dsp, 'refunds', v_k,
                             'dropped', v_dropped, 'written', coalesce(v_res -> 'written', '0'::jsonb));
 end dpd $$;
 
@@ -2018,7 +2212,8 @@ end kb $$;
    is signed in, so the order guards let a fixture through; it is rolled back
    with everything else. */
 create or replace function pg_temp.s33_order(
-  p_ref text, p_market text, p_currency text, p_user uuid, p_account text, p_pm text, p_lines jsonb)
+  p_ref text, p_market text, p_currency text, p_user uuid, p_account text, p_pm text, p_lines jsonb,
+  p_tax numeric default 0)
 returns uuid language plpgsql set search_path = public as $$
 <<mk>>
 declare
@@ -2037,7 +2232,7 @@ begin
      seller, vertical, failed, stage, user_id, account_id, currency, market, tax_rate)
   values
     (v_id, p_ref, 'placed', v_tot, v_tot, 0, 0, p_pm, now(), to_char(current_date, 'DD Mon YYYY'),
-     null, 'device', false, 0, p_user, p_account, p_currency, p_market, 0);
+     null, 'device', false, 0, p_user, p_account, p_currency, p_market, p_tax);
   for v_l in select x.value from jsonb_array_elements(p_lines) as x(value) loop
     select p.id, p.name, coalesce(p.seller, 'Aventa Telecom') as seller, p.partner_id, p.fulfil
       into v_p from public.products p where p.id = v_l ->> 'product';
@@ -2093,6 +2288,7 @@ declare
   v_prt4    text;
   v_dsp     text;
   v_line    record;
+  v_line2   record;
   v_last    date;
   v_item    uuid;
   v_rf      numeric;
@@ -2167,7 +2363,15 @@ begin
   end if;
   if exists (select 1 from public.notification_rules r where r.id like 'NR-PRT-%'
                 and not exists (select 1 from public.notification_templates t where t.rule_id = r.id)) then
-    raise exception 'a buyer protection rule has no template';
+    /* The seed leaves a template out on purpose when it would use a key the
+       operator retired: said, not raised. */
+    if exists (select 1 from public.notification_placeholders p where p.retired_at is not null) then
+      raise notice 'SPEC 33 SELF-CHECK: % buyer protection rules have no template because a placeholder they use is retired; write their wording on Notifications.',
+        (select count(*) from public.notification_rules r where r.id like 'NR-PRT-%'
+            and not exists (select 1 from public.notification_templates t where t.rule_id = r.id));
+    else
+      raise exception 'a buyer protection rule has no template';
+    end if;
   end if;
 
   /* ---- 20. the night ---- */
@@ -2278,7 +2482,10 @@ begin
     end if;
     select l.held_reason into v_txt from public.settlement_lines l where l.part_id = v_part;
     if v_txt not like 'Held under buyer protection until %' then
-      raise exception 'a protected line is held for "%"', v_txt;
+      /* A structural hold (no plan, terms or rate on the delivery date) wins
+         the text: live data, so the checks that need a payable line stop. */
+      raise notice 'SPEC 33 SELF-CHECK: the protected line is also held for "%" on live data, so the behaviour checks were skipped.', v_txt;
+      raise exception using errcode = 'ZZ999', message = 'structural hold';
     end if;
     update public.order_part pt set state = 'in transit' where pt.id = v_part;
     update public.order_part pt set state = 'delivered' where pt.id = v_part;
@@ -2376,6 +2583,10 @@ begin
     if exists (select 1 from public.settlement_line_faults f join public.order_part pt on f.id = 'part:' || pt.id
                 where pt.order_id = v_o and f.resolved_at is null) then
       raise notice 'SPEC 33 SELF-CHECK: writing the unprotected part recorded a fault on live data, so only "nothing opened" was checked.';
+      v_m := 1;
+    elsif v_m <> 1 and exists (select 1 from public.settlement_lines l join public.order_items i on i.id = l.order_item_id
+                                where i.order_id = v_o and l.held_reason is not null and l.protection_id is null) then
+      raise notice 'SPEC 33 SELF-CHECK: the unprotected line is held for a structural reason on live data, so only "nothing opened" was checked.';
       v_m := 1;
     end if;
     if v_n <> 0 or v_m <> 1 then
@@ -2636,6 +2847,43 @@ begin
       if public.settlement_line_unbalanced(v_line.id) is not null then
         raise exception 'a part-refunded line does not balance: %', public.settlement_line_unbalanced(v_line.id);
       end if;
+      if v_line.commission_relief <> v_rf or v_line.net < 0 then
+        raise exception 'a part-refunded line carries relief % (not %) and net %', v_line.commission_relief, v_rf, v_line.net;
+      end if;
+
+      /* ---- 12b. the run's repricing keeps commission on what was kept:
+               the line's rate is moved off its plan's, and the run's
+               apply_category_plan_rates prices it again ---- */
+      update public.settlement_lines l set commission_rate = l.commission_rate + 1 where l.id = v_line.id;
+      v_n := public.apply_category_plan_rates(v_seller, v_line.occurred_on, v_line.occurred_on);
+      select l.* into v_line2 from public.settlement_lines l where l.id = v_line.id;
+      if v_line2.commission_rate = v_line.commission_rate + 1 then
+        raise notice 'SPEC 33 SELF-CHECK: the line''s plan is seeded or not agreed on its date, so the run did not reprice it and 12b was skipped.';
+      elsif v_line2.commission <> round((v_line2.gross - v_line2.commission_relief) * v_line2.commission_rate / 100, 2)
+            or v_line2.net <> v_line2.gross - v_line2.commission - v_line2.fees - v_line2.refunds then
+        raise exception 'repricing a part-refunded line charged commission % on gross % with relief % (rate %)',
+          v_line2.commission, v_line2.gross, v_line2.commission_relief, v_line2.commission_rate;
+      elsif public.settlement_line_unbalanced(v_line.id) is not null then
+        raise exception 'a repriced part-refunded line does not balance: %', public.settlement_line_unbalanced(v_line.id);
+      end if;
+    end if;
+
+    /* ---- 12c. a part refund of every item in full is a refund in full ---- */
+    v_o := pg_temp.s33_order('ORD-ZZS33-17', v_mkt, v_cur, v_u, null, 'card',
+             jsonb_build_array(jsonb_build_object('product', v_ship.id, 'qty', 1, 'price', 100)));
+    update public.order_part pt set state = 'delivered', delivered_on = current_date where pt.order_id = v_o;
+    select pr.id, pr.part_id into v_prt4, v_part from public.order_protection pr where pr.order_id = v_o;
+    select i.id into v_item from public.order_items i where i.order_id = v_o;
+    perform set_config('request.jwt.claims', json_build_object('sub', v_u, 'role', 'authenticated')::text, true);
+    v_res := public.raise_protection_dispute(v_prt4, 'faulty', 'It does not switch on at all here');
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+    v_res := public.decide_protection_dispute(v_prt4, 'partial',
+               jsonb_build_array(jsonb_build_object('item', v_item, 'amount', 100)), 'All of it back.');
+    perform set_config('request.jwt.claims', null, true);
+    select count(*) into v_n from public.settlement_lines l where l.part_id = v_part;
+    if v_res ->> 'outcome' is distinct from 'refunded'
+       or (select pr.state from public.order_protection pr where pr.id = v_prt4) <> 'refunded' or v_n <> 0 then
+      raise exception 'a part refund of everything was not a refund in full (%; % lines)', v_res, v_n;
     end if;
 
     /* ---- 13. decide: send again ---- */
@@ -2724,6 +2972,34 @@ begin
       raise exception 'a released protection on a risk-held order wrote % lines (% still name it)', v_n, v_m;
     end if;
 
+    /* ---- 18b. refunded in full while risk-held: the hold lifted writes
+             nothing, and nothing posts ---- */
+    v_o := pg_temp.s33_order('ORD-ZZS33-18', v_mkt, v_cur, v_u, null, 'card',
+             jsonb_build_array(jsonb_build_object('product', v_ship.id, 'qty', 1, 'price', 85)));
+    update public.order_part pt set state = 'delivered', delivered_on = current_date where pt.order_id = v_o;
+    select pr.id, pr.part_id into v_prt4, v_part from public.order_protection pr where pr.order_id = v_o;
+    perform set_config('aventa.risk_decision', 'on', true);
+    update public.orders o set status = 'held' where o.id = v_o;
+    perform set_config('aventa.risk_decision', 'off', true);
+    perform set_config('request.jwt.claims', json_build_object('sub', v_u, 'role', 'authenticated')::text, true);
+    v_res := public.raise_protection_dispute(v_prt4, 'not-received', 'The parcel never came to my door');
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+    v_res := public.decide_protection_dispute(v_prt4, 'refunded', null, 'Lost in transit.');
+    perform set_config('request.jwt.claims', null, true);
+    perform set_config('aventa.risk_decision', 'on', true);
+    update public.orders o set status = 'delivered' where o.id = v_o;
+    perform set_config('aventa.risk_decision', 'off', true);
+    select count(*) into v_n from public.settlement_lines l where l.part_id = v_part;
+    select count(*) into v_m from public.gl_postings g where g.ref = 'ORD-ZZS33-18';
+    if v_n <> 0 or v_m <> 0 then
+      raise exception 'a refunded protection came back after its risk hold: % lines, % postings', v_n, v_m;
+    end if;
+    v_n := public.settlement_try('part', v_part);
+    select count(*) into v_m from public.settlement_lines l where l.part_id = v_part;
+    if v_m <> 0 then
+      raise exception 'writing a refunded protection''s part again wrote % lines', v_m;
+    end if;
+
     /* ---- 17. on account: funding on_account; release posts Dr 1100 / Cr
              2010 and no 1010 ---- */
     select a.id, a.market, a.currency into v_acc
@@ -2780,6 +3056,21 @@ begin
         if public.settlement_line_unbalanced(v_line.id) is not null then
           raise exception 'an on-account line does not balance: %', public.settlement_line_unbalanced(v_line.id);
         end if;
+      end if;
+
+      /* ---- 17b. a reverse-charge account: the protection, and the drawer's
+               item cost, are the untaxed price the invoice bills ---- */
+      update public.enterprise_accounts a set reverse_charge = true where a.id = v_acc.id;
+      v_o := pg_temp.s33_order('ORD-ZZS33-19', v_acc.market, v_acc.currency, v_bm, v_acc.id, 'on_account',
+               jsonb_build_array(jsonb_build_object('product', v_ship.id, 'qty', 1, 'price', 118)), 18);
+      update public.order_part pt set state = 'delivered', delivered_on = current_date where pt.order_id = v_o;
+      select pr.* into v_p from public.order_protection pr where pr.order_id = v_o;
+      if public.order_tax_basis('ORD-ZZS33-19') = 'standard' then
+        raise notice 'SPEC 33 SELF-CHECK: the account''s basis did not read as reverse charge, so 17b was skipped.';
+      elsif v_p.id is null or v_p.amount <> 100
+            or (select sum(x.total) from public.protection_items_of(v_p.id) x) <> 100 then
+        raise exception 'a reverse-charge protection holds % (items %), not the untaxed 100', v_p.amount,
+          (select sum(x.total) from public.protection_items_of(v_p.id) x);
       end if;
     end if;
 
@@ -2838,9 +3129,9 @@ begin
     select pr.id into v_prt4 from public.order_protection pr
      where pr.order_id = (select o.id from public.orders o where o.order_ref = 'ORD-ZZS33-11');
     begin
-      v_res := public.settle_to_date(current_date);
+      v_res := public.run_settlements_core(current_date, 'Spec 33 self-check', 'manual', v_seller);
     exception when others then
-      raise notice 'SPEC 33 SELF-CHECK: settle_to_date refused on live data (%), so the run check is only that nothing was settled.', sqlerrm;
+      raise notice 'SPEC 33 SELF-CHECK: the run refused % on live data (%), so the run check is only that nothing was settled.', v_seller, sqlerrm;
     end;
     select count(*) into v_n from public.settlement_lines l
      where l.protection_id = v_prt4 and (l.statement_id is not null or l.partner_id is not null);
@@ -2906,7 +3197,7 @@ begin
     (select count(*) from public.order_protection_terms t where t.enabled and (t.shipped_days > 0 or t.activated_days > 0));
 end chk $$;
 
-drop function if exists pg_temp.s33_order(text, text, text, uuid, text, text, jsonb);
+drop function if exists pg_temp.s33_order(text, text, text, uuid, text, text, jsonb, numeric);
 
 notify pgrst, 'reload schema';
 
