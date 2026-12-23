@@ -2699,6 +2699,21 @@ begin
 
       /* ---- 7. a quote, buyer side ---- */
       insert into public.profiles (id, persona, partner_id) values (v_uq, 'partner', v_live_ptr);
+      /* The routed seller's own listener. */
+      insert into public.api_applications (id, partner_id, account_id, owner_kind, name, description, contact_name,
+                                           contact_email, created_by)
+      values ('APP-ZZ34-L', v_live_ptr, null, 'partner', 'ZZ34 routed seller app', 'Spec 34 self-check', 'ZZ',
+              'zz@selfcheck.invalid', 'self-check');
+      insert into public.operator_api_subscriptions (id, api_id, application_id, version_id, consumer_name, partner_id, version,
+                                                     environment, scopes, volume, status, state, started_at, requested_at,
+                                                     rate_limit_per_min, quota_per_day, sort_order)
+      values ('SUB-ZZ34-LQ', 'AP-QUO', 'APP-ZZ34-L', 'AP-QUO@4.0.0', 'ZZ34', v_live_ptr, '4.0.0', 'sandbox',
+              array['quote:read'], 0, 'active', 'active', now(), now(), 60, 10000, 99349);
+      perform set_config('request.jwt.claims', v_svc, true);
+      v_res := public.tmf_bind_integration_user('APP-ZZ34-L', v_ul, 'partner');
+      perform set_config('request.jwt.claims', json_build_object('sub', v_ul, 'role', 'authenticated')::text, true);
+      v_res := public.tmf_register_hub('AP-QUO', 'sandbox', 'https://zz34.invalid/l', null, '{}', '{}'::jsonb);
+      v_hub_l := v_res ->> 'id';
       perform set_config('request.jwt.claims', json_build_object('sub', v_ua, 'role', 'authenticated')::text, true);
       perform set_config('aventa.pii_caps', '', true);
       v_q := public.raise_quote('ZZ34 quote', jsonb_build_array(jsonb_build_object('product_id', v_live, 'quantity', 2)), null, 'ZZ34 note');
