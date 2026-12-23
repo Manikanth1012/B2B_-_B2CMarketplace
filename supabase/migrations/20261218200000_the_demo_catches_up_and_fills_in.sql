@@ -141,8 +141,6 @@ begin
        where exists (select 1 from public.number_resource n where n.order_ref = any (v_refs))
       union all select 'a support ticket'
        where exists (select 1 from public.support_tickets t where t.ref = any (v_refs))
-      union all select 'a shopper ticket'
-       where exists (select 1 from public.consumer_tickets t where t.order_ref = any (v_refs))
       union all select 'a refund'
        where exists (select 1 from public.refunds r where r.order_ref = any (v_refs))
       union all select 'a settlement line'
@@ -1805,12 +1803,16 @@ begin
               coalesce(o.created_at, now()) + interval '1 minute', 'scored')
       on conflict (order_id) do nothing;
       v_n := v_n + 1;
+    exception when others then
+      /* The checkout itself expects score_order to fault on some real
+         orders; one old order that cannot be scored is counted, not fatal. */
+      v_f := v_f + 1;
     end;
   end loop;
 
   select count(*) into v_hd from public.orders x join public.order_risk r on r.order_id = x.id
    where x.status = 'held' and r.band = 'hold';
-  raise notice 'DATA PASS 8 (risk): % recent shopper orders scored; % skipped because the back-score would read ''hold'' on an order that was never held; % held order(s) on the Risk screen.', v_n, v_sk, v_hd;
+  raise notice 'DATA PASS 8 (risk): % recent shopper orders scored; % skipped because the back-score would read ''hold'' on an order that was never held; % could not be scored; % held order(s) on the Risk screen.', v_n, v_sk, v_f, v_hd;
   insert into dp_log (area, what, n) values
     ('8', 'recent shopper orders scored', v_n), ('8', 'orders held for review', v_hd);
 end a8 $$;

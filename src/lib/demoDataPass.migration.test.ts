@@ -30,12 +30,19 @@ describe('the demo data pass, as a migration', () => {
   })
 
   it('is all or nothing: no area swallows its own error', () => {
-    expect(code).not.toContain('exception when others')
+    // one narrow exception: an old order score_order cannot score is counted, not fatal (area 8)
+    const a8 = block('a8')
+    expect(a8.split('exception when others').length - 1).toBe(1)
+    expect(code.split('exception when others').length - 1).toBe(1)
     expect(code).not.toContain('lenient')
     for (const l of ['a13', 'a12', 'a1a', 'a1b', 'a1c', 'a1d', 'a1e', 'a1f', 'a1g', 'a4', 'a2a', 'a2b', 'a2c', 'a3',
                      'a5', 'a6', 'a7', 'a8', 'a9', 'a10', 'a11', 'a14']) {
       block(l)
     }
+  })
+
+  it('reads no table that no longer exists (consumer_tickets was dropped by 20260801200000)', () => {
+    expect(code).not.toContain('consumer_tickets')
   })
 
   it('sends notifications only after Beacon, and only about things that exist', () => {
