@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
-import { payableOf, owedFromEarlier, paidFromEarlier, heldOn, keptUnderMinimum, heldUntilLabel } from '../../lib/settlementCycle'
+import {
+  payableOf, owedFromEarlier, paidFromEarlier, heldOn, keptUnderMinimum, heldUntilLabel, carriedInLabel,
+} from '../../lib/settlementCycle'
 import { rateOn } from '../../lib/money'
 import { Pager, usePaging } from '../Pager'
 import { Wallet, Download, FileText, TriangleAlert as AlertTriangle } from 'lucide-react'
@@ -227,7 +229,7 @@ export function PartnerSettlement({ partnerId }: { partnerId: string }) {
                       statements raised after the cut-over; before it the
                       holdback went out with the statement that earned it. */}
                   {paidFromEarlier(current!) > 0 && (
-                    <Row label="Held back last period, paid with this statement"
+                    <Row label={carriedInLabel(keptUnderMinimum(current!) > 0)}
                          value={`plus ${book(paidFromEarlier(current!))}`} />
                   )}
                   {heldOn(current!) > 0 && (
@@ -626,11 +628,13 @@ function MyCycle({ partnerId, planName, fees }: {
                    label={`${d.statute} at ${d.rate}% of ${d.basis}`}
                    value={`− ${fmtIn(d.amount, 'USD')}`} />
             ))}
-            {accrual.held_back > 0 && (
-              <Row label={heldUntilLabel(accrual, terms)} value={`− ${fmtIn(accrual.held_back, 'USD')}`} />
+            {/* The hold the run will keep: never more than the period has. */}
+            {outcome.heldBackNow > 0 && (
+              <Row label={heldUntilLabel(accrual, terms)} value={`− ${fmtIn(outcome.heldBackNow, 'USD')}`} />
             )}
             {accrual.carried_in > 0 && (
-              <Row label="Held back last period, paid with this statement" value={`+ ${fmtIn(accrual.carried_in, 'USD')}`} />
+              <Row label={carriedInLabel(outcome.belowMinimum, "this period's statement")}
+                   value={`+ ${fmtIn(accrual.carried_in, 'USD')}`} />
             )}
             {/* A period that came out short carries what it owed: it comes off
                 this payout, and any remainder off the next. */}
@@ -660,7 +664,7 @@ function MyCycle({ partnerId, planName, fees }: {
             <Row
               label={outcome.belowMinimum ? 'Below the minimum payout, carried to next period' : 'Payable if it closed today'}
               value={outcome.belowMinimum
-                ? fmtIn(outcome.carriedOut, 'USD')
+                ? fmtIn(outcome.keptUnderMinimum, 'USD')
                 : fmtIn(afterWholesale.left, 'USD')} />
 
             {accrual.reserve_held > 0 && (

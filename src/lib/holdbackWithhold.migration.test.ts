@@ -118,6 +118,20 @@ describe('the holdback and the minimum payout, as a migration', () => {
     expect(code).toContain('the run stored % payouts below zero')
   })
 
+  it('fix round 1: 42501, no PII read, the reserve bound, the tiebreak', () => {
+    const c = fn('run_settlements_core')
+    expect(c).toContain("raise exception using errcode = '42501', message = 'only the marketplace runs settlement.'")
+    expect(fn('carry_shortfall')).toContain("errcode = '42501', message = 'only the marketplace carries a shortfall.'")
+    expect(fn('close_open_statements')).toContain("errcode = '42501', message = 'only the marketplace runs settlement.'")
+    expect(c).not.toContain('select * into pt')
+    expect(c).not.toContain('select * into bank')
+    expect(c).toContain('select p.id, p.name, p.status, p.plan_id, p.market into pt from public.partners p')
+    expect(c).toContain('select b.tax_residence, b.treaty_on_file into bank from public.partner_bank b')
+    expect(c).toContain('payable   := round(after_wht - greatest(held, 0) + carried, 2);')
+    expect(fn('settlement_carry_in')).toContain('order by s.period_end desc, s.id desc')
+    expect(code).toMatch(/order by s\.period_end desc, s\.id desc\s+limit 1\), 0::numeric\) as carried_in/)
+  })
+
   it('keeps to the house rules', () => {
     expect(code).not.toMatch(/=\s*any\s*\(\(select/)
     expect(code).not.toMatch(/for\s+\w+\.\w+\s+in/)

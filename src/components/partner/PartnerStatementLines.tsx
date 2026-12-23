@@ -127,7 +127,7 @@ export function PartnerStatementLines({ partnerId }: { partnerId: string }) {
                 {Number(statement.withholding) > 0 ? `, less $${fmtMoney(Number(statement.withholding))} withheld at source` : ''}
                 {' '}= ${fmtMoney(Number(statement.net))} for the period
                 {owedFromEarlier(statement) > 0 ? `, less $${fmtMoney(owedFromEarlier(statement))} owed from earlier periods` : ''}
-                {paidFromEarlier(statement) > 0 ? `, plus $${fmtMoney(paidFromEarlier(statement))} held back last period` : ''}
+                {paidFromEarlier(statement) > 0 ? `, plus $${fmtMoney(paidFromEarlier(statement))} carried in from last period (held back or under the minimum)` : ''}
                 {heldOn(statement) > 0 ? `, less $${fmtMoney(heldOn(statement))} held back until the next statement` : ''}
                 {keptUnderMinimum(statement) > 0 ? `, less $${fmtMoney(keptUnderMinimum(statement))} below the minimum payout, carried to next period` : ''}
                 ; <strong>${fmtMoney(payableOf(statement))}</strong> payable to you.

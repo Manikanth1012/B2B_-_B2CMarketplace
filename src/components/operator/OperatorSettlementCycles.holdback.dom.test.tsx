@@ -45,7 +45,7 @@ describe('SettlementCycles, accruing with the holdback and the minimum enforced'
     data.book = { terms: [terms({})], due: [], accruing: [accruing({ carried_in: 50 })], runs: [] }
     render(<SettlementCycles />)
     const row = (await screen.findByText('Nimbus')).closest('tr')!
-    expect(within(row).getByText('held back until 2027-01-31')).toBeTruthy()
+    expect(within(row).getByText('Held back until 2027-01-31')).toBeTruthy()
     // 900 + 50 carried in − 200 held back.
     expect(within(row).getByText('USD 750.00')).toBeTruthy()
   })

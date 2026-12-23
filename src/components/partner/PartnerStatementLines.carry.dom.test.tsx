@@ -38,7 +38,7 @@ describe('PartnerStatementLines, the holdback and the minimum', () => {
     render(<PartnerStatementLines partnerId="PTR-1001" />)
     expect(await screen.findByText(/reconciles\./)).toBeTruthy()
     const text = document.body.textContent ?? ''
-    expect(text).toMatch(/plus \$50\.00 held back last period/)
+    expect(text).toMatch(/plus \$50\.00 carried in from last period \(held back or under the minimum\)/)
     expect(text).toMatch(/less \$200\.00 held back until the next statement/)
     expect(text).toMatch(/\$750\.00 payable to you/)
     expect(text).not.toMatch(/below the minimum payout/)

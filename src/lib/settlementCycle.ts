@@ -204,6 +204,11 @@ export interface Outcome {
      made — the difference between "you earned nothing" and "you earned $4 and
      it costs more than that to send". */
   belowMinimum: boolean
+  /* The holdback actually kept back (never more than the period had), and
+     what was kept because it was under the minimum. `carriedOut` is the two
+     together, or a debt. */
+  heldBackNow: number
+  keptUnderMinimum: number
   why: string | null
 }
 
@@ -291,6 +296,8 @@ export function settle(
       payable: 0,
       carriedOut: leg.carriedOut,
       belowMinimum: true,
+      heldBackNow: leg.held,
+      keptUnderMinimum: leg.keptUnderMinimum,
       why: `Below the minimum payout, carried to next period — ${round2(leg.keptUnderMinimum * fx).toFixed(2)} ${terms.payout_currency} is under the ${terms.minimum_payout.toFixed(2)} ${terms.payout_currency} minimum${terms.contract_ref ? ` agreed in ${terms.contract_ref}` : ''}.`,
     }
   }
@@ -300,6 +307,8 @@ export function settle(
     payable: leg.payable,
     carriedOut: leg.carriedOut,
     belowMinimum: false,
+    heldBackNow: leg.held,
+    keptUnderMinimum: 0,
     why: reasonFor({ held: leg.held, reserve, terms }),
   }
 }
@@ -441,7 +450,7 @@ export function projectPayout(
   /* The reserve is measured against what the period would otherwise pay, so it
      is computed on that figure rather than on `net` — the same order the run
      applies it in. */
-  const room = round2(accruing.net - totalOf(deductions) - accruing.held_back + accruing.carried_in)
+  const room = round2(accruing.net - totalOf(deductions) - Math.max(accruing.held_back, 0) + accruing.carried_in)
   const reserve = reserveOn({
     gross: accruing.gross,
     room,
@@ -609,6 +618,15 @@ export function heldOn(s: LegFields): number {
 export function heldUntilLabel(s: { period_end?: string | null }, terms: Terms | null): string {
   const until = terms && s.period_end ? nextClose(terms, s.period_end) : null
   return until ? `Held back until ${until}` : 'Held back until the next statement'
+}
+
+/** The label for money carried in from the period before: a holdback or a
+    sum under the minimum. Paid with this statement only when this one is not
+    itself under the minimum (then it is carried again). */
+export function carriedInLabel(stillUnderMinimum: boolean, which = 'this statement'): string {
+  return stillUnderMinimum
+    ? 'Carried in from last period (held back or under the minimum), carried again'
+    : `Carried in from last period (held back or under the minimum), paid with ${which}`
 }
 
 /** What this statement kept back because it was under the minimum payout. */

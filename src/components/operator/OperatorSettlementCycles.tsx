@@ -9,7 +9,7 @@ import { Callout } from '../OnboardingJourney'
 import { useMarket } from '../../lib/MarketContext'
 import {
   FREQUENCY_LABEL, cycleLine, holdLine, minimumLine,
-  termsProblem, termsWarnings, periodLabel, payoutLeg, nextClose,
+  termsProblem, termsWarnings, periodLabel, payoutLeg, heldUntilLabel,
 } from '../../lib/settlementCycle'
 import { rateOn } from '../../lib/money'
 import type { Terms, Frequency, Align } from '../../lib/settlementCycle'
@@ -149,8 +149,7 @@ function AccruingCard({ rows, terms }: { rows: AccruingRow[]; terms: Terms[] }) 
             net: r.net, carriedIn: r.carried_in, heldBack: r.held_back, fx, minimum: r.minimum_payout,
           })
           const stuck = leg.keptUnderMinimum > 0
-          const t = terms.find(x => x.partner_id === r.partner_id)
-          const heldUntil = t ? nextClose(t, r.period_end) : null
+          const t = terms.find(x => x.partner_id === r.partner_id) ?? null
           return (
             <tr key={r.partner_id}>
               <Td kind="text"><span className="c-td__clamp" style={{ WebkitLineClamp: 2 }} title={r.partner_name}>{r.partner_name}</span></Td>
@@ -170,7 +169,7 @@ function AccruingCard({ rows, terms }: { rows: AccruingRow[]; terms: Terms[] }) 
                   ? <span style={{ color: 'var(--warning)' }}>{fmtIn(leg.held, 'USD')}</span>
                   : <span className="c-sub">—</span>}
                 {leg.held > 0 && (
-                  <div className="c-sub">held back until {heldUntil ?? 'the next statement'}</div>
+                  <div className="c-sub">{heldUntilLabel(r, t)}</div>
                 )}
                 {r.hold_days > 0 && r.held_back === 0 && (
                   <div className="c-sub">
