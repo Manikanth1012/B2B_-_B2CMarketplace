@@ -927,9 +927,12 @@ declare
   v_left integer := 0;
 begin
   update public.order_part pt
-     set despatched_on = coalesce(pt.despatched_on, least(o.created_at::date + 1, current_date)),
+     set despatched_on = coalesce(pt.despatched_on,
+                                  least(o.created_at::date + 1, current_date, coalesce(pt.delivered_on, current_date))),
          delivered_on  = case when pt.state in ('delivered', 'refunded')
-                              then coalesce(pt.delivered_on, least(o.created_at::date + 3, current_date))
+                              then coalesce(pt.delivered_on,
+                                            greatest(least(o.created_at::date + 3, current_date),
+                                                     coalesce(pt.despatched_on, least(o.created_at::date + 1, current_date))))
                               else pt.delivered_on end,
          carrier       = coalesce(pt.carrier,
                            case o.market when 'IN' then 'BlueDart' when 'KE' then 'G4S Courier' else 'Aramex' end),
@@ -947,22 +950,14 @@ begin
      and o.status is not distinct from public.order_state_from_parts(o.id);
   get diagnostics v_ship = row_count;
 
-  update public.order_part pt
-     set delivered_on = least(o.created_at::date, current_date)
-    from public.orders o
-   where o.id = pt.order_id
-     and pt.kind <> 'shipped'
-     and pt.state in ('active', 'delivered')
-     and pt.delivered_on is null
-     and o.created_at is not null
-     and o.status not in ('held', 'cancelled', 'awaiting_payment')
-     and o.status is not distinct from public.order_state_from_parts(o.id);
-  get diagnostics v_act = row_count;
+  /* An activated part (an eSIM, a plan) carries no dates at all: only a
+     parcel has carriage (order_part_carriage_is_for_parcels). */
+  v_act := 0;
 
   select count(*) into v_left from public.order_part pt
-   where pt.state in ('in transit', 'delivered', 'active') and pt.despatched_on is null and pt.delivered_on is null;
+   where pt.kind = 'shipped' and pt.state in ('in transit', 'delivered') and pt.despatched_on is null and pt.delivered_on is null;
 
-  raise notice 'DATA PASS 4 (order parts): % parcels dated with carrier and tracking, % activations dated; % parts that went somewhere still undated (their order does not read what its parts say).',
+  raise notice 'DATA PASS 4 (order parts): % parcels dated with carrier and tracking (% activations: they carry no dates by design); % parcels that went somewhere still undated (their order does not read what its parts say).',
     v_ship, v_act, v_left;
   insert into dp_log (area, what, n) values
     ('4', 'shipped parts dated with carrier and tracking', v_ship),
