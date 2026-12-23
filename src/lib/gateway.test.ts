@@ -583,3 +583,23 @@ describe('isFinanced', () => {
     expect(isFinanced(emi)).toBe(true)
   })
 })
+
+/* Spec 36: the device plan goes through the same financed-method rules, and
+   its own page (the financing step) asks for nothing here. */
+describe('device_plan', () => {
+  const plan = method({
+    id: 'device_plan', label: 'Device plan: pay monthly', kind: 'financing', financed: true,
+    tenures: [3, 6, 12, 24], credit_note: 'The lender is the financier.', one_off_only: true,
+  })
+  it('is refused for a recurring basket, under the floor and over the ceiling, like the other financed methods', () => {
+    expect(financingProblem(plan, 10000, { min: 5000, max: 200000 }, { recurring: true })).toMatch(/subscription cannot be spread/)
+    expect(financingProblem(plan, 4000, { min: 5000, max: 200000 }, { recurring: false }, n => String(n))).toBe('Device plan: pay monthly starts at 5000. This basket is under that.')
+    expect(financingProblem(plan, 250000, { min: 5000, max: 200000 }, { recurring: false }, n => String(n))).toBe('Device plan: pay monthly goes up to 200000. This basket is over that.')
+    expect(financingProblem(plan, 10000, { min: 5000, max: 200000 })).toBeNull()
+  })
+  it('asks for nothing on the simulated page and never claims a card', () => {
+    expect(fieldsFor(plan, null)).toEqual([])
+    expect(validateFields(plan, {})).toEqual({ ok: true })
+    expect(instrumentLabel(plan, {}, null)).toBe('a device plan with the financier')
+  })
+})

@@ -35,6 +35,7 @@ export type OperatorView =
   | 'op-reviews'
   | 'op-feedback'
   | 'op-wallets'
+  | 'op-financing'
   | 'op-refunds'
   | 'op-rewards'
   | 'op-ledger'

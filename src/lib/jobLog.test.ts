@@ -142,18 +142,23 @@ describe('filterNights', () => {
   ]
   const all = { from: '', to: '', job: 'all', status: 'all' as const }
 
-  it('lists the thirteen jobs run_nightly runs, reminders first, tax-rules then usage before invoices', () => {
-    expect(JOB_NAMES).toHaveLength(13)
+  it('lists the fourteen jobs run_nightly runs, reminders first, tax-rules then usage before invoices, financing before settlements', () => {
+    expect(JOB_NAMES).toHaveLength(14)
     expect(JOB_NAMES[0]).toBe('reminders')
     expect(JOB_NAMES[1]).toBe('agreements')
     expect(JOB_NAMES.indexOf('tax-rules')).toBe(JOB_NAMES.indexOf('usage') - 1)
     expect(JOB_NAMES.indexOf('usage')).toBe(JOB_NAMES.indexOf('invoices') - 1)
-    expect(JOB_NAMES[12]).toBe('settlements')
+    expect(JOB_NAMES[13]).toBe('settlements')
+    expect(JOB_NAMES.indexOf('financing')).toBe(JOB_NAMES.indexOf('settlements') - 1)
   })
   it('usage', () => {
     expect(summarise('usage', { rated: 2, restated: 0, adjustments: 1, skipped: [] })).toBe('2 meters rated, 1 adjustment')
     expect(summarise('usage', { rated: 0, restated: 0, adjustments: 0, skipped: [] })).toBe('Nothing to rate')
     expect(summarise('usage', { rated: 1, adjustments: 0, skipped: [{ reason: 'x' }] })).toBe('1 meter rated, 0 adjustments, 1 could not be rated')
+  })
+  it('financing', () => {
+    expect(summarise('financing', { expired: 2, dropped: 0, payouts: 1, late: 0, purged: 0, failed: 0 })).toBe('2 applications expired, 1 payout recorded')
+    expect(summarise('financing', { expired: 0, dropped: 0, payouts: 0, late: 0, failed: 0 })).toBe('Nothing to expire or record')
   })
   it('tax-rules', () => {
     expect(summarise('tax-rules', { applied: 2 })).toBe('2 rule changes applied')

@@ -31,6 +31,11 @@ import { StockFlag } from './StockFlag'
 import { heldRefs } from '../lib/riskRepo'
 import { HELD_FOR_BUYER } from '../lib/risk'
 import { lineFlag, blockedSentence, stockBlock } from '../lib/baskets'
+import { devicePlanProblem as devicePlanFor, termsFor } from '../lib/financing'
+import type { RateCardRow, Prescreen } from '../lib/financing'
+import { loadRateCard, prescreen as runPrescreen } from '../lib/financingRepo'
+import { DevicePlanChoice } from './consumer/DevicePlanChoice'
+import { FinancingGateway } from './consumer/FinancingGateway'
 
 /* One icon per rail, so the list reads at a glance rather than as six identical
    rows of text. */
@@ -44,7 +49,7 @@ function MethodIcon({ kind }: { kind: MethodKind }) {
     /* Financing gets its own mark. On a row that reads "from ₹2,708/mo", a
        credit-card icon says the money leaves today, which is the one thing
        these two do not do. */
-    : kind === 'emi' || kind === 'bnpl' ? CalendarClock
+    : kind === 'emi' || kind === 'bnpl' || kind === 'financing' ? CalendarClock
     : Building2
   return <Icon size={20} />
 }
@@ -104,6 +109,13 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
   const [chosen, setChosen] = useState<string | null>(null)
 
   useEffect(() => { void loadPaymentCatalogue().then(setCatalogue) }, [])
+
+  /* Device plans (spec 36): the rate card for this market, the pre-screen
+     for this shopper and basket, and the term chosen. Before the migration
+     the rate card does not answer and no device plan is offered. */
+  const [rateCard, setRateCard] = useState<RateCardRow[] | null>(null)
+  const [screened, setScreened] = useState<Prescreen | null>(null)
+  const [planTerm, setPlanTerm] = useState<string | null>(null)
 
   useEffect(() => {
     void piiSource('consumer_addresses').then(src => supabase.from(src).select('*')).then(({ data }) => {
@@ -178,7 +190,27 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
      instalment on a twelve-month plan arrives with the second month's
      subscription charge, and the customer is now paying two of everything. */
   const recurring = cartItems.some(i => (i.product?.model ?? 'oneoff') !== 'oneoff')
-  const handoff = canHandOff({ amount: total, method, offers, recurring, fmt })
+  const financingOffered = offers.some(o => o.method.kind === 'financing')
+  useEffect(() => {
+    if (!marketCode || !financingOffered) return
+    let live = true
+    void loadRateCard(marketCode).then(r => { if (live) setRateCard(r.rows) })
+    void supabase.auth.getUser().then(({ data }) => runPrescreen(data.user?.id ?? null, total, marketCode))
+      .then(p => { if (live) setScreened(p) })
+    return () => { live = false }
+  }, [marketCode, financingOffered, total])
+  const deviceTerms = termsFor(total, rateCard ?? [])
+  /* Why a device plan cannot be chosen for this basket, or null. */
+  const planLines = cartItems.map(i => ({ category_id: i.product?.category_id, model: i.product?.model }))
+  const devicePlanProblem = (): string | null =>
+    devicePlanFor({ lines: planLines, rateCard, amount: total, screened })
+  const chosenTerm = deviceTerms.find(t => t.id === planTerm) ?? null
+  const baseHandoff = canHandOff({ amount: total, method, offers, recurring, fmt })
+  const handoff = method?.kind === 'financing'
+    ? (devicePlanProblem() ? { ok: false as const, reason: devicePlanProblem()! }
+      : !chosenTerm ? { ok: false as const, reason: 'Choose a term for the device plan.' }
+      : baseHandoff.ok ? { ok: true as const, note: `You will be asked to consent to what is sent to ${chosenTerm.provider}, who decides your application.` } : baseHandoff)
+    : baseHandoff
 
   /* Everything or nothing. A basket that produced one order and then failed on
      the second would leave the shopper charged for half a purchase with no way
@@ -371,6 +403,12 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
   /* Away at the provider. Rendered before the guards below because the basket
      is still full at this point and the shopper is mid-payment — dropping them
      back onto the empty-basket screen would be the worst possible moment. */
+  if (away && away.method.kind === 'financing' && chosenTerm) {
+    return (
+      <FinancingGateway attempt={away.attempt} term={chosenTerm} money={fmt} onSettled={settled} />
+    )
+  }
+
   if (away) {
     return (
       <PaymentGateway
@@ -512,9 +550,11 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
                          The limits come from the market row, so a ₹30,000
                          carrier-billing cap is not also read as AED 30,000. */
                       const credit = financingProblem(m, total, { min: min_amount, max: max_amount }, { recurring }, fmt)
+                        ?? (m.kind === 'financing' ? devicePlanProblem() : null)
                       const tooBig = max_amount != null && total > max_amount
                       const off = credit != null || tooBig
-                      const months = longestTenure(m)
+                      /* A device plan's monthly figure is its rate card's, shown per term below. */
+                      const months = m.kind === 'financing' ? null : longestTenure(m)
                       const each = months ? instalmentOf(total, months) : null
                       return (
                         <button
@@ -550,7 +590,7 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
                             </div>
                             {/* Whose money it is, before they pick it rather
                                 than after they are on somebody else's page. */}
-                            {!off && isFinanced(m) && (
+                            {!off && isFinanced(m) && m.kind !== 'financing' && (
                               <div className="co-indicative">
                                 Indicative — {who} sets the plan and states any interest before you confirm. You repay them, not Aventa.
                               </div>
@@ -561,6 +601,13 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
                       )
                     })}
                   </div>
+                )}
+
+                {/* The device plan's terms, with every figure up front (spec 36).
+                    Outside the option row, which is a button. */}
+                {method?.kind === 'financing' && (
+                  <DevicePlanChoice lines={planLines} rateCard={rateCard} amount={total} screened={screened}
+                    fmt={fmt} chosen={planTerm} onChoose={setPlanTerm} />
                 )}
 
                 {/* What is about to happen, before it happens. A shopper thrown

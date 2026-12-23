@@ -64,10 +64,10 @@ export function nights(rows: JobLogRow[]): Night[] {
     })
 }
 
-/** The thirteen jobs run_nightly runs, in order, by the names the log carries. */
+/** The fourteen jobs run_nightly runs, in order, by the names the log carries. `financing` (spec 36) runs just before `settlements`. */
 export const JOB_NAMES = [
   'reminders', 'agreements', 'enterprise subscriptions', 'subscriptions', 'documents', 'payments',
-  'bundle selections', 'baskets', 'tax-rules', 'usage', 'invoices', 'risk', 'settlements',
+  'bundle selections', 'baskets', 'tax-rules', 'usage', 'invoices', 'risk', 'financing', 'settlements',
 ] as const
 
 export interface JobFilters {
@@ -175,6 +175,15 @@ export function summarise(job: string, result: unknown): string {
       ]
       return join(parts, 'No partners settled')
     }
+    case 'financing':
+      /* run_financing (spec 36): {expired, dropped, payouts, late, purged, failed}. */
+      return join([
+        c('expired', n => `${plural(n, 'application')} expired`),
+        c('payouts', n => `${plural(n, 'payout')} recorded`),
+        c('dropped', n => `${plural(n, 'call')} dropped`),
+        c('late', n => `${plural(n, 'plan')} late for funding`),
+        c('failed', n => `${plural(n, 'fault')}`),
+      ], 'Nothing to expire or record')
     case 'payments': {
       const n = count(o, 'expired')
       return n === null ? 'Done' : n === 0 ? 'No stale payments' : `${plural(n, 'stale payment')} expired`

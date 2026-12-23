@@ -269,7 +269,9 @@ function TopUpDialog({ my, money, methods: saved, onClose, onDone }: {
   const marketCode = my.wallet
     ? marketForWallet(my.wallet.currency, book.accepted, market?.code ?? null)
     : null
-  const offers = catalogue && marketCode ? offersIn(marketCode, catalogue.methods, catalogue.links) : []
+  /* A device plan pays for a basket of devices, never a wallet (spec 36). */
+  const offers = (catalogue && marketCode ? offersIn(marketCode, catalogue.methods, catalogue.links) : [])
+    .filter(o => o.method.kind !== 'financing')
   const method = offers.find(o => o.method.id === chosen)?.method ?? null
   const provider = offers.find(o => o.method.id === chosen)?.provider ?? null
   const cards = method ? savedFor(method, saved, isExpired) : []

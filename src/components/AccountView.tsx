@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useId, Children, cloneElement, isValidElement } from 'react'
-import { User, Bell, History, Users, RotateCcw, Check, Plus, CircleAlert as AlertCircle, Info, Shield, Wallet, Star, Phone, Mail, MapPin, CreditCard, Clock, ChevronRight, Lock, Trash2, FileText, LifeBuoy, MessageSquare, Send, Download, Globe, Eye, FolderOpen, KeyRound, ShieldCheck, Cake } from 'lucide-react'
+import { User, Bell, History, Users, RotateCcw, Check, Plus, CircleAlert as AlertCircle, Info, Shield, Wallet, Star, Phone, Mail, MapPin, CreditCard, Clock, ChevronRight, Lock, Trash2, FileText, LifeBuoy, CalendarClock, MessageSquare, Send, Download, Globe, Eye, FolderOpen, KeyRound, ShieldCheck, Cake } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { piiSource } from '../lib/piiRepo'
 import { changePassword, currentEmail, SignInError } from '../lib/authRepo'
@@ -13,6 +13,7 @@ import { PrivacyCard } from './PrivacyCard'
 import { NotificationPreferencesView } from './NotificationPreferencesView'
 import { AddressBookCard } from './AddressBookCard'
 import { MyNumberCard } from './MyNumberCard'
+import { FinancingPlans } from './consumer/FinancingPlans'
 import { validateDob, dobLine, sourceLine, ADULT } from '../lib/dob'
 import type { DobSource } from '../lib/dob'
 import { StockWatchCard } from './StockWatchCard'
@@ -50,10 +51,10 @@ import { loadRequesterSla } from '../lib/ticketSlaRepo'
 import type { RequesterSla } from '../lib/ticketSlaRepo'
 import { TicketDueLines } from './TicketDueLines'
 
-type Tab = 'profile' | 'security' | 'notifications' | 'activity' | 'household' | 'wallet' | 'refunds' | 'bills' | 'support'
+type Tab = 'profile' | 'security' | 'notifications' | 'activity' | 'household' | 'wallet' | 'plans' | 'refunds' | 'bills' | 'support'
 
 function isTab(v: string): v is Tab {
-  return ['profile', 'security', 'notifications', 'activity', 'household', 'wallet', 'refunds', 'bills', 'support'].includes(v)
+  return ['profile', 'security', 'notifications', 'activity', 'household', 'wallet', 'plans', 'refunds', 'bills', 'support'].includes(v)
 }
 
 
@@ -145,6 +146,8 @@ export function AccountView({ initialTab, onWatchesChanged }: {
     { id: 'activity', label: 'Account activity', icon: History },
     { id: 'household', label: 'Household', icon: Users },
     { id: 'wallet', label: 'Wallet', icon: Wallet },
+    /* Device plans (spec 36), as the financier reports them. */
+    { id: 'plans', label: 'Plans', icon: CalendarClock },
     { id: 'refunds', label: 'Refunds', icon: RotateCcw },
     { id: 'bills', label: 'Bills', icon: FileText },
     { id: 'support', label: 'Help & Support', icon: LifeBuoy },
@@ -182,6 +185,7 @@ export function AccountView({ initialTab, onWatchesChanged }: {
         {tab === 'activity' && <ActivityTab log={auditLog} />}
         {tab === 'household' && <HouseholdTab members={household} currency={profile.currency} showToast={showToast} />}
         {tab === 'wallet' && <WalletTab />}
+        {tab === 'plans' && <FinancingPlans />}
         {tab === 'refunds' && <RefundsTab book={refundBook} onChanged={loadData} showToast={showToast} />}
         {tab === 'bills' && <BillsTab bills={bills} showToast={showToast} />}
         {tab === 'support' && <SupportTab tickets={tickets} showToast={showToast} />}

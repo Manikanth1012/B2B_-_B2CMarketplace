@@ -72,6 +72,9 @@ const NAV_SECTIONS: { label: string; items: NavItem[] }[] = [
       /* Spec 32: metered usage, beside collections. */
       { id: 'op-usage', label: 'Usage', icon: <Gauge size={18} /> },
       { id: 'op-wallets', label: 'Wallets', icon: <WalletIcon size={18} /> },
+      /* Device plans through third-party financiers (spec 36): the financier
+         lends; this is the integration and the reconciliation. */
+      { id: 'op-financing', label: 'Financing', icon: <CalendarClock size={18} /> },
       /* Beside revenue share rather than beside billing: a note is what the
          marketplace pays a seller outside the commission model, and the two are
          read together when somebody is asking why a payout moved. */

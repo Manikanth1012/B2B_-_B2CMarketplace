@@ -256,6 +256,8 @@ function declineFor(kind: PaymentMethod['kind']): string {
        wrong phone number — and to try the same card again. */
     case 'emi':
       return 'Your bank did not offer an instalment plan on this card. It may not be a credit card, or the available limit is short of the purchase. The card may still work as an ordinary payment.'
+    case 'financing':
+      return 'The financier did not approve this plan. The decision was theirs, not Aventa’s; you can still pay another way.'
     case 'bnpl':
       return 'The provider did not approve this plan. That decision is theirs and they can tell you why; it says nothing about your card or your Aventa account.'
   }
