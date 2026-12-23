@@ -1605,11 +1605,16 @@ begin
     end if;
     if v_p.refunded_total > 0 then
       v_q := public.financing_quote_for(v_base, v_p.term_months, v_fp.interest_rate_pct, v_p.upfront_fee, v_p.monthly_fee);
+      /* The re-quote's own APR (a fixed fee weighs more on a smaller
+         price), and the payment shows the monthly amount the plan starts at. */
       update public.financing_plans p
          set principal = mp.v_base, refunded_total = 0,
              monthly_amount = (mp.v_q ->> 'monthly')::numeric,
+             apr_pct = (mp.v_q ->> 'apr')::numeric,
              total_payable = greatest((mp.v_q ->> 'total_payable')::numeric, mp.v_base)
        where p.id = v_p.id;
+      update public.payment_attempts pa set instalment = (mp.v_q ->> 'monthly')::numeric
+       where pa.id = v_a.attempt_id and pa.state = 'succeeded';
       select * into v_p from public.financing_plans p where p.id = p_plan;
     end if;
     update public.financing_plans p
@@ -3558,6 +3563,16 @@ begin
     if not found or v_p.state = 'cancelled' then
       return null;
     end if;
+    /* An order of the basket cancelled before delivery was already sent to
+       the financier as `OC:<order>` (financing_on_order_status); the refund
+       rows written for it afterwards (decide_held_order) are the same money,
+       so they are not counted again. */
+    if v_p.activated_on is null
+       and exists (select 1 from public.orders o where o.order_ref = new.order_ref and o.status = 'cancelled')
+       and exists (select 1 from public.financing_outbox ob
+                    where ob.application_id = v_a.id and ob.kind = 'refund' and ob.refund_ref = 'OC:' || new.order_ref) then
+      return null;
+    end if;
     if new.state = 'approved' then
       v_want := new.amount;
     elsif new.state in ('partial', 'refunded') then
@@ -3969,6 +3984,11 @@ begin
   v_r := public.run_financing(p_as_of);
   return v_r;
 exception when others then
+  /* A syntax, name or constraint fault (class 42 or 23) is a defect of
+     run_financing itself, whose per-row work catches live-data faults: raise. */
+  if left(sqlstate, 2) in ('42', '23') then
+    raise;
+  end if;
   raise notice 'SPEC 36 SELF-CHECK: run_financing failed on live data (% %), so this case did not run.', sqlerrm, sqlstate;
   raise exception using errcode = 'ZZ999', message = 'live fault';
 end zn $$;
@@ -3982,6 +4002,11 @@ begin
   v_n := public.expire_stale_payments();
   return v_n;
 exception when others then
+  /* A syntax or name fault (class 42) is a defect of this migration's copy:
+     raise. A constraint or guard refusing to delete a live basket is live data. */
+  if left(sqlstate, 2) = '42' then
+    raise;
+  end if;
   raise notice 'SPEC 36 SELF-CHECK: expire_stale_payments failed on live data (% %), so this case did not run.', sqlerrm, sqlstate;
   raise exception using errcode = 'ZZ999', message = 'live fault';
 end ze $$;
@@ -4267,8 +4292,12 @@ begin
     /* C started at the reduced price, and its early payout posted on activation. */
     if not exists (select 1 from public.financing_plans p
                     where p.application_id = v_app3 and p.principal = 39900 and p.refunded_total = 0
-                      and p.monthly_amount = (public.financing_quote_for(39900, 12, 15.24, 199, 0) ->> 'monthly')::numeric) then
-      raise exception 'the plan refunded before delivery did not start at the reduced price';
+                      and p.monthly_amount = (public.financing_quote_for(39900, 12, 15.24, 199, 0) ->> 'monthly')::numeric
+                      and p.apr_pct = (public.financing_quote_for(39900, 12, 15.24, 199, 0) ->> 'apr')::numeric)
+       or not exists (select 1 from public.payment_attempts pa
+                       where pa.id = 'PA-ZZ36-C'
+                         and pa.instalment = (public.financing_quote_for(39900, 12, 15.24, 199, 0) ->> 'monthly')::numeric) then
+      raise exception 'the plan refunded before delivery did not start at the reduced price, APR and monthly amount';
     end if;
     if (select l.posted_at from public.financing_payout_lines l where l.id = v_line) is null
        or public.financing_due_balance(v_app3) <> 0 then
@@ -4343,6 +4372,61 @@ begin
     end if;
 
     raise exception using errcode = 'ZZ999', message = 'rolling the journey checks back';
+  exception when sqlstate 'ZZ999' then
+    null;
+  end;
+  perform set_config('request.jwt.claims', null, true);
+
+  /* ---- R1. a basket of two orders, one cancelled before delivery and then
+          refunded (as decide_held_order does): the financier is asked once,
+          and the plan starts short by exactly that order ---- */
+  begin
+    v_uid := pg_temp.zz36_user('multi');
+    v_pa := pg_temp.zz36_basket(v_uid, 'M', 20000.00, v_prod, v_cur, v_market);
+    insert into public.orders
+      (order_ref, status, total, subtotal, tax, discount, payment_method, buyer_name, buyer_email,
+       created_at, placed_date, seller, vertical, failed, stage, stages,
+       user_id, account_id, currency, market, tax_rate, shipping_address, payment_ref)
+    select 'ORD-ZZ36-M-2', 'awaiting_payment', 5000.00, 5000.00, 0, 0, 'device_plan', 'ZZ Spec36 Shopper', 'zz36-multi@selfcheck.invalid',
+           now(), to_char(current_date, 'DD Mon YYYY'), null, 'device', false, 0,
+           array['Ordered', 'Confirmed', 'Dispatched', 'In transit', 'Delivered'],
+           v_uid, null, v_cur, v_market, mk.tax_rate, '{"address": "1 ZZ Road", "city": "ZZ City", "country": "India"}'::jsonb, 'PAY-ZZ36-M'
+      from public.markets mk where mk.code = v_market;
+    insert into public.order_items (order_id, product_id, product_name, price, quantity, fulfil, status)
+    select o.id, p.id, p.name, 5000.00, 1, coalesce(p.fulfil, 'instant'), 'placed'
+      from public.orders o, public.products p where o.order_ref = 'ORD-ZZ36-M-2' and p.id = v_prod;
+    update public.payment_attempts pa set amount = 25000.00 where pa.id = v_pa;
+    perform set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
+    v_res := public.financing_apply(v_pa, 'sandbox-IN-6', true);
+    v_app := v_res ->> 'application';
+    v_res := public.financing_accept_offer(v_app);
+    perform set_config('request.jwt.claims', null, true);
+    if (select fa.state from public.financing_applications fa where fa.id = v_app) is distinct from 'accepted' then
+      raise exception 'the two-order basket was not accepted';
+    end if;
+    begin
+      update public.orders o set status = 'cancelled' where o.order_ref = 'ORD-ZZ36-M-2' and o.status = 'placed';
+      get diagnostics v_n = row_count;
+    exception when others then
+      raise notice 'SPEC 36 SELF-CHECK: the ZZ order could not be cancelled on this database (%), so the double-count check did not run.', sqlerrm;
+      raise exception using errcode = 'ZZ999', message = 'live fault';
+    end;
+    if v_n <> 1 then
+      raise notice 'SPEC 36 SELF-CHECK: the second ZZ order was not placed (a risk hold?), so the double-count check did not run.';
+      raise exception using errcode = 'ZZ999', message = 'live fault';
+    end if;
+    insert into public.refunds
+      (id, order_ref, product_id, item, partner_id, seller, first_party, customer, buyer_type, amount, currency,
+       reason, requested, decider, sla_due, state, decided_on, decided_by, decision_note)
+    select 'RF-ZZ36-M2', 'ORD-ZZ36-M-2', v_prod, p.name, null, 'Aventa', true, 'ZZ Spec36 Shopper', 'consumer', 5000, v_cur,
+           'cancelled', current_date, 'marketplace', current_date + 2, 'approved', current_date, 'Spec 36 self-check', 'Spec 36 self-check cancellation refund'
+      from public.products p where p.id = v_prod;
+    select count(*) into v_n from public.financing_outbox o where o.application_id = v_app and o.kind = 'refund';
+    if v_n <> 1 or (select p.refunded_total from public.financing_plans p where p.application_id = v_app) <> 5000 then
+      raise exception 'a cancelled and then refunded order was counted % times (refunded total %)',
+        v_n, (select p.refunded_total from public.financing_plans p where p.application_id = v_app);
+    end if;
+    raise exception using errcode = 'ZZ999', message = 'rolling the double-count check back';
   exception when sqlstate 'ZZ999' then
     null;
   end;
