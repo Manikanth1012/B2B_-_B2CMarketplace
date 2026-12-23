@@ -50,13 +50,29 @@ describe('PartnerStatementLines, reverse charge and exemption', () => {
     expect(within(ex).getByText('Exempt — no tax due')).toBeTruthy()
   })
 
+  it('reads a positive correction as tax collected after all, with positive figures', async () => {
+    const UNTAXED = { ...RC, id: 'SL-O-9', statement_id: 'ss-1003-202610', order_ref: 'ORD-882009' }
+    const BACK = { ...TB, id: 'SL-TB-SL-O-9-1', order_ref: 'ORD-882009', refund_of: 'SL-O-9', tax_basis: 'standard',
+      product_name: 'Tax collected after all: standard rate · Sentinel MDR',
+      gross: 52.35, tax: 52.34, commission: 6.54, fees: 0.99, net: 44.82 }
+    data.snap = { statements: [NOV, OCT], lines: [BACK, UNTAXED] }
+    render(<PartnerStatementLines partnerId="PTR-1003" />)
+    const row = (await screen.findByText(/Tax correction for ORD-882009 \(standard rate\)/)).closest('tr')!
+    expect(within(row).getByText(/Tax collected after all: standard rate/)).toBeTruthy()
+    expect(within(row).queryByText(/Tax not collected/)).toBeNull()
+    expect(within(row).getByText('$52.35')).toBeTruthy()
+    expect(within(row).getByRole('button', { name: /See the sale on ss-1003-202610/ })).toBeTruthy()
+  })
+
   it('reads a correcting line as a tax correction, negative, linked to the sale it corrects', async () => {
     data.snap = { statements: [NOV, OCT], lines: [RC, EX, TB, STD] }
     render(<PartnerStatementLines partnerId="PTR-1003" />)
     const row = (await screen.findByText(/Tax correction for ORD-882001 \(reverse charge\)/)).closest('tr')!
     expect(within(row).getByText(/Tax not collected: reverse charge/)).toBeTruthy()
-    expect(within(row).getByText('$-52.35')).toBeTruthy()
-    expect(within(row).getByText('$-52.34')).toBeTruthy()
+    expect(within(row).getByText('−$52.35')).toBeTruthy()
+    expect(within(row).getByText('−$52.34')).toBeTruthy()
+    expect(within(row).queryByText(/\$-/)).toBeNull()
+    expect(within(row).queryByText(/Tax collected after all/)).toBeNull()
     fireEvent.click(within(row).getByRole('button', { name: /See the sale on ss-1003-202610/ }))
     const std = (await screen.findByText('ORD-882001')).closest('tr')!
     expect(within(std).getByText('$52.34')).toBeTruthy()

@@ -114,6 +114,18 @@ Also worth considering:
   - In the round trip, the fee's percentage part is rounded twice, so a line flipped there and back can come back a cent out. The self-check allows 0.01 and NOTICEs it.
   - Subscription and usage lines (`write_subscription_settlement_line`, copied from 20261219100000) carry their invoice's basis and are priced untaxed on a reverse-charge or exempt invoice. `settlement_write_items` reads only the order columns it uses (no `select *`, spec 25). `bill_account_orders` refuses the wrong persona with 42501. Before switching the invoice guards off, the backfill checks that the applying role owns `enterprise_invoices`, and it raises 42501 if not.
   - Deferred minor: spec 33 (escrow) must copy the newest bodies of every function replaced here, keeping the untaxed pricing, the `tax_basis` source and the `retax` kind.
+  - Review fixes (2026-12-24), done on the branch:
+    - The seller screen reads a positive correction as "Tax collected after all".
+    - Self-check 5 NOTICEs, rather than raises, a settled line whose retax rightly wrote nothing (no tax in its figures).
+    - Line tables on Statement lines and Revenue share write negative amounts as "−$52.35". This uses the new shared `fmtUsd`.
+- [ ] **apply_refund_to_settlement on an untaxed line** (S), from the ledger gap review (I3). A tax-inclusive business refund can exceed the line's gross and over-credit the receivable. Nothing faults it. Cap or scale refunds on lines that are not standard, by 1/(1+r/100) or down to the untaxed gross, and fault the rest.
+- [ ] **Ledger gap: deferred minors** (from the review, 2026-12-24):
+  - M1. Stamping from the note prefix misses an invoice whose note was later overwritten (a dispute, a hand edit). Consider stamping from `tax_rate = 0` plus the guard's `note ~* '(reverse charge|exempt)'`, with the account's flags as a tiebreak. At least name those invoices in the backfill NOTICE.
+  - M3. Self-check 5 passes the whole `orders` row to `order_is_billable`, which reads tagged columns into a composite, as `bill_account_orders` does. A narrowed helper would remove that.
+  - M4. A settled line that moves between two untaxed bases, or has a zero difference, keeps its old label. `bill_account_orders` then calls `settlement_try('retax')` on it at every invoice, which is harmless noise. Document it, or derive the label on screen from the invoice's basis.
+  - M5. The line counts in `report_commission_by_seller` and `report_sales_by_category` include correcting lines. Count with `source is distinct from 'tax_basis'`.
+  - M6. The backfill's seller notification states the planned `d_net`, not the movement measured after the run, and its wording assumes the negative direction (true today). Take the amount from the postings.
+  - M7. The spec's database integration scenarios are covered by the self-check only. Add them to the integration suite once the migration is applied.
 
 ## Spec 10 — loose ends (2026-11-12)
 

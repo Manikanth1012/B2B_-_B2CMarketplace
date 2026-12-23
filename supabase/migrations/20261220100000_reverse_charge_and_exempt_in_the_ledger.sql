@@ -1766,6 +1766,8 @@ declare
   v_after   jsonb;
   v_status  text;
   v_was     text;
+  v_fig     record;
+  v_diff    numeric;
 begin
   if not public.is_scheduler() then
     raise exception 'This session (%) is not one the schedule runs as, so the checks below would be refused.', session_user;
@@ -2200,8 +2202,29 @@ begin
       continue when not v_row.on_account;
       if v_row.faulted then
         raise notice 'LEDGER GAP SELF-CHECK: % on % has a fault on live data, so its basis was not checked.', v_row.id, v_inv;
-      elsif v_row.wanted <> v_txt or v_row.carried <> v_txt then
-        raise exception 'line % on % carries % (wants %) rather than the invoice''s %', v_row.id, v_inv, v_row.carried, v_row.wanted, v_txt;
+      elsif v_row.wanted <> v_txt then
+        raise exception 'line % on % wants % rather than the invoice''s %', v_row.id, v_inv, v_row.wanted, v_txt;
+      elsif v_row.carried <> v_txt then
+        /* A settled line whose retax rightly wrote nothing (no tax in its
+           figures: a 0% rate, or tax that rounds to 0.00 USD) keeps its old
+           label. Said, not raised; any real difference is a defect. */
+        select * into v_fig from public.settlement_line_retax_figures(v_row.id);
+        select abs(v_fig.o_gross - (l.gross + coalesce(sum(c.gross), 0)))
+             + abs(v_fig.o_tax - (l.tax + coalesce(sum(c.tax), 0)))
+             + abs(v_fig.o_commission - (l.commission + coalesce(sum(c.commission), 0)))
+             + abs(v_fig.o_fees - (l.fees + coalesce(sum(c.fees), 0)))
+          into v_diff
+          from public.settlement_lines l
+          left join public.settlement_lines c on c.refund_of = l.id and c.source = 'tax_basis'
+         where l.id = v_row.id
+         group by l.id, l.gross, l.tax, l.commission, l.fees;
+        if coalesce(v_diff, 0) = 0 then
+          raise notice 'LEDGER GAP SELF-CHECK: % on % keeps the label % against the invoice''s %: nothing to correct (no tax in its figures).',
+            v_row.id, v_inv, v_row.carried, v_txt;
+        else
+          raise exception 'line % on % carries % rather than the invoice''s %, and its figures are % off',
+            v_row.id, v_inv, v_row.carried, v_txt, v_diff;
+        end if;
       end if;
     end loop;
     raise exception using errcode = 'ZZ999', message = 'rolling check 5 back';

@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { payableOf, owedFromEarlier, paidFromEarlier, heldOn, keptUnderMinimum } from '../../lib/settlementCycle'
 import { Pager, usePaging } from '../Pager'
 import { CircleCheck as CheckCircle, TriangleAlert as AlertTriangle, Download } from 'lucide-react'
-import { SectionCard, Table, Td, Btn, StatusPill, toast, fmtMoney, fmtInt } from '../operator/shared'
+import { SectionCard, Table, Td, Btn, StatusPill, toast, fmtMoney, fmtUsd, fmtInt } from '../operator/shared'
 import { Callout } from '../OnboardingJourney'
 import { loadSellerStatements } from '../../lib/ledgerRepo'
 import type { SellerStatements } from '../../lib/ledgerRepo'
@@ -169,27 +169,27 @@ export function PartnerStatementLines({ partnerId }: { partnerId: string }) {
                 )}
               </Td>
               <Td kind="num">{fmtInt(l.quantity)}</Td>
-              <Td kind="num">${fmtMoney(Number(l.gross))}</Td>
-              <Td kind="num">{untaxed(l) ? '—' : `$${fmtMoney(Number(l.tax))}`}</Td>
+              <Td kind="num">{fmtUsd(Number(l.gross))}</Td>
+              <Td kind="num">{untaxed(l) ? '—' : fmtUsd(Number(l.tax))}</Td>
               <Td kind="num">
-                ${fmtMoney(Number(l.commission))}
+                {fmtUsd(Number(l.commission))}
                 <div className="c-sub">at {l.commission_rate}%</div>
               </Td>
-              <Td kind="num">${fmtMoney(Number(l.fees))}</Td>
-              <Td kind="num">{Number(l.refunds) ? `$${fmtMoney(Number(l.refunds))}` : '—'}</Td>
-              <Td kind="num"><strong>${fmtMoney(Number(l.net))}</strong></Td>
+              <Td kind="num">{fmtUsd(Number(l.fees))}</Td>
+              <Td kind="num">{Number(l.refunds) ? fmtUsd(Number(l.refunds)) : '—'}</Td>
+              <Td kind="num"><strong>{fmtUsd(Number(l.net))}</strong></Td>
             </tr>
           ))}
           <tr style={{ borderTop: '2px solid var(--border)' }}>
             <Td><strong>Your statement</strong></Td>
             <Td><span className="c-sub">{statement.id}</span></Td>
             <Td kind="num"><strong>{fmtInt(statement.order_count)}</strong></Td>
-            <Td kind="num"><strong>${fmtMoney(Number(statement.gross))}</strong></Td>
-            <Td kind="num"><strong>${fmtMoney(split.tax)}</strong></Td>
-            <Td kind="num"><strong>${fmtMoney(Number(statement.commission))}</strong></Td>
-            <Td kind="num"><strong>${fmtMoney(Number(statement.fees))}</strong></Td>
-            <Td kind="num"><strong>{Number(statement.refunds) ? `$${fmtMoney(Number(statement.refunds))}` : '—'}</strong></Td>
-            <Td kind="num"><strong>${fmtMoney(Number(statement.net))}</strong></Td>
+            <Td kind="num"><strong>{fmtUsd(Number(statement.gross))}</strong></Td>
+            <Td kind="num"><strong>{fmtUsd(split.tax)}</strong></Td>
+            <Td kind="num"><strong>{fmtUsd(Number(statement.commission))}</strong></Td>
+            <Td kind="num"><strong>{fmtUsd(Number(statement.fees))}</strong></Td>
+            <Td kind="num"><strong>{Number(statement.refunds) ? fmtUsd(Number(statement.refunds)) : '—'}</strong></Td>
+            <Td kind="num"><strong>{fmtUsd(Number(statement.net))}</strong></Td>
           </tr>
         </Table>
         <div style={{ padding: '0 18px 12px' }}><Pager page={linesPage} noun="lines" /></div></>
@@ -232,7 +232,10 @@ function CorrectedLine({ line, lines, onOpen }: {
   const where = original?.statement_id
   return (
     <div className="c-sub">
-      Tax not collected: {basisWords(line.tax_basis)}.{' '}
+      {/* A positive correction puts back tax the invoice did charge after all. */}
+      {line.tax_basis === 'standard' || Number(line.gross) > 0
+        ? <>Tax collected after all: standard rate.</>
+        : <>Tax not collected: {basisWords(line.tax_basis)}.</>}{' '}
       {where
         ? <Btn variant="tertiary" size="sm" onClick={() => onOpen(where)}>See the sale on {where}</Btn>
         : <>The sale it corrects is {line.refund_of ?? 'not on file'}.</>}
