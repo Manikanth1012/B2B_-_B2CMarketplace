@@ -5,7 +5,8 @@
  *
  * Spec 33 (docs/superpowers/specs/2026-12-22-escrow-order-protection-design.md).
  * 20261221100000: applies after 20261219100000 (spec 32), 20261219200000 (the
- * holdback) and 20261217200000 (the settlement run never stops).
+ * holdback), 20261217200000 (the settlement run never stops) and 20261220100000
+ * (the ledger gap, whose settlement_write_items is the one copied here).
  *
  *   1. `order_protection_terms`, one row per market: on or off, the shipped
  *      and activated windows and the days the marketplace has to decide a
@@ -23,7 +24,7 @@
  *      `reason` is added beside the spec's columns: the refund reason code a
  *      dispute was raised with, which the decision's refund rows need.
  *
- *   3. The hold: `settlement_write_items` (latest copy, 20261216100000) gains
+ *   3. The hold: `settlement_write_items` (latest copy, 20261220100000) gains
  *      a fourth hold after the three structural ones, a live protection on the
  *      scope (`protection_hold_reason`), and writes `protection_id` on the line
  *      while it is live. Held money stays off the ledger until release; release
@@ -948,8 +949,8 @@ create trigger zy_protect_delivered_order
 
 /* ====================================== 8. the fourth hold, and release === */
 
-/* `settlement_write_items`, copied from 20261216100000 (its latest
-   definition). Changed only:
+/* `settlement_write_items`, copied from 20261220100000 (the ledger gap, its
+   latest definition). Changed only:
      - a fourth hold, checked per seller after the three structural ones: a
        live protection on this order, part and seller
        (`protection_hold_reason`); a structural hold still wins the text;
@@ -964,7 +965,7 @@ create or replace function public.settlement_write_items(
 returns integer language plpgsql security definer set search_path = public as $$
 <<wi>>
 declare
-  v_o        public.orders%rowtype;
+  v_o        record;
   v_pt       public.order_part%rowtype;
   v_on       date;
   v_odate    date;
@@ -1001,13 +1002,18 @@ declare
   v_prf      numeric;
   v_alloc    jsonb;
   v_lnet     numeric;
+  v_basis    text;
+  v_rt       numeric;
 begin
   /* Assigned up front: a held line reads neither, but an unassigned record
      cannot be named in an expression at all. */
   select * into v_money from public.settlement_line_money(0, 0, 0, 0, 0);
   select null::date as o_occurred_on, null::date as o_late_from into v_date;
 
-  select * into v_o from public.orders o where o.id = p_order;
+  /* Only the columns this function reads (spec 25: no tagged column is read
+     from the base table). */
+  select o.id, o.status, o.account_id, o.tax_rate, o.order_ref, o.created_at, o.currency
+    into v_o from public.orders o where o.id = p_order;
   if not found then return 0; end if;
   /* Not paid, cancelled, or held for risk review: nothing settles. A held
      order's delivered parts are written when it is released. */
@@ -1030,11 +1036,17 @@ begin
   truncate s15_scope;
 
   v_r := coalesce(v_o.tax_rate, 0);
+  v_basis := public.order_tax_basis(v_o.order_ref);
+  v_rt := coalesce(v_o.tax_rate,
+                   (select mk.tax_rate from public.enterprise_accounts ea join public.markets mk on mk.code = ea.market
+                     where ea.id = v_o.account_id), 0);
   insert into s15_scope
   select i.id,
          case when p_part is not null then v_pt.partner_id else p.partner_id end,
          p.id, coalesce(nullif(i.product_name, ''), p.name), p.category_id, i.quantity,
-         case when v_o.account_id is null and p.price_includes_tax is false
+         case when wi.v_basis <> 'standard'
+              then round(i.price * i.quantity / (1 + wi.v_rt / 100.0), 2)
+              when v_o.account_id is null and p.price_includes_tax is false
               then round(i.price * i.quantity, 2) + round(round(i.price * i.quantity, 2) * wi.v_r / 100, 2)
               else round(i.price * i.quantity, 2) end,
          'SL-O-' || replace(i.id::text, '-', ''),
@@ -1160,7 +1172,8 @@ begin
         v_fee_left := v_fee_left - v_fees;
         v_fflat := least(v_flat_left, v_fees);
         v_flat_left := v_flat_left - v_fflat;
-        select * into v_money from public.settlement_line_money(v_gross, v_o.tax_rate, v_crate, v_fees, 0);
+        select * into v_money from public.settlement_line_money(v_gross,
+          (case when wi.v_basis = 'standard' then v_o.tax_rate else 0 end), v_crate, v_fees, 0);
         v_lnet := v_gross - v_comm - v_fees;
       end if;
 
@@ -1185,15 +1198,16 @@ begin
           orig_gross      = wi.v_orig,
           fx_rate         = case when wi.v_hold is null then wi.v_fx end,
           fx_as_of        = case when wi.v_hold is null then wi.v_fx_at end,
-          protection_id   = wi.v_prot,
-          written_at      = now()
+          written_at      = now(),
+          tax_basis       = wi.v_basis,
+          protection_id   = wi.v_prot
          where l.order_item_id = v_it.item_id and l.held_reason is not null;
       else
         insert into public.settlement_lines
           (id, statement_id, partner_id, order_ref, product_id, product_name, category_id, quantity,
            gross, tax, commission_rate, commission, fees, fee_flat, refunds, net, occurred_on, sort_order,
            source, order_item_id, part_id, orig_currency, orig_gross, fx_rate, fx_as_of,
-           held_reason, held_for, late_from, protection_id, written_at)
+           held_reason, held_for, late_from, written_at, tax_basis, protection_id)
         values
           (v_it.line_id, null, case when v_hold is null then v_seller end, v_o.order_ref,
            v_it.product_id, v_it.product_name, v_it.category_id, v_it.quantity,
@@ -1208,7 +1222,7 @@ begin
            v_k, 'order', v_it.item_id, p_part, v_o.currency, v_orig,
            case when v_hold is null then v_fx end, case when v_hold is null then v_fx_at end,
            v_hold, case when v_hold is null then null else v_seller end,
-           case when v_hold is null then v_date.o_late_from end, v_prot, now());
+           case when v_hold is null then v_date.o_late_from end, now(), v_basis, v_prot);
       end if;
       /* Counted when inserted or released; a held line still held is not news. */
       if not v_exists or v_hold is null then

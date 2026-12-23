@@ -48,22 +48,25 @@ describe('buyer protection, as a migration', () => {
   })
 
   it('replaces settlement_write_items with its latest copy and only the fourth hold and kept-amount commission', () => {
-    const before = fnIn(strip(read('20261216100000_sales_reach_settlement_and_ledger.sql')), 'settlement_write_items')
+    // The latest copy is the ledger gap's (20261220100000).
+    const before = fnIn(strip(read('20261220100000_reverse_charge_and_exempt_in_the_ledger.sql')), 'settlement_write_items')
     const after = fn('settlement_write_items')
     expect(removed(before, after).sort()).toEqual([
       'v_fees := 0; v_fflat := 0;',
       'v_comm := round(v_gross * v_crate / 100, 2);',
       'commission      = case when wi.v_hold is null then wi.v_money.o_commission else 0 end,',
       'net             = case when wi.v_hold is null then wi.v_money.o_net else 0 end,',
-      'held_reason, held_for, late_from, written_at)',
+      'tax_basis       = wi.v_basis',
+      'held_reason, held_for, late_from, written_at, tax_basis)',
       'case when v_hold is null then v_money.o_commission else 0 end,',
       'case when v_hold is null then v_money.o_net else 0 end,',
-      'case when v_hold is null then v_date.o_late_from end, now());',
+      'case when v_hold is null then v_date.o_late_from end, now(), v_basis);',
     ].sort())
+    expect(after).toContain('v_basis := public.order_tax_basis(v_o.order_ref);')
+    expect(after).toContain('protection_id   = wi.v_prot')
     expect(after).toContain("pr.partner_id = v_seller and pr.state in ('protected', 'disputed')")
     expect(after).toContain('if v_prot is not null and v_hold is null then')
     expect(after).toContain('v_comm := round(greatest(v_gross - round(v_prf / v_fx, 2), 0) * v_crate / 100, 2);')
-    expect(after).toContain('protection_id   = wi.v_prot,')
   })
 
   it('replaces drop_dead_held_lines and guard_dispute with only the stated changes', () => {
