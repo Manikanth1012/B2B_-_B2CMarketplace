@@ -11,6 +11,7 @@ import { useMarket } from '../../lib/MarketContext'
 import { loadVendorBook, reportRenewal } from '../../lib/renewalsRepo'
 import type { VendorBook, BookRow } from '../../lib/renewalsRepo'
 import { band, daysLate } from '../../lib/renewals'
+import { loadProductMeters } from '../../lib/usageRepo'
 
 /* The renewals that are yours.
  *
@@ -45,6 +46,14 @@ export function PartnerRenewals({ partnerId }: { partnerId?: string }) {
 
   const reload = useCallback(async () => setBook(await loadVendorBook(partnerId)), [partnerId])
   useEffect(() => { void reload() }, [reload])
+
+  /* Spec 32: listings with a usage offer. Before the migration, none. */
+  const [metered, setMetered] = useState<Set<string>>(new Set())
+  const productKey = (book?.rows ?? []).map(r => r.product_id).join(',')
+  useEffect(() => {
+    if (!productKey) return
+    void loadProductMeters(productKey.split(',')).then(m => setMetered(new Set((m ?? []).map(x => x.product_id))))
+  }, [productKey])
 
   const rows = book?.rows ?? []
   const charges = book?.charges ?? []
@@ -123,6 +132,7 @@ export function PartnerRenewals({ partnerId }: { partnerId?: string }) {
                   <Td>
                     <span className="c-mono">{r.ref}</span>
                     <div className="c-sub">{r.product_name} · {r.cycle}</div>
+                    {metered.has(r.product_id) && <StatusPill status="open" label="Metered" />}
                   </Td>
                   <Td kind="date">
                     {r.due}
