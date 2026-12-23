@@ -139,6 +139,14 @@ describe('reverse charge in the ledger migration', () => {
         ['fx_rate, fx_as_of) values', 'fx_rate, fx_as_of, tax_basis) values'],
         ['v_fx, v_fx_at);', 'v_fx, v_fx_at, v_basis);']]],
     ]
+    cases.push(['write_subscription_settlement_line', '20261219100000_usage_billing.sql', [
+      ['v_pname text; begin', 'v_pname text; v_basis text; v_trate numeric; begin'],
+      ['v_orig := v_il.amount + round(v_il.amount * coalesce(v_inv.tax_rate, 0) / 100, 2);',
+        "v_basis := coalesce(v_inv.tax_basis, 'standard'); v_trate := (case when v_basis = 'standard' then coalesce(v_inv.tax_rate, 0) else 0 end); v_orig := v_il.amount + round(v_il.amount * v_trate / 100, 2);"],
+      ['settlement_line_money(v_gross, v_inv.tax_rate, v_crate, v_fees, 0)', 'settlement_line_money(v_gross, v_trate, v_crate, v_fees, 0)'],
+      ['written_at = now() where l.id = v_exist.id', 'written_at = now(), tax_basis = wss.v_basis where l.id = v_exist.id'],
+      ['held_reason, held_for, late_from, written_at) values', 'held_reason, held_for, late_from, written_at, tax_basis) values'],
+      ['v_date.o_late_from end, now()); end if;', 'v_date.o_late_from end, now(), v_basis); end if;']]])
     for (const [name, file, reps] of cases) {
       const before = previous(name)
       expect(before.file, name).toBe(file)
@@ -158,6 +166,8 @@ describe('reverse charge in the ledger migration', () => {
     let expected = before
     const reps: [string, string][] = [
       ["skips jsonb := '[]'::jsonb; begin", "skips jsonb := '[]'::jsonb; v_basis text; v_rl record; begin"],
+      ["raise exception 'only the schedule, or the marketplace, raises invoices.';",
+        "raise exception 'only the schedule, or the marketplace, raises invoices.' using errcode = '42501';"],
       ["v_rate := 0; v_note := format('reverse charge", "v_rate := 0; v_basis := 'reverse_charge'; v_note := format('reverse charge"],
       ["v_rate := 0; v_note := format('exempt", "v_rate := 0; v_basis := 'exempt'; v_note := format('exempt"],
       ['v_rate := m.tax_rate; v_note', "v_rate := m.tax_rate; v_basis := 'standard'; v_note"],
@@ -179,6 +189,9 @@ describe('reverse charge in the ledger migration', () => {
   it('settlement_write_items changes only the untaxed price, its tax and the recorded basis', () => {
     let expected = norm(previous('settlement_write_items').body)
     const reps: [string, string][] = [
+      ['v_o public.orders%rowtype;', 'v_o record;'],
+      ['select * into v_o from public.orders o where o.id = p_order;',
+        'select o.id, o.status, o.account_id, o.tax_rate, o.order_ref, o.created_at, o.currency into v_o from public.orders o where o.id = p_order;'],
       ['v_rf record; begin', 'v_rf record; v_basis text; v_rt numeric; begin'],
       ['v_r := coalesce(v_o.tax_rate, 0); insert into s15_scope',
         'v_r := coalesce(v_o.tax_rate, 0); v_basis := public.order_tax_basis(v_o.order_ref); v_rt := coalesce(v_o.tax_rate, ' +
@@ -203,6 +216,9 @@ describe('reverse charge in the ledger migration', () => {
     expect(bf).toContain("like 'reverse charge —%' then 'reverse_charge'")
     expect(bf).toContain("like 'exempt —%' then 'exempt'")
     expect(bf).toContain('alter table public.enterprise_invoices disable trigger guard_enterprise_invoice_currency;')
+    expect(bf.indexOf('not pg_has_role(current_user,')).toBeGreaterThan(-1)
+    expect(bf.indexOf('not pg_has_role(current_user,')).toBeLessThan(bf.indexOf('disable trigger'))
+    expect(bf).toContain("using errcode = '42501'")
     expect(bf).toContain('alter table public.enterprise_invoices enable trigger guard_enterprise_invoice_currency;')
     expect(bf).toContain("l.source = 'subscription' and l.invoice_line_id = il.id")
     expect(bf.indexOf("raise notice 'ledger gap: % (% sales)")).toBeLessThan(bf.indexOf("settlement_try('retax'"))

@@ -112,7 +112,7 @@ Also worth considering:
   - Invoices are stamped with the two invoice guards switched off for that one UPDATE, because a historical reverse-charge invoice whose account has since dropped the flag would otherwise be refused. The guards are switched back on in the same block, and the self-check confirms they are on.
   - A settled line whose basis moves between two untaxed bases (reverse charge and exempt) has the same figures, so nothing is written. Its label keeps the old basis.
   - In the round trip, the fee's percentage part is rounded twice, so a line flipped there and back can come back a cent out. The self-check allows 0.01 and NOTICEs it.
-  - Deferred minor: `write_subscription_settlement_line` (spec 32 copy) still labels new subscription lines `standard` on a reverse-charge invoice (their figures are already right, and only the backfill labels them). Stamp the invoice's basis the next time that function is copied.
+  - Subscription and usage lines (`write_subscription_settlement_line`, copied from 20261219100000) carry their invoice's basis and are priced untaxed on a reverse-charge or exempt invoice. `settlement_write_items` reads only the order columns it uses (no `select *`, spec 25). `bill_account_orders` refuses the wrong persona with 42501. Before switching the invoice guards off, the backfill checks that the applying role owns `enterprise_invoices`, and it raises 42501 if not.
   - Deferred minor: spec 33 (escrow) must copy the newest bodies of every function replaced here, keeping the untaxed pricing, the `tax_basis` source and the `retax` kind.
 
 ## Spec 10 — loose ends (2026-11-12)

@@ -270,7 +270,7 @@ export function StatementLines({ statement, book }: {
             <Td kind="id">{l.order_ref}</Td>
             <Td kind="text">
               <span className="c-td__clamp" style={{ WebkitLineClamp: 2 }} title={l.product_name}>{l.product_name}</span>
-              <div className="c-sub">{l.product_id}</div>
+              <div className="c-sub">{l.product_id}{l.source === 'tax_basis' && <> · tax correction of {l.refund_of}</>}</div>
             </Td>
             <Td kind="num">{fmtInt(l.quantity)}</Td>
             <Td kind="num">${fmtMoney(Number(l.gross))}</Td>

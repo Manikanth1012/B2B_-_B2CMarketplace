@@ -697,7 +697,8 @@ create trigger zz_collect_on_invoice_paid
   after update of status on public.enterprise_invoices
   for each row execute function public.collect_on_invoice_paid();
 /* `settlement_write_items`, copied from 20261216100000 (its latest
-   definition). Changed: an item on account whose basis is not standard
+   definition). Changed: the order is read by the columns used, not `select *`
+   (spec 25); an item on account whose basis is not standard
    (`order_tax_basis`) is priced as the invoice line is, round(price x
    quantity / (1 + r/100), 2) with r = coalesce(order rate, market rate, 0);
    its tax is 0; the line records its basis. Commission, the fee and the net
@@ -707,7 +708,7 @@ create or replace function public.settlement_write_items(
 returns integer language plpgsql security definer set search_path = public as $$
 <<wi>>
 declare
-  v_o        public.orders%rowtype;
+  v_o        record;
   v_pt       public.order_part%rowtype;
   v_on       date;
   v_odate    date;
@@ -748,7 +749,10 @@ begin
   select * into v_money from public.settlement_line_money(0, 0, 0, 0, 0);
   select null::date as o_occurred_on, null::date as o_late_from into v_date;
 
-  select * into v_o from public.orders o where o.id = p_order;
+  /* Only the columns this function reads (spec 25: no tagged column is read
+     from the base table). */
+  select o.id, o.status, o.account_id, o.tax_rate, o.order_ref, o.created_at, o.currency
+    into v_o from public.orders o where o.id = p_order;
   if not found then return 0; end if;
   /* Not paid, cancelled, or held for risk review: nothing settles. A held
      order's delivered parts are written when it is released. */
@@ -1062,7 +1066,8 @@ end $$;
 
 revoke all on function public.apply_category_plan_rates(text, date, date) from public, anon, authenticated;
 /* `bill_account_orders`, copied from 20261217100000 (its latest definition;
-   spec 32 did not replace it). Changed: the invoice's tax_basis is stamped
+   spec 32 did not replace it). Changed: the wrong persona is refused with
+   42501; the invoice's tax_basis is stamped
    from the choice it already makes; and once its orders carry the invoice,
    every line of theirs whose basis the invoice contradicts (an account's
    flag changed between delivery and the 1st) is re-taxed through
@@ -1094,7 +1099,7 @@ declare
   v_rl     record;
 begin
   if public.current_persona() is distinct from 'operator' and not public.is_scheduler() then
-    raise exception 'Only the schedule, or the marketplace, raises invoices.';
+    raise exception 'Only the schedule, or the marketplace, raises invoices.' using errcode = '42501';
   end if;
   if p_as_of is null or p_as_of > current_date then
     raise exception 'An invoice cannot be raised on %. A month that has not ended has not been delivered.',
@@ -1309,6 +1314,185 @@ end $$;
 
 revoke all on function public.open_subscription_invoice(text, text, date, date, text, boolean) from public, anon, authenticated;
 
+/* `write_subscription_settlement_line`, copied from 20261219100000 (its
+   latest definition, spec 32). Changed: the line carries its invoice's
+   tax_basis, and an invoice that is not standard is priced untaxed (its tax
+   rate taken as 0, which on a reverse-charge or exempt invoice it already
+   is), the same rule as an order line. */
+create or replace function public.write_subscription_settlement_line(p_line text)
+returns integer language plpgsql security definer set search_path = public as $$
+<<wss>>
+declare
+  v_il     public.enterprise_invoice_lines%rowtype;
+  v_inv    public.enterprise_invoices%rowtype;
+  v_sub    public.enterprise_subscriptions%rowtype;
+  v_prod   public.products%rowtype;
+  v_exist  public.settlement_lines%rowtype;
+  v_on     date;
+  v_fx     numeric;
+  v_fx_at  date;
+  v_hold   text;
+  v_orig   numeric;
+  v_gross  numeric;
+  v_vol    numeric;
+  v_plan   text;
+  v_crate  numeric;
+  v_comm   numeric;
+  v_pct    numeric := 0;
+  v_flat   numeric := 0;
+  v_first  boolean;
+  v_fees   numeric := 0;
+  v_fflat  numeric := 0;
+  v_money  record;
+  v_date   record;
+  v_id     text := 'SL-S-' || p_line;
+  v_pname  text;
+  v_basis  text;
+  v_trate  numeric;
+begin
+  select * into v_money from public.settlement_line_money(0, 0, 0, 0, 0);
+  select null::date as o_occurred_on, null::date as o_late_from into v_date;
+
+  select * into v_il from public.enterprise_invoice_lines l where l.id = p_line;
+  if not found or v_il.kind not in ('subscription', 'usage', 'credit') or v_il.partner_id is null then return 0; end if;
+  if v_il.invoice_id !~ '-S2?$' then return 0; end if;
+  if v_il.kind = 'credit' then
+    if v_il.usage_charge_id is null then return 0; end if;
+    return public.settle_usage_credit(p_line);
+  end if;
+  if v_il.kind = 'usage' then
+    v_id := 'SL-U-' || p_line;
+  end if;
+  select * into v_exist from public.settlement_lines l where l.invoice_line_id = p_line;
+  if found and v_exist.held_reason is null then return 0; end if;
+
+  select * into v_inv from public.enterprise_invoices i where i.id = v_il.invoice_id;
+  v_basis := coalesce(v_inv.tax_basis, 'standard');
+  v_trate := (case when v_basis = 'standard' then coalesce(v_inv.tax_rate, 0) else 0 end);
+  v_orig := v_il.amount + round(v_il.amount * v_trate / 100, 2);
+  if v_orig = 0 and v_exist.id is null then
+    return 0;
+  end if;
+  if v_orig < 0 then
+    raise exception 'Invoice line % is negative, so it is not a sale.', p_line;
+  end if;
+
+  select * into v_sub from public.enterprise_subscriptions s where s.id = v_il.subscription_id;
+  select * into v_prod from public.products p where p.id = v_sub.product_id;
+  if v_prod.id is null then
+    raise exception 'Subscription % on % names no product, so there is nothing to settle it against.',
+      coalesce(v_il.subscription_id, 'unknown'), v_il.invoice_id;
+  end if;
+  v_pname := coalesce(v_sub.name, v_il.description);
+  if v_il.kind = 'usage' then
+    select format('Usage · %s · %s', uc.label, to_char(uc.covers_month, 'Mon YYYY')) into v_pname
+      from public.usage_charges uc where uc.id = v_il.usage_charge_id;
+    v_pname := coalesce(v_pname, v_il.description);
+  end if;
+
+  v_on := least(coalesce(v_il.covers_month,
+                         to_date(v_inv.period, 'Mon YYYY'),
+                         date_trunc('month', v_inv.issued)::date), current_date);
+  v_on := date_trunc('month', v_on)::date;
+
+  /* The rate the invoice recorded, so the settlement and the bill agree. */
+  if v_inv.currency = 'USD' then
+    v_fx := 1; v_fx_at := coalesce(v_inv.fx_as_of, v_inv.issued, v_on);
+  else
+    v_fx := v_inv.fx_rate; v_fx_at := v_inv.fx_as_of;
+  end if;
+
+  if not exists (select 1 from public.partner_settlement_terms t where t.partner_id = v_il.partner_id) then
+    v_hold := 'No settlement terms are agreed with this seller, so nothing could pay them.';
+  elsif v_fx is null or v_fx <= 0 then
+    v_hold := format('Invoice %s records no USD rate for %s. Settling would invent a conversion.', v_inv.id, v_inv.currency);
+  else
+    v_plan := public.commission_plan_on(v_il.partner_id, v_prod.category_id, v_on);
+    if public.commission_rate_on(v_plan, 0) is null then
+      v_hold := format('No commission plan is agreed for %s.', coalesce(v_prod.category_id, 'no category'));
+    end if;
+  end if;
+
+  if v_hold is null then
+    v_gross := round(v_orig / v_fx, 2);
+    select coalesce(sum(l.gross), 0) into v_vol
+      from public.settlement_lines l
+     where l.partner_id = v_il.partner_id
+       and l.occurred_on > (wss.v_on - interval '12 months')::date and l.occurred_on <= wss.v_on;
+    v_crate := public.commission_rate_on(v_plan, v_vol);
+    v_comm := round(v_gross * v_crate / 100, 2);
+    select coalesce(cp.payment_fee_pct, 0), coalesce(cp.payment_fee_flat, 0) into v_pct, v_flat
+      from public.commission_plans cp where cp.id = wss.v_plan;
+    v_first := not exists (select 1 from public.settlement_lines l
+                            where l.order_ref = v_inv.id and l.source = 'subscription'
+                              and l.partner_id = v_il.partner_id and l.held_reason is null
+                              and l.fee_flat > 0);
+    v_fflat := case when v_first and v_gross > 0 then coalesce(v_flat, 0) else 0 end;
+    v_fees := least(round(v_gross * coalesce(v_pct, 0) / 100 + v_fflat, 2), greatest(v_gross - v_comm, 0));
+    v_fflat := least(v_fflat, v_fees);
+    select * into v_money from public.settlement_line_money(v_gross, v_trate, v_crate, v_fees, 0);
+    select * into v_date from public.settlement_line_date(v_il.partner_id, v_on);
+  end if;
+
+  if v_exist.id is not null then
+    update public.settlement_lines l set
+      partner_id = case when wss.v_hold is null then v_il.partner_id end,
+      held_for = case when wss.v_hold is null then null else v_il.partner_id end,
+      held_reason = wss.v_hold,
+      gross = case when wss.v_hold is null then wss.v_gross else 0 end,
+      tax = case when wss.v_hold is null then wss.v_money.o_tax else 0 end,
+      commission_rate = case when wss.v_hold is null then wss.v_crate else 0 end,
+      commission = case when wss.v_hold is null then wss.v_money.o_commission else 0 end,
+      fees = case when wss.v_hold is null then wss.v_fees else 0 end,
+      fee_flat = case when wss.v_hold is null then wss.v_fflat else 0 end,
+      refunds = 0,
+      net = case when wss.v_hold is null then wss.v_money.o_net else 0 end,
+      occurred_on = case when wss.v_hold is null then wss.v_date.o_occurred_on else wss.v_on end,
+      late_from = case when wss.v_hold is null then wss.v_date.o_late_from end,
+      orig_currency = v_inv.currency, orig_gross = wss.v_orig,
+      fx_rate = case when wss.v_hold is null then wss.v_fx end,
+      fx_as_of = case when wss.v_hold is null then wss.v_fx_at end,
+      written_at = now(),
+      tax_basis = wss.v_basis
+     where l.id = v_exist.id and l.held_reason is not null;
+  else
+    insert into public.settlement_lines
+      (id, statement_id, partner_id, order_ref, product_id, product_name, category_id, quantity,
+       gross, tax, commission_rate, commission, fees, fee_flat, refunds, net, occurred_on, sort_order,
+       source, invoice_line_id, orig_currency, orig_gross, fx_rate, fx_as_of,
+       held_reason, held_for, late_from, written_at, tax_basis)
+    values
+      (v_id, null, case when v_hold is null then v_il.partner_id end, v_inv.id,
+       v_prod.id, v_pname, v_prod.category_id,
+       greatest(coalesce(v_il.quantity, 1), 1),
+       case when v_hold is null then v_gross else 0 end,
+       case when v_hold is null then v_money.o_tax else 0 end,
+       case when v_hold is null then v_crate else 0 end,
+       case when v_hold is null then v_money.o_commission else 0 end,
+       case when v_hold is null then v_fees else 0 end,
+       case when v_hold is null then v_fflat else 0 end,
+       0,
+       case when v_hold is null then v_money.o_net else 0 end,
+       case when v_hold is null then v_date.o_occurred_on else v_on end,
+       coalesce(v_il.sort_order, 0), 'subscription', p_line, v_inv.currency, v_orig,
+       case when v_hold is null then v_fx end, case when v_hold is null then v_fx_at end,
+       v_hold, case when v_hold is null then null else v_il.partner_id end,
+       case when v_hold is null then v_date.o_late_from end, now(), v_basis);
+  end if;
+
+  if v_hold is null then
+    perform public.post_settlement_line(coalesce(v_exist.id, v_id));
+  end if;
+  /* Inserted or released; a held line still held is not news. */
+  if v_exist.id is not null and v_hold is not null then
+    return 0;
+  end if;
+  return 1;
+end $$;
+
+revoke all on function public.write_subscription_settlement_line(text) from public, anon, authenticated;
+
+
 /* ======================================================== 4. the backfill === */
 
 /* Invoices are stamped first, from the prefix of their note; subscription
@@ -1352,6 +1536,14 @@ begin
    where t.tgrelid = 'public.enterprise_invoices'::regclass and t.tgname = 'guard_enterprise_invoice_currency';
   select t.tgenabled into v_g2 from pg_trigger t
    where t.tgrelid = 'public.enterprise_invoices'::regclass and t.tgname = 'guard_invoice_market_trg';
+  if (v_g1 = 'O' or v_g2 = 'O')
+     and not pg_has_role(current_user,
+                         (select c.relowner from pg_class c where c.oid = 'public.enterprise_invoices'::regclass),
+                         'USAGE') then
+    raise exception 'This migration must be applied as the owner of public.enterprise_invoices (%), because it stamps each invoice''s tax basis with the invoice guards held off for that one statement; % is not. Nothing has been applied.',
+      (select pg_get_userbyid(c.relowner) from pg_class c where c.oid = 'public.enterprise_invoices'::regclass), current_user
+      using errcode = '42501';
+  end if;
   if v_g1 = 'O' then
     alter table public.enterprise_invoices disable trigger guard_enterprise_invoice_currency;
   end if;
@@ -1637,14 +1829,18 @@ begin
      or has_function_privilege('authenticated', 'public.settlement_try(text,text)', 'execute')
      or has_function_privilege('authenticated', 'public.post_settlement_line(text)', 'execute')
      or has_function_privilege('authenticated', 'public.bill_account_orders(date)', 'execute')
-     or has_function_privilege('authenticated', 'public.settlement_write_items(uuid,text,date,boolean)', 'execute') then
+     or has_function_privilege('authenticated', 'public.settlement_write_items(uuid,text,date,boolean)', 'execute')
+     or has_function_privilege('authenticated', 'public.write_subscription_settlement_line(text)', 'execute') then
     raise exception 'a ledger function is callable through the API';
   end if;
   if strpos(pg_get_functiondef('public.settlement_try(text,text)'::regprocedure), 'settlement_line_retax(p_ref)') = 0
      or strpos(pg_get_functiondef('public.bill_account_orders(date)'::regprocedure), 'settlement_try(''retax''') = 0
      or strpos(pg_get_functiondef('public.open_subscription_invoice(text,text,date,date,text,boolean)'::regprocedure), 'v_basis') = 0
      or strpos(pg_get_functiondef('public.settlement_write_items(uuid,text,date,boolean)'::regprocedure), 'order_tax_basis') = 0
-     or strpos(pg_get_functiondef('public.apply_category_plan_rates(text,date,date)'::regprocedure), '''tax_basis''') = 0 then
+     or strpos(pg_get_functiondef('public.apply_category_plan_rates(text,date,date)'::regprocedure), '''tax_basis''') = 0
+     or strpos(pg_get_functiondef('public.write_subscription_settlement_line(text)'::regprocedure), 'tax_basis = wss.v_basis') = 0
+     or strpos(pg_get_functiondef('public.settlement_write_items(uuid,text,date,boolean)'::regprocedure), 'select * into v_o') > 0
+     or strpos(pg_get_functiondef('public.bill_account_orders(date)'::regprocedure), 'errcode = ''42501''') = 0 then
     raise exception 'a copied function is missing its tax basis change';
   end if;
 
