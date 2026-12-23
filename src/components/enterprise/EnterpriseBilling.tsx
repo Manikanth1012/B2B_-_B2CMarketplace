@@ -26,6 +26,10 @@ import {
 } from '../../lib/enterprise'
 import type { Invoice } from '../../lib/enterprise'
 import { Pager, usePaging } from '../Pager'
+import { UsageThisMonth } from './UsageThisMonth'
+import { loadUsageBook } from '../../lib/usageRepo'
+import type { UsageBook } from '../../lib/usageRepo'
+import { disputeNote, tierText } from '../../lib/usage'
 
 /* Billing, for an account that buys from six companies and pays one bill.
  *
@@ -45,6 +49,10 @@ export function EnterpriseBilling() {
   const [open, setOpen] = useState<string | null>(null)
   const [paying, setPaying] = useState<Invoice | null>(null)
   const [disputing, setDisputing] = useState<Invoice | null>(null)
+  /* Spec 32: the note "Dispute this usage" fills in. */
+  const [disputeText, setDisputeText] = useState('')
+  const [usage, setUsage] = useState<UsageBook | null>(null)
+  useEffect(() => { void loadUsageBook().then(setUsage) }, [])
 
   const reload = useCallback(async () => setBook(await loadAccount()), [])
   const { money, money0 } = useAccountMoney(book?.account?.currency)
@@ -193,6 +201,8 @@ export function EnterpriseBilling() {
         </Callout>
       )}
 
+      <UsageThisMonth subscriptions={book.subscriptions.filter(s => s.status !== 'cancelled').map(s => ({ id: s.id, name: s.name, seller: s.seller }))} />
+
       <SectionCard title="Invoices" subtitle="Click a row to see every line behind the total">
         {book.invoices.length === 0 ? <EmptyState message="No invoices have been issued yet" /> : (
           <Table headers={['Invoice', 'Issued', 'Due', 'Subscriptions', 'One-off', 'Tax', 'Total', 'State', 'Actions']}>
@@ -222,7 +232,7 @@ export function EnterpriseBilling() {
                     <Td>
                       <RowActions label={i.id} actions={[
                         i.status !== 'paid' && { id: 'pay', label: 'Pay', variant: 'primary' as const, srOnly: i.id, onClick: () => setPaying(i) },
-                        i.status !== 'paid' && { id: 'query', label: 'Query', variant: 'secondary' as const, srOnly: i.id, onClick: () => setDisputing(i) },
+                        i.status !== 'paid' && { id: 'query', label: 'Query', variant: 'secondary' as const, srOnly: i.id, onClick: () => { setDisputeText(''); setDisputing(i) } },
                         { id: 'pdf', label: 'PDF', variant: 'secondary' as const, srOnly: i.id, icon: <Download size={12} aria-hidden="true" />, onClick: () => { void download(i) } },
                         { id: 'csv', label: 'CSV', variant: 'secondary' as const, srOnly: i.id, onClick: () => downloadCsv(i) },
                       ]} />
@@ -231,7 +241,8 @@ export function EnterpriseBilling() {
                   {open === i.id && (
                     <tr key={`${i.id}-lines`}>
                       <td colSpan={9} style={{ padding: '14px 18px', background: 'var(--bg-alt)', borderBottom: '1px solid var(--border)' }}>
-                        <InvoiceDetail invoice={i} book={book} />
+                        <InvoiceDetail invoice={i} book={book} usage={usage}
+                          onDispute={note => { setDisputeText(note); setDisputing(i) }} />
                       </td>
                     </tr>
                   )}
@@ -326,7 +337,7 @@ export function EnterpriseBilling() {
       </SectionCard>
 
       {paying && <PayModal invoice={paying} onClose={() => setPaying(null)} onDone={async () => { setPaying(null); await reload() }} />}
-      {disputing && <DisputeModal invoice={disputing} onClose={() => setDisputing(null)} onDone={async () => { setDisputing(null); await reload() }} />}
+      {disputing && <DisputeModal invoice={disputing} initial={disputeText} onClose={() => setDisputing(null)} onDone={async () => { setDisputing(null); await reload() }} />}
     </div>
   )
 }
@@ -337,7 +348,9 @@ function currentInvoice(book: AccountBook): Invoice | undefined {
     .sort((a, b) => b.issued.localeCompare(a.issued))[0]
 }
 
-function InvoiceDetail({ invoice, book }: { invoice: Invoice; book: AccountBook }) {
+function InvoiceDetail({ invoice, book, usage, onDispute }: {
+  invoice: Invoice; book: AccountBook; usage?: UsageBook | null; onDispute?: (note: string) => void
+}) {
   /* The invoice's own currency rather than the account's. They agree — the
      guard sees to that — but a document is read in the money it was issued in,
      and a reprint of an old one must not follow the account somewhere else. */
@@ -353,12 +366,17 @@ function InvoiceDetail({ invoice, book }: { invoice: Invoice; book: AccountBook 
     void loadClearanceFor('enterprise_invoice', invoice.id).then(r => { if (live) setStamp(r) })
     return () => { live = false }
   }, [invoice.id])
-  const lines = book.invoiceLines.filter(l => l.invoice_id === invoice.id)
+  const all = book.invoiceLines.filter(l => l.invoice_id === invoice.id)
+  /* Spec 32: credit lines under their own heading; usage lines with their tiers. */
+  const lines = all.filter(l => l.kind !== 'credit')
+  const credits = all.filter(l => l.kind === 'credit')
+  const chargeOf = (l: { usage_charge_id?: string | null }) =>
+    l.usage_charge_id ? usage?.charges.find(c => c.id === l.usage_charge_id) : undefined
   const check = reconcileInvoice(invoice, book.invoiceLines, fmtIn)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
       <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--text-tertiary)' }}>
-        {lines.length} LINES BEHIND {invoice.id}
+        {all.length} LINES BEHIND {invoice.id}
       </div>
       <Table headers={['What', 'Seller', 'Cost centre', 'Qty', 'Unit', 'Amount']}>
         {lines.map(l => (
@@ -366,6 +384,17 @@ function InvoiceDetail({ invoice, book }: { invoice: Invoice; book: AccountBook 
             <Td kind="text">
               {l.description}
               {l.requisition_id && <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)' }}> · {l.requisition_id}</span>}
+              {l.kind === 'usage' && (() => {
+                const c = chargeOf(l)
+                return (
+                  <div className="c-sub">
+                    {c && c.breakdown.length > 0 && c.breakdown.map(t => tierText(t, c.unit)).join(' · ')}
+                    {onDispute && invoice.status !== 'paid' && (
+                      <Btn variant="secondary" size="sm" onClick={() => onDispute(disputeNote(l))}>Dispute this usage</Btn>
+                    )}
+                  </div>
+                )
+              })()}
             </Td>
             <Td kind="text" clamp>{l.seller}</Td>
             <Td kind="text" clamp>
@@ -377,6 +406,20 @@ function InvoiceDetail({ invoice, book }: { invoice: Invoice; book: AccountBook 
           </tr>
         ))}
       </Table>
+      {credits.length > 0 && (
+        <>
+          <h4 className="c-subhead">Credits and adjustments</h4>
+          <Table headers={['What', 'Seller', 'Amount']}>
+            {credits.map(l => (
+              <tr key={l.id}>
+                <Td kind="text">{l.description}</Td>
+                <Td kind="text" clamp>{l.seller}</Td>
+                <Td kind="num" style={{ fontWeight: 600 }}>{money(l.amount)}</Td>
+              </tr>
+            ))}
+          </Table>
+        </>
+      )}
       <div style={{ fontSize: 'var(--text-xs)', color: check.ok ? 'var(--success)' : 'var(--danger)', fontWeight: 600 }}>
         {check.ok
           ? `Checks out — ${check.note}, totalling ${money(invoice.total)}.`
@@ -432,10 +475,10 @@ function PayModal({ invoice, onClose, onDone }: {
   )
 }
 
-function DisputeModal({ invoice, onClose, onDone }: {
-  invoice: Invoice; onClose: () => void; onDone: () => Promise<void>
+function DisputeModal({ invoice, initial = '', onClose, onDone }: {
+  invoice: Invoice; initial?: string; onClose: () => void; onDone: () => Promise<void>
 }) {
-  const [why, setWhy] = useState('')
+  const [why, setWhy] = useState(initial)
   const [busy, setBusy] = useState(false)
   const submit = async () => {
     setBusy(true)
