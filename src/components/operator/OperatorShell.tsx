@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import {
   Star,
   LayoutDashboard, Building2, Users, Package, DollarSign, Warehouse, Ticket,
-  Shield, Code, Megaphone, Tag, TrendingUp, Settings,
+  Shield, Code, Megaphone, Tag, TrendingUp, Settings, Gauge,
   Search, ChevronDown, Bell as BellIcon, LogOut, Menu, X, BookOpen, Store, Wallet as WalletIcon, MessageSquareWarning, RotateCcw, Gift, Scale, BookText, Radio, Receipt, LibraryBig, Globe,
   User, KeyRound, Monitor, Smartphone, Layers, FileText, PackageSearch, Landmark, FileSignature, CalendarClock, MessagesSquare, BookMarked, Clock, ShoppingBasket, ShieldAlert, ShieldCheck, BarChart3 } from 'lucide-react'
 import type { OperatorView } from '../../types/view'
@@ -69,6 +69,8 @@ const NAV_SECTIONS: { label: string; items: NavItem[] }[] = [
          what they already do. Read in that order or the second is a surprise. */
       { id: 'op-credit', label: 'Credit & Exposure', icon: <Landmark size={18} /> },
       { id: 'op-dunning', label: 'Collections', icon: <TrendingUp size={18} /> },
+      /* Spec 32: metered usage, beside collections. */
+      { id: 'op-usage', label: 'Usage', icon: <Gauge size={18} /> },
       { id: 'op-wallets', label: 'Wallets', icon: <WalletIcon size={18} /> },
       /* Beside revenue share rather than beside billing: a note is what the
          marketplace pays a seller outside the commission model, and the two are

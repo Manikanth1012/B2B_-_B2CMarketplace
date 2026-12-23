@@ -156,3 +156,24 @@ export function subChoices(book: UsageBook, names: Record<string, string> = {}):
   const named = (id: string) => names[id] ?? book.charges.find(c => c.subscription_id === id)?.subscription_name ?? id
   return [...by.entries()].map(([id, ms]) => ({ id, name: named(id), meters: [...ms].sort() })).sort((a, b) => a.name.localeCompare(b.name))
 }
+
+export interface SubRow { id: string; name: string; account_id: string; product_id: string | null; status: string; currency: string | null; seller: string }
+
+/** Business subscriptions as RLS lets the caller read them (the operator: all). */
+export async function loadSubscriptions(): Promise<SubRow[]> {
+  const r = await rows<SubRow>('enterprise_subscriptions', q => q.select('id,name,account_id,product_id,status,currency,seller').order('account_id').order('sort_order'))
+  return r ?? []
+}
+
+export interface InvoiceSkip { account: string; currency: string; reason: string; ran_on: string }
+
+/** The account-currencies the latest invoices job held back for usage not rated yet. */
+export async function loadUsageSkips(): Promise<InvoiceSkip[]> {
+  const r = await rows<{ ran_on: string; result: { subscriptions?: { skipped?: { account: string; currency: string; reason: string }[] } } | null }>(
+    'scheduled_job_log', q => q.select('ran_on,result').eq('job', 'invoices').order('started_at', { ascending: false }).limit(1))
+  const last = (r ?? [])[0]
+  if (!last) return []
+  return (last.result?.subscriptions?.skipped ?? [])
+    .filter(s => /not rated yet/.test(s.reason ?? ''))
+    .map(s => ({ ...s, ran_on: last.ran_on }))
+}

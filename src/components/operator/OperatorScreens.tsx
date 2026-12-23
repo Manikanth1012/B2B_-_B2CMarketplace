@@ -10,6 +10,7 @@ const OperatorSettlement = lazy(() => import('./OperatorSettlement').then(m => (
 const OperatorInventory = lazy(() => import('./OperatorInventory').then(m => ({ default: m.OperatorInventory })))
 const OperatorNumbers = lazy(() => import('./OperatorNumbers').then(m => ({ default: m.OperatorNumbers })))
 const OperatorTickets = lazy(() => import('./OperatorTickets').then(m => ({ default: m.OperatorTickets })))
+const OperatorUsage = lazy(() => import('./OperatorUsage').then(m => ({ default: m.OperatorUsage })))
 const OperatorDunning = lazy(() => import('./OperatorDunning').then(m => ({ default: m.OperatorDunning })))
 const OperatorDeveloper = lazy(() => import('./OperatorDeveloper').then(m => ({ default: m.OperatorDeveloper })))
 const OperatorPromotions = lazy(() => import('./OperatorPromotions').then(m => ({ default: m.OperatorPromotions })))
@@ -73,6 +74,7 @@ export function OperatorScreens({ view, focus, onNavigate, onSetView }: {
       {view === 'op-numbers' && <OperatorNumbers />}
       {view === 'op-tickets' && <OperatorTickets focus={focus} />}
       {view === 'op-dunning' && <OperatorDunning />}
+      {view === 'op-usage' && <OperatorUsage />}
       {view === 'op-developer' && <OperatorDeveloper />}
       {view === 'op-promotions' && <OperatorPromotions />}
       {view === 'op-banners' && <OperatorBanners />}
