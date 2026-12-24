@@ -35,13 +35,13 @@ export function base64Url(buf: ArrayBuffer | Uint8Array | string): string {
 
 /** HMAC of a message with a text key (or raw key bytes). */
 export async function hmac(hash: HmacHash, key: string | Uint8Array, message: string | Uint8Array): Promise<Uint8Array> {
-  const k = await crypto.subtle.importKey('raw', typeof key === 'string' ? enc.encode(key) : key,
+  const k = await crypto.subtle.importKey('raw', (typeof key === 'string' ? enc.encode(key) : key) as BufferSource,
     { name: 'HMAC', hash }, false, ['sign'])
-  return new Uint8Array(await crypto.subtle.sign('HMAC', k, typeof message === 'string' ? enc.encode(message) : message))
+  return new Uint8Array(await crypto.subtle.sign('HMAC', k, (typeof message === 'string' ? enc.encode(message) : message) as BufferSource))
 }
 
 export async function sha256(message: string | Uint8Array): Promise<Uint8Array> {
-  return new Uint8Array(await crypto.subtle.digest('SHA-256', typeof message === 'string' ? enc.encode(message) : message))
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', (typeof message === 'string' ? enc.encode(message) : message) as BufferSource))
 }
 
 export async function sha256Hex(message: string | Uint8Array): Promise<string> {
