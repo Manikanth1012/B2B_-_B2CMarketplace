@@ -41,6 +41,9 @@ const TONES: Record<string, Tone> = {
      scheduled price goes through priceStandingStatus and is shown as
      "scheduled" with this key's tone. */
   'in force': 'success', ended: 'neutral', 'starts later': 'info',
+  /* TM Forum APIs (spec 34): a key in its grace window, an event no longer
+     visible to its listener, a listener switched off after a day of failures. */
+  retiring: 'warning', dropped: 'neutral', disabled: 'danger', sent: 'success',
 }
 
 export function statusTone(status: string): Tone {
