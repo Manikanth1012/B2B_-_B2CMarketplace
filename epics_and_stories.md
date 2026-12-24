@@ -1,8 +1,10 @@
 # B2B/B2C Telecom Marketplace — EPICs & User Stories
 
-> **Version**: 1.37 · **Date**: August 2026
+> **Version**: 1.38 · **Date**: December 2026
 > **Components**: Partner Onboarding (PMP) · Catalog Management (CAT) · Order & Subscription (ORD) · Billing & Settlement (BIL) · AI & n8n (AI) · Support & Cases (SUP) · Platform Governance (ADM) · Inventory (INV) · Identity (IAM) · API Gateway (APG) · Notifications (NTF)
 
+> **v1.38 change** (2026-12-24): brought up to the React application as built from November to December 2026, specs 1–37. There are 29 new EPICs and 147 stories: the design system and console revamp; enquiries, buyer-built bundles and account price books; baskets kept in the database; risk scoring with operator-managed rules; business units, pay on account and reorder lists; device financing through third-party financiers; escrow-style buyer protection; business invoicing, subscription and usage billing; every sale reaching settlement and the ledger, a run that never stops for one seller, the holdback enforced, and reverse-charge and exempt sales corrected; e-invoicing authorities; bill sections and adverts; commission agreed per category; onboarding requirements by region; ticket SLAs; personal data masking; reports; the fifteen-job nightly run; reminders and placeholders. Each acceptance criterion is taken from what was merged, applied and verified. Specs 34 (TM Forum APIs), 35 (reseller sales) and 37 (omnichannel delivery) are marked **[In progress]**. Deferred follow-ups from the backlog are **[Open]** stories. The component coverage table is updated. About 5,700 unit, DOM and migration tests, plus 67 integration test files against the live project.
+>
 > **v1.17 change**: added warehouse configuration and shipment provenance; a managed channel master replacing the hard-coded dunning channel list; collections ownership between marketplace and seller, with category-based ladder profiles seeded at onboarding and the operator's view of seller drift; and credit/debit notes plus partner-approved customer refunds with the `AP-ADJ` API. 1,713 automated checks across eleven suites.
 >
 > **v1.18 change**: dunning ladders gained a scope, so a default can be published per marketplace category and per product category and the narrowest match wins; the seller's Reviews stub became a real screen reading real records; and ad banners gained drawn vector artwork in place of a printed filename. 1,759 automated checks across twelve suites.
@@ -79,6 +81,7 @@
 - [Component 11 — Notifications Engine (NTF)](#component-11--notifications-engine-ntf)
 - [Appendix D — v1.12 Story Index](#appendix-d--v112-story-index)
 - [Appendix E — v1.13 Story Index](#appendix-e--v113-story-index)
+- [v1.38 — What was built from November to December 2026](#v138--what-was-built-from-november-to-december-2026)
 
 ---
 
@@ -173,6 +176,8 @@ Format: `{Component}-{FE/BE}-{Sequence}` → e.g., `ORD-BE-001`
 | **[P]** | **Demonstrated in the prototype** — a working screen exists and an automated check drives it to its conclusion and asserts the record changed |
 | **[P-partial]** | Partly demonstrated; the caveat is stated on the story |
 | *(unmarked)* | Specified, not yet built |
+| **[In progress]** | Built or being built on a branch, not merged to `main` (added v1.38) |
+| **[Open]** | A deferred follow-up recorded in `docs/superpowers/backlog.md`; acceptance lines marked ⬜ (added v1.38) |
 
 ---
 
@@ -184,19 +189,21 @@ A working prototype sits alongside these documents. It is a **React application 
 
 | Component | Status | Built | Not built |
 |---|---|---|---|
-| **PMP** | Demonstrated | 7-gate funnel, gate policy editor, per-gate submissions, second-category application with KYC carry-over, partner invitation, vetting board, **branding customiser with contrast gating** | — |
-| **CAT** | Demonstrated | Listing wizard, multi-media manager, three-tier pricing, per-category policy, **rule catalogue with a rule × category matrix and enforced per-seller listing cap**, review queue with seller queries, operator first-party bundling, customer review submission and moderation, **listing version history with rollback, account contract pricing, three-way product comparison** | UPC federation (modelled locally) |
-| **ORD** | Demonstrated | Cart, checkout, 5 fulfilment pipelines, enterprise requisition and approval policy, subscription lifecycle, seat assignment, order intervention, storefront advertising across four slots, **seven-step dunning ladder with promise-to-pay** | — |
-| **BIL** | Demonstrated | Self-billing invoice, settlement approval, bill formatting, per-partner cycles, commercial models, tax and MoR, discount engine | Loyalty programme/tier definition (TMF737), BSS charge posting |
+| **PMP** | Demonstrated | 7-gate funnel, gate policy editor, per-gate submissions, second-category application with KYC carry-over, partner invitation, vetting board, branding customiser with contrast gating, **versioned requirement sets per audience and market with re-papering (v1.38), commission agreed per category gating Agreements (v1.38)** | Reseller role and commission (spec 35, in progress); scheduled publishing of requirements |
+| **CAT** | Demonstrated | Listing wizard, multi-media manager, three-tier pricing, per-category policy, rule catalogue with enforced per-seller listing cap, review queue, operator first-party bundling, reviews, listing versions, account contract pricing, three-way comparison, **quotes, demos and Contact Sales; buyer-built bundles bought whole; bundle line prices; account price books with preferred sellers (v1.38)** | UPC federation (modelled locally); seller-authored bundle templates |
+| **ORD** | Demonstrated | Cart, checkout, 5 fulfilment pipelines, requisitions and approval policy, subscription lifecycle, seat assignment, order intervention, storefront advertising, seven-step dunning ladder, **baskets kept in the database with flag and cap, risk scoring with held orders and operator rules, orders as records once paid, business units, pay on account, reorder lists, device financing through financiers, escrow-style buyer protection (v1.38)** | Device and IP risk signals; a customer-deposits account for held money |
+| **BIL** | Demonstrated | Self-billing invoice, settlement approval, bill formatting, per-partner cycles, commercial models, tax and MoR, discount engine, loyalty, wholesale netting, rolling reserve, **monthly business invoicing and subscription billing with overdue, usage and tiered billing, a settlement line and ledger posting for every sale, a run that never stops for one seller, holdback and minimum payout enforced, reverse-charge and exempt corrections, e-invoicing authorities, bill sections and adverts (v1.38)** | BSS charge posting; withholding certificates filed automatically |
 | **AI** | Partial | AARYA assistant with confidence levels and declared sources | n8n orchestration, NL-to-workflow, usage harvesting |
-| **SUP** | Demonstrated | **Per-persona knowledge base with walkthroughs that drive the console**, disputes, plus the **full ticketing lifecycle — categories, priorities, SLA clocks that pause when waiting on the requester, automatic escalation, threaded replies and internal notes** | Channel integration |
-| **ADM** | Demonstrated | Roles matrix in all four portals, users directory, credential security, notification rules and message content, export, reporting periods, append-only audit trail with per-role scoping and redaction, **hash chain with on-demand verification, SIEM streaming, per-persona projection with measured backtest error, bulk update with mandatory dry run and per-row rejection** | — |
+| **SUP** | Demonstrated | Per-persona knowledge base with walkthroughs, disputes, full ticketing lifecycle with SLA clocks and escalation, **SLA clocks and escalation matrix from the central ticketing system with an outbox (v1.38)** | A live ticketing sync; inbound messages to tickets (spec 37 phase 3) |
+| **ADM** | Demonstrated | Roles matrix, users directory, credential security, notification rules, export, reporting periods, append-only audit trail, hash chain, SIEM streaming, projection, bulk update, **6D design system and console revamp, personal data masked in the database by role and persona, reports for every persona, the fifteen-job nightly run and its screen (v1.38)** | Encryption at rest and right-to-erasure workflows |
 | **INV** | Demonstrated | Stock ledger with reservations, movement history, oversell prevention, SIM pool lifecycle, capacity pools, WMS links with drift detection, **Number Management integration — ICCID, IMSI and MSISDN federated from the BSS via TMF639/TMF652, SGP.22 profile lifecycle, nightly reconciliation where the BSS always wins** | — |
-| **IAM** | Demonstrated | **Real sign-in gate — credentials, TOTP, passkey, per-account lockout, enforced SSO closing the local password path, step-up before sensitive actions, session listing and revocation, sign-in history including failures** | A server to check credentials against |
-| **APG** | Demonstrated | **Outbound**: seven APIs, each version carrying a generated OpenAPI 3.1 document and endpoint records with scopes and worked examples; applications with per-environment credentials issued once and stored hashed, rotation with a grace window, revocation with a reason; sandbox calls executed against seeded data; deprecation with sunset date and migration note. **Inbound**: registry of every partner's endpoints, 23 marketplace events, coverage matrix, callback policy, test calls, call log. Integration is a **tested gate** that blocks go-live | A real gateway terminating the calls; token exchange at an authorisation server |
-| **NTF** | Demonstrated | Rule builder, role-addressed rules, per-channel templates, token preview, SMS segment counting, **transport layer — providers with protocol and cost, primary and failover, full DLR state machine, retry with backoff, hard-rejection rules, per-message reason codes, channel spend** | A carrier to actually hand a message to |
+| **IAM** | Demonstrated | Real sign-in gate, TOTP, passkey, lockout, enforced SSO, step-up, session listing and revocation, sign-in history, **real Supabase Auth with the persona on the JWT and per-persona RLS; operators linked to their login (v1.38)** | — |
+| **APG** | Demonstrated | Outbound: seven APIs with generated OpenAPI 3.1, applications with per-environment credentials, rotation and revocation, sandbox calls, deprecation. Inbound: partner endpoint registry, events, coverage matrix, test calls, call log. Integration is a tested gate | TM Forum TMF620/648/668 served by an Edge Function (spec 34, built, not merged) |
+| **NTF** | Partial | Rule builder, role-addressed rules, per-channel templates, token preview, SMS segment counting, transport records with rate cards, **n−x / n+x reminder steps, placeholder catalogue (v1.38)** | Real delivery (spec 37 phase 1, in progress); new kinds and inbound (phases 2 and 3) |
 
 ### Verification
+
+**React application (v1.38):** about 5,700 Vitest unit, DOM and migration-structure tests (`npm test`, no network) and 67 integration test files against the live project (`npm run test:integration`). Each migration also checks itself on rolled-back fixtures. The figures below are for the HTML prototypes.
 
 **1,604 automated checks** across ten suites. They do not assert that a screen rendered — they drive each journey to its conclusion and assert the underlying record changed, clicking through confirmation dialogs as a person would.
 
@@ -1471,3 +1478,330 @@ displayed it, and nothing in between that enforced it.
 | ORD-FE-004-01 | The Renewals Desk **[P]** | As the **operator**, I want to see what a run will do before I press it. | ✅ What it will raise, what it will move, what it refuses and what is not ours <br> ✅ The chase list with the seller, the customer, the days late and the band <br> ✅ Record a seller's report taken by email or on a call | P0 | 8 |
 | ORD-FE-004-02 | The Seller's Renewals **[P]** | As a **seller**, I want to report a renewal in one action. | ✅ My renewals in date order, with what is outstanding marked <br> ✅ One action on the cycle that is due, and none on one that is not <br> ✅ What I have already reported, with my own reference on it | P0 | 5 |
 | ORD-FE-004-03 | What the Customer Is Told **[P]** | As a **customer**, I do not want to be told I am overdue when I am not. | ✅ A date gone by on a marketplace line reads overdue <br> ✅ On a seller's line it reads awaiting confirmation from the seller — the service is running and the gap is ours | P1 | 2 |
+
+---
+
+## v1.38 — What was built from November to December 2026
+
+Specs 1–37, from `docs/superpowers/specs/` (2026-11-04 to 2026-12-24). Status and decisions are in `docs/superpowers/backlog.md`. Every story marked **[P]** is merged to `main`, its migration has been applied, and it was verified read-only against the live project. Each was covered by unit or DOM tests, the migration's own self-check and, where one exists, an integration test. **[In progress]** means built or building on a branch, not merged. **[Open]** means a follow-up the backlog records as deferred. No existing story was removed or renumbered.
+
+### EPIC ADM-FE-007: Design System and Console Revamp (Frontend) — *added v1.38*
+**Description**: Specs 1–5, 16 and 18. One set of tokens and shared components for every persona, re-themed to the 6D Technologies brand, then a sweep of every screen onto them.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| ADM-FE-007-01 | 6D Brand Tokens **[P]** | As a **user of any console**, I want one consistent look that passes contrast checks. | ✅ Navy `#0A2D72` primary, deep navy chrome, orange call to action (`#B54A18` button, white label 5.31:1), teal, Poppins, 4px controls <br> ✅ Old token names kept as aliases, so no screen broke on the re-theme <br> ✅ `contrast.test.ts` holds WCAG AA; a guardrail test counts one-off styles and may only go down | P0 | 5 |
+| ADM-FE-007-02 | Shared Components **[P]** | As a **developer**, I want every screen built from the same parts. | ✅ Buttons, inputs, Toggle, searchable `Select` dropdown, Table with sort and sticky header, Dialog, Drawer, Tabs, Menu, Skeleton, toasts and callouts <br> ✅ `Td kind` aligns money, dates and ids; `RowActions` shows two inline actions and a More menu; `FilterBar` and `DateRangeFilter` sit on one line <br> ✅ A `/design-system` page shows each part with its states | P0 | 8 |
+| ADM-FE-007-03 | Grouped Operator Navigation **[P]** | As the **operator**, I want the console grouped by the job, not listed alphabetically. | ✅ Seven groups: Overview, Partners & accounts, Commerce, Finance, Service, Platform and Governance <br> ✅ The group holding the current page is always open | P1 | 3 |
+| ADM-FE-007-04 | Dashboards From Real Data **[P]** | As **any persona**, I want the home figures to be mine and true. | ✅ The operator, seller and business-buyer dashboards each have four KPIs, a Needs attention list linking to the screen and accessible charts <br> ✅ Every invented figure removed. Money is split by currency, and a budget counts only its own currency and names what it excludes <br> ✅ A failed load reads "Couldn't load", never a reassuring zero | P0 | 8 |
+| ADM-FE-007-05 | Screen Sweep **[P]** | As **any persona**, I want tables, filters and forms to behave the same everywhere. | ✅ Every operator screen, the whole seller and business-buyer consoles, and the shopper's account and order screens moved onto the shared parts <br> ✅ Totals are shown per currency throughout <br> ✅ The storefront's hover handlers became CSS with focus rings, and its layout uses named classes on the spacing scale | P1 | 13 |
+| ADM-FE-007-06 | Delete Asks First **[P]** | As **any user**, I want a confirmation before something is deleted. | ✅ Deleting a channel, promotion, banner, notification rule, ticket, role, user, warehouse, statement or duplicate order opens a dialog naming the item <br> ✅ So does deleting a shopper's payment method, address or stock watch | P1 | 3 |
+| ADM-FE-007-07 | Revamp Follow-ups **[Open]** | As a **user on a phone or keyboard**, I want the remaining rough edges fixed. | ⬜ Browser check at 1280 and 390 of Checkout, PaymentGateway, ProductDetail, CompareTray and ApplyToSell <br> ⬜ A stacked phone mode for the shared Table <br> ⬜ The Dropdown's Tab key picks the highlighted option <br> ⬜ A persistent live region for toasts <br> ⬜ Wallets drawer reachable by keyboard <br> ⬜ The seller and buyer shells' hard-coded user names and search boxes <br> ⬜ `loadAccount` returns its failed sources as a typed list | P2 | 8 |
+
+### EPIC CAT-BE-008: Enquiries — Quotes, Demos and Contact Sales (Backend and Frontend) — *added v1.38*
+**Description**: Specs 6 and 10. A business can ask before it buys, and follow the request to an answer.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| CAT-BE-008-01 | One Enquiry Record **[P]** | As a **business buyer**, I want to request a quote, book a demo or contact sales from the storefront. | ✅ One `enquiries` record with typed parts, lines, messages and events, not support tickets <br> ✅ Signed-in business buyers only; the public page leads to sign-in or the business application <br> ✅ The state rules are enforced by `guard_enquiry` and mirrored by tested pure functions | P0 | 8 |
+| CAT-BE-008-02 | Routing **[P]** | As the **marketplace**, I want each enquiry answered by whoever can answer it. | ✅ An enquiry whose lines all belong to one seller goes to that seller <br> ✅ Multi-seller quotes and Contact Sales go to the operator desk <br> ✅ The operator sees everything and can reassign | P0 | 5 |
+| CAT-BE-008-03 | Accepted Quote to Requisition **[P]** | As a **business buyer**, I want an accepted quote to be bought at the quoted price. | ✅ Add to requisition moves the quoted lines at the quoted price <br> ✅ Approval and ordering are unchanged <br> ✅ Quote expiry is judged on the database's UTC day, on screen and on accept | P0 | 5 |
+| CAT-BE-008-04 | Seller Prices Its Part of a Desk Quote **[P]** | As a **seller** on a multi-seller quote, I want to tell the desk my price. | ✅ `propose_line_price` on the seller's own lines <br> ✅ The seller never reads the desk's quoted price; it reads only through `my_desk_quote_lines` | P1 | 5 |
+| CAT-BE-008-05 | Enquiry Tracking and Invites **[P]** | As a **business buyer**, I want my quotes, demos and enquiries in one list with their status. | ✅ Shared enquiry list and detail in the buyer, seller and operator consoles, with the FilterBar <br> ✅ `.ics` calendar invites for demos and quote expiry | P1 | 5 |
+| CAT-BE-008-06 | Enquiry Email **[Open]** | As a **business buyer**, I want enquiry updates by email. | ⬜ Needs a sending provider. In-app notifications and `.ics` carry everything until spec 37 delivers email | P2 | 3 |
+
+### EPIC CAT-BE-009: Buyer-Built Bundles and Bundle Line Prices (Backend) — *added v1.38*
+**Description**: Spec 7, spec 11's bundle edges and the bundle line prices change. A buyer assembles a bundle from options and gets one price. Settlement per seller is unchanged.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| CAT-BE-009-01 | Templates With Options **[P]** | As the **operator**, I want to author a bundle as slots with the listings each slot offers. | ✅ `bundle_templates`, `bundle_slots` and `bundle_options`, authored in Catalogue Review <br> ✅ A template offering a paused part cannot go on sale | P0 | 8 |
+| CAT-BE-009-02 | A Selection Settles as Parts **[P]** | As a **buyer**, I want my configured bundle priced once and fulfilled as parts. | ✅ A priced selection's component lines go into the basket, requisition or order with their share of the price <br> ✅ No seller is priced below its floor <br> ✅ Shoppers buy through the basket, businesses through the requisition | P0 | 8 |
+| CAT-BE-009-03 | Bought Whole **[P]** | As the **marketplace**, I want a bundle never bought in part at its bundle price. | ✅ A payment settles only if every bundle on it is whole across its orders <br> ✅ A selection can be on one live requisition only <br> ✅ A bundle can be priced in any currency the account's market takes | P0 | 5 |
+| CAT-BE-009-04 | Bundle Renewals **[P]** | As a **buyer**, I want to know what a monthly part renews at. | ✅ The bundle price for 12 months, then the published price, never below floor <br> ✅ The buyer is told when buying | P1 | 3 |
+| CAT-BE-009-05 | Price Per Line **[P]** | As the **operator** composing a bundle, I want a discounted price for each product. | ✅ Each line's price sits between the seller's floor and its normal price, guarded by the database <br> ✅ The bundle price is the lines added up and read-only <br> ✅ "Apply % off to all" fills the lines | P1 | 5 |
+| CAT-BE-009-06 | Unused Selections Cleaned **[P]** | As the **operator**, I want abandoned configurations to go. | ✅ The nightly `bundle selections` job deletes a selection whose hold ended over 7 days ago and that nothing uses | P2 | 2 |
+| CAT-BE-009-07 | Seller-Authored and Monthly Business Templates **[Open]** | As a **seller**, I want to author my own bundle templates. | ⬜ Seller-authored templates and free-form build-your-own <br> ⬜ A monthly business kit as a second template (business templates bill one way today) | P2 | 8 |
+
+### EPIC CAT-BE-010: Account Price Books and Guided Buying (Backend and Frontend) — *added v1.38*
+**Description**: Spec 9. A business buys at its own standing price, with preferred sellers and a warning off contract. This reverses CR-008 on the condition that an account price is never below the seller's floor.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| CAT-BE-010-01 | The Account's Own Price **[P]** | As a **business buyer**, I want our negotiated price on the shelf and on the requisition. | ✅ `account_prices` per account, product and currency <br> ✅ The database refuses a price below the seller's floor <br> ✅ A requisition line's unit price is re-checked by the database against the price book | P0 | 8 |
+| CAT-BE-010-02 | Preferred Sellers and Off-Contract Flags **[P]** | As a **procurement lead**, I want buyers steered to what we agreed. | ✅ Preferred sellers shown on the shelf and the desk <br> ✅ An off-book line is marked in the requisition and in Approvals <br> ✅ The account's rule decides whether off-contract buying is allowed | P1 | 5 |
+| CAT-BE-010-03 | Price Book Screens **[P]** | As the **operator** and the **buyer**, I want to see and edit the price book. | ✅ Operator › Price books edits; the business console's Price book reads <br> ✅ The requisition drawer re-checks prices on Raise | P1 | 5 |
+
+### EPIC ORD-BE-007: Baskets Kept, Watched and Reminded (Backend) — *added v1.38*
+**Description**: Specs 11 and 19. Both baskets live in the database, the operator can see them, and the windows are set per market.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| ORD-BE-007-01 | A Basket That Survives **[P]** | As a **business buyer**, I want my requisition basket on any device. | ✅ One basket per buyer in the database, re-priced against today's shelf when loaded <br> ✅ Lines that moved are listed before anything is raised <br> ✅ Edits are saved when the page is hidden, and sent as a `keepalive` request when it closes | P0 | 5 |
+| ORD-BE-007-02 | Flag and Cap **[P]** | As a **buyer**, I want to be told when stock goes, not to lose the line silently. | ✅ A line is marked "Only 3 left" or "No longer available" and cut to what is left <br> ✅ Checkout and Raise are blocked until the buyer accepts or removes it <br> ✅ The nightly `baskets` job re-checks every line | P0 | 5 |
+| ORD-BE-007-03 | Operator Baskets Screen **[P]** | As the **operator**, I want to see pending and abandoned baskets. | ✅ Shopper and business tabs: owner, lines, value, last change and stock flags <br> ✅ An in-app reminder at most once a day per basket <br> ✅ The operator never deletes a basket | P1 | 5 |
+| ORD-BE-007-04 | Basket Windows per Market **[P]** | As the **operator**, I want pending, abandoned and cleared days set per market. | ✅ Baskets › Basket rules drawer per market <br> ✅ The night clears baskets untouched for the market's clear-after days (90 unless changed) | P1 | 3 |
+| ORD-BE-007-05 | Abandoned Checkouts Expire **[P]** | As the **marketplace**, I want an unanswered payment to release its orders. | ✅ The nightly `payments` job expires a payment nobody answered for 15 minutes, and its unpaid orders go <br> ✅ A part held by another payment's unpaid order no longer counts as already ordered | P1 | 3 |
+
+### EPIC ORD-BE-008: Risk Scoring, Held Orders and Operator Rules (Backend and Frontend) — *added v1.38*
+**Description**: Specs 13, 17 and 22, and the 13/14/17 follow-ups. Explainable scores, a human decision before a risky shopper order ships, and orders that are records once paid.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| ORD-BE-008-01 | Score at Payment **[P]** | As the **operator**, I want every shopper order scored with the whole checkout in view. | ✅ Scored in `settle_payment_attempt`; every score lists the rules that fired <br> ✅ Orders are banded Review at 40 and Hold at 70, editable <br> ✅ Business orders are never held, but their account's score is shown | P0 | 8 |
+| ORD-BE-008-02 | Hold, Release or Cancel **[P]** | As the **operator**, I want nothing to ship before a decision. | ✅ Status `held` hides the order from the seller and refuses every stage move <br> ✅ Release places it; Cancel and refund raises an approved refund. Both need a note <br> ✅ The buyer reads "We're checking this order", never the score | P0 | 5 |
+| ORD-BE-008-03 | Accounts Scored Nightly **[P]** | As the **operator**, I want account risk kept current. | ✅ The nightly `risk` job runs `refresh_account_risk` <br> ✅ A fault on one account is counted and does not fail the job <br> ✅ A scoring fault leaves `score_failed` on the order, shown on Risk › Not scored | P1 | 5 |
+| ORD-BE-008-04 | Rules the Operator Manages **[P]** | As the **operator**, I want to tune and add rules without a release. | ✅ On and off saves at once, audited <br> ✅ Add rule builds from a catalogue of 18 signals: comparison, value, points, optional cap, previewed in plain words <br> ✅ Rules are retired and restored, never deleted; the 17 built-in rules score exactly as before | P0 | 8 |
+| ORD-BE-008-05 | Orders Are Records Once Paid **[P]** | As the **marketplace**, I want a buyer unable to alter a paid order. | ✅ A shopper may not update `orders` <br> ✅ A shopper may delete only their own unpaid, unscored order, which is checkout's undo <br> ✅ A held order of a shopper who changed market can still be released or cancelled | P0 | 5 |
+| ORD-BE-008-06 | Payment That Does Not Match **[P]** | As **finance**, I want a payment that differs from its orders refused and traceable. | ✅ It fails with `refund_due` and is listed under Orders › Refund at the provider <br> ✅ Mark refunded needs a note and is audited | P1 | 3 |
+| ORD-BE-008-07 | Seller Moves Restate the Order **[P]** | As a **buyer**, I want the order header to follow its parts. | ✅ `restate_order` as security definer; a seller changes only a part's state and carriage <br> ✅ A part cannot be moved to another order <br> ✅ Sellers never see orders cancelled after a fraud review | P1 | 3 |
+| ORD-BE-008-08 | Risk Follow-ups **[Open]** | As the **operator**, I want the signals and history the scores still lack. | ⬜ Device, IP and address-reputation signals <br> ⬜ Recalling a seller's push for a held order the seller already acknowledged <br> ⬜ An account risk history table, so bands can be reported over time <br> ⬜ The `op-risk` help article covering add, retire and restore <br> ⬜ The `channel` signal is unavailable until orders record a channel (spec 35 adds it) | P2 | 8 |
+
+### EPIC ORD-BE-009: Business Units (Backend and Frontend) — *added v1.38*
+**Description**: Spec 31. A business account becomes a tree of units, and roles and approval rules follow it.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| ORD-BE-009-01 | The Unit Tree **[P]** | As a **procurement lead**, I want our divisions modelled. | ✅ Up to four levels under one root `BU-<account>`, made for every account and for new ones by trigger <br> ✅ Every person and cost centre sits in a unit <br> ✅ Team & Roles has a Business units card and drawer, with a warning before moving someone | P0 | 8 |
+| ORD-BE-009-02 | A Role Applies Down, Never Up **[P]** | As a **buyer**, I want my role to cover my unit and those below it. | ✅ Requisitions, orders, subscriptions and cost centres are scoped to the user's subtree plus what they raised <br> ✅ Credit, price books, reorder lists and invoices stay account-wide <br> ✅ At the root, SmartBuild sees exactly what it saw before | P0 | 8 |
+| ORD-BE-009-03 | Unit Rules Only Tighten **[P]** | As **finance**, I want a unit unable to loosen the account's rules. | ✅ A unit may set a lower threshold, security sign-off, no self-approval or stricter off-contract rules <br> ✅ Only the root changes the account's own rules | P0 | 5 |
+| ORD-BE-009-04 | Placing an Order Checks Who Asks **[P]** | As the **marketplace**, I want `place_requisition_order` to refuse a stranger. | ✅ Allowed for the operator, the scheduler, the account within the requisition's scope, or its raiser or decider <br> ✅ Approvals and the business reports show the unit; the operator has a read-only Units drawer | P0 | 3 |
+| ORD-BE-009-05 | Refunds, Tickets and Enquiries by Unit **[Open]** | As a **unit manager**, I want my unit's refunds, tickets and enquiries scoped like its orders. | ⬜ These stay account-wide, as recorded in the backlog | P2 | 5 |
+
+### EPIC ORD-BE-010: Pay on Account (Backend and Frontend) — *added v1.38*
+**Description**: Spec 30. Business buyers pay on net terms against a credit limit. Risk holds an approval; it never refuses one.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| ORD-BE-010-01 | Paying Section **[P]** | As a **business buyer**, I want to see what credit I have and when I will pay. | ✅ Available credit is the limit less what is owed and committed <br> ✅ The estimated due date comes from the agreement's days to pay | P0 | 5 |
+| ORD-BE-010-02 | Holds, Never Refusals **[P]** | As **finance**, I want risky approvals to wait for us. | ✅ An approval is held when credit is refused, an invoice is overdue, there is no exchange rate, or the account is over its limit, checked in that order <br> ✅ The reason shows in Approvals and in Credit › Held; there is no grace period on overdue | P0 | 8 |
+| ORD-BE-010-03 | Exposure in the Account's Currency **[P]** | As **finance**, I want exposure and limit compared in one currency. | ✅ Every open item is converted at the latest rate; a missing rate holds `no_rate` <br> ✅ Committed exposure counts on-account orders from the 2026-08-01 billing floor <br> ✅ Readable only by the operator, the nightly run and the account's own users (others get 42501) | P0 | 5 |
+| ORD-BE-010-04 | Receivable in the Ledger **[P]** | As **finance**, I want on-account sales on the receivable until paid. | ✅ An on-account sale debits 1100 and clears to the bank (1010) when the invoice is paid <br> ✅ Contracts carry Days to pay; Credit › Who owes us shows overdue and terms | P0 | 5 |
+| ORD-BE-010-05 | Pay-on-Account Follow-ups **[Open]** | As **finance**, I want the remaining edges closed. | ⬜ Subscription settlement lines still post to 1010 <br> ⬜ Spec 22's over-limit fact compares converted exposure with an unconverted limit; use `account_credit_limit` | P2 | 3 |
+
+### EPIC ORD-FE-005: Reorder Lists (Frontend) — *added v1.38*
+**Description**: Spec 29. Named lists of products and quantities, shared by the account, for repeat buying.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| ORD-FE-005-01 | Make a List **[P]** | As a **business buyer**, I want "Monthly site consumables" saved. | ✅ Made from a past order, a requisition, from scratch, or with "Add to list…" in Browse <br> ✅ Lists belong to the account and keep no prices; bundle parts are left off | P1 | 5 |
+| ORD-FE-005-02 | Add to Requisition **[P]** | As a **business buyer**, I want a list bought through the usual path. | ✅ Every line goes through the requisition panel with today's price, stock, approvals and budget <br> ✅ A line that can no longer be bought is skipped and named, never replaced <br> ✅ A cost centre is suggested when every added line agrees | P1 | 5 |
+| ORD-FE-005-03 | No Silent Overwrite **[P]** | As a **requisition-raiser**, I want a colleague's change kept. | ✅ `save_reorder_list` takes the version read and refuses a stale save (40001) <br> ✅ Raisers edit, read-only users view | P1 | 3 |
+| ORD-FE-005-04 | Edits Kept After a Failed Save **[Open]** | As a **buyer**, I want my unsaved edits not replaced. | ⬜ Refuse Add to requisition while a save error shows | P2 | 2 |
+
+### EPIC ORD-BE-011: Device Financing Through Third-Party Financiers (Backend and Frontend) — *added v1.38*
+**Description**: Spec 36. A shopper pays for devices monthly with a financier. The financier is the lender: it decides the credit, owns the loan, collects the instalments and pays the marketplace less its discount. The marketplace pre-screens and integrates.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| ORD-BE-011-01 | Terms Up Front **[P]** | As a **shopper**, I want to know what a plan costs before I apply. | ✅ "Device plan: pay monthly" at checkout shows each term's nominal APR, monthly amount, total payable, cost of credit, fees and a representative example <br> ✅ The rate card has an APR check; a shopper reads the market's card but not the merchant discount | P0 | 5 |
+| ORD-BE-011-02 | Consent and Offer **[P]** | As a **shopper**, I want to know who lends and what is sent. | ✅ The financing step names the lender and the data sent, asks for consent, and shows the binding offer to accept <br> ✅ Account › Plans lists open applications (accept or cancel) and plans as the financier reports them | P0 | 5 |
+| ORD-BE-011-03 | The Integration **[P]** | As the **operator**, I want any financier connected the same way. | ✅ Provider catalogue, one connection per market, and an adapter: apply, decision, accept, cancel, refund, early settlement <br> ✅ Webhooks and an outbox; a connection goes live only after a passing test <br> ✅ Edge Functions `financing-webhook` and `financing-dispatch` written, not deployed | P0 | 13 |
+| ORD-BE-011-04 | Sandbox Financier **[P]** | As a **demonstrator**, I want the journey to work with no keys. | ✅ An in-database, labelled sandbox approves any amount, declines .13 and refers .77 <br> ✅ A referral holds the stock for up to 48 hours and is decided from Operator › Financing <br> ✅ The sandbox never goes live | P1 | 5 |
+| ORD-BE-011-05 | Ledger and Reconciliation **[P]** | As **finance**, I want what the financier owes on the ledger. | ✅ 1150 Due from financiers and 5050 Financing discount <br> ✅ Activation posts the price to 1150; a matched payout clears it <br> ✅ Record payout and Accept difference on the reconciliation tab | P0 | 8 |
+| ORD-BE-011-06 | The Night **[P]** | As the **marketplace**, I want stale applications and late funding handled. | ✅ The fourteenth nightly job, `financing`, runs just before `settlements` <br> ✅ It expires held applications and releases their stock, pays out from the sandbox, and marks late funding <br> ✅ It purges event bodies after 90 days | P1 | 5 |
+| ORD-BE-011-07 | Financing Follow-ups **[Open]** | As **finance**, I want the phase 1 shortcuts closed. | ⬜ A dedicated account for a shopper's debt after a cooling-off withdrawal (it posts Dr 1100 / Cr 1150 today) <br> ⬜ A clawback arriving before the plan's `cancelled` event is re-booked as a withdrawal <br> ⬜ A payout waiting for activation on a cancelled plan shows "waiting for activation", not "matched" <br> ⬜ The rate card is editable for the sandbox <br> ⬜ The order on a plan is a link <br> ⬜ `sent` outbox rows are confirmed <br> ⬜ The screens use the market's `fmtIn` formatter | P2 | 8 |
+
+### EPIC ORD-BE-012: Escrow-Style Buyer Protection (Backend and Frontend) — *added v1.38*
+**Description**: Spec 33. In a market where the operator switches it on, the buyer's money is held until delivery is confirmed or a window passes. A dispute freezes the seller's payout until the marketplace decides.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| ORD-BE-012-01 | Terms per Market **[P]** | As the **operator**, I want protection switched on market by market. | ✅ Buyer protection › Terms; IN, AE and KE all start off at 0 days <br> ✅ Switching a market on tells its live sellers <br> ✅ A shopper reads the terms but cannot save them | P0 | 3 |
+| ORD-BE-012-02 | Held From Delivery **[P]** | As a **buyer**, I want my money held until I have what I paid for. | ✅ A delivered or activated part is protected; the seller's lines are held with nothing posted <br> ✅ Released when the buyer presses Received as described or Working as described, or when the window passes <br> ✅ The fifteenth nightly job, `protection`, runs after `risk` and reminds buyers the day before | P0 | 8 |
+| ORD-BE-012-03 | Report a Problem **[P]** | As a **buyer**, I want to raise a case that stops the payout. | ✅ Not received, faulty or not activated, in at least six words, opens a marketplace-owned case <br> ✅ Shoppers and business members who can raise requisitions see the badge and the actions | P0 | 5 |
+| ORD-BE-012-04 | The Marketplace Decides **[P]** | As the **operator**, I want four outcomes, each priced correctly. | ✅ Release, refund in full (no commission, nothing posted), refund in part (commission only on what the seller keeps) or send again (a fresh window) <br> ✅ Decided from Buyer protection or the Disputes desk <br> ✅ A part refund stays off the commission base through repricing; a full refund is never written again | P0 | 8 |
+| ORD-BE-012-05 | What the Seller Sees **[P]** | As a **seller**, I want to know what is held and when it pays. | ✅ "Paid – held until" on orders; protection holds shown apart on Statement lines <br> ✅ Not yet settled leaves them out and links to the queue <br> ✅ On a reverse-charge or exempt account the hold is the untaxed price | P1 | 3 |
+| ORD-BE-012-06 | Protection Follow-ups **[Open]** | As **finance** and the **buyer**, I want the deferred items. | ⬜ A customer-deposits account, so held money is on the ledger from capture <br> ⬜ A buyer path for dispute evidence (an attachment picker) <br> ⬜ A closed protection reopened by a re-delivery <br> ⬜ `released_on` uses the night's date on a catch-up run <br> ⬜ `loadProtectionHoldIds` pages past 1,000 rows <br> ⬜ The business console and the database read `can_raise` from one place | P2 | 8 |
+
+### EPIC BIL-BE-006: Business Invoicing and Subscription Billing (Backend) — *added v1.38*
+**Description**: Specs 12 and 14 and the 13/14/17 follow-ups. The marketplace invoices each business for what it ordered and subscribed to. An invoice it does not pay goes overdue.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| BIL-BE-006-01 | Monthly Order Invoices **[P]** | As a **business buyer**, I want one invoice a month for what was delivered. | ✅ `bill_account_orders`: one invoice per account and currency, `INV-<account>-<YYYYMM>-<currency>` <br> ✅ One line per order line, carrying its requisition and cost centre; tax at the market rate, or nil with the reason printed <br> ✅ Never raised twice and never changed once raised | P0 | 8 |
+| BIL-BE-006-02 | Subscription Invoices **[P]** | As a **business buyer**, I want my subscriptions billed every month. | ✅ `bill_account_subscriptions` raises a `-S` recurring invoice per account and currency <br> ✅ A month a raised invoice missed comes as a "Part month" line on the next one, or as an `-S2` invoice if that month had none <br> ✅ At most one month of catch-up | P0 | 8 |
+| BIL-BE-006-03 | Invoices Go Overdue **[P]** | As **finance**, I want an unpaid invoice past its due date marked. | ✅ `mark_overdue_invoices` moves open invoices past due to overdue, never back <br> ✅ The `invoices` job runs orders, then subscriptions, then overdue, as `run_invoicing` | P0 | 3 |
+| BIL-BE-006-04 | Proration of a New Subscription **[Open]** | As **finance**, I want a subscription added after its month's invoice billed for that month. | ⬜ No proration beyond the part-month line | P2 | 3 |
+
+### EPIC BIL-BE-007: Every Sale Reaches Settlement and the Ledger (Backend) — *added v1.38*
+**Description**: Spec 15. Sales after the August backfill floor had no settlement lines or postings. Now every delivered sale writes both, once.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| BIL-BE-007-01 | One Line per Item **[P]** | As a **seller**, I want every delivered sale on my settlement. | ✅ A line is written when a part is delivered or activated: one per order item, never twice <br> ✅ A line is also written for each seller's monthly subscription charge <br> ✅ The marketplace's own items write no line | P0 | 8 |
+| BIL-BE-007-02 | Priced on the Sale Date **[P]** | As a **seller**, I want my agreed rate applied. | ✅ Commission from the plan agreed for that category on the sale's date <br> ✅ USD at the order-date rate, or held until a rate exists <br> ✅ The seller remits sales tax, so the seller is owed the net and there is no tax leg | P0 | 5 |
+| BIL-BE-007-03 | Refunds and Late Lines **[P]** | As a **seller**, I want a refund or a late delivery handled without rewriting history. | ✅ A refund adjusts an unsettled line or adds a refund line <br> ✅ A line falling in a settled period moves to the open one, with `late_from` keeping the date <br> ✅ Risk-held orders do not settle until released | P0 | 5 |
+| BIL-BE-007-04 | Balanced Postings **[P]** | As **finance**, I want every line on the ledger. | ✅ Each line posts a balanced entry through `gl_mapping` <br> ✅ The backfill wrote 57 lines and 163 postings across 8 sellers, USD 66,934 gross <br> ✅ Settlement gains a Not yet settled view; sellers see their held lines | P0 | 5 |
+| BIL-BE-007-05 | Settlement Follow-ups **[Open]** | As the **operator**, I want the remaining guards. | ⬜ `drop_dead_held_lines` guarded explicitly <br> ⬜ A payment fee too large for its lines recorded as a fault, not only a WARNING <br> ⬜ A self-check for a held line dropped on part failure | P2 | 3 |
+
+### EPIC BIL-BE-008: A Settlement Run That Never Stops, With the Holdback Enforced (Backend) — *added v1.38*
+**Description**: The persona fixes (B3, B5) and the holdback enforcement. One seller's negative statement had stopped the whole run since 19 December. The holdback and minimum payout were labelled but not withheld.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| BIL-BE-008-01 | One Seller's Fault Stops Nobody **[P]** | As the **marketplace**, I want every other seller settled when one fails. | ✅ Each seller's periods run in their own subtransaction <br> ✅ Every closed period not yet settled is settled, oldest first <br> ✅ Run records set `finished_at` | P0 | 5 |
+| BIL-BE-008-02 | Never a Negative Payout **[P]** | As a **seller**, I want a shortfall carried, not charged to my bank. | ✅ A negative statement pays 0 and carries the shortfall <br> ✅ The shortfall is deducted from later payouts until recovered, never twice <br> ✅ Notes go only on the latest statement, applied by the operator or the night | P0 | 5 |
+| BIL-BE-008-03 | Holdback and Minimum Withheld **[P]** | As the **marketplace**, I want the holdback and minimum payout to hold money back. | ✅ Sales in the last `hold_days` of the period, and a payment under the contract's minimum in the payout currency, carry to the next statement and are paid once <br> ✅ Wholesale can take a payable carry, never the holdback <br> ✅ Cut-over: all 79 statements on file marked `carry_paid`, so nobody is paid twice | P0 | 8 |
+| BIL-BE-008-04 | What the Seller Reads **[P]** | As a **seller**, I want the carried amounts explained. | ✅ "Held back until <date>", "Below the minimum payout, carried to next period" and "Carried in from last period" on the statement, reconciliation and running-period card | P1 | 3 |
+| BIL-BE-008-05 | Run Follow-ups **[Open]** | As **finance**, I want the edge cases closed. | ⬜ A statement note can go stale after notes or wholesale change it <br> ⬜ A voided statement's carry, a pay that rounds to 0.00, a hold longer than the period <br> ⬜ A withholding certificate moved from pending to filed | P2 | 5 |
+
+### EPIC BIL-BE-009: Usage-Based and Tiered Billing (Backend and Frontend) — *added v1.38*
+**Description**: Spec 32. A business subscription can carry meters with an allowance and graduated tiers. Usage is rated monthly and billed on the subscription invoice.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| BIL-BE-009-01 | Offers and Meters **[P]** | As a **seller**, I want my listing to carry a usage price. | ✅ `product_meters` per product, meter and currency: allowance per unit plus graduated tiers over a pooled allowance <br> ✅ Copied onto the subscription as its contract from a month start | P0 | 5 |
+| BIL-BE-009-02 | Recording Usage **[P]** | As a **seller** or an integration, I want to send usage safely. | ✅ `record_usage` is idempotent by external id and answers each record; a bad record never fails the batch <br> ✅ A correction replaces the record it names <br> ✅ Every batch goes in an ingest log | P0 | 5 |
+| BIL-BE-009-03 | Rated Before Invoicing **[P]** | As a **business buyer**, I want the month's usage on its own invoice. | ✅ The `usage` job rates each ended month before `invoices`, rounded once a month <br> ✅ Usage rides on the `-S` invoice as usage lines; an account that cannot be rated is billed flat on the third night <br> ✅ Late usage arrives as an adjustment; a credit never takes an invoice below 0 | P0 | 8 |
+| BIL-BE-009-04 | Usage Settles to the Seller **[P]** | As a **seller**, I want my usage revenue paid. | ✅ Usage lines settle as `SL-U-` lines; credits reduce them through the refund rule <br> ✅ The seller's Usage screen has Meters, Records and Ingest log | P0 | 5 |
+| BIL-BE-009-05 | Usage Screens **[P]** | As a **buyer** and the **operator**, I want to see and question usage. | ✅ Billing › Usage this month, with Dispute this usage on a line <br> ✅ Operator Usage beside Collections; the bill prints Usage and Credits sections <br> ✅ A usage report on all three Reports screens; SUB-7783 and SUB-7784 metered from December | P1 | 5 |
+| BIL-BE-009-06 | Usage Follow-ups **[Open]** | As **finance**, I want the minor rating issues closed. | ⬜ A carried credit repeats the full quantity change <br> ⬜ Re-rating reads every month every night <br> ⬜ "Included" shows on any 0.00 line <br> ⬜ Held usage arrives as a usage line, not an adjustment | P2 | 5 |
+
+### EPIC BIL-BE-010: Reverse-Charge and Exempt Sales in the Ledger (Backend) — *added v1.38*
+**Description**: The ledger gap. A reverse-charge or exempt invoice bills without tax, but the receivable was posted gross, so it never cleared.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| BIL-BE-010-01 | Settled at the Untaxed Price **[P]** | As **finance**, I want the receivable to clear to zero when the invoice is paid. | ✅ Lines on account for a reverse-charge or exempt account are written untaxed; lines and invoices carry `tax_basis` <br> ✅ The seller is owed the untaxed price less commission and fees worked out on that price | P0 | 5 |
+| BIL-BE-010-02 | Corrections, Not Rewrites **[P]** | As a **seller**, I want a settled line left alone. | ✅ An unsettled line is re-taxed in place when invoicing contradicts its forecast <br> ✅ A settled one gets an `SL-TB-` correcting line in the open period <br> ✅ Retax faults show on Not yet settled | P0 | 5 |
+| BIL-BE-010-03 | Backfill Stated First **[P]** | As a **seller**, I want to be told before money moves. | ✅ The backfill states the total per seller and currency first, notifies each affected seller once and writes one audit row <br> ✅ Applied: 3 corrections, USD 202.86 off what sellers are owed, all on ENT-2012 (UAE) | P0 | 3 |
+| BIL-BE-010-04 | What the Seller Reads **[P]** | As a **seller**, I want the basis explained. | ✅ "Reverse charge — the buyer accounts for the tax" or "Exempt — no tax due", Tax "—" <br> ✅ Negative amounts written "−$52.35"; a `tax_basis` column in the export | P1 | 2 |
+| BIL-BE-010-05 | Refunds on an Untaxed Line **[Open]** | As **finance**, I want a tax-inclusive refund never to over-credit the receivable. | ⬜ Cap or scale refunds on untaxed lines, and fault the rest <br> ⬜ Stamping misses an invoice whose note was overwritten <br> ⬜ Report line counts include correcting lines | P1 | 3 |
+
+### EPIC BIL-BE-011: E-invoicing Authorities the Operator Manages (Backend and Frontend) — *added v1.38*
+**Description**: Spec 27. Each market's tax authority, its connection and its clearance rules are operator data, not code.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| BIL-BE-011-01 | Authority and Connection **[P]** | As the **operator**, I want each market's authority and its link on one screen. | ✅ Bill templates › Statutory clearance: endpoint, auth, secret hint only, sandbox or live, last call, last 30 days of clearances <br> ✅ A new authority stays in sandbox until its connection passes a test | P0 | 5 |
+| BIL-BE-011-02 | Dated Rule Changes **[P]** | As the **operator**, I want a rule change to take effect on its date. | ✅ Only the changed rules are stored and merged in when the date comes <br> ✅ The `tax-rules` job applies them before `invoices` | P0 | 5 |
+| BIL-BE-011-03 | Pause, Never Delete **[P]** | As the **operator**, I want to stop sending without losing documents. | ✅ A paused authority queues documents and sends them on resume <br> ✅ `clear_einvoice` is operator or scheduler only | P1 | 3 |
+| BIL-BE-011-04 | Single Document View **[Open]** | As the **operator**, I want to open a cleared document from its id. | ⬜ Recent clearances show ids as plain text; there is no single bill or invoice view | P2 | 3 |
+
+### EPIC BIL-FE-007: Bill Sections and Bill Adverts (Frontend) — *added v1.38*
+**Description**: Spec 20. The global sections of a bill template, and storefront banners placed on bills.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| BIL-FE-007-01 | Sections at Global Level **[P]** | As the **operator**, I want to say which bill sections are required. | ✅ A Sections tab: Required by law (five sections), Mandatory or Optional, with label, note, audiences and default order <br> ✅ `save_template` in one transaction; the database refuses a template missing a mandatory section | P0 | 5 |
+| BIL-FE-007-02 | Bill Adverts **[P]** | As the **operator**, I want banners on bills where they are appropriate. | ✅ Placements by market, audience, dates and priority <br> ✅ `pick_bill_advert` is used by real bills and the preview, and never shows an advert on dunning, final or overdue documents <br> ✅ A banner placed on bills is paused or ended, never deleted | P1 | 5 |
+| BIL-FE-007-03 | Drag to Reorder **[Open]** | As the **operator**, I want to drag sections into order. | ⬜ Up and Down buttons only | P2 | 2 |
+
+### EPIC PMP-BE-003: Commission Agreed per Category (Backend and Frontend) — *added v1.38*
+**Description**: Spec 23. Commission plans are versioned operator data, and each seller agrees one per category before going live.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| PMP-BE-003-01 | Versioned Plans **[P]** | As the **operator**, I want plan changes kept as history. | ✅ Partners › Commission plans; a change to rate, ladder or model makes a new version <br> ✅ Plans are retired, never deleted | P0 | 5 |
+| PMP-BE-003-02 | Propose and Accept **[P]** | As a **seller**, I want to agree my rate for each category. | ✅ The desk proposes and the seller accepts, with the rate's effect shown <br> ✅ One accepted plan per seller and approved category; 17 existing agreements carried over | P0 | 5 |
+| PMP-BE-003-03 | The Agreements Gate **[P]** | As the **marketplace**, I want no seller live without an agreed rate. | ✅ The Agreements step cannot clear until every requested category is agreed <br> ✅ A waiver needs a second operator; a requirement version with no 'agree' step is refused | P0 | 3 |
+| PMP-BE-003-04 | Settlement Reads the Plan **[P]** | As a **seller**, I want my line priced at my category's plan. | ✅ Each unsettled line is priced at the plan agreed for its category on the sale date <br> ✅ Existing sellers settle exactly as before | P0 | 5 |
+
+### EPIC PMP-BE-004: Onboarding Steps and Documents by Region (Backend and Frontend) — *added v1.38*
+**Description**: Spec 21. The operator manages the regulatory steps and documents for sellers, businesses and shoppers per market.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| PMP-BE-004-01 | Versioned Requirement Sets **[P]** | As the **operator**, I want requirements per audience and market. | ✅ Sets for sellers, businesses and shoppers per market, with Default as the fallback <br> ✅ Each document carries a regulatory reference, a condition, a validity period and a sensitivity flag <br> ✅ Mandatory, Optional or Conditional; the condition is asked only for Conditional | P0 | 8 |
+| PMP-BE-004-02 | Diff, Preview and Publish **[P]** | As the **operator**, I want to see a change before applicants do. | ✅ Onboarding › Requirements shows a diff and a preview of a draft <br> ✅ Publishing makes the version effective that day | P1 | 5 |
+| PMP-BE-004-03 | Applications Keep Their Version **[P]** | As an **applicant**, I want the rules I started under. | ✅ The apply form, the desk and the documents job read the stamped version <br> ✅ File types and sizes match the evidence bucket: pdf, png, jpeg, txt, csv and xlsx, up to 20 MB | P0 | 3 |
+| PMP-BE-004-04 | Re-papering **[P]** | As the **operator**, I want approved accounts asked for a new document. | ✅ On publish, everyone already approved can be asked, each with a deadline task <br> ✅ The follow-up's closing note is visible to the account; the publish note is not | P1 | 5 |
+| PMP-BE-004-05 | Scheduled Publishing **[Open]** | As the **operator**, I want a version to start on a future date. | ⬜ Not supported yet; the follow-ups view shows ids rather than names | P2 | 3 |
+
+### EPIC SUP-BE-004: Ticket SLAs From the Central Ticketing System (Backend and Frontend) — *added v1.38*
+**Description**: Spec 24. Ticket clocks and escalations come from the central ticketing system. Until it syncs, they are labelled local estimates.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| SUP-BE-004-01 | Clocks on Every Ticket **[P]** | As the **desk**, I want each ticket's first-response and resolution clocks. | ✅ Elapsed against target, time left or overdue, paused time, escalation level, next escalation and history <br> ✅ The queue shows Time left and On track, At risk, Breached and Paused badges | P0 | 8 |
+| SUP-BE-004-02 | The Connection **[P]** | As the **operator**, I want the link to the central system governed. | ✅ Platform › Ticketing connection goes live only after a passing test, with a secret hint only <br> ✅ The escalation matrix is shown; figures are labelled a local estimate until a live sync | P0 | 5 |
+| SUP-BE-004-03 | Escalate Through an Outbox **[P]** | As the **desk**, I want an escalation that is not lost. | ✅ Escalate writes to `ticketing_outbox`, which the integration claims <br> ✅ An unconfirmed request expires after 30 minutes and can be retried | P1 | 5 |
+| SUP-BE-004-04 | The Requester Sees Due Times **[P]** | As a **business buyer** or **shopper**, I want to know when I will hear back. | ✅ Reply-by and resolve-by times on their own tickets | P1 | 2 |
+| SUP-BE-004-05 | Real Sync and Seller Tickets **[Open]** | As the **desk**, I want the outbox sent and sellers to see due times. | ⬜ Nothing sends outbox rows to a real system yet (a vendor must be chosen) <br> ⬜ Sellers have no ticket list | P2 | 5 |
+
+### EPIC ADM-BE-005: Personal Data Masked by Role and Persona (Backend and Frontend) — *added v1.38*
+**Description**: Spec 25 (GDPR). Masking happens in the database, so a client cannot skip it.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| ADM-BE-005-01 | Tagged Columns **[P]** | As the **data protection officer**, I want every personal field classified. | ✅ Governance › Data protection tags columns PI or PII (45 tagged) <br> ✅ Each has a masking rule: partial email, last 4, initials, city only, hidden or hash | P0 | 5 |
+| ADM-BE-005-02 | Who Sees What **[P]** | As the **operator**, I want a visibility grid I can set. | ✅ Full, Masked or Hidden per operator role, per seller serving the buyer and per business colleague <br> ✅ The data's owner always sees it in full | P0 | 5 |
+| ADM-BE-005-03 | Masked in the Database **[P]** | As the **marketplace**, I want the API unable to read a raw tagged column. | ✅ Reads go through `<table>_protected` views; tagged base columns are closed to the API <br> ✅ A migration adding a column to a tagged table calls `pii_build_view` | P0 | 8 |
+| ADM-BE-005-04 | Ask to See **[P]** | As an **operator without the right**, I want to unmask with a reason. | ✅ PII needs a second operator's approval <br> ✅ Every unmask and every read of an unmasked PII value is logged | P0 | 5 |
+| ADM-BE-005-05 | Operators Linked by Login **[P]** | As the **operator**, I want roles and audit names to follow the login. | ✅ `operator_users.user_id`, set by Roles & Users › Link login; never matched by email | P0 | 3 |
+| ADM-BE-005-06 | Masking Follow-ups **[Open]** | As the **data protection officer**, I want the gaps closed. | ⬜ Show beside masked values on Baskets, Numbers & SIMs, Risk, Disputes, the Applications desk and Accounts' users <br> ⬜ A Hidden value returns a marker rather than null <br> ⬜ Untagged candidates: `loyalty_members.name`, `support_tickets.messages`, `disputes.claimant` and others <br> ⬜ Encryption at rest and right-to-erasure workflows | P1 | 8 |
+
+### EPIC ADM-FE-008: Reports for Every Persona (Frontend) — *added v1.38*
+**Description**: Spec 28, parts 1 and 2. One report framework, with totals computed in the database and rows limited by RLS.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| ADM-FE-008-01 | Finance Reports **[P]** | As the **operator**, I want the finance picture. | ✅ Revenue by market and month, commission by seller and category, statements and payouts, receivables ageing, refunds and disputes, e-invoicing clearance | P0 | 8 |
+| ADM-FE-008-02 | Operations Reports **[P]** | As the **operator**, I want the operations picture. | ✅ Orders by status and stage with time to fulfil, ticket SLA, the onboarding funnel, and risk | P1 | 5 |
+| ADM-FE-008-03 | Seller and Buyer Reports **[P]** | As a **seller** or **business buyer**, I want reports on my own data. | ✅ Sellers: sales and commission by category, fulfilment times, settlements and refunds <br> ✅ Business buyers: spend against each cost centre's quarterly budget, requisition approval times, ageing <br> ✅ Business spend has an explicit own-account check | P1 | 8 |
+| ADM-FE-008-04 | Totals, Tables and Export **[P]** | As **any reader**, I want totals I can trust. | ✅ Totals per currency computed in the database over every row <br> ✅ Sortable table up to 5,000 rows, which says when it is capped; CSV export; saved filter views | P1 | 5 |
+| ADM-FE-008-05 | Report Follow-ups **[Open]** | As the **operator**, I want the known limits removed. | ⬜ Disputes carry no refunded amount; invoices no credited date <br> ⬜ The requisition approvals report has no explicit persona guard | P2 | 3 |
+
+### EPIC ADM-BE-006: The Nightly Run (Backend and Frontend) — *added v1.38*
+**Description**: The database looks after itself every night, from `20261112600000` onwards, with fifteen jobs since `20261221100000`.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| ADM-BE-006-01 | A Night of Jobs **[P]** | As the **marketplace**, I want routine work done without anyone pressing a button. | ✅ pg_cron runs `run_nightly()` at 00:30 UTC; each job runs separately, so one failure does not stop the rest <br> ✅ The order is reminders, agreements, enterprise subscriptions, subscriptions, documents, payments, bundle selections, baskets, tax-rules, usage, invoices, risk, protection, financing, settlements <br> ✅ Only the scheduler or the operator may call it | P0 | 8 |
+| ADM-BE-006-02 | The Night on Screen **[P]** | As the **operator**, I want to know whether last night ran. | ✅ Platform › Scheduled jobs: a health line, one card per night, one row per job <br> ✅ Filters by date range (7/14/30 days, up to 90), job and status <br> ✅ "The night has not run since…" when no row is newer than 26 hours | P1 | 5 |
+
+### EPIC ADM-BE-007: Each Persona Sees Its Own Records, and the Demo Catches Up (Backend) — *added v1.38*
+**Description**: The persona data audit of 2026-12-22 (seven logins, read-only), fixes B1–B5 and the demo data pass.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| ADM-BE-007-01 | My Own Data **[P]** | As a **seller**, I want Performance, Team and Audit to be mine. | ✅ No more Nimbus figures shown to every seller <br> ✅ "People at <seller>" names the signed-in seller | P0 | 3 |
+| ADM-BE-007-02 | Shelves by Market **[P]** | As a **buyer**, I want only what my market may buy, in its currency. | ✅ The storefront and business catalogue filter by product and partner markets <br> ✅ No USD fallback on an Indian shelf | P0 | 3 |
+| ADM-BE-007-03 | The Demo Catches Up **[P]** | As a **demonstrator**, I want every screen to have current data. | ✅ The calendar brought to December; Kenyan seller, buyer and shopper screens filled <br> ✅ Risk scores, e-invoice clearances, delivery dates and tracking, regional requirement sets and reorder lists added <br> ✅ Test leftovers removed; all or nothing, through the app's own functions | P1 | 8 |
+| ADM-BE-007-04 | Security Tab for Linked Shoppers **[Open]** | As a **shopper** linked to an Aventa ID, I want Change password back. | ⬜ `z_identity_source_follows_link` and `sso_link` disagree on `identity_source`; decide and fix both | P2 | 2 |
+
+### EPIC NTF-BE-004: Scheduled Reminders and Notification Placeholders (Backend and Frontend) — *added v1.38*
+**Description**: Specs 19 and 26.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| NTF-BE-004-01 | Reminder Steps **[P]** | As the **operator**, I want reminders before and after a dated event. | ✅ Steps n−7, n−1, n+0, n+2 and so on, per channel, each with its own template <br> ✅ Events: basket abandoned and clearing, invoice due, subscription renewal, agreement notice, quote expiry <br> ✅ Seeded steps are off until the operator turns them on | P1 | 5 |
+| NTF-BE-004-02 | Sent Once, Never Lost **[P]** | As a **recipient**, I want each reminder once. | ✅ The `reminders` job runs first in the night and sends once per subject <br> ✅ A reminder held back by the rule's throttle is retried | P1 | 3 |
+| NTF-BE-004-03 | Placeholder Catalogue **[P]** | As the **operator**, I want to know every `{key}` a template can use. | ✅ Notifications › Placeholders: source (event, recipient or fixed), the events providing it, a sample, and whether it is personal data <br> ✅ Retired with a reason, refused while a live template uses it <br> ✅ The editor offers only keys the rule's event provides; `notification_fill` fills fixed and recipient values | P1 | 5 |
+
+### EPIC APG-BE-005: TM Forum Open APIs — Catalogue, Quotes and Partnerships (Backend and Frontend) — *added v1.38* **[In progress]**
+**Description**: Spec 34. Built on branch `tmf-open-apis` and not merged. Its migration, `20261222100000`, and its Edge Functions, `tmf-api` and `tmf-hub-dispatch`, are not yet applied or deployed. TMF668 is used rather than TMF650, which is Onboarding Management.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| APG-BE-005-01 | TMF620 v5 Catalogue **[In progress]** | As **enterprise or operator IT**, I want the catalogue in the TM Forum format. | ⬜ `catalog`, `category`, `productOffering`, `productSpecification` and `productOfferingPrice`, read-only <br> ⬜ `fields`, whitelisted equality filters (an unknown filter is a 400), `offset`/`limit` up to 200, 206 when partial | P0 | 8 |
+| APG-BE-005-02 | TMF648 v4 Quotes **[In progress]** | As a **business account's** integration, I want to raise and follow quotes. | ⬜ GET, POST and PATCH of `state` and `note`, through `raise_quote` and `guard_enquiry` <br> ⬜ A second POST with the same `externalId` returns the existing quote <br> ⬜ Demos and sales enquiries are never quotes | P0 | 8 |
+| APG-BE-005-03 | TMF668 v4 Partnerships **[In progress]** | As a **seller** or the **operator**, I want partnership state readable. | ⬜ `partnershipSpecification` and `partnership`, read-only; the commission agreement is shown as an extension | P1 | 5 |
+| APG-BE-005-04 | OAuth2 With RLS Deciding Rows **[In progress]** | As the **marketplace**, I want an API client to see exactly what its owner may see. | ⬜ Client credentials over the existing keys; an opaque one-hour token stored as a hash <br> ⬜ Each request runs as the application's integration user, so RLS applies <br> ⬜ Applications for business accounts and the desk; a token lockout after five failures | P0 | 8 |
+| APG-BE-005-05 | Hubs Over an Outbox **[In progress]** | As an **integrator**, I want TMF events delivered and signed. | ⬜ `POST /hub` and `DELETE /hub/{id}`, with the signing secret in Vault <br> ⬜ The payload is read at send time as the listener; retries at 1, 5, 30, 120 and 720 minutes <br> ⬜ Signed with `X-Aventa-Signature` | P1 | 8 |
+| APG-BE-005-06 | Screens **[In progress]** | As a **seller**, **buyer** or the **operator**, I want to manage keys and listeners. | ⬜ Business console › Integrations; seller Developer Listeners; operator Developer › TM Forum tab (outbox with Retry, token failures) | P1 | 5 |
+| APG-BE-005-07 | Conformance **[In progress]** | As the **marketplace**, I want the CTKs to pass. | ⬜ TM Forum's CTKs run by hand against the sandbox; sandbox writes roll back <br> ⬜ The only expected failures are 405s for operations not offered | P1 | 3 |
+
+### EPIC PMP-BE-005: Channel and Reseller Sales, Phase 1 Referral (Backend and Frontend) — *added v1.38* **[In progress]**
+**Description**: Spec 35. Building on branch `reseller-sales`, migration `20261223100000`. A reseller brings the customer, the sale is made as usual, and the marketplace pays the reseller a commission out of its own take. Buy-resell on the platform is phase 2.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| PMP-BE-005-01 | Reseller Role **[In progress]** | As a **live partner**, I want to join the reseller programme. | ⬜ `partner_roles` with applied, active, suspended and ended states <br> ⬜ Steps come from a spec 21 requirement set for the 'reseller' audience <br> ⬜ Activation needs every step cleared and an accepted reseller plan | P0 | 8 |
+| PMP-BE-005-02 | Attribution **[In progress]** | As a **reseller**, I want the customers I bring to be mine. | ⬜ Referral links (30 days) and assigned customers (12 months, extended by each attributed order) <br> ⬜ One reseller per order; the first holder keeps the customer; conflicts recorded <br> ⬜ `orders.channel` stamped on insert; the price never changes | P0 | 8 |
+| PMP-BE-005-03 | Payout Plans **[In progress]** | As the **operator**, I want reseller rates managed like commission plans. | ⬜ `commission_plans.kind` take or payout, with `recurring_months` <br> ⬜ `reseller_category_plans` kept apart from seller plans by guard triggers | P1 | 5 |
+| PMP-BE-005-04 | Commission Lines and Clawback **[In progress]** | As a **reseller**, I want to be paid on my own statement. | ⬜ `SL-RC-` lines on the sale value without tax, capped at the marketplace's commission <br> ⬜ Recurring months on subscriptions; refunds within 180 days are clawed back <br> ⬜ Ledger: 5040 Reseller commission; the seller's figures are unchanged | P0 | 8 |
+| PMP-BE-005-05 | Disputes and Screens **[In progress]** | As a **reseller** and the **operator**, I want attribution argued on the record. | ⬜ Attribution disputes decided by the operator <br> ⬜ Partner › Reseller programme (Overview, Customers, Sales, Links, Disputes); a shopper is shown only as a code <br> ⬜ A channel column for sellers | P1 | 8 |
+| PMP-BE-005-06 | Phase 2 **[Open]** | As a **reseller**, I want to sell on the platform and order for my customer. | ⬜ Buy-resell listings with a per-unit wholesale cost; assisted ordering through quotes; a withholding rate for commission income | P2 | 13 |
+
+### EPIC NTF-BE-005: Omnichannel Notifications and Customer Care (Backend and Frontend) — *added v1.38* **[In progress]**
+**Description**: Spec 37, in three phases. Phase 1, real delivery for the five existing kinds, is building on `omnichannel-delivery` with migration `20261224100000`. Phases 2 and 3 are designed, not started.
+
+| Story ID | Story Title | User Story | Acceptance Criteria | Priority | SP |
+|----------|-------------|------------|---------------------|----------|----|
+| NTF-BE-005-01 | Messages Are Delivered **[In progress]** | As a **recipient**, I want an email, SMS, push or WhatsApp to actually arrive. | ⬜ `notification_log` is the queue; the `notification_route` trigger picks the gateway, so no sender is copied <br> ⬜ `notify-dispatch` sends; `notify-webhook` takes receipts; every attempt is kept <br> ⬜ Keys in Vault, hints only on screen | P0 | 13 |
+| NTF-BE-005-02 | Sandbox, Consent and Quiet Hours **[In progress]** | As the **marketplace**, I want delivery shown safely and lawfully. | ⬜ A sandbox gateway per kind (addresses ending 13 fail, 77 retry), labelled "Sandbox: simulated" <br> ⬜ Marketing needs an explicit opt-in; opt-outs; quiet hours per market <br> ⬜ Live mode is refused while a used kind has no verified gateway | P0 | 8 |
+| NTF-BE-005-03 | Channels and Delivery Log **[In progress]** | As the **operator**, I want to see every message's path and cost. | ⬜ Operator › Channels: mode, gateways, key status, webhook, health <br> ⬜ Notifications › Delivery log with a timeline and Retry now <br> ⬜ SMS segments by encoding; billed cost recorded beside the estimate, never converted | P1 | 8 |
+| NTF-BE-005-04 | New Kinds (Phase 2) **[Open]** | As a **recipient**, I want RCS, Viber, Telegram, voice and USSD. | ⬜ Fallback between kinds, at most two hops <br> ⬜ Linked identities for Telegram and Viber <br> ⬜ USSD menus per market | P1 | 13 |
+| NTF-BE-005-05 | Inbound to Tickets (Phase 3) **[Open]** | As the **desk**, I want a customer's message to open or answer a ticket. | ⬜ Thread and contact matching; an Unmatched messages triage tab <br> ⬜ Replies on the same channel; STOP handling on inbound | P1 | 13 |
