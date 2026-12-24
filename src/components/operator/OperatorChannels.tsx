@@ -5,8 +5,23 @@ import type { OperatorChannel } from '../../types'
 import { SectionCard, Table, Td, StatusPill, EmptyState, Btn, Modal, FormField, TextInput, Select, TextArea, toast, ConfirmDialog, PageHeader, RowActions } from './shared'
 import { money } from '../../lib/notifications'
 import type { Rate } from '../../lib/notifications'
+import { DeliveryChannels } from './DeliveryChannels'
+import { loadDeliveryBook } from '../../lib/notifyRepo'
+import type { DeliveryBook } from '../../lib/notifyRepo'
+import { PageLoading } from '../ui/PageLoading'
 
-export function OperatorChannels() {
+/* Operator › Channels. With migration 20261224100000 it is the delivery
+   screen (spec 37): the mode, gateways, keys, webhooks, health and test
+   sends. Before it, the channel master as it was. */
+export function OperatorChannels({ load = loadDeliveryBook }: { load?: () => Promise<DeliveryBook> } = {}) {
+  const [book, setBook] = useState<DeliveryBook | null>(null)
+  useEffect(() => { void load().then(setBook) }, [load])
+  if (!book) return <PageLoading label="Loading channels…" />
+  if (!book.available) return <LegacyChannels />
+  return <DeliveryChannels book={book} reload={async () => setBook(await load())} />
+}
+
+function LegacyChannels() {
   /* What the marketplace pays a carrier is not one number and not one currency.
      Route Mobile bills Indian termination in rupees and Kenyan termination in
      shillings; SES bills in dollars. This screen used to hold a single
