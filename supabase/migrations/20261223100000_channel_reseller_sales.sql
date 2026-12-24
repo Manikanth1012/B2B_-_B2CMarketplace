@@ -1111,3 +1111,637 @@ end erc $$;
 revoke all on function public.end_reseller_customer(text, text) from public, anon;
 grant execute on function public.end_reseller_customer(text, text) to authenticated;
 
+/* ========================================================= 13. the role === */
+
+/* The steps and documents of a role, copied from its stamped version. */
+create or replace function public.partner_role_copy_steps(p_role text)
+returns integer language plpgsql security definer set search_path = public as $$
+<<pcs>>
+declare
+  v_ver uuid;
+  v_n   integer;
+begin
+  select r.requirement_version_id into v_ver from public.partner_roles r where r.id = p_role;
+  if v_ver is null then
+    return 0;
+  end if;
+  insert into public.partner_role_steps
+    (role_id, step_key, name, purpose, owner, decided_by, dual_control, waivable, sort_order)
+  select p_role, s.key, s.name, s.purpose, s.owner, s.decided_by, s.dual_control, s.waivable, s.sort_order
+    from public.onboarding_requirement_steps s
+   where s.version_id = pcs.v_ver and s.is_gate
+  on conflict (role_id, step_key) do nothing;
+  get diagnostics v_n = row_count;
+  insert into public.partner_role_documents (step_id, role_id, doc_key, label, required)
+  select ps.id, p_role, d.key, d.label, d.required
+    from public.onboarding_requirement_documents d
+    join public.onboarding_requirement_steps s on s.id = d.step_id
+    join public.partner_role_steps ps on ps.role_id = p_role and ps.step_key = s.key
+   where d.version_id = pcs.v_ver
+  on conflict (step_id, doc_key) do nothing;
+  return v_n;
+end pcs $$;
+
+revoke all on function public.partner_role_copy_steps(text) from public, anon, authenticated;
+
+/* A live partner applies to resell. KYB, bank, tax and settlement terms are
+   the seller's own; only the reseller steps are asked. */
+create or replace function public.apply_partner_role(p_role text default 'reseller')
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<apr>>
+declare
+  v_partner text := public.current_partner_id();
+  v_status  text;
+  v_market  text;
+  v_id      text;
+  v_state   text;
+begin
+  if public.current_persona() is distinct from 'partner' or v_partner is null then
+    raise exception using errcode = '42501', message = 'Only a partner applies to resell.';
+  end if;
+  if coalesce(p_role, '') <> 'reseller' then
+    raise exception using errcode = '22023', message = format('There is no role %s.', coalesce(p_role, '(none)'));
+  end if;
+  select pt.status, pt.market into v_status, v_market from public.partners pt where pt.id = v_partner;
+  if v_status is distinct from 'live' then
+    raise exception using errcode = '22023', message = 'A partner applies to resell once it is live as a seller.';
+  end if;
+  select r.id, r.state into v_id, v_state from public.partner_roles r where r.partner_id = v_partner and r.role = 'reseller';
+  if v_id is not null then
+    if v_state = 'ended' then
+      raise exception using errcode = '22023', message = 'Your reseller role has ended. Ask the marketplace to reopen it.';
+    end if;
+    return jsonb_build_object('id', v_id, 'state', v_state, 'again', true);
+  end if;
+  v_id := 'ROLE-' || v_partner || '-RESELLER';
+  insert into public.partner_roles (id, partner_id, role, state, requirement_version_id, applied_at, applied_by)
+  values (v_id, v_partner, 'reseller', 'applied', public.resolve_requirement_version('reseller', v_market),
+          now(), public.requirement_actor());
+  perform public.partner_role_copy_steps(v_id);
+  perform public.reseller_audit('Reseller role applied for', 'partner_roles:' || v_id, null, 'applied');
+  return jsonb_build_object('id', v_id, 'state', 'applied');
+end apr $$;
+
+revoke all on function public.apply_partner_role(text) from public, anon;
+grant execute on function public.apply_partner_role(text) to authenticated;
+
+/* The reseller files a document for one of its steps: the file is already in
+   the evidence bucket under roles/<partner>/. A step whose required
+   documents are all filed is submitted. */
+create or replace function public.submit_partner_role_document(
+  p_role text, p_doc_key text, p_file_name text, p_path text, p_size bigint default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<srd>>
+declare
+  v_partner text := public.current_partner_id();
+  v_doc     record;
+  v_left    integer;
+begin
+  if public.current_persona() is distinct from 'partner' or v_partner is null then
+    raise exception using errcode = '42501', message = 'Only the reseller files its own documents.';
+  end if;
+  select d.id, d.step_id, s.status into v_doc
+    from public.partner_role_documents d
+    join public.partner_role_steps s on s.id = d.step_id
+    join public.partner_roles r on r.id = d.role_id
+   where d.role_id = p_role and d.doc_key = p_doc_key and r.partner_id = srd.v_partner and r.state <> 'ended';
+  if v_doc.id is null then
+    raise exception using errcode = '42501', message = 'There is no such document to file.';
+  end if;
+  if coalesce(btrim(p_file_name), '') = '' or coalesce(p_path, '') not like 'roles/' || v_partner || '/%' then
+    raise exception using errcode = '22023', message = 'The file is kept under your own folder of the evidence store.';
+  end if;
+  if v_doc.status in ('cleared', 'waived') then
+    raise exception using errcode = '22023', message = 'That step is already decided.';
+  end if;
+  update public.partner_role_documents d
+     set file_name = btrim(p_file_name), path = p_path, size_bytes = p_size,
+         uploaded_by = public.requirement_actor(), uploaded_at = now()
+   where d.id = v_doc.id;
+  select count(*) into v_left from public.partner_role_documents d
+   where d.step_id = v_doc.step_id and d.required and d.uploaded_at is null;
+  if v_left = 0 then
+    update public.partner_role_steps s set status = 'submitted', submitted_at = now()
+     where s.id = v_doc.step_id and s.status = 'pending';
+  end if;
+  return jsonb_build_object('filed', true, 'step_submitted', v_left = 0);
+end srd $$;
+
+revoke all on function public.submit_partner_role_document(text, text, text, text, bigint) from public, anon;
+grant execute on function public.submit_partner_role_document(text, text, text, text, bigint) to authenticated;
+
+/* Whether a reseller has an accepted all-categories plan. */
+create or replace function public.reseller_has_all_plan(p_reseller text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.reseller_category_plans q
+                  where q.reseller_id = p_reseller and q.category_id is null and q.state = 'accepted')
+$$;
+
+revoke all on function public.reseller_has_all_plan(text) from public, anon, authenticated;
+
+/* The desk decides a step, as gates are decided: clear, waive (a waivable
+   step, with a note) or return (with a note). A dual-control step is
+   cleared by a second, different operator. The agreement step also needs an
+   accepted all-categories reseller plan. */
+create or replace function public.decide_partner_role_step(p_step uuid, p_outcome text, p_note text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<dps>>
+declare
+  v_s     record;
+  v_left  integer;
+  v_actor text := public.requirement_actor();
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception using errcode = '42501', message = 'Only the marketplace decides a reseller step.';
+  end if;
+  select s.id, s.role_id, s.step_key, s.owner, s.status, s.dual_control, s.waivable, s.first_uid, r.partner_id
+    into v_s
+    from public.partner_role_steps s join public.partner_roles r on r.id = s.role_id
+   where s.id = p_step for update of s;
+  if v_s.id is null then
+    raise exception using errcode = '22023', message = 'There is no such step.';
+  end if;
+  if v_s.status in ('cleared', 'waived') then
+    raise exception using errcode = '22023', message = 'This step is already decided.';
+  end if;
+  if coalesce(p_outcome, '') not in ('clear', 'waive', 'return') then
+    raise exception using errcode = '22023', message = 'A step is cleared, waived or returned.';
+  end if;
+
+  if p_outcome = 'return' then
+    if coalesce(btrim(p_note), '') = '' then
+      raise exception using errcode = '22023', message = 'Say what is missing. The reseller sees it.';
+    end if;
+    update public.partner_role_steps s
+       set status = 'pending', note = btrim(p_note), first_uid = null, first_by = null, first_at = null
+     where s.id = v_s.id;
+    perform public.reseller_audit('Reseller step returned', 'partner_role_steps:' || v_s.id::text, v_s.status, btrim(p_note));
+    return jsonb_build_object('status', 'pending');
+  end if;
+
+  if p_outcome = 'waive' then
+    if not v_s.waivable then
+      raise exception using errcode = '22023', message = 'This step cannot be waived.';
+    end if;
+    if coalesce(btrim(p_note), '') = '' then
+      raise exception using errcode = '22023', message = 'Say why the step is waived.';
+    end if;
+    update public.partner_role_steps s
+       set status = 'waived', note = btrim(p_note), decided_uid = auth.uid(), decided_name = dps.v_actor, decided_at = now()
+     where s.id = v_s.id;
+    perform public.reseller_audit('Reseller step waived', 'partner_role_steps:' || v_s.id::text, v_s.status, btrim(p_note), 'warning');
+    return jsonb_build_object('status', 'waived');
+  end if;
+
+  if v_s.owner = 'applicant' then
+    select count(*) into v_left from public.partner_role_documents d
+     where d.step_id = v_s.id and d.required and d.uploaded_at is null;
+    if v_left > 0 then
+      raise exception using errcode = '22023', message = format('%s required document(s) are not filed yet.', v_left);
+    end if;
+  end if;
+  if v_s.step_key = 'reseller-agreement' and not public.reseller_has_all_plan(v_s.partner_id) then
+    raise exception using errcode = '22023', message = 'The agreement needs an accepted all-categories reseller plan.';
+  end if;
+  if v_s.dual_control then
+    if v_s.first_uid is null then
+      update public.partner_role_steps s
+         set first_uid = auth.uid(), first_by = dps.v_actor, first_at = now(), note = nullif(btrim(coalesce(p_note, '')), '')
+       where s.id = v_s.id;
+      perform public.reseller_audit('Reseller step approved (first of two)', 'partner_role_steps:' || v_s.id::text, v_s.status, 'awaiting a second operator');
+      return jsonb_build_object('status', v_s.status, 'awaiting_second', true);
+    end if;
+    if v_s.first_uid = auth.uid() then
+      raise exception using errcode = '42501', message = 'A second, different operator clears a dual-control step.';
+    end if;
+  end if;
+  update public.partner_role_steps s
+     set status = 'cleared', decided_uid = auth.uid(), decided_name = dps.v_actor, decided_at = now(),
+         note = coalesce(nullif(btrim(coalesce(p_note, '')), ''), s.note)
+   where s.id = v_s.id;
+  perform public.reseller_audit('Reseller step cleared', 'partner_role_steps:' || v_s.id::text, v_s.status, 'cleared');
+  return jsonb_build_object('status', 'cleared');
+end dps $$;
+
+revoke all on function public.decide_partner_role_step(uuid, text, text) from public, anon;
+grant execute on function public.decide_partner_role_step(uuid, text, text) to authenticated;
+
+/* Operator only. Refused until every step is cleared or waived, an
+   all-categories reseller plan is accepted and the partner can be paid. A
+   suspended role is reinstated the same way. */
+create or replace function public.activate_partner_role(p_role text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<act>>
+declare
+  v_r    record;
+  v_open integer;
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception using errcode = '42501', message = 'Only the marketplace activates a reseller.';
+  end if;
+  select r.id, r.partner_id, r.state into v_r from public.partner_roles r where r.id = p_role for update;
+  if v_r.id is null then
+    raise exception using errcode = '22023', message = 'There is no such role.';
+  end if;
+  if v_r.state not in ('applied', 'suspended') then
+    raise exception using errcode = '22023', message = format('This role is %s, so there is nothing to activate.', v_r.state);
+  end if;
+  select count(*) into v_open from public.partner_role_steps s
+   where s.role_id = v_r.id and s.status not in ('cleared', 'waived');
+  if v_open > 0 then
+    raise exception using errcode = '22023', message = format('%s step(s) are not cleared or waived yet.', v_open);
+  end if;
+  if not public.reseller_has_all_plan(v_r.partner_id) then
+    raise exception using errcode = '22023', message = 'An all-categories reseller plan must be accepted first.';
+  end if;
+  if not exists (select 1 from public.partner_settlement_terms t where t.partner_id = v_r.partner_id) then
+    raise exception using errcode = '22023', message = 'The partner has no settlement terms, so nothing could pay its commission.';
+  end if;
+  if not exists (select 1 from public.partners pt where pt.id = v_r.partner_id and pt.status = 'live') then
+    raise exception using errcode = '22023', message = 'Only a live partner resells.';
+  end if;
+  update public.partner_roles r
+     set state = 'active', approved_at = coalesce(r.approved_at, now()),
+         approved_by = coalesce(r.approved_by, public.requirement_actor()),
+         suspended_at = null, suspended_reason = null
+   where r.id = v_r.id;
+  perform public.reseller_audit('Reseller activated', 'partner_roles:' || v_r.id, v_r.state, 'active');
+  return jsonb_build_object('id', v_r.id, 'state', 'active');
+end act $$;
+
+revoke all on function public.activate_partner_role(text) from public, anon;
+grant execute on function public.activate_partner_role(text) to authenticated;
+
+create or replace function public.suspend_partner_role(p_role text, p_reason text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<sus>>
+declare
+  v_state text;
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception using errcode = '42501', message = 'Only the marketplace suspends a reseller.';
+  end if;
+  if coalesce(btrim(p_reason), '') = '' then
+    raise exception using errcode = '22023', message = 'Say why the reseller is suspended. The reseller sees it.';
+  end if;
+  select r.state into v_state from public.partner_roles r where r.id = p_role for update;
+  if v_state is distinct from 'active' then
+    raise exception using errcode = '22023', message = 'Only an active reseller is suspended.';
+  end if;
+  update public.partner_roles r set state = 'suspended', suspended_at = now(), suspended_reason = btrim(p_reason)
+   where r.id = p_role;
+  perform public.reseller_audit('Reseller suspended', 'partner_roles:' || p_role, 'active', btrim(p_reason), 'warning');
+  return jsonb_build_object('id', p_role, 'state', 'suspended');
+end sus $$;
+
+revoke all on function public.suspend_partner_role(text, text) from public, anon;
+grant execute on function public.suspend_partner_role(text, text) to authenticated;
+
+create or replace function public.end_partner_role(p_role text, p_reason text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<epr>>
+declare
+  v_state text;
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception using errcode = '42501', message = 'Only the marketplace ends a reseller.';
+  end if;
+  if coalesce(btrim(p_reason), '') = '' then
+    raise exception using errcode = '22023', message = 'Say why the reseller role ends. The reseller sees it.';
+  end if;
+  select r.state into v_state from public.partner_roles r where r.id = p_role for update;
+  if v_state is null or v_state = 'ended' then
+    raise exception using errcode = '22023', message = 'There is no open role to end.';
+  end if;
+  update public.partner_roles r set state = 'ended', ended_at = now(), end_reason = btrim(p_reason)
+   where r.id = p_role;
+  perform public.reseller_audit('Reseller ended', 'partner_roles:' || p_role, v_state, btrim(p_reason), 'warning');
+  return jsonb_build_object('id', p_role, 'state', 'ended');
+end epr $$;
+
+revoke all on function public.end_partner_role(text, text) from public, anon;
+grant execute on function public.end_partner_role(text, text) to authenticated;
+
+/* ================================================== 14. reseller plans === */
+
+/* The two kinds never meet: a payout plan is never a seller's agreement, a
+   take plan never a reseller's. Triggers only; spec 23's functions are not
+   changed. */
+create or replace function public.guard_take_plan_kind()
+returns trigger language plpgsql security definer set search_path = public as $$
+<<gtk>>
+begin
+  if exists (select 1 from public.commission_plans cp where cp.id = new.plan_id and cp.kind = 'payout') then
+    raise exception using errcode = '22023',
+      message = format('%s is a reseller payout plan, so it is not a seller''s agreement.', new.plan_id);
+  end if;
+  return new;
+end gtk $$;
+
+revoke all on function public.guard_take_plan_kind() from public, anon, authenticated;
+
+drop trigger if exists z_guard_take_plan_kind on public.partner_category_plans;
+create trigger z_guard_take_plan_kind
+  before insert or update of plan_id on public.partner_category_plans
+  for each row execute function public.guard_take_plan_kind();
+
+create or replace function public.guard_payout_plan_kind()
+returns trigger language plpgsql security definer set search_path = public as $$
+<<gpk>>
+begin
+  if not exists (select 1 from public.commission_plans cp where cp.id = new.plan_id and cp.kind = 'payout') then
+    raise exception using errcode = '22023',
+      message = format('%s is not a reseller payout plan.', new.plan_id);
+  end if;
+  return new;
+end gpk $$;
+
+revoke all on function public.guard_payout_plan_kind() from public, anon, authenticated;
+
+drop trigger if exists z_guard_payout_plan_kind on public.reseller_category_plans;
+create trigger z_guard_payout_plan_kind
+  before insert or update of plan_id on public.reseller_category_plans
+  for each row execute function public.guard_payout_plan_kind();
+
+/* A proposal, replacing any still waiting for the same reseller and cell. */
+create or replace function public.reseller_insert_proposal(
+  p_reseller text, p_category text, p_plan text, p_effective date, p_note text
+) returns text language plpgsql security definer set search_path = public as $$
+<<rip>>
+declare
+  v_id text;
+begin
+  update public.reseller_category_plans q
+     set state = 'withdrawn', withdrawn_by = public.requirement_actor(), withdrawn_at = now(),
+         withdraw_note = 'Replaced by a new proposal.'
+   where q.reseller_id = p_reseller and q.category_id is not distinct from p_category and q.state = 'proposed';
+  v_id := 'RCP-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12));
+  insert into public.reseller_category_plans
+    (id, reseller_id, category_id, plan_id, state, proposed_by, proposed_at, effective_from, note)
+  values (v_id, p_reseller, p_category, p_plan, 'proposed', public.requirement_actor(), now(), p_effective,
+          nullif(btrim(coalesce(p_note, '')), ''));
+  perform public.reseller_audit('Reseller plan proposed', p_reseller || '/' || coalesce(p_category, 'all categories'),
+    null, p_plan || coalesce(' from ' || p_effective::text, ''));
+  return v_id;
+end rip $$;
+
+revoke all on function public.reseller_insert_proposal(text, text, text, date, text) from public, anon, authenticated;
+
+create or replace function public.propose_reseller_plan(
+  p_reseller text, p_category text, p_plan text, p_effective date default null, p_note text default null
+) returns text language plpgsql security definer set search_path = public as $$
+<<prp>>
+declare
+  v_plan record;
+  v_eff  date := coalesce(p_effective, current_date);
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception using errcode = '42501', message = 'Only the marketplace proposes a reseller plan.';
+  end if;
+  if not exists (select 1 from public.partner_roles r
+                  where r.partner_id = p_reseller and r.role = 'reseller' and r.state <> 'ended') then
+    raise exception using errcode = '22023', message = format('%s holds no reseller role.', coalesce(p_reseller, 'Nobody'));
+  end if;
+  if p_category is not null and not exists (select 1 from public.categories c where c.id = p_category) then
+    raise exception using errcode = '22023', message = format('There is no category %s.', p_category);
+  end if;
+  select cp.id, cp.kind, cp.category_id into v_plan from public.commission_plans cp where cp.id = p_plan;
+  if v_plan.id is null then
+    raise exception using errcode = '22023', message = format('There is no plan %s.', coalesce(p_plan, '(none)'));
+  end if;
+  if v_plan.kind <> 'payout' then
+    raise exception using errcode = '22023', message = format('%s is a seller''s take plan, not a reseller payout plan.', v_plan.id);
+  end if;
+  if not public.commission_plan_offerable(v_plan.id) then
+    raise exception using errcode = '22023', message = format('%s is retired or has a newer version.', v_plan.id);
+  end if;
+  if v_plan.category_id is distinct from p_category then
+    raise exception using errcode = '22023',
+      message = format('%s is a plan for %s, not for %s.', v_plan.id,
+                       coalesce(v_plan.category_id, 'all categories'), coalesce(p_category, 'all categories'));
+  end if;
+  if v_eff < current_date then
+    raise exception using errcode = '22023', message = format('A new plan takes effect today or later, not on %s.', v_eff);
+  end if;
+  if exists (select 1 from public.reseller_category_plans q
+              where q.reseller_id = p_reseller and q.category_id is not distinct from p_category
+                and q.state = 'accepted' and q.plan_id = v_plan.id) then
+    raise exception using errcode = '22023', message = format('%s is already agreed for this.', v_plan.id);
+  end if;
+  return public.reseller_insert_proposal(p_reseller, p_category, v_plan.id, v_eff, p_note);
+end prp $$;
+
+revoke all on function public.propose_reseller_plan(text, text, text, date, text) from public, anon;
+grant execute on function public.propose_reseller_plan(text, text, text, date, text) to authenticated;
+
+create or replace function public.withdraw_reseller_plan(p_id text, p_note text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<wrp>>
+declare
+  v_row record;
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception using errcode = '42501', message = 'Only the marketplace withdraws a reseller proposal.';
+  end if;
+  if coalesce(btrim(p_note), '') = '' then
+    raise exception using errcode = '22023', message = 'Say why the proposal is withdrawn. The reseller sees it.';
+  end if;
+  select q.id, q.state, q.reseller_id, q.category_id, q.plan_id into v_row
+    from public.reseller_category_plans q where q.id = p_id for update;
+  if v_row.id is null or v_row.state <> 'proposed' then
+    raise exception using errcode = '22023', message = 'Only a proposal still waiting can be withdrawn.';
+  end if;
+  update public.reseller_category_plans q
+     set state = 'withdrawn', withdrawn_by = public.requirement_actor(), withdrawn_at = now(), withdraw_note = btrim(p_note)
+   where q.id = v_row.id;
+  perform public.reseller_audit('Reseller plan withdrawn', v_row.reseller_id || '/' || coalesce(v_row.category_id, 'all categories'),
+    v_row.plan_id || ' proposed', 'withdrawn: ' || btrim(p_note));
+  return jsonb_build_object('id', v_row.id, 'state', 'withdrawn');
+end wrp $$;
+
+revoke all on function public.withdraw_reseller_plan(text, text) from public, anon;
+grant execute on function public.withdraw_reseller_plan(text, text) to authenticated;
+
+/* The reseller accepts its own proposal; the operator may accept on its
+   behalf, with a note saying how it was agreed. */
+create or replace function public.accept_reseller_plan(p_id text, p_note text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<acr>>
+declare
+  v_persona text := public.current_persona();
+  v_row     record;
+  v_behalf  boolean;
+  v_eff     date;
+  v_prev    text;
+begin
+  if v_persona is distinct from 'operator' and v_persona is distinct from 'partner' then
+    raise exception using errcode = '42501', message = 'Only the reseller, or the marketplace on its behalf, accepts a reseller plan.';
+  end if;
+  v_behalf := v_persona = 'operator';
+  if v_behalf and coalesce(btrim(p_note), '') = '' then
+    raise exception using errcode = '42501', message = 'Accepting on the reseller''s behalf needs a note saying how it agreed.';
+  end if;
+  select q.id, q.reseller_id, q.category_id, q.plan_id, q.state, q.effective_from into v_row
+    from public.reseller_category_plans q where q.id = p_id for update;
+  if v_row.id is null or (not v_behalf and v_row.reseller_id is distinct from public.current_partner_id()) then
+    raise exception using errcode = '42501', message = 'There is no such proposal for you to accept.';
+  end if;
+  if v_row.state <> 'proposed' then
+    raise exception using errcode = '22023', message = format('This proposal is %s, so there is nothing to accept.', v_row.state);
+  end if;
+  if not public.commission_plan_offerable(v_row.plan_id) then
+    raise exception using errcode = '22023', message = format('%s is no longer offered.', v_row.plan_id);
+  end if;
+  v_eff := greatest(coalesce(v_row.effective_from, current_date), current_date);
+  select q.plan_id into v_prev from public.reseller_category_plans q
+   where q.reseller_id = v_row.reseller_id and q.category_id is not distinct from v_row.category_id and q.state = 'accepted';
+  update public.reseller_category_plans q
+     set state = 'superseded', ended_at = acr.v_eff
+   where q.reseller_id = v_row.reseller_id and q.category_id is not distinct from v_row.category_id and q.state = 'accepted';
+  update public.reseller_category_plans q
+     set state = 'accepted', accepted_by = public.requirement_actor(), accepted_at = now(),
+         accepted_on_behalf = acr.v_behalf, accept_note = nullif(btrim(coalesce(p_note, '')), ''), effective_from = acr.v_eff
+   where q.id = v_row.id;
+  perform public.reseller_audit(
+    case when v_behalf then 'Reseller plan accepted on the reseller''s behalf' else 'Reseller plan accepted' end,
+    v_row.reseller_id || '/' || coalesce(v_row.category_id, 'all categories'), v_prev,
+    v_row.plan_id || ' from ' || v_eff::text || coalesce(': ' || nullif(btrim(coalesce(p_note, '')), ''), ''));
+  return jsonb_build_object('id', v_row.id, 'state', 'accepted', 'effective_from', v_eff);
+end acr $$;
+
+revoke all on function public.accept_reseller_plan(text, text) from public, anon;
+grant execute on function public.accept_reseller_plan(text, text) to authenticated;
+
+/* `commission_plan_used`, copied from 20261213100000 (its latest
+   definition). Changed only: a reseller agreement naming the plan counts too,
+   so a payout plan in use is versioned like a take plan. */
+create or replace function public.commission_plan_used(p_plan text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.partners pt where pt.plan_id = p_plan)
+      or exists (select 1 from public.partner_category_plans q where q.plan_id = p_plan)
+      or exists (select 1 from public.settlement_statements s where s.plan_id = p_plan)
+      or exists (select 1 from public.reseller_category_plans q where q.plan_id = p_plan)
+$$;
+
+revoke all on function public.commission_plan_used(text) from public, anon, authenticated;
+
+/* `create_requirement_draft`, copied from 20261201100000 (its latest
+   definition). Changed only: the reseller audience (spec 35), so a market
+   can publish its own reseller requirements. */
+create or replace function public.create_requirement_draft(
+  p_audience text, p_market text, p_from uuid default null, p_template text default null, p_note text default null
+) returns uuid language plpgsql security definer set search_path = public as $$
+<<crd>>
+declare
+  v_set   uuid;
+  v_base  uuid;
+  v_ver   uuid;
+  v_n     integer;
+  v_tpl   public.onboarding_requirement_templates;
+  v_step  record;
+  v_new   uuid;
+  v_add   jsonb;
+  v_actor text := public.requirement_actor();
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception 'Only the marketplace changes onboarding requirements.';
+  end if;
+  if p_audience not in ('seller', 'business', 'shopper', 'reseller') then
+    raise exception 'There are no requirements for %.', coalesce(p_audience, 'nobody');
+  end if;
+  p_market := coalesce(nullif(btrim(p_market), ''), 'default');
+
+  if p_template is not null then
+    select * into v_tpl from public.onboarding_requirement_templates t where t.id = p_template;
+    if v_tpl.id is null then raise exception 'There is no template called %.', p_template; end if;
+    if v_tpl.audience <> p_audience then
+      raise exception 'Template % is for %, not %.', p_template, v_tpl.audience, p_audience;
+    end if;
+  end if;
+
+  insert into public.onboarding_requirement_sets (audience, market)
+  select p_audience, p_market
+   where not exists (select 1 from public.onboarding_requirement_sets s
+                      where s.audience = p_audience and s.market = p_market);
+  select s.id into v_set from public.onboarding_requirement_sets s
+   where s.audience = p_audience and s.market = p_market;
+
+  select v.version into v_n from public.onboarding_requirement_versions v
+   where v.set_id = v_set and v.state = 'draft';
+  if v_n is not null then
+    raise exception 'Version % is already a draft for these requirements. Edit it, or discard it first.', v_n;
+  end if;
+
+  if p_template is not null then
+    v_base := public.resolve_requirement_version(p_audience, 'default');
+  else
+    v_base := coalesce(p_from, public.resolve_requirement_version(p_audience, p_market));
+  end if;
+  if v_base is null then
+    raise exception 'There is no published version to start from.';
+  end if;
+  if p_from is not null and not exists (
+       select 1 from public.onboarding_requirement_versions v
+         join public.onboarding_requirement_sets s on s.id = v.set_id
+        where v.id = p_from and s.audience = p_audience) then
+    raise exception 'That version is not one of the % requirements.', p_audience;
+  end if;
+
+  insert into public.onboarding_requirement_versions (set_id, state, based_on, template_id, note)
+  values (v_set, 'draft', v_base, p_template, nullif(btrim(coalesce(p_note, '')), ''))
+  returning id into v_ver;
+
+  /* The copy is one change, logged once below rather than row by row. */
+  perform set_config('aventa.requirement_quiet', 'on', true);
+  for v_step in select * from public.onboarding_requirement_steps s where s.version_id = v_base order by s.sort_order, s.key loop
+    insert into public.onboarding_requirement_steps
+      (version_id, key, name, purpose, owner, decided_by, is_gate, target_days, dual_control, waivable, sort_order, tasks)
+    values (v_ver, v_step.key, v_step.name, v_step.purpose, v_step.owner, v_step.decided_by, v_step.is_gate,
+            v_step.target_days, v_step.dual_control, v_step.waivable, v_step.sort_order, v_step.tasks)
+    returning id into v_new;
+    insert into public.onboarding_requirement_documents
+      (step_id, version_id, key, label, applicant_note, regulatory_reference, required, condition,
+       validity_months, accepted_types, max_mb, sensitive, unlocks, sort_order)
+    select v_new, v_ver, d.key, d.label, d.applicant_note, d.regulatory_reference, d.required, d.condition,
+           d.validity_months, d.accepted_types, d.max_mb, d.sensitive, d.unlocks, d.sort_order
+      from public.onboarding_requirement_documents d where d.step_id = v_step.id;
+  end loop;
+
+  if p_template is not null then
+    delete from public.onboarding_requirement_documents d
+     where d.version_id = v_ver
+       and d.key in (select jsonb_array_elements_text(coalesce(v_tpl.content -> 'remove', '[]'::jsonb)));
+    for v_add in select x from jsonb_array_elements(coalesce(v_tpl.content -> 'add', '[]'::jsonb)) x loop
+      select s.id into v_new from public.onboarding_requirement_steps s
+       where s.version_id = v_ver and s.key = v_add ->> 'step';
+      if v_new is null then
+        raise exception 'Template % files % under step %, which the default requirements do not have.',
+          p_template, v_add ->> 'key', v_add ->> 'step';
+      end if;
+      insert into public.onboarding_requirement_documents
+        (step_id, version_id, key, label, applicant_note, regulatory_reference, required, condition,
+         validity_months, sensitive, unlocks, sort_order)
+      values (v_new, v_ver, v_add ->> 'key', v_add ->> 'label', v_add ->> 'applicant_note',
+              v_add ->> 'regulatory_reference', coalesce((v_add ->> 'required')::boolean, true),
+              v_add ->> 'condition', (v_add ->> 'validity_months')::integer,
+              coalesce((v_add ->> 'sensitive')::boolean, false), v_add ->> 'unlocks',
+              coalesce((v_add ->> 'sort_order')::integer, 0))
+      on conflict (version_id, key) do nothing;
+    end loop;
+  end if;
+  perform set_config('aventa.requirement_quiet', '', true);
+
+  insert into public.operator_audit_log
+    (id, when_ts, actor, role, action, object, category, severity, before_val, after_val, outcome)
+  values
+    ('AUD-ONB-' || replace(gen_random_uuid()::text, '-', ''), now(), v_actor, 'Marketplace operations',
+     'Onboarding requirements drafted',
+     'onboarding_requirements:' || p_audience || ':' || p_market, 'Onboarding', 'info',
+     'from version ' || v_base::text,
+     'draft ' || v_ver::text || coalesce(' from template ' || p_template, ''), 'success');
+  return v_ver;
+end $$;
+
+revoke all on function public.create_requirement_draft(text, text, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.create_requirement_draft(text, text, uuid, text, text) to authenticated;
+
