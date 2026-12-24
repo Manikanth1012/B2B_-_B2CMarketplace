@@ -40,6 +40,7 @@ export type Route =
   | { kind: 'hub'; base: ApiBase; id?: string; scope: string }
   | { kind: 'notAllowed'; allow: string[] }
   | { kind: 'notFound' }
+  | { kind: 'badRequest'; message: string }
 
 /* `path` is what follows /functions/v1/tmf-api (or a custom domain). */
 export function matchRoute(method: string, rawPath: string): Route {
@@ -49,7 +50,12 @@ export function matchRoute(method: string, rawPath: string): Route {
 
   const base = APIS.find(a => path === a.prefix || path.startsWith(a.prefix + '/'))
   if (!base) return { kind: 'notFound' }
-  const rest = path.slice(base.prefix.length).split('/').filter(Boolean).map(s => decodeURIComponent(s))
+  let rest: string[]
+  try {
+    rest = path.slice(base.prefix.length).split('/').filter(Boolean).map(s => decodeURIComponent(s))
+  } catch {
+    return { kind: 'badRequest', message: 'The path has a malformed percent escape.' }
+  }
   if (rest.length === 0 || rest.length > 2) return { kind: 'notFound' }
 
   if (rest[0] === 'hub') {

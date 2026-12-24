@@ -224,3 +224,45 @@ describe('the self-check', () => {
     }
   })
 })
+
+describe('fix round 1', () => {
+  const replacedKeepingAnon = new Set(['api_spec', 'guard_endpoint_topics'])
+  it('C1: every function this migration creates revokes anon', () => {
+    const names = [...new Set([...sql.matchAll(/create or replace function (?:public\.)?(\w+)\(/g)].map(m => m[1]))]
+    expect(names.length).toBeGreaterThan(30)
+    for (const n of names) {
+      if (replacedKeepingAnon.has(n)) continue
+      const direct = [...sql.matchAll(new RegExp(`revoke all on function (?:public\\.)?${n}\\([^)]*\\) from ([^;]+);`, 'g'))].map(m => m[1])
+      const looped = sql.includes(`'${n}'`) && sql.includes("revoke all on function public.%i() from public, anon, authenticated")
+      expect(direct.some(r => /\banon\b/.test(r)) || looped, `${n} does not revoke anon`).toBe(true)
+    }
+  })
+  it('C2: clients cannot write who an application is', () => {
+    const g = fn('tmf_guard_application_identity')
+    for (const col of ['integration_user_id', 'owner_kind', 'account_id', 'partner_id', 'integration_can_raise']) expect(g).toContain(`new.${col} is distinct from old.${col}`)
+    expect(g).toContain("coalesce(current_persona(), '') <> 'operator'")
+    expect(sql).toContain('create trigger z_tmf_guard_identity before insert or update on public.api_applications')
+    for (const f of ['register_account_application', 'register_operator_application', 'set_integration_can_raise']) {
+      expect(fn(f)).toContain('insert into public.tmf_identity_tokens')
+      expect(fn(f)).toContain('delete from public.tmf_identity_tokens')
+    }
+    for (const f of ['tmf_resolve_token', 'tmf_dispatch_claim', 'tmf_my_application', 'tmf_issue_token']) expect(fn(f)).toContain('tmf_integration_user_ok(')
+    const ok = fn('tmf_integration_user_ok')
+    expect(ok).toContain("'@integrations.invalid'")
+    expect(ok).toContain("eu.status = 'active'")
+  })
+  it('C3: rotate and revoke check the owner kind', () => {
+    for (const f of ['rotate_credential', 'revoke_credential']) {
+      expect(fn(f)).toContain('public.tmf_may_manage_application(')
+      expect(fn(f)).toContain("errcode = '42501'")
+      expect(fn(f)).not.toContain('is distinct from current_partner_id()')
+    }
+    expect(fn('tmf_may_manage_application')).toContain('public.tmf_is_procurement_lead()')
+  })
+  it('I2, I3, I4 and M1', () => {
+    expect(fn('tmf_dispatch_claim')).toContain("ap.status = 'active'")
+    expect(fn('tmf_register_hub')).toContain('public.tmf_callback_problem(p_callback)')
+    expect(sql).toContain('where cp.retired_at is null')
+    expect(raw).toContain('Applies after 20261221100000 (spec 33, escrow)')
+  })
+})

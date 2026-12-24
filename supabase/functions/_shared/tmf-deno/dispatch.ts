@@ -2,7 +2,7 @@
 // tmf-hub-dispatch every minute and by tmf-api after each write it makes.
 // deno-lint-ignore-file no-explicit-any
 import { asService, asUser } from './db.ts'
-import { APIS, RESOURCE_VIEW, buildEnvelope, matchesFilters, signBody, withHref } from '../tmf/index.ts'
+import { APIS, RESOURCE_VIEW, buildEnvelope, callbackProblem, ipProblem, matchesFilters, signBody, withHref } from '../tmf/index.ts'
 
 const SEND_TIMEOUT_MS = 10_000
 
@@ -20,6 +20,27 @@ async function publicBase(): Promise<string> {
 
 async function record(id: number, outcome: 'sent' | 'failed' | 'dropped', status: number | null, error: string | null) {
   await asService((tx: any) => tx`select public.tmf_dispatch_result(${id}, ${outcome}, ${status}, ${error})`)
+}
+
+/* The callback, judged again at send time: the URL, then every address its
+   host resolves to (review I3). What remains is DNS rebinding: the name can
+   resolve again, differently, between this check and fetch's own lookup.
+   Pinning the address would need a custom TLS connection; see the README. */
+async function destinationProblem(callback: string): Promise<string | null> {
+  const urlProblem = callbackProblem(callback)
+  if (urlProblem) return urlProblem
+  const host = new URL(callback).hostname.replace(/^\[|\]$/g, '')
+  if (/^[0-9.]+$/.test(host) || host.includes(':')) return ipProblem(host)
+  const answers: string[] = []
+  for (const kind of ['A', 'AAAA'] as const) {
+    try { answers.push(...await Deno.resolveDns(host, kind)) } catch { /* no records of this kind */ }
+  }
+  if (answers.length === 0) return `${host} does not resolve.`
+  for (const ip of answers) {
+    const p = ipProblem(ip)
+    if (p) return `${host} resolves to ${ip}: ${p}`
+  }
+  return null
 }
 
 async function sendOne(row: any, base: string): Promise<'sent' | 'failed' | 'dropped'> {
@@ -44,6 +65,11 @@ async function sendOne(row: any, base: string): Promise<'sent' | 'failed' | 'dro
   const body = JSON.stringify(buildEnvelope(row, resource))
   if (!row.signing_secret) {
     await record(row.outbox_id, 'failed', null, 'the listener has no signing secret in Vault')
+    return 'failed'
+  }
+  const problem = await destinationProblem(row.callback)
+  if (problem) {
+    await record(row.outbox_id, 'failed', null, `Not sent: ${problem}`.slice(0, 500))
     return 'failed'
   }
   const signature = await signBody(row.signing_secret, body)

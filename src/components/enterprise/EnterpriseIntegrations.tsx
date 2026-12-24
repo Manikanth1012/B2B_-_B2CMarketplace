@@ -11,11 +11,14 @@ import { Callout } from '../OnboardingJourney'
 import { loadAccount } from '../../lib/enterpriseRepo'
 import type { AccountBook } from '../../lib/enterpriseRepo'
 import { may } from '../../lib/enterpriseAdmin'
-import { subscribeApplication } from '../../lib/devPortalRepo'
+import { subscribeApplication, rotateCredential, revokeCredential } from '../../lib/devPortalRepo'
 import {
   loadAccountIntegrations, registerAccountApplication, setIntegrationCanRaise, tokenEndpointAnswers,
 } from '../../lib/tmfRepo'
-import type { AccountIntegrations, AccountApplication, IssuedKey } from '../../lib/tmfRepo'
+import type { AccountIntegrations, AccountApplication } from '../../lib/tmfRepo'
+import type { Credential } from '../../lib/devPortal'
+
+type ShownOnce = { client_id: string; client_secret: string; note: string }
 import { ACCOUNT_VERSIONS, ACCOUNT_SCOPES, TMF_API_LABEL } from '../../lib/tmf'
 import { OwnListeners } from '../tmf/OwnListeners'
 
@@ -35,7 +38,9 @@ export function EnterpriseIntegrations() {
   const [registering, setRegistering] = useState(false)
   const [draft, setDraft] = useState(empty)
   const [saving, setSaving] = useState(false)
-  const [issued, setIssued] = useState<IssuedKey | null>(null)
+  const [issued, setIssued] = useState<ShownOnce | null>(null)
+  const [revoking, setRevoking] = useState<Credential | null>(null)
+  const [why, setWhy] = useState('')
   const [asking, setAsking] = useState<{ app: AccountApplication; version: string } | null>(null)
   const [useCase, setUseCase] = useState('')
 
@@ -71,6 +76,24 @@ export function EnterpriseIntegrations() {
     const r = await setIntegrationCanRaise(app.id, next)
     if (!r.ok) { toast(r.reason, 'error'); return }
     toast(next ? 'The integration can raise quotes.' : 'The integration can read quotes only.')
+    await reload()
+  }
+
+  /* Rotate is also how the lead gets a production secret of its own once the
+     desk has approved production (the desk's approval issues the first key). */
+  const rotate = async (c: Credential) => {
+    const r = await rotateCredential(c.id, 7)
+    if (!r.ok) { toast(r.reason, 'error'); return }
+    setIssued({ client_id: r.data.client_id, client_secret: r.data.client_secret, note: r.data.note })
+    await reload()
+  }
+
+  const revoke = async () => {
+    if (!revoking) return
+    const r = await revokeCredential(revoking.id, why)
+    if (!r.ok) { toast(r.reason, 'error'); return }
+    toast(r.data.note)
+    setRevoking(null); setWhy('')
     await reload()
   }
 
@@ -139,13 +162,18 @@ export function EnterpriseIntegrations() {
                     </Td>
                     <Td kind="status"><StatusPill status={app.status} /></Td>
                     <Td>
-                      <RowActions label={app.name} max={1} actions={lead && app.status === 'active' ? ACCOUNT_VERSIONS.flatMap(v => [
-                        !held(app, v, 'sandbox') && { label: `Subscribe in sandbox: ${TMF_API_LABEL[v.split('@')[0]]}`, onClick: () => void subscribe(app, v, 'sandbox') },
+                      <RowActions label={app.name} max={1} actions={lead && app.status === 'active' ? [...data.credentials
+                        .filter(c => c.application_id === app.id && (c.state === 'active' || c.state === 'retiring'))
+                        .flatMap(c => [
+                          { label: `Rotate ${c.environment} key ${c.client_id}`, onClick: (): void => { void rotate(c) } },
+                          { label: `Revoke ${c.environment} key ${c.client_id}`, variant: 'danger' as const, onClick: (): void => setRevoking(c) },
+                        ]), ...ACCOUNT_VERSIONS.flatMap(v => [
+                        !held(app, v, 'sandbox') && { label: `Subscribe in sandbox: ${TMF_API_LABEL[v.split('@')[0]]}`, onClick: (): void => { void subscribe(app, v, 'sandbox') } },
                         held(app, v, 'sandbox') && !held(app, v, 'production') && {
                           label: `Request production: ${TMF_API_LABEL[v.split('@')[0]]}`, icon: <Send size={14} />,
-                          onClick: () => setAsking({ app, version: v }),
+                          onClick: (): void => setAsking({ app, version: v }),
                         },
-                      ]) : []} />
+                      ])] : []} />
                     </Td>
                   </tr>
                 ))}
@@ -177,6 +205,14 @@ export function EnterpriseIntegrations() {
           </FieldRow>
           <Toggle checked={draft.canRaise} label="Can raise quotes" onChange={next => setDraft({ ...draft, canRaise: next })} />
         </div>
+      </Drawer>
+
+      <Drawer open={revoking !== null} onClose={() => setRevoking(null)} title="Revoke this key"
+        description={revoking ? `${revoking.client_id} (${revoking.environment}) stops working at once.` : undefined}
+        footer={<Btn variant="danger" disabled={!why.trim()} onClick={() => void revoke()}>Revoke the key</Btn>}>
+        <FormField label="Why" required>
+          <TextArea value={why} onChange={e => setWhy(e.target.value)} />
+        </FormField>
       </Drawer>
 
       <Drawer open={asking !== null} onClose={() => setAsking(null)} title="Request production access"

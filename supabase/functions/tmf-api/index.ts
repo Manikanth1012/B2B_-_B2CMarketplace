@@ -241,6 +241,7 @@ async function handle(req: Request, reference: string, started: number): Promise
   const route = T.matchRoute(req.method, path)
   if (route.kind === 'token') return respond(await token(req))
   if (route.kind === 'notFound') return respond(fromError(T.notFound('path')))
+  if (route.kind === 'badRequest') return respond(fromError(T.tmfError(400, route.message)))
   if (route.kind === 'notAllowed') return respond(fromError(T.methodNotAllowed(route.allow)))
 
   const caller = await authenticate(req)
@@ -264,13 +265,13 @@ async function handle(req: Request, reference: string, started: number): Promise
     else res = await serveRead(route, caller, url)
   } catch (e) {
     const err = e as { code?: string; message?: string }
-    if (T.statusForPgCode(err.code) === 500) console.error('tmf-api', reference, err)
+    if (T.statusForPgCode(err.code) === 500) console.error('tmf-api', reference, err.code ?? 'error', err.message ?? '')
     res = fromError(T.fromPgError(err, reference))
   }
 
   await asService((tx: any) =>
     tx`select public.tmf_log_call(${caller.hash}, ${route.base.versionId}, ${req.method}, ${path}, ${res.status}, ${Date.now() - started}, ${verdict.log_id})`)
-    .catch((e: unknown) => console.error('tmf-api log', reference, e))
+    .catch((e: { code?: string; message?: string }) => console.error('tmf-api log', reference, e?.code ?? 'error', e?.message ?? ''))
 
   // Writes drain up to 20 due rows, after the answer is on its way.
   if (req.method !== 'GET' && res.status < 300 && caller.environment === 'production') {
@@ -286,7 +287,8 @@ Deno.serve(async (req: Request) => {
   try {
     return await handle(req, reference, started)
   } catch (e) {
-    console.error('tmf-api', reference, e)
-    return respond(fromError(T.fromPgError(e as { code?: string }, reference)))
+    const err = e as { code?: string; message?: string }
+    console.error('tmf-api', reference, err.code ?? 'error', err.message ?? '')
+    return respond(fromError(T.fromPgError(err, reference)))
   }
 })

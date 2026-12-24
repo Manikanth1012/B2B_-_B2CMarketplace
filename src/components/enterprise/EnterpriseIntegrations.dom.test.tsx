@@ -9,10 +9,14 @@ vi.mock('../../lib/supabase', () => ({ supabase: {} }))
 
 const h = vi.hoisted(() => ({
   account: vi.fn(), load: vi.fn(), register: vi.fn(), raise: vi.fn(), deployed: vi.fn(), subscribe: vi.fn(),
-  listeners: vi.fn(), del: vi.fn(),
+  listeners: vi.fn(), del: vi.fn(), rotate: vi.fn(), revoke: vi.fn(),
 }))
 vi.mock('../../lib/enterpriseRepo', () => ({ loadAccount: () => h.account() }))
-vi.mock('../../lib/devPortalRepo', () => ({ subscribeApplication: (...a: unknown[]) => h.subscribe(...a) }))
+vi.mock('../../lib/devPortalRepo', () => ({
+  subscribeApplication: (...a: unknown[]) => h.subscribe(...a),
+  rotateCredential: (...a: unknown[]) => h.rotate(...a),
+  revokeCredential: (...a: unknown[]) => h.revoke(...a),
+}))
 vi.mock('../../lib/tmfRepo', () => ({
   loadAccountIntegrations: () => h.load(),
   registerAccountApplication: (...a: unknown[]) => h.register(...a),
@@ -80,6 +84,30 @@ describe('EnterpriseIntegrations', () => {
     await user.type(screen.getByLabelText(/used for in production/), 'Live purchase requests from SAP')
     await user.click(screen.getByRole('button', { name: /Send the request/ }))
     await waitFor(() => expect(h.subscribe).toHaveBeenCalledWith('APP-1', 'AP-QUO@4.0.0', 'production', ['quote:read', 'quote:write'], 'Live purchase requests from SAP'))
+  })
+
+  it('rotates a key and shows the new secret once (how a lead gets its production secret)', async () => {
+    seed()
+    h.rotate.mockResolvedValue({ ok: true, data: { client_id: 'cid_sandbox_9', client_secret: 'ak_sandbox_rotated', note: 'The previous key keeps working for 7 more days.' } })
+    const user = userEvent.setup()
+    render(<EnterpriseIntegrations />)
+    const row = (await screen.findByText('SAP Ariba')).closest('tr')!
+    await user.click(within(row).getByRole('button', { name: /Rotate sandbox key cid_sandbox_1/ }))
+    await waitFor(() => expect(h.rotate).toHaveBeenCalledWith('CRD-1', 7))
+    expect(await screen.findByText('ak_sandbox_rotated')).toBeTruthy()
+  })
+
+  it('revokes a key with a reason', async () => {
+    seed()
+    h.revoke.mockResolvedValue({ ok: true, data: { note: 'Calls with that key now fail with 401.' } })
+    const user = userEvent.setup()
+    render(<EnterpriseIntegrations />)
+    const row = (await screen.findByText('SAP Ariba')).closest('tr')!
+    await user.click(within(row).getByRole('button', { name: /actions|more/i }))
+    await user.click(await screen.findByRole('menuitem', { name: /Revoke sandbox key cid_sandbox_1/ }))
+    await user.type(screen.getByLabelText(/^Why/), 'Leaked in a ticket')
+    await user.click(screen.getByRole('button', { name: /Revoke the key/ }))
+    await waitFor(() => expect(h.revoke).toHaveBeenCalledWith('CRD-1', 'Leaked in a ticket'))
   })
 
   it('switches Can raise quotes', async () => {

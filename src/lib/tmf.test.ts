@@ -315,3 +315,20 @@ describe('screens', () => {
     expect(isMissing({ code: '42501', message: 'permission denied' })).toBe(false)
   })
 })
+
+describe('fix round 1', () => {
+  it('refuses every private, shared, link-local and reserved address', async () => {
+    const { ipProblem } = await import('./tmf')
+    for (const ip of ['127.0.0.1', '10.0.0.1', '172.16.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0',
+                      '198.18.0.1', '192.0.0.1', '224.0.0.1', '::1', '::', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', '::7f00:1', '64:ff9b::7f00:1']) {
+      expect(ipProblem(ip), ip).not.toBeNull()
+    }
+    for (const ip of ['8.8.8.8', '2606:4700::1111']) expect(ipProblem(ip), ip).toBeNull()
+    expect(callbackProblem('https://2130706433/')).not.toBeNull()
+    expect(callbackProblem('https://0x7f000001/')).not.toBeNull()
+    expect(callbackProblem('https://metadata.google.internal/')).not.toBeNull()
+  })
+  it('a malformed percent escape is a 400, not a 500', () => {
+    expect(matchRoute('GET', '/quoteManagement/v4/quote/%E0%A4%A')).toEqual({ kind: 'badRequest', message: 'The path has a malformed percent escape.' })
+  })
+})

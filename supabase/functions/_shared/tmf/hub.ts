@@ -75,10 +75,37 @@ export function matchesFilters(resource: Record<string, unknown>, filters: Recor
   return true
 }
 
-const PRIVATE_HOST = /^(localhost|.*\.local|.*\.internal|.*\.localhost)$/i
+const PRIVATE_HOST = /^(localhost|.*\.(localhost|local|internal|home|lan))\.?$/i
 
-/* https only, a real host name or public address (no loopback, private or
-   link-local ranges), at most 2,000 characters. */
+/* Why an address may not be called back (null when it may): loopback,
+   private, shared, link-local (the cloud metadata address), benchmarking,
+   documentation, multicast and reserved IPv4; IPv6 loopback, unspecified,
+   unique-local, link-local, multicast, mapped, compatible and NAT64. The same
+   ranges as tmf_callback_problem in SQL. Used on literal hosts at
+   registration and on every resolved address at send time. */
+export function ipProblem(ip: string): string | null {
+  const h = ip.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  const v4 = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/)
+  if (v4) {
+    const [a, b, c] = [Number(v4[1]), Number(v4[2]), Number(v4[3])]
+    if (a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+        (a === 198 && (b === 18 || b === 19)) || (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113)) {
+      return 'callback must be a public address.'
+    }
+    return null
+  }
+  if (h.includes(':')) {
+    if (h === '::' || h === '::1' || /^(fc|fd|fe[89ab]|ff)/.test(h) || h.startsWith('::') || h.startsWith('64:ff9b:')) {
+      return 'callback must be a public address.'
+    }
+  }
+  return null
+}
+
+/* https only, a real host name or public address, no credentials, at most
+   2,000 characters. The URL parser turns decimal and hex spellings
+   (https://2130706433/) into dotted addresses, so those are judged too. */
 export function callbackProblem(url: unknown): string | null {
   if (typeof url !== 'string' || url.length > 2000) return 'callback is an https URL of at most 2,000 characters.'
   let u: URL
@@ -86,20 +113,9 @@ export function callbackProblem(url: unknown): string | null {
   if (u.protocol !== 'https:') return 'callback must be https.'
   if (u.username || u.password) return 'callback cannot carry credentials.'
   const host = u.hostname.replace(/^\[|\]$/g, '')
+  if (!host) return 'callback has no host.'
   if (PRIVATE_HOST.test(host)) return 'callback must be a public host.'
-  const v4 = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/)
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])]
-    if (a === 10 || a === 127 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
-        (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224) return 'callback must be a public address.'
-  }
-  if (host.includes(':')) {
-    const h = host.toLowerCase()
-    if (h === '::1' || h === '::' || h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80') || h.startsWith('::ffff:')) {
-      return 'callback must be a public address.'
-    }
-  }
-  return null
+  return ipProblem(host)
 }
 
 /* After the 1st..5th failure; a 6th failure is final. */
