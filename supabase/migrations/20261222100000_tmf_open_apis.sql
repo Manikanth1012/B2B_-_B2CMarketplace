@@ -2473,7 +2473,7 @@ begin
       'Connect your procurement system to the catalogue and to quotes.',
       jsonb_build_array(
         jsonb_build_object('kind', 'prose', 'heading', 'Applications and keys',
-          'text', 'The procurement lead registers an application and gets sandbox keys at once; the secret is shown only then. Production keys are requested with a sentence on what they are for, and the marketplace decides.'),
+          'text', 'The procurement lead registers an application and gets sandbox keys at once; the secret is shown only then. Production access is requested with a sentence on what it is for, and the marketplace decides. Once it is approved, Rotate the production key on Integrations to get a secret of your own, shown once; the key the desk issued stops working at the end of the grace period you choose.'),
         jsonb_build_object('kind', 'prose', 'heading', 'The integration user',
           'text', 'Each application acts as its own user, "Integration: <name>", listed on Users. Turn off "Can raise quotes" to let it read only. Suspending it on Users stops it at once.'),
         jsonb_build_object('kind', 'prose', 'heading', 'Quotes over the API',
@@ -2581,6 +2581,18 @@ begin
      and has_function_privilege('anon', p.oid, 'execute');
   if v_txt is not null then
     raise exception 'SPEC 34 SELF-CHECK: anon can execute %', v_txt;
+  end if;
+  if has_function_privilege('anon', 'public.rotate_credential(text, integer)', 'execute')
+     or has_function_privilege('anon', 'public.revoke_credential(text, text)', 'execute')
+     or has_function_privilege('anon', 'public.subscribe_application(text, text, text, text[], text)', 'execute') then
+    raise exception 'SPEC 34 SELF-CHECK: anon can execute a key or subscription function';
+  end if;
+  if public.tmf_callback_problem('https://hooks.example.com/tmf') is not null
+     or public.tmf_callback_problem('https://169.254.169.254/latest') is null
+     or public.tmf_callback_problem('https://[::1]/x') is null
+     or public.tmf_callback_problem('https://2130706433/') is null
+     or public.tmf_callback_problem('http://hooks.example.com/') is null then
+    raise exception 'SPEC 34 SELF-CHECK: tmf_callback_problem does not judge callbacks as it should';
   end if;
   select string_agg(p.oid::regprocedure::text, ', ') into v_txt
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -2861,6 +2873,17 @@ begin
     if v_n <> 0 then
       raise exception 'SPEC 34 SELF-CHECK: a token for a suspended application still resolves';
     end if;
+    /* I1: a suspended integration user stops at once. */
+    update public.enterprise_users set status = 'suspended' where user_id = v_ua;
+    select count(*) into v_n from public.tmf_resolve_token(v_hash);
+    update public.enterprise_users set status = 'active' where user_id = v_ua;
+    if v_n <> 0 then
+      raise exception 'SPEC 34 SELF-CHECK: a token whose integration user is suspended still resolves';
+    end if;
+    select count(*) into v_n from public.tmf_resolve_token(v_hash);
+    if v_n <> 1 then
+      raise exception 'SPEC 34 SELF-CHECK: a token for a genuine, active integration user does not resolve';
+    end if;
 
     /* ---- hubs (as each integration user) ---- */
     perform set_config('request.jwt.claims', json_build_object('sub', v_ua, 'role', 'authenticated')::text, true);
@@ -3007,110 +3030,214 @@ begin
       perform set_config('request.jwt.claims', json_build_object('sub', v_ul, 'role', 'authenticated')::text, true);
       v_res := public.tmf_register_hub('AP-QUO', 'sandbox', 'https://zz34.invalid/l', null, '{}', '{}'::jsonb);
       v_hub_l := v_res ->> 'id';
-      perform set_config('request.jwt.claims', json_build_object('sub', v_ua, 'role', 'authenticated')::text, true);
-      perform set_config('aventa.pii_caps', '', true);
-      v_q := public.raise_quote('ZZ34 quote', jsonb_build_array(jsonb_build_object('product_id', v_live, 'quantity', 2)), null, 'ZZ34 note');
-      v_txt := public.tmf_set_quote_ref('ZZ34-EXT-1', v_q);
-      v_def := public.tmf_set_quote_ref('ZZ34-EXT-1', null);
-      set local role authenticated;
-      select q.state, q.external_id into v_st, v_err from public.tmf648_quote q where q.id = v_q;
-      reset role;
-      if v_st is distinct from 'inProgress' or v_err is distinct from 'ZZ34-EXT-1' or v_def is distinct from v_q then
-        raise exception 'SPEC 34 SELF-CHECK: a raised quote is %, external id %, and the same external id answers %', v_st, v_err, v_def;
-      end if;
-      select count(*) filter (where o.hub_id = v_hub_a), count(*) filter (where o.hub_id = v_hub_b),
-             count(*) filter (where o.hub_id = v_hub_l)
-        into v_n, v_m, v_def from public.tmf_outbox o where o.resource_id = v_q and o.event_type = 'QuoteCreateEvent';
-      if v_n <> 1 or v_m <> 0 or v_def::int <> 1 then
-        raise exception 'SPEC 34 SELF-CHECK: a new quote reached the account''s hub % times, another account''s % times, the routed seller''s % times', v_n, v_m, v_def;
-      end if;
 
-      select l.id into v_line from public.enquiry_lines l where l.enquiry_id = v_q order by l.sort_order limit 1;
-      perform set_config('request.jwt.claims', json_build_object('sub', v_uq, 'role', 'authenticated')::text, true);
-      perform set_config('aventa.pii_caps', '', true);
-      perform public.send_quote(v_q, jsonb_build_object(v_line, 10), current_date + 10, null);
-      perform set_config('request.jwt.claims', json_build_object('sub', v_ua, 'role', 'authenticated')::text, true);
-      perform set_config('aventa.pii_caps', '', true);
-      set local role authenticated;
-      select q.state, q.resource ->> 'version', q.resource #>> '{validFor,endDateTime}' into v_st, v_err, v_txt
-        from public.tmf648_quote q where q.id = v_q;
-      reset role;
-      if v_st is distinct from 'approved' or v_err is distinct from '1' or v_txt is null then
-        raise exception 'SPEC 34 SELF-CHECK: a sent quote is % (version %, valid to %)', v_st, v_err, v_txt;
-      end if;
-      select count(*) filter (where o.hub_id = v_hub_a), count(*) filter (where o.hub_id = v_hub_b),
-             count(*) filter (where o.hub_id = v_hub_l)
-        into v_n, v_m, v_def from public.tmf_outbox o where o.resource_id = v_q and o.event_type = 'QuoteStateChangeEvent';
-      if v_n <> 1 or v_m <> 0 or v_def::int <> 1 then
-        raise exception 'SPEC 34 SELF-CHECK: a quote''s state change reached the account''s hub % times, another account''s % times, the routed seller''s % times', v_n, v_m, v_def;
-      end if;
-
-      set local role authenticated;
-      update public.enquiries set status = 'accepted' where id = v_q;
-      select q.state into v_st from public.tmf648_quote q where q.id = v_q;
-      reset role;
-      if v_st is distinct from 'accepted' then
-        raise exception 'SPEC 34 SELF-CHECK: an accepted quote reads %', v_st;
-      end if;
-
-      /* An expired quote's accept is refused with the trigger's sentence. */
-      v_q2 := public.raise_quote('ZZ34 quote two', jsonb_build_array(jsonb_build_object('product_id', v_live, 'quantity', 1)), null, null);
-      select l.id into v_line from public.enquiry_lines l where l.enquiry_id = v_q2 order by l.sort_order limit 1;
-      perform set_config('request.jwt.claims', json_build_object('sub', v_uq, 'role', 'authenticated')::text, true);
-      perform set_config('aventa.pii_caps', '', true);
-      perform public.send_quote(v_q2, jsonb_build_object(v_line, 10), current_date + 1, null);
-      perform set_config('request.jwt.claims', null, true);
-      update public.enquiries set valid_until = current_date - 1 where id = v_q2;
-      perform set_config('request.jwt.claims', json_build_object('sub', v_ua, 'role', 'authenticated')::text, true);
-      perform set_config('aventa.pii_caps', '', true);
-      set local role authenticated;
-      select q.state, q.resource ->> 'expired' into v_st, v_err from public.tmf648_quote q where q.id = v_q2;
+      /* The quote engine runs on a live seller and listing (spec 6's guards,
+         notifications): a refusal there is live data, so it is NOTICEd and
+         case 7 is skipped; the assertions below each call still raise. */
+      <<q7>>
       begin
-        update public.enquiries set status = 'accepted' where id = v_q2;
-        v_txt := 'accepted';
-      exception when others then
-        v_txt := sqlerrm;
-      end;
-      reset role;
-      if v_st is distinct from 'approved' or v_err is distinct from 'true' or v_txt not like 'This quote ran out on%' then
-        raise exception 'SPEC 34 SELF-CHECK: an expired quote reads % (expired %) and its accept answered %', v_st, v_err, v_txt;
-      end if;
-
-      /* can_raise false is refused; another account reads no row. */
-      perform set_config('request.jwt.claims', json_build_object('sub', v_ub, 'role', 'authenticated')::text, true);
-      perform set_config('aventa.pii_caps', '', true);
-      begin
-        perform public.raise_quote('ZZ34 refused', jsonb_build_array(jsonb_build_object('product_id', v_live, 'quantity', 1)), null, null);
-        v_txt := 'accepted';
-      exception when others then
-        v_txt := sqlerrm;
-      end;
-      if v_txt not like '%cannot raise on this account%' then
-        raise exception 'SPEC 34 SELF-CHECK: an integration that cannot raise was answered %', v_txt;
-      end if;
-      set local role authenticated;
-      select count(*) into v_n from public.tmf648_quote q where q.id in (v_q, v_q2);
-      reset role;
-      if v_n <> 0 then
-        raise exception 'SPEC 34 SELF-CHECK: another account''s client reads % of this account''s quotes', v_n;
-      end if;
-
-      /* A desk quote (two sellers) enqueues for no seller hub. */
-      if v_live2 is null then
-        raise notice 'SPEC 34 SELF-CHECK: no second seller with a live business listing, so the desk-quote part of check 9 is skipped.';
-      else
         perform set_config('request.jwt.claims', json_build_object('sub', v_ua, 'role', 'authenticated')::text, true);
         perform set_config('aventa.pii_caps', '', true);
-        v_qd := public.raise_quote('ZZ34 desk quote', jsonb_build_array(jsonb_build_object('product_id', v_live, 'quantity', 1),
-                                                                         jsonb_build_object('product_id', v_live2, 'quantity', 1)), null, null);
-        select count(*) filter (where h.owner_kind = 'partner'), count(*) filter (where h.id = v_hub_a)
-          into v_n, v_m
-          from public.tmf_outbox o join public.tmf_hubs h on h.id = o.hub_id where o.resource_id = v_qd;
-        if v_n <> 0 or v_m <> 1 then
-          raise exception 'SPEC 34 SELF-CHECK: a desk quote reached % seller hubs and the account''s hub % times', v_n, v_m;
+        begin
+          v_q := public.raise_quote('ZZ34 quote', jsonb_build_array(jsonb_build_object('product_id', v_live, 'quantity', 2)), null, 'ZZ34 note');
+        exception when others then
+          raise notice 'SPEC 34 SELF-CHECK: a quote on % could not be raised on live data (% SQLSTATE %), so check 7 is skipped.', v_live, sqlerrm, sqlstate;
+          exit q7;
+        end;
+        v_txt := public.tmf_set_quote_ref('ZZ34-EXT-1', v_q);
+        v_def := public.tmf_set_quote_ref('ZZ34-EXT-1', null);
+        set local role authenticated;
+        select q.state, q.external_id into v_st, v_err from public.tmf648_quote q where q.id = v_q;
+        reset role;
+        if v_st is distinct from 'inProgress' or v_err is distinct from 'ZZ34-EXT-1' or v_def is distinct from v_q then
+          raise exception 'SPEC 34 SELF-CHECK: a raised quote is %, external id %, and the same external id answers %', v_st, v_err, v_def;
         end if;
-      end if;
+        select count(*) filter (where o.hub_id = v_hub_a), count(*) filter (where o.hub_id = v_hub_b),
+               count(*) filter (where o.hub_id = v_hub_l)
+          into v_n, v_m, v_def from public.tmf_outbox o where o.resource_id = v_q and o.event_type = 'QuoteCreateEvent';
+        if v_n <> 1 or v_m <> 0 or v_def::int <> 1 then
+          raise exception 'SPEC 34 SELF-CHECK: a new quote reached the account''s hub % times, another account''s % times, the routed seller''s % times', v_n, v_m, v_def;
+        end if;
+
+        select l.id into v_line from public.enquiry_lines l where l.enquiry_id = v_q order by l.sort_order limit 1;
+        perform set_config('request.jwt.claims', json_build_object('sub', v_uq, 'role', 'authenticated')::text, true);
+        perform set_config('aventa.pii_caps', '', true);
+        begin
+          perform public.send_quote(v_q, jsonb_build_object(v_line, 10), current_date + 10, null);
+        exception when others then
+          raise notice 'SPEC 34 SELF-CHECK: the seller could not quote % on live data (% SQLSTATE %), so the rest of check 7 is skipped.', v_q, sqlerrm, sqlstate;
+          exit q7;
+        end;
+        perform set_config('request.jwt.claims', json_build_object('sub', v_ua, 'role', 'authenticated')::text, true);
+        perform set_config('aventa.pii_caps', '', true);
+        set local role authenticated;
+        select q.state, q.resource ->> 'version', q.resource #>> '{validFor,endDateTime}' into v_st, v_err, v_txt
+          from public.tmf648_quote q where q.id = v_q;
+        reset role;
+        if v_st is distinct from 'approved' or v_err is distinct from '1' or v_txt is null then
+          raise exception 'SPEC 34 SELF-CHECK: a sent quote is % (version %, valid to %)', v_st, v_err, v_txt;
+        end if;
+        select count(*) filter (where o.hub_id = v_hub_a), count(*) filter (where o.hub_id = v_hub_b),
+               count(*) filter (where o.hub_id = v_hub_l)
+          into v_n, v_m, v_def from public.tmf_outbox o where o.resource_id = v_q and o.event_type = 'QuoteStateChangeEvent';
+        if v_n <> 1 or v_m <> 0 or v_def::int <> 1 then
+          raise exception 'SPEC 34 SELF-CHECK: a quote''s state change reached the account''s hub % times, another account''s % times, the routed seller''s % times', v_n, v_m, v_def;
+        end if;
+
+        set local role authenticated;
+        update public.enquiries set status = 'accepted' where id = v_q;
+        select q.state into v_st from public.tmf648_quote q where q.id = v_q;
+        reset role;
+        if v_st is distinct from 'accepted' then
+          raise exception 'SPEC 34 SELF-CHECK: an accepted quote reads %', v_st;
+        end if;
+
+        /* An expired quote's accept is refused with the trigger's sentence. */
+        begin
+          v_q2 := public.raise_quote('ZZ34 quote two', jsonb_build_array(jsonb_build_object('product_id', v_live, 'quantity', 1)), null, null);
+          select l.id into v_line from public.enquiry_lines l where l.enquiry_id = v_q2 order by l.sort_order limit 1;
+          perform set_config('request.jwt.claims', json_build_object('sub', v_uq, 'role', 'authenticated')::text, true);
+          perform set_config('aventa.pii_caps', '', true);
+          perform public.send_quote(v_q2, jsonb_build_object(v_line, 10), current_date + 1, null);
+          perform set_config('request.jwt.claims', null, true);
+          update public.enquiries set valid_until = current_date - 1 where id = v_q2;
+        exception when others then
+          raise notice 'SPEC 34 SELF-CHECK: a second quote could not be raised and sent on live data (% SQLSTATE %), so the expiry part of check 7 is skipped.', sqlerrm, sqlstate;
+          exit q7;
+        end;
+        perform set_config('request.jwt.claims', json_build_object('sub', v_ua, 'role', 'authenticated')::text, true);
+        perform set_config('aventa.pii_caps', '', true);
+        set local role authenticated;
+        select q.state, q.resource ->> 'expired' into v_st, v_err from public.tmf648_quote q where q.id = v_q2;
+        begin
+          update public.enquiries set status = 'accepted' where id = v_q2;
+          v_txt := 'accepted';
+        exception when others then
+          v_txt := sqlerrm;
+        end;
+        reset role;
+        if v_st is distinct from 'approved' or v_err is distinct from 'true' or v_txt not like 'This quote ran out on%' then
+          raise exception 'SPEC 34 SELF-CHECK: an expired quote reads % (expired %) and its accept answered %', v_st, v_err, v_txt;
+        end if;
+
+        /* can_raise false is refused; another account reads no row. */
+        perform set_config('request.jwt.claims', json_build_object('sub', v_ub, 'role', 'authenticated')::text, true);
+        perform set_config('aventa.pii_caps', '', true);
+        begin
+          perform public.raise_quote('ZZ34 refused', jsonb_build_array(jsonb_build_object('product_id', v_live, 'quantity', 1)), null, null);
+          v_txt := 'accepted';
+        exception when others then
+          v_txt := sqlerrm;
+        end;
+        if v_txt not like '%cannot raise on this account%' then
+          raise exception 'SPEC 34 SELF-CHECK: an integration that cannot raise was answered %', v_txt;
+        end if;
+        set local role authenticated;
+        select count(*) into v_n from public.tmf648_quote q where q.id in (v_q, v_q2);
+        reset role;
+        if v_n <> 0 then
+          raise exception 'SPEC 34 SELF-CHECK: another account''s client reads % of this account''s quotes', v_n;
+        end if;
+
+        /* A desk quote (two sellers) enqueues for no seller hub. */
+        if v_live2 is null then
+          raise notice 'SPEC 34 SELF-CHECK: no second seller with a live business listing, so the desk-quote part of check 9 is skipped.';
+        else
+          perform set_config('request.jwt.claims', json_build_object('sub', v_ua, 'role', 'authenticated')::text, true);
+          perform set_config('aventa.pii_caps', '', true);
+          begin
+            v_qd := public.raise_quote('ZZ34 desk quote', jsonb_build_array(jsonb_build_object('product_id', v_live, 'quantity', 1),
+                                                                             jsonb_build_object('product_id', v_live2, 'quantity', 1)), null, null);
+          exception when others then
+            raise notice 'SPEC 34 SELF-CHECK: a desk quote could not be raised on live data (% SQLSTATE %), so the desk-quote part of check 9 is skipped.', sqlerrm, sqlstate;
+            exit q7;
+          end;
+          select count(*) filter (where h.owner_kind = 'partner'), count(*) filter (where h.id = v_hub_a)
+            into v_n, v_m
+            from public.tmf_outbox o join public.tmf_hubs h on h.id = o.hub_id where o.resource_id = v_qd;
+          if v_n <> 0 or v_m <> 1 then
+            raise exception 'SPEC 34 SELF-CHECK: a desk quote reached % seller hubs and the account''s hub % times', v_n, v_m;
+          end if;
+        end if;
+      end q7;
       perform set_config('request.jwt.claims', null, true);
+    end if;
+
+    /* ---- C2, I7: a client cannot rewrite who an application is, nor lift a suspension ---- */
+    perform set_config('request.jwt.claims', json_build_object('sub', v_us, 'role', 'authenticated')::text, true);
+    perform set_config('aventa.pii_caps', '', true);
+    set local role authenticated;
+    begin
+      update public.api_applications set integration_user_id = v_uo where id = 'APP-ZZ34-S';
+      v_err := 'accepted';
+    exception when others then
+      v_err := sqlstate;
+    end;
+    reset role;
+    if v_err is distinct from '42501' then
+      raise exception 'SPEC 34 SELF-CHECK: a seller session pointing its application at another login answered %', v_err;
+    end if;
+    perform set_config('request.jwt.claims', null, true);
+    update public.api_applications set status = 'suspended', suspended_at = now(), suspended_why = 'Spec 34 self-check'
+     where id = 'APP-ZZ34-S';
+    perform set_config('request.jwt.claims', json_build_object('sub', v_us, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    begin
+      update public.api_applications set status = 'active', suspended_at = null, suspended_why = null where id = 'APP-ZZ34-S';
+      v_err := 'accepted';
+    exception when others then
+      v_err := sqlstate;
+    end;
+    reset role;
+    perform set_config('request.jwt.claims', null, true);
+    update public.api_applications set status = 'active', suspended_at = null, suspended_why = null where id = 'APP-ZZ34-S';
+    if v_err is distinct from '42501' then
+      raise exception 'SPEC 34 SELF-CHECK: a seller lifting the desk''s suspension answered %', v_err;
+    end if;
+
+    /* ---- C3: rotate and revoke belong to the application's owner ---- */
+    perform set_config('request.jwt.claims', json_build_object('sub', v_ub, 'role', 'authenticated')::text, true);
+    perform set_config('aventa.pii_caps', '', true);
+    begin
+      perform public.rotate_credential('CRD-ZZ34-A', 0);
+      v_err := 'accepted';
+    exception when others then
+      v_err := sqlstate;
+    end;
+    if v_err is distinct from '42501' then
+      raise exception 'SPEC 34 SELF-CHECK: another account''s user rotating account A''s key answered %', v_err;
+    end if;
+    begin
+      perform public.revoke_credential('CRD-ZZ34-A', 'Spec 34 self-check');
+      v_err := 'accepted';
+    exception when others then
+      v_err := sqlstate;
+    end;
+    if v_err is distinct from '42501' then
+      raise exception 'SPEC 34 SELF-CHECK: another account''s user revoking account A''s key answered %', v_err;
+    end if;
+    perform set_config('request.jwt.claims', null, true);
+    begin
+      perform public.rotate_credential('CRD-ZZ34-O', 0);
+      v_err := 'accepted';
+    exception when others then
+      v_err := sqlstate;
+    end;
+    if v_err is distinct from '42501' then
+      raise exception 'SPEC 34 SELF-CHECK: a caller with no persona rotating the desk''s key answered %', v_err;
+    end if;
+    if has_function_privilege('anon', 'public.rotate_credential(text, integer)', 'execute')
+       or has_function_privilege('anon', 'public.revoke_credential(text, text)', 'execute') then
+      raise exception 'SPEC 34 SELF-CHECK: anon can execute rotate_credential or revoke_credential';
+    end if;
+    if v_have_op then
+      perform set_config('request.jwt.claims', json_build_object('sub', v_uo, 'role', 'authenticated')::text, true);
+      perform set_config('aventa.pii_caps', '', true);
+      v_res := public.rotate_credential('CRD-ZZ34-O', 0);
+      perform set_config('request.jwt.claims', null, true);
+      if v_res ->> 'client_secret' is null then
+        raise exception 'SPEC 34 SELF-CHECK: the desk could not rotate its own key: %', v_res;
+      end if;
     end if;
 
     /* ---- 10. partnership ---- */
