@@ -1420,3 +1420,1189 @@ drop trigger if exists notification_route on public.notification_log;
 create trigger notification_route
   before insert on public.notification_log
   for each row execute function public.notification_route();
+
+/* ============================================ 8. dispatch, for the HTTP side === */
+
+/* The payload of one message, built at send time and never stored: the
+   address (read through the `_protected` views as the service role), the
+   sender, subject and body, WhatsApp's approved template with its
+   parameters, and the idempotency key (the log id). Nothing is written back. */
+create or replace function public.notify_payload_core(p_log text)
+returns jsonb language plpgsql volatile security definer set search_path = public as $$
+<<pl>>
+declare
+  l      record;
+  g      record;
+  t      record;
+  v_addr text;
+  v_wa   jsonb;
+  v_err  text;
+begin
+  select x.id, x.kind_id, x.channel_id, x.user_id, x.partner_id, x.rule_id, x.subject, x.body, x.sandbox, x.class
+    into l from public.notification_log x where x.id = p_log;
+  if not found then
+    raise exception 'There is no message %.', p_log;
+  end if;
+  select oc.sender, oc.adapter, oc.mode, ci.endpoint, ci.port, ci.auth_user, ci.sender_ref, ci.timeout_ms
+    into g
+    from public.operator_channels oc left join public.channel_integration ci on ci.channel_id = oc.id
+   where oc.id = l.channel_id;
+  v_addr := public.notify_address_raw(l.kind_id, l.user_id, l.partner_id);
+  if v_addr is null then
+    v_err := 'The address is no longer on file';
+  end if;
+  if l.kind_id = 'whatsapp' then
+    select tt.wa_template, tt.wa_language, tt.wa_params, tt.body into t
+      from public.notify_template_of(l.id, l.rule_id, 'whatsapp') tt;
+    if t.wa_template is null then
+      /* The sandbox simulates without one; a live gateway never sends free-form. */
+      if not l.sandbox then
+        v_err := coalesce(v_err, 'No approved WhatsApp template');
+      end if;
+    else
+      v_wa := jsonb_build_object('template', t.wa_template, 'language', coalesce(t.wa_language, 'en'),
+                'params', to_jsonb(coalesce(public.notify_wa_params(t.body, l.body, t.wa_params), array[]::text[])));
+      if public.notify_wa_params(t.body, l.body, t.wa_params) is null then
+        v_err := coalesce(v_err, 'The WhatsApp template''s parameters could not be read from the message');
+      end if;
+    end if;
+  end if;
+  return jsonb_strip_nulls(jsonb_build_object(
+    'log_id', l.id, 'idempotency_key', l.id, 'kind', l.kind_id, 'class', l.class,
+    'channel_id', l.channel_id, 'adapter', g.adapter, 'endpoint', g.endpoint, 'port', g.port,
+    'auth_user', g.auth_user, 'sender', coalesce(g.sender_ref, g.sender), 'timeout_ms', g.timeout_ms,
+    'address', v_addr, 'subject', l.subject, 'body', l.body, 'whatsapp', v_wa,
+    'sandbox', l.sandbox, 'error', v_err));
+end pl $$;
+
+revoke all on function public.notify_payload_core(text) from public, anon, authenticated;
+
+create or replace function public.notify_outbound_payload(p_log text)
+returns jsonb language plpgsql volatile security definer set search_path = public as $$
+<<op>>
+declare
+  v_p jsonb;
+begin
+  if not public.notify_is_service() then
+    raise exception using errcode = '42501', message = 'Only the notification dispatcher builds a payload.';
+  end if;
+  v_p := public.notify_payload_core(p_log);
+  return v_p;
+end op $$;
+
+revoke all on function public.notify_outbound_payload(text) from public, anon, authenticated;
+grant execute on function public.notify_outbound_payload(text) to service_role;
+
+/* Claim the due messages of live gateways under a two-minute lease (skip
+   locked, so two dispatchers never send a row twice), transactional first
+   and then oldest; and the provider pings the connection test queued. A row
+   on a gateway whose circuit is open moves to its verified failover first.
+   Sandbox rows are never here: the tick answers them in the database. */
+create or replace function public.notify_due_core(p_limit integer default 200, p_only text default null)
+returns jsonb language plpgsql volatile security definer set search_path = public as $$
+<<nd>>
+declare
+  v_msgs  jsonb;
+  v_pings jsonb;
+begin
+  update public.notification_log l
+     set channel_id = ci.failover_id,
+         detail = 'Moved to ' || fo.name || ': the circuit on ' || oc.name || ' is open'
+    from public.notify_gateway_state gs
+    join public.channel_integration ci on ci.channel_id = gs.channel_id
+    join public.operator_channels oc on oc.id = gs.channel_id
+    join public.operator_channels fo on fo.id = ci.failover_id
+    join public.channel_integration fi on fi.channel_id = fo.id
+    left join public.notify_gateway_state fs on fs.channel_id = fo.id
+   where l.channel_id = gs.channel_id and l.state = 'queued' and not l.sandbox
+     and gs.circuit_opened_at is not null
+     and fo.enabled and fo.mode = 'live' and fo.kind = l.kind_id and fi.status = 'verified' and fs.circuit_opened_at is null
+     and (p_only is null or l.id = p_only);
+
+  with c as (
+    select l.id
+      from public.notification_log l
+      join public.operator_channels oc on oc.id = l.channel_id
+      left join public.notify_gateway_state gs on gs.channel_id = l.channel_id
+     where l.state = 'queued' and not l.sandbox and oc.mode = 'live' and gs.circuit_opened_at is null
+       and (p_only is null or l.id = p_only)
+       and coalesce(l.not_before, '-infinity'::timestamptz) <= now()
+       and coalesce(l.next_attempt_at, '-infinity'::timestamptz) <= now()
+       and (l.expires_at is null or l.expires_at > now())
+     order by (l.class = 'transactional') desc nulls last, l.sent_at
+     limit greatest(coalesce(p_limit, 200), 1)
+     for update of l skip locked
+  ), u as (
+    update public.notification_log l
+       set state = 'sending', lease_until = now() + interval '2 minutes'
+      from c where l.id = c.id
+    returning l.id, l.channel_id, l.kind_id, l.attempts
+  )
+  select coalesce(jsonb_agg(jsonb_build_object('id', u.id, 'channel_id', u.channel_id, 'kind', u.kind_id,
+                                               'adapter', oc.adapter, 'attempts', u.attempts) order by u.id), '[]'::jsonb)
+    into v_msgs
+    from u join public.operator_channels oc on oc.id = u.channel_id;
+
+  if p_only is null then
+    with p as (
+      update public.notify_gateway_state gs
+         set ping_requested_at = null, ping_sent_at = now(), updated_at = now()
+        from public.operator_channels oc
+       where oc.id = gs.channel_id and oc.mode = 'live' and gs.ping_requested_at is not null
+      returning gs.channel_id, oc.adapter
+    )
+    select coalesce(jsonb_agg(jsonb_build_object('channel_id', p.channel_id, 'adapter', p.adapter)), '[]'::jsonb)
+      into v_pings from p;
+  end if;
+
+  return jsonb_build_object('messages', v_msgs, 'pings', coalesce(v_pings, '[]'::jsonb));
+end nd $$;
+
+revoke all on function public.notify_due_core(integer, text) from public, anon, authenticated;
+
+create or replace function public.notify_due(p_limit integer default 200, p_only text default null)
+returns jsonb language plpgsql volatile security definer set search_path = public as $$
+<<du>>
+declare
+  v_r jsonb;
+begin
+  if not public.notify_is_service() then
+    raise exception using errcode = '42501', message = 'Only the notification dispatcher reads the queue.';
+  end if;
+  v_r := public.notify_due_core(p_limit, p_only);
+  return v_r;
+end du $$;
+
+revoke all on function public.notify_due(integer, text) from public, anon, authenticated;
+grant execute on function public.notify_due(integer, text) to service_role;
+
+/* What one attempt came to. Success: `sent` (push: `delivered` on
+   acceptance, FCM having no device receipt). A permanent failure: `failed`
+   at once with the provider's reason (Twilio 21610 also writes an opt-out).
+   A transient one: queued again after 1, 5, 30 and 120 minutes (one tick in
+   the sandbox); after the gateway's retry_attempts on one gateway the row
+   moves to its verified failover with a closed circuit, and the count starts
+   again there; the 5th attempt in all is the last. Ten failed attempts in
+   five minutes on a gateway open its circuit. */
+create or replace function public.notify_mark_sent_core(p_log text, p_ok boolean, p_http integer, p_provider_message_id text,
+                                                        p_provider_status text, p_permanent boolean, p_error text,
+                                                        p_cost numeric default null, p_cost_currency text default null,
+                                                        p_ms integer default null)
+returns text language plpgsql volatile security definer set search_path = public as $$
+<<mk>>
+declare
+  l        record;
+  v_n      integer;
+  v_no     integer;
+  v_on_gw  integer;
+  v_limit  integer;
+  v_fo     text;
+  v_to     text;
+  v_note   text;
+  v_delay  interval;
+  v_fails  integer;
+  v_cur    text := case when upper(btrim(coalesce(p_cost_currency, ''))) ~ '^[A-Z]{3}$' then upper(btrim(p_cost_currency)) end;
+begin
+  select x.id, x.state, x.kind_id, x.channel_id, x.attempts, x.sandbox, x.address_hash, x.address_hint, x.detail
+    into l from public.notification_log x where x.id = p_log for update;
+  if not found then
+    raise exception 'There is no message %.', p_log;
+  end if;
+  if l.state not in ('queued', 'sending') then
+    return l.state;
+  end if;
+
+  select count(*) + 1 into v_no from public.notification_attempts a where a.log_id = p_log;
+  insert into public.notification_attempts (log_id, attempt_no, channel_id, ms, http_status, provider_code, error, permanent, ok, sandbox)
+  values (p_log, v_no, l.channel_id, p_ms, p_http, left(p_provider_status, 80), left(p_error, 500),
+          coalesce(p_permanent, false) and not coalesce(p_ok, false), coalesce(p_ok, false), l.sandbox);
+  v_n := l.attempts + 1;
+
+  if coalesce(p_ok, false) then
+    update public.notification_log x
+       set state = case when l.kind_id = 'push' then 'delivered' else 'sent' end,
+           attempts = v_n, dispatched_at = now(),
+           delivered_at = case when l.kind_id = 'push' then now() else x.delivered_at end,
+           detail = case when l.kind_id = 'push' and l.sandbox then 'Accepted by the sandbox: no device receipt'
+                         when l.kind_id = 'push' then 'Accepted by FCM: no device receipt'
+                         else null end,
+           provider_message_id = coalesce(p_provider_message_id, x.provider_message_id),
+           provider_status = p_provider_status, last_http_status = p_http, last_error = null, lease_until = null,
+           provider_cost = coalesce(abs(p_cost), x.provider_cost),
+           provider_cost_currency = case when p_cost is not null then v_cur else x.provider_cost_currency end
+     where x.id = p_log;
+    /* A passing attempt closes the circuit. */
+    update public.notify_gateway_state gs set circuit_opened_at = null, updated_at = now()
+     where gs.channel_id = l.channel_id and gs.circuit_opened_at is not null;
+    return case when l.kind_id = 'push' then 'delivered' else 'sent' end;
+  end if;
+
+  if coalesce(p_permanent, false) then
+    update public.notification_log x
+       set state = 'failed', failed_at = now(), attempts = v_n, lease_until = null,
+           detail = left(coalesce(nullif(btrim(p_error), ''), 'The provider refused it'), 500),
+           last_error = left(p_error, 500), last_http_status = p_http, provider_status = p_provider_status
+     where x.id = p_log;
+    /* 21610: the recipient replied STOP at the carrier. */
+    if p_provider_status = '21610' and l.address_hash is not null then
+      insert into public.notification_optouts (address_hash, address_hint, kind_id, scope, source, created_by)
+      values (l.address_hash, l.address_hint, l.kind_id, 'all_non_mandatory', 'provider', 'Carrier (STOP)')
+      on conflict (address_hash, kind_id, scope) do nothing;
+    end if;
+    return 'failed';
+  end if;
+
+  /* The circuit: ten failed attempts on this gateway in five minutes, since
+     its last success. */
+  select count(*) into v_fails
+    from public.notification_attempts a
+   where a.channel_id = l.channel_id and not a.ok and a.at > now() - interval '5 minutes'
+     and a.at > coalesce((select max(b.at) from public.notification_attempts b where b.channel_id = l.channel_id and b.ok),
+                         '-infinity'::timestamptz);
+  if v_fails >= 10 and not l.sandbox then
+    insert into public.notify_gateway_state (channel_id, circuit_opened_at, updated_at)
+    values (l.channel_id, now(), now())
+    on conflict (channel_id) do update set circuit_opened_at = coalesce(notify_gateway_state.circuit_opened_at, now()), updated_at = now();
+    begin
+      update public.channel_integration ci
+         set status = 'failing', last_test_note = 'Circuit open: ten failed attempts in five minutes'
+       where ci.channel_id = l.channel_id and ci.status = 'verified';
+    exception when others then
+      raise warning 'Messaging: the circuit on % is open, but its integration record could not say so: %', l.channel_id, sqlerrm;
+    end;
+  end if;
+
+  if v_n >= 5 then
+    update public.notification_log x
+       set state = 'failed', failed_at = now(), attempts = v_n, lease_until = null,
+           detail = left('Not sent after 5 attempts: ' || coalesce(p_error, 'the provider did not answer'), 500),
+           last_error = left(p_error, 500), last_http_status = p_http, provider_status = p_provider_status
+     where x.id = p_log;
+    return 'failed';
+  end if;
+
+  select count(*) into v_on_gw from public.notification_attempts a where a.log_id = p_log and a.channel_id = l.channel_id;
+  select greatest(coalesce(ci.retry_attempts, 2), 1), ci.failover_id into v_limit, v_fo
+    from public.channel_integration ci where ci.channel_id = l.channel_id;
+  v_to := l.channel_id;
+  if v_on_gw >= coalesce(v_limit, 2) and v_fo is not null
+     and exists (select 1 from public.operator_channels oc
+                   join public.channel_integration fi on fi.channel_id = oc.id
+                   left join public.notify_gateway_state fs on fs.channel_id = oc.id
+                  where oc.id = v_fo and oc.enabled and oc.kind = l.kind_id and fi.status = 'verified'
+                    and fs.circuit_opened_at is null
+                    and oc.mode = (select c.mode from public.operator_channels c where c.id = l.channel_id)) then
+    v_to := v_fo;
+    v_note := format('Moved from %s to %s after %s attempts',
+                     (select c.name from public.operator_channels c where c.id = l.channel_id),
+                     (select c.name from public.operator_channels c where c.id = v_fo), v_on_gw);
+  end if;
+  v_delay := case when l.sandbox then interval '0 minutes' else public.notify_retry_delay(v_n) end;
+  update public.notification_log x
+     set state = 'queued', attempts = v_n, channel_id = v_to, next_attempt_at = now() + v_delay, lease_until = null,
+         last_error = left(p_error, 500), last_http_status = p_http, provider_status = p_provider_status,
+         detail = coalesce(v_note, x.detail)
+   where x.id = p_log;
+  return 'queued';
+end mk $$;
+
+revoke all on function public.notify_mark_sent_core(text, boolean, integer, text, text, boolean, text, numeric, text, integer)
+  from public, anon, authenticated;
+
+create or replace function public.notify_mark_sent(p_log text, p_ok boolean, p_http integer, p_provider_message_id text,
+                                                   p_provider_status text, p_permanent boolean, p_error text,
+                                                   p_cost numeric default null, p_cost_currency text default null,
+                                                   p_ms integer default null)
+returns text language plpgsql volatile security definer set search_path = public as $$
+<<ms>>
+declare
+  v_s text;
+begin
+  if not public.notify_is_service() then
+    raise exception using errcode = '42501', message = 'Only the notification dispatcher marks a message sent.';
+  end if;
+  v_s := public.notify_mark_sent_core(p_log, p_ok, p_http, p_provider_message_id, p_provider_status, p_permanent, p_error,
+                                      p_cost, p_cost_currency, p_ms);
+  return v_s;
+end ms $$;
+
+revoke all on function public.notify_mark_sent(text, boolean, integer, text, text, boolean, text, numeric, text, integer)
+  from public, anon, authenticated;
+grant execute on function public.notify_mark_sent(text, boolean, integer, text, text, boolean, text, numeric, text, integer)
+  to service_role;
+
+/* A provider ping's answer: the only thing that verifies a live gateway. */
+create or replace function public.notify_mark_ping(p_channel text, p_ok boolean, p_ms integer, p_http integer, p_error text)
+returns text language plpgsql volatile security definer set search_path = public as $$
+<<mp>>
+declare
+  v_detail text;
+  v_status text;
+begin
+  if not public.notify_is_service() then
+    raise exception using errcode = '42501', message = 'Only the notification dispatcher records a ping.';
+  end if;
+  if not exists (select 1 from public.operator_channels oc where oc.id = p_channel) then
+    raise exception 'There is no gateway %.', p_channel;
+  end if;
+  v_detail := case when p_ok then format('Provider answered the ping (HTTP %s)', coalesce(p_http, 200))
+                   else left('Provider ping failed: ' || coalesce(p_error, 'no answer') || coalesce(format(' (HTTP %s)', p_http), ''), 500) end;
+  insert into public.channel_test (id, channel_id, ran_by, ok, ms, detail, checks)
+  values ('CT-' || to_char(now(), 'YYYYMMDDHH24MISS') || '-' || upper(substr(md5(p_channel || random()::text), 1, 4)),
+          p_channel, 'Provider ping', coalesce(p_ok, false), case when p_ok then greatest(coalesce(p_ms, 0), 0) end, v_detail,
+          jsonb_build_array(v_detail));
+  update public.notify_gateway_state gs set ping_sent_at = null, updated_at = now() where gs.channel_id = p_channel;
+  begin
+    update public.channel_integration ci
+       set status = case when p_ok then 'verified' else 'failing' end, last_test_at = now(),
+           last_test_ms = case when p_ok then greatest(coalesce(p_ms, 0), 0) end, last_test_note = v_detail
+     where ci.channel_id = p_channel
+    returning ci.status into v_status;
+  exception when others then
+    raise warning 'Messaging: the ping of % was recorded, but its integration record refused the result: %', p_channel, sqlerrm;
+  end;
+  return coalesce(v_status, case when p_ok then 'verified' else 'failing' end);
+end mp $$;
+
+revoke all on function public.notify_mark_ping(text, boolean, integer, integer, text) from public, anon, authenticated;
+grant execute on function public.notify_mark_ping(text, boolean, integer, integer, text) to service_role;
+
+/* =================================================== 9. receipts === */
+
+/* One mapped receipt: {event_id, provider_message_id, status, at, cost,
+   cost_currency, error, error_code}. A repeat is `duplicate`; a move
+   backwards is `stale` (failed may follow sent, never delivered or read); an
+   unknown message is `unmatched`; a word with no mapping is `unmapped`. */
+create or replace function public.notify_ingest_receipt_core(p_channel text, p_receipt jsonb)
+returns text language plpgsql volatile security definer set search_path = public as $$
+<<ir>>
+declare
+  v_pmid    text := nullif(btrim(p_receipt ->> 'provider_message_id'), '');
+  v_ps      text := nullif(btrim(p_receipt ->> 'status'), '');
+  v_event   text := nullif(btrim(p_receipt ->> 'event_id'), '');
+  v_at      timestamptz := coalesce(public.notify_ts(p_receipt ->> 'at'), now());
+  v_cost    numeric;
+  v_cur     text := case when upper(btrim(coalesce(p_receipt ->> 'cost_currency', ''))) ~ '^[A-Z]{3}$'
+                         then upper(btrim(p_receipt ->> 'cost_currency')) end;
+  v_err     text := nullif(btrim(p_receipt ->> 'error'), '');
+  v_rid     bigint;
+  v_adapter text;
+  v_to      text;
+  l         record;
+  v_out     text;
+begin
+  begin
+    v_cost := abs(nullif(btrim(p_receipt ->> 'cost'), '')::numeric);
+  exception when others then
+    v_cost := null;
+  end;
+  v_event := coalesce(v_event, coalesce(v_pmid, '?') || ':' || coalesce(v_ps, '?'));
+  insert into public.notification_receipts (channel_id, event_id, provider_message_id, provider_status, outcome, at, cost, cost_currency, error)
+  values (p_channel, left(v_event, 200), v_pmid, left(v_ps, 80), 'unmatched', v_at, v_cost, case when v_cost is not null then v_cur end, left(v_err, 500))
+  on conflict (channel_id, event_id) do nothing
+  returning id into v_rid;
+  if v_rid is null then
+    update public.notification_receipts r set duplicates = r.duplicates + 1
+     where r.channel_id = p_channel and r.event_id = left(v_event, 200);
+    return 'duplicate';
+  end if;
+  insert into public.notify_gateway_state (channel_id, last_receipt_at, updated_at) values (p_channel, now(), now())
+  on conflict (channel_id) do update set last_receipt_at = now(), updated_at = now();
+
+  select oc.adapter into v_adapter from public.operator_channels oc where oc.id = p_channel;
+  select x.id, x.state, x.kind_id, x.address_hash, x.address_hint into l
+    from public.notification_log x
+   where x.channel_id = p_channel and x.provider_message_id = v_pmid
+   order by x.sent_at desc limit 1
+   for update;
+  if v_pmid is null or not found then
+    return 'unmatched';
+  end if;
+  select m.status into v_to from public.notify_status_map m
+   where m.adapter = coalesce(v_adapter, '') and lower(m.provider_status) = lower(coalesce(v_ps, ''));
+  if v_to is null then
+    update public.notification_receipts r set outcome = 'unmapped', log_id = l.id where r.id = v_rid;
+    return 'unmapped';
+  end if;
+
+  if l.state in ('failed', 'suppressed') then
+    v_out := 'stale';
+  elsif v_to = 'failed' then
+    v_out := case when public.notify_state_rank(l.state) >= 3 then 'stale' else 'applied' end;
+  elsif public.notify_state_rank(v_to) <= public.notify_state_rank(l.state) then
+    v_out := 'stale';
+  else
+    v_out := 'applied';
+  end if;
+
+  if v_out = 'applied' then
+    update public.notification_log x
+       set state = v_to, provider_status = left(v_ps, 80), lease_until = null,
+           delivered_at = case when v_to in ('delivered', 'read') then coalesce(x.delivered_at, v_at) else x.delivered_at end,
+           read_at = case when v_to = 'read' then v_at else x.read_at end,
+           failed_at = case when v_to = 'failed' then v_at else x.failed_at end,
+           detail = case when v_to = 'failed'
+                         then left(coalesce(v_err, 'The carrier reported it undeliverable (' || coalesce(v_ps, '?') || ')'), 500)
+                         else x.detail end,
+           provider_cost = coalesce(v_cost, x.provider_cost),
+           provider_cost_currency = case when v_cost is not null then v_cur else x.provider_cost_currency end
+     where x.id = l.id;
+  end if;
+  if p_receipt ->> 'error_code' = '21610' and l.address_hash is not null then
+    insert into public.notification_optouts (address_hash, address_hint, kind_id, scope, source, created_by)
+    values (l.address_hash, l.address_hint, l.kind_id, 'all_non_mandatory', 'provider', 'Carrier (STOP)')
+    on conflict (address_hash, kind_id, scope) do nothing;
+  end if;
+  update public.notification_receipts r set outcome = v_out, mapped_status = v_to, log_id = l.id where r.id = v_rid;
+  return v_out;
+end ir $$;
+
+revoke all on function public.notify_ingest_receipt_core(text, jsonb) from public, anon, authenticated;
+
+create or replace function public.notify_ingest_receipt(p_channel text, p_receipt jsonb)
+returns text language plpgsql volatile security definer set search_path = public as $$
+<<ie>>
+declare
+  v_s text;
+begin
+  if not public.notify_is_service() then
+    raise exception using errcode = '42501', message = 'Only the notification webhook records a receipt.';
+  end if;
+  v_s := public.notify_ingest_receipt_core(p_channel, p_receipt);
+  return v_s;
+end ie $$;
+
+revoke all on function public.notify_ingest_receipt(text, jsonb) from public, anon, authenticated;
+grant execute on function public.notify_ingest_receipt(text, jsonb) to service_role;
+
+/* A webhook whose signature did not match: counted, nothing else written. */
+create or replace function public.notify_webhook_rejected(p_channel text)
+returns void language plpgsql volatile security definer set search_path = public as $$
+<<wr>>
+begin
+  if not public.notify_is_service() then
+    raise exception using errcode = '42501', message = 'Only the notification webhook counts a refusal.';
+  end if;
+  if exists (select 1 from public.operator_channels oc where oc.id = p_channel) then
+    insert into public.notify_gateway_state (channel_id, webhook_rejected, webhook_rejected_at, updated_at)
+    values (p_channel, 1, now(), now())
+    on conflict (channel_id) do update
+      set webhook_rejected = notify_gateway_state.webhook_rejected + 1, webhook_rejected_at = now(), updated_at = now();
+  end if;
+end wr $$;
+
+revoke all on function public.notify_webhook_rejected(text) from public, anon, authenticated;
+grant execute on function public.notify_webhook_rejected(text) to service_role;
+
+/* ============================================== 10. the sandbox, the tick === */
+
+/* The two digits a sandbox outcome is chosen by: a phone's last two, or the
+   digits that end an email's local part (demo13@…). */
+create or replace function public.notify_sandbox_digits(p_address text)
+returns text language sql immutable set search_path = public as $$
+  select case
+    when p_address is null then null
+    when position('@' in p_address) > 0 then substring(split_part(p_address, '@', 1) from '([0-9]{2})$')
+    else right(regexp_replace(p_address, '[^0-9]', '', 'g'), 2) end
+$$;
+
+revoke all on function public.notify_sandbox_digits(text) from public, anon;
+grant execute on function public.notify_sandbox_digits(text) to authenticated;
+
+/* Answer one sandbox row the way a provider would, one step per call, feeding
+   receipts through notify_ingest_receipt like the webhook. 13: a permanent
+   failure. 77: two transient failures, then success. Anything else: sent,
+   then delivered, then (WhatsApp) read. Push is accepted and delivered. */
+create or replace function public.notify_sandbox_run(p_log text)
+returns text language plpgsql volatile security definer set search_path = public as $$
+<<sb>>
+declare
+  l        record;
+  v_p      jsonb;
+  v_digits text;
+  v_s      text;
+begin
+  select x.id, x.state, x.kind_id, x.channel_id, x.sandbox, x.attempts, x.read_at
+    into l from public.notification_log x where x.id = p_log for update;
+  if not found or not l.sandbox then
+    return 'not_sandbox';
+  end if;
+
+  if l.state = 'queued' then
+    v_p := public.notify_payload_core(p_log);
+    v_digits := public.notify_sandbox_digits(v_p ->> 'address');
+    if v_p ->> 'address' is null then
+      v_s := public.notify_mark_sent_core(p_log, false, 0, null, 'no_address', true, 'Sandbox: the address is no longer on file', null, null, 1);
+    elsif v_digits = '13' and l.kind_id <> 'push' then
+      v_s := public.notify_mark_sent_core(p_log, false, 400, null, 'unreachable', true, 'Sandbox: number not reachable', null, null, 12);
+    elsif v_digits = '77' and l.attempts < 2 and l.kind_id <> 'push' then
+      v_s := public.notify_mark_sent_core(p_log, false, 503, null, 'timeout', false, 'Sandbox: simulated timeout', null, null, 3000);
+    else
+      v_s := public.notify_mark_sent_core(p_log, true, 202, 'sbx-' || p_log, 'accepted', false, null, null, null,
+                                          20 + abs(hashtext(p_log)) % 180);
+    end if;
+    return v_s;
+  end if;
+
+  if l.state = 'sent' then
+    v_s := public.notify_ingest_receipt_core(l.channel_id, jsonb_build_object(
+             'event_id', 'sbx-' || p_log || '-delivered', 'provider_message_id', 'sbx-' || p_log,
+             'status', 'delivered', 'at', now()));
+    return v_s;
+  end if;
+
+  if l.state = 'delivered' and l.kind_id = 'whatsapp' and l.read_at is null then
+    v_s := public.notify_ingest_receipt_core(l.channel_id, jsonb_build_object(
+             'event_id', 'sbx-' || p_log || '-read', 'provider_message_id', 'sbx-' || p_log,
+             'status', 'read', 'at', now()));
+    return v_s;
+  end if;
+  return l.state;
+end sb $$;
+
+revoke all on function public.notify_sandbox_run(text) from public, anon, authenticated;
+
+/* The database tick, every minute (pg_cron 'notify-tick'): lapsed leases back
+   to queued; rows past their time to live failed; due sandbox rows answered
+   one step each; circuits closed after five minutes. Idempotent, needs no
+   key, and one at a time (an advisory lock). */
+create or replace function public.notify_tick()
+returns jsonb language plpgsql volatile security definer set search_path = public as $$
+<<tk>>
+declare
+  v_lease   integer := 0;
+  v_expired integer := 0;
+  v_sbx     integer := 0;
+  v_err     integer := 0;
+  v_closed  integer := 0;
+  v_id      text;
+  v_s       text;
+begin
+  if not public.notify_is_service() then
+    raise exception using errcode = '42501', message = 'Only the schedule runs the notification tick.';
+  end if;
+  if not pg_try_advisory_xact_lock(hashtext('notify_tick')) then
+    return jsonb_build_object('skipped', true);
+  end if;
+
+  update public.notification_log x set state = 'queued', lease_until = null
+   where x.state = 'sending' and x.lease_until < now();
+  get diagnostics v_lease = row_count;
+
+  update public.notification_log x
+     set state = 'failed', failed_at = now(), lease_until = null,
+         detail = format('Not sent within its time to live (%s h)', case when x.class = 'marketing' then 12 else 24 end)
+   where x.state = 'queued' and x.expires_at < now();
+  get diagnostics v_expired = row_count;
+
+  for v_id in
+    select x.id from public.notification_log x
+     where x.sandbox
+       and ((x.state = 'queued' and coalesce(x.next_attempt_at, '-infinity'::timestamptz) <= now()
+                                and coalesce(x.not_before, '-infinity'::timestamptz) <= now())
+            or x.state = 'sent'
+            or (x.state = 'delivered' and x.kind_id = 'whatsapp' and x.read_at is null))
+     order by x.sent_at
+     limit 500
+  loop
+    begin
+      v_s := public.notify_sandbox_run(v_id);
+      v_sbx := v_sbx + 1;
+    exception when others then
+      v_err := v_err + 1;
+      raise warning 'Messaging: the sandbox could not answer % (% %)', v_id, sqlerrm, sqlstate;
+    end;
+  end loop;
+
+  update public.notify_gateway_state gs set circuit_opened_at = null, updated_at = now()
+   where gs.circuit_opened_at < now() - interval '5 minutes';
+  get diagnostics v_closed = row_count;
+  if v_closed > 0 then
+    begin
+      update public.channel_integration ci set status = 'verified', last_test_note = 'Circuit closed after five minutes; trying again'
+       where ci.status = 'failing' and ci.last_test_note like 'Circuit open%'
+         and not exists (select 1 from public.notify_gateway_state gs where gs.channel_id = ci.channel_id and gs.circuit_opened_at is not null);
+    exception when others then
+      raise warning 'Messaging: a closed circuit could not be written to its integration record: %', sqlerrm;
+    end;
+  end if;
+
+  return jsonb_build_object('leases', v_lease, 'expired', v_expired, 'sandbox', v_sbx, 'errors', v_err, 'circuits_closed', v_closed);
+end tk $$;
+
+revoke all on function public.notify_tick() from public, anon, authenticated;
+grant execute on function public.notify_tick() to service_role;
+
+/* ================================================ 11. the operator's calls === */
+
+/* Sandbox or live. Live is refused while a kind an enabled rule uses has no
+   verified live gateway, naming each one. */
+create or replace function public.save_notify_mode(p_mode text)
+returns jsonb language plpgsql volatile security definer set search_path = public as $$
+<<sm>>
+declare
+  v_was     text;
+  v_missing text[];
+begin
+  if not public.notify_is_operator() then
+    raise exception using errcode = '42501', message = 'Only the marketplace operator changes the delivery mode.';
+  end if;
+  if p_mode not in ('sandbox', 'live') then
+    raise exception 'The delivery mode is sandbox or live, not %.', p_mode;
+  end if;
+  select s.mode into v_was from public.notify_settings s where s.id;
+  if p_mode = 'live' then
+    v_missing := public.notify_live_blockers();
+    if cardinality(v_missing) > 0 then
+      raise exception 'Live mode needs a verified live gateway for every kind an enabled rule uses. Missing: %.',
+        array_to_string(v_missing, ', ');
+    end if;
+  end if;
+  insert into public.notify_settings (id, mode, updated_by, updated_at)
+  values (true, p_mode, public.requirement_actor(), now())
+  on conflict (id) do update set mode = excluded.mode, updated_by = excluded.updated_by, updated_at = now();
+  perform public.notify_audit('Delivery mode changed', 'notify_settings', v_was, p_mode,
+                              case when p_mode = 'live' then 'warning' else 'info' end);
+  return jsonb_build_object('mode', p_mode, 'was', v_was);
+end sm $$;
+
+/* The kinds that would stop live mode: used by an enabled rule, with no
+   enabled, verified live gateway. */
+create or replace function public.notify_live_blockers()
+returns text[] language sql stable security definer set search_path = public as $$
+  select coalesce(array(
+    select distinct k
+      from public.notification_rules r, unnest(r.kinds) as k
+     where r.enabled and k <> 'inapp'
+       and not exists (select 1 from public.operator_channels oc
+                         join public.channel_integration ci on ci.channel_id = oc.id
+                        where oc.kind = k and oc.mode = 'live' and oc.enabled and ci.status = 'verified')
+     order by k), array[]::text[])
+$$;
+
+revoke all on function public.save_notify_mode(text) from public, anon, authenticated;
+grant execute on function public.save_notify_mode(text) to authenticated;
+revoke all on function public.notify_live_blockers() from public, anon;
+grant execute on function public.notify_live_blockers() to authenticated;
+
+/* A test message through one gateway, to a chosen operator or demo user, no
+   fallback. Ten an hour per gateway. A sandbox gateway answers its first
+   step at once; a live one is sent by notify-dispatch (on demand). */
+create or replace function public.notify_test_send(p_channel text, p_user uuid)
+returns jsonb language plpgsql volatile security definer set search_path = public as $$
+<<ts>>
+declare
+  g       record;
+  v_id    text := 'NL-TEST-' || replace(gen_random_uuid()::text, '-', '');
+  v_n     integer;
+  v_pers  text;
+  v_s     text;
+  v_state text;
+begin
+  if not public.notify_is_operator() then
+    raise exception using errcode = '42501', message = 'Only the marketplace operator sends a test message.';
+  end if;
+  select oc.id, oc.name, oc.kind, oc.mode, oc.enabled into g from public.operator_channels oc where oc.id = p_channel;
+  if not found then
+    raise exception 'There is no gateway %.', p_channel;
+  end if;
+  if g.kind is null or g.kind = 'inapp' then
+    raise exception '% carries no message kind, so there is nothing to test.', g.name;
+  end if;
+  if not g.enabled then
+    raise exception '% is disabled. Enable it before sending a test.', g.name;
+  end if;
+  select count(*) into v_n from public.notification_log x
+   where x.channel_id = p_channel and x.rule_id is null and x.subject = 'Test message from Aventa'
+     and x.sent_at > now() - interval '1 hour';
+  if v_n >= 10 then
+    raise exception 'Ten test messages an hour is the limit for %. Try again later.', g.name;
+  end if;
+  select p.persona into v_pers from public.profiles p where p.id = p_user;
+  if v_pers is null then
+    raise exception 'There is no such user to send a test to.';
+  end if;
+
+  insert into public.notification_log
+    (id, rule_id, kind_id, channel_id, persona, recipient, user_id, partner_id, subject, body, sent_at, state, detail, cost, ref)
+  values
+    (v_id, null, g.kind, p_channel, v_pers, 'Test recipient', p_user, null, 'Test message from Aventa',
+     'This is a test of ' || g.name || ' from the Aventa operator console. No reply is needed.', now(), 'queued', null, 0, null);
+
+  select x.state into v_state from public.notification_log x where x.id = v_id;
+  if v_state = 'queued' and g.mode = 'sandbox' then
+    v_s := public.notify_sandbox_run(v_id);
+  end if;
+  select x.state into v_state from public.notification_log x where x.id = v_id;
+  perform public.notify_audit('Test message sent', p_channel, null, format('%s to %s: %s', g.kind, p_user, v_state));
+  return jsonb_build_object('log_id', v_id, 'state', v_state, 'sandbox', g.mode = 'sandbox');
+end ts $$;
+
+revoke all on function public.notify_test_send(text, uuid) from public, anon, authenticated;
+grant execute on function public.notify_test_send(text, uuid) to authenticated;
+
+/* Whom a test can go to: operator staff and the demo shoppers, named without
+   their personal data. */
+create or replace function public.notify_test_recipients()
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+<<tr>>
+declare
+  v_out jsonb;
+begin
+  if not public.notify_is_operator() then
+    raise exception using errcode = '42501', message = 'Only the marketplace operator picks a test recipient.';
+  end if;
+  select coalesce(jsonb_agg(x.j order by x.o, x.l), '[]'::jsonb) into v_out from (
+    select jsonb_build_object('user_id', ou.user_id, 'label', ou.name || ' (' || ou.role_name || ')', 'persona', 'operator') as j,
+           1 as o, ou.name as l
+      from public.operator_users ou where ou.user_id is not null and ou.status = 'active'
+    union all
+    select jsonb_build_object('user_id', cp.user_id, 'label', 'Shopper ' || cp.customer_id || ' (' || cp.market || ')', 'persona', 'consumer'),
+           2, cp.customer_id
+      from (select c.user_id, c.customer_id, c.market from public.consumer_profile c
+             where c.user_id is not null order by c.customer_id limit 10) cp
+  ) x;
+  return v_out;
+end tr $$;
+
+revoke all on function public.notify_test_recipients() from public, anon, authenticated;
+grant execute on function public.notify_test_recipients() to authenticated;
+
+/* "Retry now" on a failed message: re-queued once, audited. */
+create or replace function public.retry_notification(p_log text)
+returns text language plpgsql volatile security definer set search_path = public as $$
+<<rn>>
+declare
+  l record;
+begin
+  if not public.notify_is_operator() then
+    raise exception using errcode = '42501', message = 'Only the marketplace operator re-queues a message.';
+  end if;
+  select x.id, x.state, x.channel_id, x.requeued_at, x.class into l from public.notification_log x where x.id = p_log for update;
+  if not found then
+    raise exception 'There is no message %.', p_log;
+  end if;
+  if l.state <> 'failed' or l.channel_id is null then
+    raise exception 'Only a failed message that went to a gateway can be retried.';
+  end if;
+  if l.requeued_at is not null then
+    raise exception 'This message was already retried once, on %.', to_char(l.requeued_at, 'DD Mon YYYY HH24:MI');
+  end if;
+  update public.notification_log x
+     set state = 'queued', attempts = 0, next_attempt_at = now(), lease_until = null, failed_at = null,
+         expires_at = now() + case when l.class = 'marketing' then interval '12 hours' else interval '24 hours' end,
+         requeued_at = now(), detail = 'Re-queued by ' || public.requirement_actor()
+   where x.id = p_log;
+  perform public.notify_audit('Message re-queued', p_log, 'failed', 'queued');
+  return 'queued';
+end rn $$;
+
+revoke all on function public.retry_notification(text) from public, anon, authenticated;
+grant execute on function public.retry_notification(text) to authenticated;
+
+create or replace function public.save_quiet_hours(p_market text, p_starts time, p_ends time, p_classes text[])
+returns jsonb language plpgsql volatile security definer set search_path = public as $$
+<<sq>>
+declare
+  v_before text;
+begin
+  if not public.notify_is_operator() then
+    raise exception using errcode = '42501', message = 'Only the marketplace operator sets quiet hours.';
+  end if;
+  if p_starts is null or p_ends is null or p_starts = p_ends then
+    raise exception 'Quiet hours need a start and an end that differ.';
+  end if;
+  if not (coalesce(p_classes, array[]::text[]) <@ array['service', 'marketing']::text[]) then
+    raise exception 'Only service and marketing messages are held; transactional ones never are.';
+  end if;
+  select format('%s–%s %s', q.starts, q.ends, q.classes) into v_before from public.notify_quiet_hours q where q.market = p_market;
+  insert into public.notify_quiet_hours (market, starts, ends, classes, updated_by, updated_at)
+  values (p_market, p_starts, p_ends, coalesce(p_classes, array[]::text[]), public.requirement_actor(), now())
+  on conflict (market) do update set starts = excluded.starts, ends = excluded.ends, classes = excluded.classes,
+    updated_by = excluded.updated_by, updated_at = now();
+  perform public.notify_audit('Quiet hours saved', p_market, v_before, format('%s–%s %s', p_starts, p_ends, p_classes));
+  return jsonb_build_object('market', p_market, 'starts', p_starts, 'ends', p_ends, 'classes', to_jsonb(p_classes));
+end sq $$;
+
+revoke all on function public.save_quiet_hours(text, time, time, text[]) from public, anon, authenticated;
+grant execute on function public.save_quiet_hours(text, time, time, text[]) to authenticated;
+
+create or replace function public.save_notify_keyword(p_market text, p_word text, p_language text, p_action text,
+                                                      p_remove boolean default false)
+returns text language plpgsql volatile security definer set search_path = public as $$
+<<sk>>
+declare
+  v_word text := upper(btrim(coalesce(p_word, '')));
+begin
+  if not public.notify_is_operator() then
+    raise exception using errcode = '42501', message = 'Only the marketplace operator edits the keywords.';
+  end if;
+  if v_word = '' then
+    raise exception 'Give the word.';
+  end if;
+  if coalesce(p_remove, false) then
+    delete from public.notify_keywords k where k.market = p_market and k.word = v_word;
+    perform public.notify_audit('Keyword removed', p_market || ' ' || v_word, null, null);
+    return 'removed';
+  end if;
+  insert into public.notify_keywords (market, word, language, action, updated_by, updated_at)
+  values (p_market, v_word, coalesce(nullif(btrim(p_language), ''), 'English'), p_action, public.requirement_actor(), now())
+  on conflict (market, word) do update set language = excluded.language, action = excluded.action,
+    updated_by = excluded.updated_by, updated_at = now();
+  perform public.notify_audit('Keyword saved', p_market || ' ' || v_word, null, p_action);
+  return 'saved';
+end sk $$;
+
+revoke all on function public.save_notify_keyword(text, text, text, text, boolean) from public, anon, authenticated;
+grant execute on function public.save_notify_keyword(text, text, text, text, boolean) to authenticated;
+
+/* ============================================== 12. the recipient's calls === */
+
+/* Explicit, dated consent to a marketing rule on the kinds named (none
+   withdraws it). The caller's own preference only. */
+create or replace function public.save_my_marketing_consent(p_rule text, p_kinds text[])
+returns jsonb language plpgsql volatile security definer set search_path = public as $$
+<<mc>>
+declare
+  v_uid   uuid := auth.uid();
+  r       record;
+  v_kinds text[] := coalesce(p_kinds, array[]::text[]);
+  v_at    timestamptz;
+begin
+  if v_uid is null then
+    raise exception using errcode = '42501', message = 'Sign in to give or withdraw consent.';
+  end if;
+  select x.id, x.persona, x.class, x.kinds, x.name into r from public.notification_rules x where x.id = p_rule;
+  if not found or r.class <> 'marketing' then
+    raise exception 'That is not a marketing message, so it needs no consent.';
+  end if;
+  if r.persona is distinct from public.current_persona() then
+    raise exception using errcode = '42501', message = 'That message is not one sent to you.';
+  end if;
+  if not (v_kinds <@ r.kinds) then
+    raise exception '% is not sent on every channel you picked.', r.name;
+  end if;
+  v_at := case when cardinality(v_kinds) > 0 then now() end;
+  update public.notification_preferences p
+     set enabled = cardinality(v_kinds) > 0, kinds = v_kinds, consented_at = v_at
+   where p.rule_id = p_rule and p.user_id = v_uid;
+  if not found then
+    insert into public.notification_preferences (id, rule_id, scope, user_id, enabled, kinds, consented_at)
+    values ('NP-' || left(v_uid::text, 8) || '-' || p_rule, p_rule, 'user', v_uid, cardinality(v_kinds) > 0, v_kinds, v_at);
+  end if;
+  return jsonb_build_object('rule', p_rule, 'kinds', to_jsonb(v_kinds), 'consented_at', v_at);
+end mc $$;
+
+revoke all on function public.save_my_marketing_consent(text, text[]) from public, anon, authenticated;
+grant execute on function public.save_my_marketing_consent(text, text[]) to authenticated;
+
+/* Stop or resume every non-mandatory message on one kind, for the caller's
+   own address. */
+create or replace function public.save_my_optout(p_kind text, p_stop boolean)
+returns jsonb language plpgsql volatile security definer set search_path = public as $$
+<<mo>>
+declare
+  v_uid   uuid := auth.uid();
+  v_needs text;
+  v_addr  text;
+  v_hash  text;
+begin
+  if v_uid is null then
+    raise exception using errcode = '42501', message = 'Sign in to change where messages reach you.';
+  end if;
+  select k.needs into v_needs from public.notification_kinds k where k.id = p_kind;
+  if v_needs is null or v_needs = 'none' then
+    raise exception 'In-app messages cannot be stopped; they are only seen in the app.';
+  end if;
+  v_addr := public.notify_address_raw(p_kind, v_uid, null);
+  if v_addr is null then
+    raise exception 'There is nothing on file to stop for %.', p_kind;
+  end if;
+  v_hash := public.notify_address_hash(v_needs, v_addr);
+  if coalesce(p_stop, false) then
+    insert into public.notification_optouts (address_hash, address_hint, kind_id, scope, source, created_by)
+    values (v_hash, public.notify_address_hint(v_needs, v_addr), p_kind, 'all_non_mandatory', 'recipient', 'Recipient')
+    on conflict (address_hash, kind_id, scope) do nothing;
+  else
+    delete from public.notification_optouts o where o.address_hash = v_hash and o.kind_id = p_kind and o.scope = 'all_non_mandatory';
+  end if;
+  return jsonb_build_object('kind', p_kind, 'stopped', coalesce(p_stop, false));
+end mo $$;
+
+revoke all on function public.save_my_optout(text, boolean) from public, anon, authenticated;
+grant execute on function public.save_my_optout(text, boolean) to authenticated;
+
+/* What the preferences page states: the caller's stopped kinds (with when
+   and why) and their market's quiet hours. */
+create or replace function public.my_notify_status()
+returns jsonb language plpgsql volatile security definer set search_path = public as $$
+<<ns>>
+declare
+  v_uid    uuid := auth.uid();
+  v_k      record;
+  v_addr   text;
+  v_hash   text;
+  v_stops  jsonb := '[]'::jsonb;
+  v_market text;
+  v_quiet  jsonb;
+begin
+  if v_uid is null then
+    raise exception using errcode = '42501', message = 'Sign in to see where messages reach you.';
+  end if;
+  for v_k in select k.id, k.needs, k.label from public.notification_kinds k where k.needs <> 'none' order by k.sort_order loop
+    v_addr := public.notify_address_raw(v_k.id, v_uid, null);
+    if v_addr is null then
+      continue;
+    end if;
+    v_hash := public.notify_address_hash(v_k.needs, v_addr);
+    select v_stops || coalesce(jsonb_agg(jsonb_build_object('kind', o.kind_id, 'label', v_k.label, 'source', o.source,
+                                                             'at', o.created_at, 'scope', o.scope)), '[]'::jsonb)
+      into v_stops
+      from public.notification_optouts o where o.address_hash = v_hash and o.kind_id = v_k.id;
+  end loop;
+  v_market := public.recipient_market(v_uid, null);
+  select jsonb_build_object('market', q.market, 'market_name', m.name, 'starts', to_char(q.starts, 'HH24:MI'),
+                            'ends', to_char(q.ends, 'HH24:MI'), 'classes', to_jsonb(q.classes),
+                            'time_zone', public.notify_recipient_tz(v_uid, null, v_market))
+    into v_quiet
+    from public.notify_quiet_hours q join public.markets m on m.code = q.market where q.market = v_market;
+  return jsonb_build_object('stopped', v_stops, 'quiet', v_quiet);
+end ns $$;
+
+revoke all on function public.my_notify_status() from public, anon, authenticated;
+grant execute on function public.my_notify_status() to authenticated;
+
+/* ================================================================ 13. seed === */
+
+/* The six live gateways get their adapters; they stay enabled and live. */
+update public.operator_channels oc
+   set adapter = v.adapter
+  from (values ('ch-001', 'route_mobile'), ('ch-002', 'twilio'), ('ch-003', 'ses'),
+               ('ch-004', 'sendgrid'), ('ch-005', 'fcm'), ('ch-006', 'meta_whatsapp')) as v(id, adapter)
+ where oc.id = v.id and oc.adapter is null and oc.mode = 'live';
+
+/* None of them is verified until a real key and a passing provider ping
+   exist: a "verified" from the old form check is put back to what the record
+   says (configured or not), unless a provider ping has since passed. */
+do $$
+<<unv>>
+declare
+  v_id text;
+begin
+  for v_id in
+    select ci.channel_id from public.channel_integration ci
+     where ci.channel_id in ('ch-001', 'ch-002', 'ch-003', 'ch-004', 'ch-005', 'ch-006')
+       and ci.status = 'verified'
+       and not exists (select 1 from public.channel_test t
+                        where t.channel_id = ci.channel_id and t.ran_by = 'Provider ping' and t.ok)
+  loop
+    begin
+      update public.channel_integration ci set status = 'configured' where ci.channel_id = v_id;
+    exception when others then
+      raise notice 'SPEC 37: % stays as it is: its record refused the change (%).', v_id, sqlerrm;
+    end;
+  end loop;
+end unv $$;
+
+/* One sandbox gateway per kind. */
+insert into public.operator_channels
+  (id, name, type, transport, protocol, sender, throughput, success_rate, region, has_receipt, is_primary, enabled,
+   note, sort_order, kind, mode, adapter)
+values
+  ('ch-sbx-email',    'Email Sandbox',    'digital', 'Aventa Sandbox', 'In-database', 'sandbox@aventa.invalid', 10000, 0, 'global', true,  false, true,
+   'Sandbox: simulated, nothing leaves the platform', 101, 'email',    'sandbox', 'sandbox'),
+  ('ch-sbx-sms',      'SMS Sandbox',      'telecom', 'Aventa Sandbox', 'In-database', 'AVENTA',                 10000, 0, 'global', true,  false, true,
+   'Sandbox: simulated, nothing leaves the platform', 102, 'sms',      'sandbox', 'sandbox'),
+  ('ch-sbx-push',     'Push Sandbox',     'digital', 'Aventa Sandbox', 'In-database', 'aventa-app',             10000, 0, 'global', false, false, true,
+   'Sandbox: simulated, nothing leaves the platform', 103, 'push',     'sandbox', 'sandbox'),
+  ('ch-sbx-whatsapp', 'WhatsApp Sandbox', 'digital', 'Aventa Sandbox', 'In-database', 'Aventa',                 10000, 0, 'global', true,  false, true,
+   'Sandbox: simulated, nothing leaves the platform', 104, 'whatsapp', 'sandbox', 'sandbox')
+on conflict (id) do nothing;
+
+insert into public.channel_integration
+  (channel_id, endpoint, port, auth_mode, dlr_url, timeout_ms, retry_attempts, retry_backoff, retry_after_ms, status, note)
+select v.id, 'sandbox://in-database', null, 'none', 'sandbox://in-database', 5000, 5, 'none', 100, 'verified',
+       'Sandbox: simulated, nothing leaves the platform'
+  from (values ('ch-sbx-email'), ('ch-sbx-sms'), ('ch-sbx-push'), ('ch-sbx-whatsapp')) as v(id)
+ where exists (select 1 from public.operator_channels oc where oc.id = v.id)
+on conflict (channel_id) do nothing;
+
+/* Rates copied from the matching live gateway, so the demo's costs are
+   realistic. A destination the sandbox already prices is left alone. */
+insert into public.channel_rate (id, channel_id, destination, currency, unit_rate, segment_chars, multipart_chars, min_charge, effective_from, note)
+select 'RATE-SBX-' || v.kind || '-' || r.destination, v.sbx, r.destination, r.currency, r.unit_rate, r.segment_chars,
+       r.multipart_chars, r.min_charge, current_date, 'Copied from ' || r.channel_id || ': an estimate (sandbox)'
+  from (values ('email', 'ch-sbx-email', 'ch-003'), ('sms', 'ch-sbx-sms', 'ch-001'),
+               ('push', 'ch-sbx-push', 'ch-005'), ('whatsapp', 'ch-sbx-whatsapp', 'ch-006')) as v(kind, sbx, src)
+  join public.channel_rate r on r.channel_id = v.src and r.effective_to is null
+ where exists (select 1 from public.operator_channels oc where oc.id = v.sbx)
+   and not exists (select 1 from public.channel_rate x
+                    where x.channel_id = v.sbx and x.destination = r.destination and x.effective_to is null)
+on conflict (id) do nothing;
+
+insert into public.notify_gateway_state (channel_id)
+select oc.id from public.operator_channels oc
+on conflict (channel_id) do nothing;
+
+/* Each adapter's words. */
+insert into public.notify_status_map (adapter, provider_status, status, note) values
+  ('sandbox', 'accepted', 'sent', null), ('sandbox', 'delivered', 'delivered', null),
+  ('sandbox', 'read', 'read', null), ('sandbox', 'failed', 'failed', null),
+  ('route_mobile', 'ACCEPTD', 'sent', 'Accepted by the carrier'), ('route_mobile', 'DELIVRD', 'delivered', null),
+  ('route_mobile', 'UNDELIV', 'failed', 'Undeliverable'), ('route_mobile', 'EXPIRED', 'failed', 'Expired at the carrier'),
+  ('route_mobile', 'REJECTD', 'failed', 'Rejected by the carrier'), ('route_mobile', 'DELETED', 'failed', 'Deleted at the carrier'),
+  ('twilio', 'queued', 'sent', null), ('twilio', 'accepted', 'sent', null), ('twilio', 'sending', 'sent', null),
+  ('twilio', 'sent', 'sent', null), ('twilio', 'delivered', 'delivered', null), ('twilio', 'read', 'read', null),
+  ('twilio', 'undelivered', 'failed', null), ('twilio', 'failed', 'failed', null), ('twilio', 'canceled', 'failed', null),
+  ('ses', 'Send', 'sent', null), ('ses', 'Delivery', 'delivered', null), ('ses', 'Open', 'read', null),
+  ('ses', 'Bounce', 'failed', 'Permanent bounce'), ('ses', 'Reject', 'failed', null),
+  ('ses', 'Complaint', 'delivered', 'Delivered, and marked as spam'), ('ses', 'DeliveryDelay', 'sent', null),
+  ('sendgrid', 'processed', 'sent', null), ('sendgrid', 'deferred', 'sent', null), ('sendgrid', 'delivered', 'delivered', null),
+  ('sendgrid', 'open', 'read', null), ('sendgrid', 'bounce', 'failed', null), ('sendgrid', 'dropped', 'failed', null),
+  ('sendgrid', 'spamreport', 'delivered', 'Delivered, and marked as spam'),
+  ('fcm', 'accepted', 'delivered', 'FCM has no device receipt'),
+  ('meta_whatsapp', 'sent', 'sent', null), ('meta_whatsapp', 'delivered', 'delivered', null),
+  ('meta_whatsapp', 'read', 'read', null), ('meta_whatsapp', 'failed', 'failed', null)
+on conflict (adapter, provider_status) do nothing;
+
+/* STOP, START and HELP: English everywhere, plus ROKO (IN), SIMAMA (KE) and
+   إيقاف (AE). */
+insert into public.notify_keywords (market, word, language, action) values
+  ('*', 'STOP', 'English', 'stop'), ('*', 'STOPALL', 'English', 'stop'), ('*', 'UNSUBSCRIBE', 'English', 'stop'),
+  ('*', 'CANCEL', 'English', 'stop'), ('*', 'END', 'English', 'stop'), ('*', 'QUIT', 'English', 'stop'),
+  ('*', 'START', 'English', 'start'), ('*', 'UNSTOP', 'English', 'start'), ('*', 'HELP', 'English', 'help'),
+  ('IN', 'ROKO', 'Hindi', 'stop'), ('KE', 'SIMAMA', 'Kiswahili', 'stop'), ('AE', 'إيقاف', 'Arabic', 'stop')
+on conflict (market, word) do nothing;
+
+insert into public.notify_quiet_hours (market, starts, ends, classes)
+select v.market, v.starts::time, v.ends::time, array['service', 'marketing']
+  from (values ('IN', '21:00', '09:00'), ('AE', '21:00', '08:00'), ('KE', '20:00', '08:00')) as v(market, starts, ends)
+ where exists (select 1 from public.markets m where m.code = v.market)
+on conflict (market) do nothing;
+
+/* ================================================================ 14. views === */
+
+/* Per gateway, the last 24 hours and 7 days. */
+create or replace view public.notify_channel_health with (security_invoker = on) as
+select oc.id as channel_id, oc.name, oc.kind, oc.mode,
+       d.sent_24h, d.delivered_24h, d.failed_24h,
+       case when d.attempted_24h > 0 then round(100.0 * d.delivered_24h / d.attempted_24h, 1) end as delivery_rate_24h,
+       d.sent_7d, d.delivered_7d, d.failed_7d,
+       case when d.attempted_7d > 0 then round(100.0 * d.delivered_7d / d.attempted_7d, 1) end as delivery_rate_7d,
+       d.median_latency_s_24h,
+       gs.last_receipt_at,
+       (select a.error from public.notification_attempts a
+         where a.channel_id = oc.id and not a.ok and a.error is not null order by a.at desc limit 1) as last_error,
+       case when gs.circuit_opened_at is not null then 'open' else 'closed' end as circuit,
+       gs.circuit_opened_at,
+       coalesce(gs.webhook_rejected, 0) as webhook_rejected,
+       (select count(*) from public.notification_receipts r
+         where r.channel_id = oc.id and r.outcome = 'unmapped' and r.received_at > now() - interval '24 hours') as unmapped_24h
+  from public.operator_channels oc
+  left join public.notify_gateway_state gs on gs.channel_id = oc.id
+  cross join lateral (
+    select count(*) filter (where l.dispatched_at > now() - interval '24 hours') as sent_24h,
+           count(*) filter (where l.dispatched_at > now() - interval '24 hours' and l.state in ('delivered', 'read')) as delivered_24h,
+           count(*) filter (where l.failed_at > now() - interval '24 hours') as failed_24h,
+           count(*) filter (where l.dispatched_at > now() - interval '24 hours' or l.failed_at > now() - interval '24 hours') as attempted_24h,
+           count(*) filter (where l.dispatched_at > now() - interval '7 days') as sent_7d,
+           count(*) filter (where l.dispatched_at > now() - interval '7 days' and l.state in ('delivered', 'read')) as delivered_7d,
+           count(*) filter (where l.failed_at > now() - interval '7 days') as failed_7d,
+           count(*) filter (where l.dispatched_at > now() - interval '7 days' or l.failed_at > now() - interval '7 days') as attempted_7d,
+           percentile_cont(0.5) within group (order by extract(epoch from (l.delivered_at - l.dispatched_at)))
+             filter (where l.delivered_at > now() - interval '24 hours' and l.dispatched_at is not null) as median_latency_s_24h
+      from public.notification_log l
+     where l.channel_id = oc.id and l.sent_at > now() - interval '8 days'
+  ) d;
+
+/* The estimate and the billed figure per gateway, kind, destination,
+   currency and month. Nothing is converted. */
+create or replace view public.notify_cost_by_provider with (security_invoker = on) as
+select l.channel_id, oc.name as gateway, l.kind_id, l.destination,
+       date_trunc('month', l.sent_at)::date as month,
+       l.cost_currency as estimate_currency, sum(l.cost) as estimate,
+       l.provider_cost_currency as billed_currency, sum(l.provider_cost) as billed,
+       count(*) as messages, count(*) filter (where l.sandbox) as sandbox_messages
+  from public.notification_log l
+  join public.operator_channels oc on oc.id = l.channel_id
+ where l.state <> 'suppressed'
+ group by l.channel_id, oc.name, l.kind_id, l.destination, date_trunc('month', l.sent_at)::date,
+          l.cost_currency, l.provider_cost_currency;
+
+revoke all on public.notify_channel_health, public.notify_cost_by_provider from public, anon, authenticated;
+grant select on public.notify_channel_health, public.notify_cost_by_provider to authenticated;
+
+/* ======================================================= 15. personal data === */
+
+/* The recipient is free text: a name, an email or a phone number. */
+insert into public.pii_tables (table_name, area, label, pk_column, subject_kind_sql, subject_id_sql, subject_kinds, person_sql, sort_order)
+values ('notification_log', 'Messaging', 'Notification log', 'id',
+        'case when t.partner_id is not null then ''seller'' when t.user_id is not null then ''shopper'' end',
+        'coalesce(t.partner_id, t.user_id::text)', '{seller,shopper}', 't.user_id::text', 70)
+on conflict (table_name) do update set area = excluded.area, label = excluded.label, pk_column = excluded.pk_column,
+  subject_kind_sql = excluded.subject_kind_sql, subject_id_sql = excluded.subject_id_sql,
+  subject_kinds = excluded.subject_kinds, person_sql = excluded.person_sql;
+
+insert into public.pii_columns (table_name, column_name, class, kind, rule, note, tagged_by)
+values ('notification_log', 'recipient', 'pi', 'free_text', 'redact',
+        'Who a message went to: a name, an email or a phone number', 'Seeded by 20261224100000')
+on conflict (table_name, column_name) do nothing;
+
+update public.pii_columns pc
+   set visibility = jsonb_build_object(
+         'seller_counterparty', public.pii_default_visibility('seller_counterparty', pc.class, pc.kind),
+         'business_colleague',  public.pii_default_visibility('business_colleague', pc.class, pc.kind))
+ where pc.table_name = 'notification_log' and pc.column_name = 'recipient' and pc.visibility = '{}'::jsonb;
+
+select public.pii_build_view('notification_log');
+
+/* `pii_build_view` grants the untagged columns to anon as well; nobody
+   signed out reads the log. Revoking at table level revokes the column
+   grants with it. */
+revoke select on public.notification_log from anon;
+revoke all on public.notification_log_protected from anon;
+
+/* ================================================================= 16. help === */
+
+do $$
+<<kb>>
+declare
+  v_id text;
+  n    integer;
+begin
+  if not exists (select 1 from kb_articles where view = 'op-channels' and title = 'How messages are delivered') then
+    select coalesce(max(substring(id from '^KB-O(\d+)$')::int), 0) + 1 into n from kb_articles where id ~ '^KB-O\d+$';
+    v_id := 'KB-O' || lpad(n::text, 2, '0');
+    insert into kb_articles
+      (id, persona, kind, title, mins, updated, view, roles, tags, summary,
+       body, status, sort_order, personas, audience_note, audience_ids)
+    values (
+      v_id, 'operator', 'howto', 'How messages are delivered', 4, to_char(current_date, 'DD Mon YYYY'), 'op-channels',
+      array['OR-ADMIN'], array['notifications', 'channels', 'gateways', 'sandbox', 'delivery'],
+      'Sandbox and live modes, how a message is routed, consent and quiet hours, retries and failover, receipts and costs.',
+      jsonb_build_array(
+        jsonb_build_object('kind', 'prose', 'heading', 'Sandbox and live',
+          'text', 'In sandbox mode every email, SMS, push and WhatsApp message goes to a sandbox gateway that answers inside the database, once a minute: nothing leaves the platform and every such row says "Sandbox: simulated". Live mode is refused until every kind an enabled rule uses has a verified live gateway.'),
+        jsonb_build_object('kind', 'prose', 'heading', 'How a message is routed',
+          'text', 'Each message is checked as it is written: its class (transactional, service or marketing), the recipient''s consent and preferences, a gateway for the kind and destination, an address on file, and quiet hours. A message that cannot go is kept as "Not sent" with the reason.'),
+        jsonb_build_object('kind', 'prose', 'heading', 'Consent and quiet hours',
+          'text', 'Marketing needs the recipient''s dated consent. A recipient who stops a kind gets no non-mandatory message on it; a mandatory one is moved to another kind they chose, or in-app. Service and marketing SMS, push and WhatsApp are held during each market''s quiet hours; transactional messages and email never are.'),
+        jsonb_build_object('kind', 'prose', 'heading', 'Retries, failover and the circuit',
+          'text', 'A timeout or a provider error is retried after 1, 5, 30 and 120 minutes, moving to the gateway''s failover after its retry count; five attempts in all. A refusal (an invalid number, an unsubscribed recipient) fails at once. Ten failures in five minutes open a gateway''s circuit for five minutes.'),
+        jsonb_build_object('kind', 'prose', 'heading', 'Keys, receipts and costs',
+          'text', 'Provider keys are kept in Vault as notify_<gateway>_api and notify_<gateway>_webhook; the screen shows only their last characters. A live gateway is verified by a provider ping. Delivery receipts arrive at the gateway''s webhook URL. The cost shown is the estimate from the rate card; the billed figure is added when the provider reports it, in its own currency.')),
+      'published', n, array['operator'], '', array[]::text[]);
+  end if;
+end kb $$;
+
+/* ================================================================= 17. cron === */
+
+/* The tick runs every minute, outside the nightly run. */
+do $$
+<<cr>>
+begin
+  if exists (select 1 from cron.job j where j.jobname = 'notify-tick') then
+    perform cron.unschedule('notify-tick');
+  end if;
+  perform cron.schedule('notify-tick', '* * * * *', 'select public.notify_tick()');
+end cr $$;
