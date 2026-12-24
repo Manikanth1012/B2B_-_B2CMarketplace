@@ -1745,3 +1745,1017 @@ end $$;
 revoke all on function public.create_requirement_draft(text, text, uuid, text, text) from public, anon, authenticated;
 grant execute on function public.create_requirement_draft(text, text, uuid, text, text) to authenticated;
 
+
+/* `save_commission_plan`, copied from 20261213100000 (its latest
+   definition). Changed only: `kind` ('take', the default, or 'payout') and
+   `recurring_months` (a payout plan only, 1 to 36, default 12) are accepted
+   and saved; a plan keeps its kind; a change of recurring months moves what
+   a reseller earns, so a payout plan in use is versioned for it; a new
+   version of a payout plan is proposed to the resellers who accepted the old
+   one. Versioning, retiring, the 0-100 rate check and the ladder rule are
+   unchanged. */
+create or replace function public.save_commission_plan(p jsonb)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<sp>>
+declare
+  v_old       public.commission_plans%rowtype;
+  v_id        text;
+  v_name      text;
+  v_cat       text;
+  v_model     text;
+  v_rate      numeric;
+  v_tiers     jsonb;
+  v_fees      text;
+  v_cycle     text;
+  v_hold      text;
+  v_fpct      numeric := 0;
+  v_fflat     numeric := 0;
+  v_root      text;
+  v_n         integer;
+  v_used      boolean;
+  v_moves     boolean;
+  v_proposed  integer := 0;
+  v_row       record;
+  v_summary   text;
+  v_kind      text;
+  v_rec       integer;
+  v_recn      numeric;
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception 'Only the marketplace manages commission plans.' using errcode = '42501';
+  end if;
+  if p is null or jsonb_typeof(p) <> 'object' then
+    raise exception 'A plan is sent as an object of its fields.';
+  end if;
+
+  v_name  := btrim(coalesce(p ->> 'name', ''));
+  v_cat   := nullif(btrim(coalesce(p ->> 'category_id', '')), '');
+  v_model := btrim(coalesce(p ->> 'model', ''));
+  v_fees  := btrim(coalesce(p ->> 'fees', ''));
+  v_cycle := btrim(coalesce(p ->> 'cycle', ''));
+  v_hold  := btrim(coalesce(p ->> 'hold', ''));
+  v_tiers := coalesce(p -> 'tiers', '[]'::jsonb);
+
+  if v_name = '' then raise exception 'A plan needs a name.'; end if;
+  if v_model = '' then raise exception 'Say how the split works (the model), for example "Commission on sale".'; end if;
+  if coalesce(jsonb_typeof(p -> 'base_rate'), '') <> 'number' then
+    raise exception 'The base rate is a number from 0 to 100.';
+  end if;
+  /* Two decimals, as a settlement line holds a rate: commission is then
+     computed on exactly the rate that is stored. */
+  v_rate := round((p ->> 'base_rate')::numeric, 2);
+  if v_rate < 0 or v_rate > 100 then
+    raise exception 'The base rate is a number from 0 to 100, not %.', v_rate;
+  end if;
+  if jsonb_typeof(v_tiers) = 'array' and jsonb_array_length(v_tiers) = 0 then
+    v_tiers := jsonb_build_array(jsonb_build_object('from', 0, 'rate', v_rate));
+  end if;
+  if jsonb_typeof(v_tiers) = 'array' then
+    select coalesce(jsonb_agg(case when jsonb_typeof(e.x -> 'rate') = 'number'
+                                   then jsonb_set(e.x, '{rate}', to_jsonb(round((e.x ->> 'rate')::numeric, 2)))
+                                   else e.x end order by e.n), '[]'::jsonb)
+      into v_tiers
+      from jsonb_array_elements(v_tiers) with ordinality as e(x, n);
+  end if;
+  if not public.commission_tiers_valid(v_tiers) then
+    raise exception 'The tiers are a ladder: each step has a volume it starts from and a rate from 0 to 100, and each starts above the one before.';
+  end if;
+  if (v_tiers -> 0 ->> 'from')::numeric <> 0 then
+    raise exception 'The ladder starts from the first sale (a volume of 0).';
+  end if;
+  if (v_tiers -> 0 ->> 'rate')::numeric <> v_rate then
+    raise exception 'The first step of the ladder is the base rate (% here, % on the ladder).',
+      v_rate, (v_tiers -> 0 ->> 'rate')::numeric;
+  end if;
+  if v_fees = '' then raise exception 'Say what fees apply, or "None".'; end if;
+  if v_cycle = '' then raise exception 'Say the settlement cycle, for example "Monthly, net 30".'; end if;
+  if v_hold = '' then raise exception 'Say the hold, or "None".'; end if;
+  if jsonb_typeof(p -> 'payment_fee_pct') = 'number' then
+    v_fpct := (p ->> 'payment_fee_pct')::numeric;
+  end if;
+  if jsonb_typeof(p -> 'payment_fee_flat') = 'number' then
+    v_fflat := (p ->> 'payment_fee_flat')::numeric;
+  end if;
+  if v_fpct < 0 or v_fpct > 20 then raise exception 'The payment fee is from 0 to 20 per cent.'; end if;
+  if v_fflat < 0 or v_fflat > 100 then raise exception 'The flat payment fee is from 0 to 100.'; end if;
+  if v_cat is not null and not exists (select 1 from public.categories c where c.id = v_cat) then
+    raise exception 'There is no category %.', v_cat;
+  end if;
+
+  /* Spec 35: the kind and, for a payout plan, the recurring months. */
+  v_kind := nullif(lower(btrim(coalesce(p ->> 'kind', ''))), '');
+  if v_kind is not null and v_kind not in ('take', 'payout') then
+    raise exception 'A plan is a take plan or a payout plan, not %.', v_kind using errcode = '22023';
+  end if;
+  v_recn := null;
+  if jsonb_typeof(p -> 'recurring_months') = 'number' then
+    v_recn := (p ->> 'recurring_months')::numeric;
+    if v_recn <> round(v_recn) or v_recn < 1 or v_recn > 36 then
+      raise exception 'Recurring months are a whole number from 1 to 36.' using errcode = '22023';
+    end if;
+  end if;
+
+  v_summary := format('%s · %s · %s · %s%% · %s · %s · %s · %s', v_name, coalesce(v_cat, 'every category'),
+                      v_model, v_rate, v_tiers::text, v_fees, v_cycle, v_hold);
+  v_id := nullif(btrim(coalesce(p ->> 'id', '')), '');
+
+  if v_id is null then
+    v_kind := coalesce(v_kind, 'take');
+    if v_kind = 'take' then
+      if v_recn is not null then
+        raise exception 'Recurring months belong to a payout plan only.' using errcode = '22023';
+      end if;
+      v_rec := null;
+    else
+      v_rec := coalesce(v_recn, 12)::integer;
+    end if;
+    v_id := 'CP-' || upper(coalesce(v_cat, 'all')) || '-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 6));
+    insert into public.commission_plans
+      (id, name, category_id, model, base_rate, tiers, fees, cycle, hold, sort_order, payment_fee_pct, payment_fee_flat,
+       kind, recurring_months)
+    values
+      (v_id, v_name, v_cat, v_model, v_rate, v_tiers, v_fees, v_cycle, v_hold,
+       (select coalesce(max(x.sort_order), 0) + 1 from public.commission_plans x), v_fpct, v_fflat,
+       v_kind, v_rec);
+    perform public.commission_audit('Commission plan added', v_id, null, v_summary);
+    return jsonb_build_object('id', v_id, 'versioned', false, 'proposed', 0);
+  end if;
+
+  select * into v_old from public.commission_plans x where x.id = v_id for update;
+  if not found then
+    raise exception 'There is no plan %.', v_id;
+  end if;
+  if v_old.retired_at is not null then
+    raise exception '% is retired. A retired plan is not changed or offered again.', v_old.id;
+  end if;
+  if exists (select 1 from public.commission_plans x where x.supersedes = v_old.id) then
+    raise exception '% has a newer version. Change the latest version.', v_old.id;
+  end if;
+  /* Spec 35: a plan keeps its kind. */
+  if v_kind is not null and v_kind <> v_old.kind then
+    raise exception '% is a % plan and stays one. Add a new plan of the other kind.', v_old.id, v_old.kind using errcode = '22023';
+  end if;
+  v_kind := v_old.kind;
+  if v_kind = 'take' then
+    if v_recn is not null then
+      raise exception 'Recurring months belong to a payout plan only.' using errcode = '22023';
+    end if;
+    v_rec := null;
+  else
+    v_rec := coalesce(v_recn::integer, v_old.recurring_months, 12);
+  end if;
+
+  if v_old.name = v_name and v_old.category_id is not distinct from v_cat and v_old.model = v_model
+     and v_old.base_rate = v_rate and v_old.tiers = v_tiers and v_old.fees = v_fees
+     and v_old.cycle = v_cycle and v_old.hold = v_hold
+     and v_old.payment_fee_pct = v_fpct and v_old.payment_fee_flat = v_fflat
+     and v_old.recurring_months is not distinct from v_rec then
+    return jsonb_build_object('id', v_old.id, 'versioned', false, 'proposed', 0, 'unchanged', true);
+  end if;
+
+  v_used  := public.commission_plan_used(v_old.id);
+  v_moves := v_old.model <> v_model or v_old.base_rate <> v_rate or v_old.tiers <> v_tiers
+             or v_old.recurring_months is distinct from v_rec;
+
+  if v_used and v_old.category_id is distinct from v_cat then
+    raise exception '% is in use, so its category stays %. Add a new plan for the other category.',
+      v_old.id, coalesce(v_old.category_id, 'every category');
+  end if;
+
+  if not v_used or not v_moves then
+    update public.commission_plans x
+       set name = v_name, category_id = v_cat, model = v_model, base_rate = v_rate, tiers = v_tiers,
+           fees = v_fees, cycle = v_cycle, hold = v_hold, payment_fee_pct = v_fpct, payment_fee_flat = v_fflat,
+           recurring_months = v_rec
+     where x.id = v_old.id;
+    perform public.commission_audit('Commission plan changed', v_old.id,
+      format('%s · %s · %s · %s%% · %s · %s · %s · %s', v_old.name, coalesce(v_old.category_id, 'every category'),
+             v_old.model, v_old.base_rate, v_old.tiers::text, v_old.fees, v_old.cycle, v_old.hold),
+      v_summary);
+    return jsonb_build_object('id', v_old.id, 'versioned', false, 'proposed', 0);
+  end if;
+
+  v_root := regexp_replace(v_old.id, '-v[0-9]+$', '');
+  select coalesce(max(case when x.id = v_root then 1
+                           else substring(x.id from length(v_root) + 3)::integer end), 1) + 1
+    into v_n
+    from public.commission_plans x
+   where x.id = v_root
+      or (left(x.id, length(v_root) + 2) = v_root || '-v'
+          and substring(x.id from length(v_root) + 3) ~ '^[0-9]+$');
+  v_id := v_root || '-v' || v_n;
+
+  insert into public.commission_plans
+    (id, name, category_id, model, base_rate, tiers, fees, cycle, hold, sort_order,
+     payment_fee_pct, payment_fee_flat, supersedes, kind, recurring_months)
+  values
+    (v_id, v_name, v_cat, v_model, v_rate, v_tiers, v_fees, v_cycle, v_hold, v_old.sort_order,
+     v_fpct, v_fflat, v_old.id, v_kind, v_rec);
+  perform public.commission_audit('Commission plan versioned', v_id, v_old.id || ' (in use)', v_summary);
+
+  /* Spec 35: a payout plan's new version goes to its resellers. */
+  if v_kind = 'payout' then
+    for v_row in
+      select q.reseller_id, q.category_id from public.reseller_category_plans q
+       where q.plan_id = v_old.id and q.state = 'accepted'
+         and not exists (select 1 from public.reseller_category_plans w
+                          where w.reseller_id = q.reseller_id and w.category_id is not distinct from q.category_id
+                            and w.state = 'proposed')
+       order by q.reseller_id, q.category_id
+    loop
+      perform public.reseller_insert_proposal(v_row.reseller_id, v_row.category_id, v_id, current_date,
+        'New version of ' || v_old.id || '.');
+      v_proposed := v_proposed + 1;
+    end loop;
+    return jsonb_build_object('id', v_id, 'versioned', true, 'from', v_old.id, 'proposed', v_proposed);
+  end if;
+
+  for v_row in
+    select q.partner_id, q.category_id from public.partner_category_plans q
+     where q.plan_id = v_old.id and q.state = 'accepted'
+       and (v_cat is null or v_cat = q.category_id)
+       and not exists (select 1 from public.partner_category_plans w
+                        where w.partner_id = q.partner_id and w.category_id = q.category_id
+                          and w.state = 'proposed')
+     order by q.partner_id, q.category_id
+  loop
+    perform public.commission_insert_proposal(
+      v_row.partner_id, v_row.category_id, v_id,
+      case when public.commission_partner_agreed(v_row.partner_id) then current_date end,
+      'New version of ' || v_old.id || '.');
+    v_proposed := v_proposed + 1;
+  end loop;
+
+  return jsonb_build_object('id', v_id, 'versioned', true, 'from', v_old.id, 'proposed', v_proposed);
+end $$;
+
+revoke all on function public.save_commission_plan(jsonb) from public, anon;
+grant execute on function public.save_commission_plan(jsonb) to authenticated;
+
+/* ============================== 15. the ledger and the seller copies === */
+
+/* `settlement_line_unbalanced`, copied from 20261220100000 (its latest
+   definition; spec 33 did not replace it). Changed only: a reseller line
+   (source reseller_commission) posts its gross through reseller.commission
+   and its refunds through reseller.clawback, nothing through the order
+   charges, and moves the clearing account by nothing; one carrying any
+   commission or fee is unbalanced. The payable still moves by the net. */
+create or replace function public.settlement_line_unbalanced(p_line text)
+returns text language plpgsql stable security definer set search_path = public as $$
+<<slu>>
+declare
+  v_l     public.settlement_lines%rowtype;
+  v_c     record;
+  v_net   numeric;
+  v_pay   text;
+  v_clr   text;
+  v_rcv   text;
+  v_mov   numeric;
+  v_acc   record;
+  v_coll  numeric;
+  v_out   text := null;
+  v_rs    boolean;
+  v_cwant numeric;
+begin
+  select * into v_l from public.settlement_lines l where l.id = p_line;
+  if not found then
+    return format('There is no line %s.', p_line);
+  end if;
+  v_rs := v_l.source is not distinct from 'reseller_commission';
+  if v_l.held_reason is not null then
+    if exists (select 1 from public.gl_postings p where p.settlement_line_id = p_line) then
+      return 'A held line has postings.';
+    end if;
+    return null;
+  end if;
+  select * into v_acc from public.settlement_line_account(p_line);
+  v_coll := 0;
+  if v_acc.o_on_account and v_acc.o_paid then
+    v_coll := v_l.gross - v_l.refunds;
+  end if;
+  if v_l.source = 'tax_basis' then
+    if (v_l.commission <> 0 and sign(v_l.commission) <> sign(v_l.gross))
+       or (v_l.fees <> 0 and sign(v_l.fees) <> sign(v_l.gross))
+       or abs(v_l.commission + v_l.fees) > abs(v_l.gross) then
+      v_out := format('Commission and fees (%s) do not have the sign of the gross %s, or exceed it.', v_l.commission + v_l.fees, v_l.gross);
+    end if;
+  elsif v_l.gross - v_l.commission - v_l.fees < 0 then
+    v_out := format('Commission and fees (%s) exceed the gross %s.', v_l.commission + v_l.fees, v_l.gross);
+  end if;
+  /* Spec 35: a reseller line collects nothing and carries no commission or fee. */
+  v_cwant := v_l.gross - v_l.refunds;
+  if v_rs then
+    v_cwant := 0;
+    if v_l.commission <> 0 or v_l.fees <> 0 then
+      v_out := concat_ws(' ', v_out, format('A reseller line carries commission %s and fees %s; it carries neither.', v_l.commission, v_l.fees));
+    end if;
+  end if;
+  for v_c in
+    select x.charge, x.want from (values
+      ('order.gross', case when v_rs or v_acc.o_on_account then 0 else v_l.gross end),
+      ('order.gross.account', case when v_acc.o_on_account then v_l.gross else 0 end),
+      ('order.commission', v_l.commission),
+      ('fee.perorder', v_l.fees),
+      ('order.refund', case when v_rs or v_acc.o_on_account then 0 else v_l.refunds end),
+      ('order.refund.account', case when v_acc.o_on_account then v_l.refunds else 0 end),
+      ('order.collected', v_coll),
+      ('reseller.commission', case when v_rs then v_l.gross else 0 end),
+      ('reseller.clawback', case when v_rs then v_l.refunds else 0 end)) as x(charge, want)
+  loop
+    select coalesce(sum(p.line_sign * p.amount), 0) into v_net
+      from public.gl_postings p where p.settlement_line_id = p_line and p.charge_id = v_c.charge;
+    if v_net <> v_c.want then
+      v_out := concat_ws(' ', v_out, format('%s posted %s against %s.', v_c.charge, v_net, v_c.want));
+    end if;
+  end loop;
+  if exists (select 1 from public.gl_postings p where p.settlement_line_id = p_line and p.charge_id = 'order.tax') then
+    v_out := concat_ws(' ', v_out, 'Sales tax was posted to the marketplace; the seller remits it.');
+  end if;
+
+  select g.cr, g.dr into v_pay, v_clr from public.gl_mapping g where g.charge_id = 'order.gross';
+  select g.dr into v_rcv from public.gl_mapping g where g.charge_id = 'order.gross.account';
+  select coalesce(sum(case when p.cr = slu.v_pay then p.amount else 0 end), 0)
+       - coalesce(sum(case when p.dr = slu.v_pay then p.amount else 0 end), 0)
+    into v_mov
+    from public.gl_postings p where p.settlement_line_id = p_line;
+  if v_mov <> v_l.net then
+    v_out := concat_ws(' ', v_out, format('Seller payable (%s) moved %s against the net %s.', v_pay, v_mov, v_l.net));
+  end if;
+  select coalesce(sum(case when p.dr = slu.v_clr then p.amount else 0 end), 0)
+       - coalesce(sum(case when p.cr = slu.v_clr then p.amount else 0 end), 0)
+    into v_mov
+    from public.gl_postings p where p.settlement_line_id = p_line;
+  if v_acc.o_on_account then
+    if v_mov <> v_coll then
+      v_out := concat_ws(' ', v_out, format('Clearing (%s) moved %s against %s collected on the invoice.', v_clr, v_mov, v_coll));
+    end if;
+  elsif v_mov <> v_cwant then
+    v_out := concat_ws(' ', v_out, format('Clearing (%s) moved %s against %s collected.', v_clr, v_mov, v_cwant));
+  end if;
+  select coalesce(sum(case when p.dr = slu.v_rcv then p.amount else 0 end), 0)
+       - coalesce(sum(case when p.cr = slu.v_rcv then p.amount else 0 end), 0)
+    into v_mov
+    from public.gl_postings p where p.settlement_line_id = p_line;
+  if v_acc.o_on_account then
+    if v_mov <> v_l.gross - v_l.refunds - v_coll then
+      v_out := concat_ws(' ', v_out, format('Receivable (%s) moved %s against %s still owed.', v_rcv, v_mov, v_l.gross - v_l.refunds - v_coll));
+    end if;
+  elsif v_mov <> 0 then
+    v_out := concat_ws(' ', v_out, format('Receivable (%s) moved %s on a line not bought on account.', v_rcv, v_mov));
+  end if;
+  return v_out;
+end $$;
+
+revoke all on function public.settlement_line_unbalanced(text) from public, anon, authenticated;
+
+/* `post_settlement_line`, copied from 20261220100000 (its latest
+   definition; spec 33 did not replace it). Changed only: a reseller line
+   (source reseller_commission) is refused if it carries any commission or
+   fee, and posts its gross through reseller.commission (Dr 5040 Cr 2010) and
+   its refunds through reseller.clawback (Dr 2010 Cr 5040), nothing through
+   the order charges. */
+create or replace function public.post_settlement_line(p_line text)
+returns integer language plpgsql security definer set search_path = public as $$
+<<psl>>
+declare
+  v_l      public.settlement_lines%rowtype;
+  v_per    record;
+  v_cper   record;
+  v_c      record;
+  v_m      public.gl_mapping%rowtype;
+  v_acc    record;
+  v_coll   numeric;
+  v_posted numeric;
+  v_delta  numeric;
+  v_seq    integer;
+  v_k      integer := 0;
+  v_gap    text;
+  v_memo   text;
+  v_when   date;
+  v_period text;
+  v_rs     boolean;
+begin
+  select * into v_l from public.settlement_lines l where l.id = p_line;
+  if not found or v_l.source is null or v_l.held_reason is not null then
+    return 0;
+  end if;
+  if v_l.source = 'tax_basis' then
+    if (v_l.commission <> 0 and sign(v_l.commission) <> sign(v_l.gross))
+       or (v_l.fees <> 0 and sign(v_l.fees) <> sign(v_l.gross))
+       or abs(v_l.commission + v_l.fees) > abs(v_l.gross) then
+      raise exception 'The entry for % does not balance: commission and fees (%) do not have the sign of the gross %, or exceed it. Not posted.',
+        p_line, v_l.commission + v_l.fees, v_l.gross;
+    end if;
+  elsif v_l.gross - v_l.commission - v_l.fees < 0 then
+    raise exception 'The entry for % does not balance: commission and fees (%) exceed the gross %. Not posted.',
+      p_line, v_l.commission + v_l.fees, v_l.gross;
+  end if;
+
+  v_rs := v_l.source = 'reseller_commission';
+  if v_rs and (v_l.commission <> 0 or v_l.fees <> 0) then
+    raise exception 'The entry for % does not balance: a reseller line carries no commission or fee (% and %). Not posted.',
+      p_line, v_l.commission, v_l.fees;
+  end if;
+
+  select * into v_per from public.settlement_gl_period(coalesce(v_l.late_from, v_l.occurred_on));
+  select * into v_acc from public.settlement_line_account(p_line);
+  v_coll := 0;
+  if v_acc.o_on_account and v_acc.o_paid then
+    v_coll := v_l.gross - v_l.refunds;
+  end if;
+
+  for v_c in
+    select x.charge, x.code, x.want from (values
+      ('order.gross', 'G', case when v_rs or v_acc.o_on_account then 0 else v_l.gross end),
+      ('order.gross.account', 'GA', case when v_acc.o_on_account then v_l.gross else 0 end),
+      ('order.commission', 'C', v_l.commission),
+      ('fee.perorder', 'F', v_l.fees),
+      ('order.refund', 'R', case when v_rs or v_acc.o_on_account then 0 else v_l.refunds end),
+      ('order.refund.account', 'RA', case when v_acc.o_on_account then v_l.refunds else 0 end),
+      ('order.collected', 'K', v_coll),
+      ('reseller.commission', 'RC', case when v_rs then v_l.gross else 0 end),
+      ('reseller.clawback', 'RK', case when v_rs then v_l.refunds else 0 end)) as x(charge, code, want)
+  loop
+    select coalesce(sum(p.line_sign * p.amount), 0), count(*) into v_posted, v_seq
+      from public.gl_postings p where p.settlement_line_id = p_line and p.charge_id = v_c.charge;
+    v_delta := v_c.want - v_posted;
+    continue when v_delta = 0;
+
+    select * into v_m from public.gl_mapping g where g.charge_id = v_c.charge;
+    if not found then
+      raise exception 'No ledger mapping for %, so % cannot post.', v_c.charge, p_line;
+    end if;
+    v_when := v_per.o_when;
+    v_period := v_per.o_period;
+    v_memo := v_per.o_memo;
+    if v_c.charge = 'order.collected' then
+      select * into v_cper from public.settlement_gl_period(coalesce(v_acc.o_paid_on, current_date));
+      v_when := v_cper.o_when;
+      v_period := v_cper.o_period;
+      v_memo := v_cper.o_memo;
+    end if;
+    v_memo := concat_ws(' ',
+      case when v_seq > 0 then format('Adjustment %s to %s.', v_seq, p_line) end,
+      v_memo);
+
+    insert into public.gl_postings
+      (id, charge_id, amount, dr, cr, ref, when_date, period, source, memo, partner_id, settlement_line_id, line_sign)
+    values
+      (p_line || '-' || v_c.code || '-' || (v_seq + 1), v_c.charge, abs(v_delta),
+       case when v_delta > 0 then v_m.dr else v_m.cr end,
+       case when v_delta > 0 then v_m.cr else v_m.dr end,
+       v_l.order_ref, v_when, v_period, 'automatic', nullif(v_memo, ''),
+       v_l.partner_id, p_line, case when v_delta > 0 then 1 else -1 end);
+    v_k := v_k + 1;
+  end loop;
+
+  v_gap := public.settlement_line_unbalanced(p_line);
+  if v_gap is not null then
+    raise exception 'The entry for % does not balance: %', p_line, v_gap;
+  end if;
+  return v_k;
+end $$;
+
+revoke all on function public.post_settlement_line(text) from public, anon, authenticated;
+
+/* `settlement_write_items`, copied from 20261221100000 (spec 33, its latest
+   definition). Changed only: the seller's trailing volume leaves out reseller
+   commission lines (spec 35), so a seller who is also a reseller is not
+   lifted up its own ladder by its commission. */
+create or replace function public.settlement_write_items(
+  p_order uuid, p_part text, p_on date default null, p_skip_no_terms boolean default false)
+returns integer language plpgsql security definer set search_path = public as $$
+<<wi>>
+declare
+  v_o        record;
+  v_pt       public.order_part%rowtype;
+  v_on       date;
+  v_odate    date;
+  v_fx       numeric;
+  v_fx_at    date;
+  v_r        numeric;
+  v_seller   text;
+  v_hold     text;
+  v_missing  text;
+  v_vol      numeric;
+  v_first    boolean;
+  v_plan     text;
+  v_pct      numeric;
+  v_flat     numeric;
+  v_ggross   numeric;
+  v_fee_left numeric;
+  v_flat_left numeric;
+  v_k        integer;
+  v_n        integer := 0;
+  v_ids      text[];
+  v_id       text;
+  v_exists   boolean;
+  v_orig     numeric;
+  v_gross    numeric;
+  v_crate    numeric;
+  v_comm     numeric;
+  v_fees     numeric;
+  v_fflat    numeric;
+  v_money    record;
+  v_date     record;
+  v_it       record;
+  v_rf       record;
+  v_prot     text;
+  v_prf      numeric;
+  v_rel      numeric;
+  v_lnet     numeric;
+  v_basis    text;
+  v_rt       numeric;
+begin
+  /* Assigned up front: a held line reads neither, but an unassigned record
+     cannot be named in an expression at all. */
+  select * into v_money from public.settlement_line_money(0, 0, 0, 0, 0);
+  select null::date as o_occurred_on, null::date as o_late_from into v_date;
+
+  /* Only the columns this function reads (spec 25: no tagged column is read
+     from the base table). */
+  select o.id, o.status, o.account_id, o.tax_rate, o.order_ref, o.created_at, o.currency
+    into v_o from public.orders o where o.id = p_order;
+  if not found then return 0; end if;
+  /* Not paid, cancelled, or held for risk review: nothing settles. A held
+     order's delivered parts are written when it is released. */
+  if v_o.status in ('awaiting_payment', 'cancelled', 'held') then return 0; end if;
+  if p_part is not null then
+    select * into v_pt from public.order_part pt where pt.id = p_part and pt.order_id = p_order;
+    if not found or v_pt.state not in ('delivered', 'active') or v_pt.partner_id is null then
+      return 0;
+    end if;
+  elsif v_o.status not in ('delivered', 'active') then
+    return 0;
+  end if;
+
+  /* The scope, one row per item: its seller and how it is priced. A shopper's
+     price quoted before tax has the tax added as the basket adds it. */
+  create temp table if not exists s15_scope (
+    item_id uuid, seller text, product_id text, product_name text, category_id text,
+    quantity integer, orig numeric, line_id text, held boolean, written boolean, occurred date
+  ) on commit drop;
+  truncate s15_scope;
+
+  v_r := coalesce(v_o.tax_rate, 0);
+  v_basis := public.order_tax_basis(v_o.order_ref);
+  v_rt := coalesce(v_o.tax_rate,
+                   (select mk.tax_rate from public.enterprise_accounts ea join public.markets mk on mk.code = ea.market
+                     where ea.id = v_o.account_id), 0);
+  insert into s15_scope
+  select i.id,
+         case when p_part is not null then v_pt.partner_id else p.partner_id end,
+         p.id, coalesce(nullif(i.product_name, ''), p.name), p.category_id, i.quantity,
+         case when wi.v_basis <> 'standard'
+              then round(i.price * i.quantity / (1 + wi.v_rt / 100.0), 2)
+              when v_o.account_id is null and p.price_includes_tax is false
+              then round(i.price * i.quantity, 2) + round(round(i.price * i.quantity, 2) * wi.v_r / 100, 2)
+              else round(i.price * i.quantity, 2) end,
+         'SL-O-' || replace(i.id::text, '-', ''),
+         l.held_reason is not null, l.id is not null, l.occurred_on
+    from public.order_items i
+    join public.products p on p.id = i.product_id
+    left join public.settlement_lines l on l.order_item_id = i.id
+   where i.order_id = p_order
+     and ((p_part is not null and i.part_id = p_part) or (p_part is null and i.part_id is null))
+     and i.quantity > 0 and i.price >= 0
+     /* A sale a line written before this migration already covers. */
+     and not exists (select 1 from public.settlement_lines x
+                      where x.order_item_id is null and x.source is null
+                        and x.order_ref = v_o.order_ref and x.product_id = i.product_id);
+  /* The marketplace's own items, and free ones: nothing to settle. */
+  delete from s15_scope s where s.seller is null or s.orig <= 0;
+  if p_skip_no_terms then
+    delete from s15_scope s
+     where not exists (select 1 from public.partner_settlement_terms t where t.partner_id = s.seller);
+  end if;
+
+  /* The day of the sale: given, else a held line's own date, else the
+     delivery, else today. Never in the future. */
+  v_on := least(coalesce(p_on,
+                         (select min(s.occurred) from s15_scope s where s.held),
+                         case when p_part is not null then v_pt.delivered_on end,
+                         current_date), current_date);
+  v_odate := coalesce(v_o.created_at, now())::date;
+
+  if v_o.currency = 'USD' then
+    v_fx := 1; v_fx_at := v_odate;
+  else
+    select f.rate, f.as_of into v_fx, v_fx_at
+      from public.fx_rates f
+     where f.base = 'USD' and f.quote = v_o.currency and f.as_of <= wi.v_odate
+     order by f.as_of desc limit 1;
+  end if;
+
+  for v_seller in select distinct s.seller from s15_scope s order by 1 loop
+    continue when not exists (select 1 from s15_scope s where s.seller = v_seller and (not s.written or s.held));
+    /* Spec 33: a scope refunded in full under protection is dead. Nothing was
+       sold, so it is never written again (a risk hold lifted, a retry). */
+    continue when exists (select 1 from public.order_protection pr
+                           where pr.order_id = p_order and coalesce(pr.part_id, '') = coalesce(p_part, '')
+                             and pr.partner_id = v_seller and pr.state = 'refunded');
+
+    v_hold := null;
+    if not exists (select 1 from public.partner_settlement_terms t where t.partner_id = v_seller) then
+      v_hold := 'No settlement terms are agreed with this seller, so nothing could pay them.';
+    elsif v_fx is null or v_fx <= 0 then
+      v_hold := format('No USD rate for %s on or before %s. Settling would invent a conversion.', v_o.currency, v_odate);
+    else
+      select string_agg(distinct coalesce(s.category_id, 'no category'), ', ') into v_missing
+        from s15_scope s
+       where s.seller = v_seller and (not s.written or s.held)
+         and public.commission_rate_on(public.commission_plan_on(v_seller, s.category_id, wi.v_on), 0) is null;
+      if v_missing is not null then
+        v_hold := format('No commission plan is agreed for %s.', v_missing);
+      end if;
+    end if;
+
+    /* Spec 33: the fourth hold. A live protection on this order, part and
+       seller holds the lines; a structural hold above still wins the text. */
+    v_prot := null;
+    select pr.id into v_prot
+      from public.order_protection pr
+     where pr.order_id = p_order and coalesce(pr.part_id, '') = coalesce(p_part, '')
+       and pr.partner_id = v_seller and pr.state in ('protected', 'disputed')
+     order by pr.id limit 1;
+    if v_prot is not null and v_hold is null then
+      v_hold := coalesce(public.protection_hold_reason(p_order, p_part, v_seller), 'Held under buyer protection.');
+    end if;
+
+    v_pct := 0; v_flat := 0; v_ggross := 0; v_fee_left := 0; v_flat_left := 0;
+    if v_hold is null then
+      select coalesce(sum(l.gross), 0) into v_vol
+        from public.settlement_lines l
+       where l.partner_id = v_seller
+         and l.occurred_on > (wi.v_on - interval '12 months')::date and l.occurred_on <= wi.v_on
+         and l.source is distinct from 'reseller_commission';
+
+      /* The flat fee is charged once per order and seller: on the first line
+         actually written (not held) for them. */
+      v_first := not exists (
+        select 1 from public.settlement_lines l
+         where l.order_ref = v_o.order_ref and l.source = 'order' and l.partner_id = v_seller
+           and l.held_reason is null and l.fee_flat > 0);
+
+      /* The fee plan: the plan of the largest line. */
+      select s.category_id into v_missing from s15_scope s
+       where s.seller = v_seller and (not s.written or s.held) order by s.orig desc, s.item_id limit 1;
+      v_plan := public.commission_plan_on(v_seller, v_missing, v_on);
+      select coalesce(cp.payment_fee_pct, 0), coalesce(cp.payment_fee_flat, 0) into v_pct, v_flat
+        from public.commission_plans cp where cp.id = wi.v_plan;
+      v_pct := coalesce(v_pct, 0); v_flat := coalesce(v_flat, 0);
+      select coalesce(sum(round(s.orig / wi.v_fx, 2)), 0) into v_ggross
+        from s15_scope s where s.seller = v_seller and (not s.written or s.held);
+      v_flat_left := case when v_first and v_ggross > 0 then v_flat else 0 end;
+      v_fee_left := round(v_ggross * v_pct / 100 + v_flat_left, 2);
+      select * into v_date from public.settlement_line_date(v_seller, v_on);
+    end if;
+
+    v_k := 0;
+    v_ids := '{}';
+    /* Largest first: the fee lands on the largest line. */
+    for v_it in
+      select * from s15_scope s where s.seller = v_seller and (not s.written or s.held)
+       order by s.orig desc, s.item_id
+    loop
+      v_k := v_k + 1;
+      v_orig := v_it.orig;
+      v_fees := 0; v_fflat := 0; v_comm := 0; v_lnet := 0; v_rel := 0;
+      if v_hold is null then
+        v_gross := round(v_orig / v_fx, 2);
+        v_crate := public.commission_rate_on(public.commission_plan_on(v_seller, v_it.category_id, v_on), v_vol);
+        /* Spec 33: a refund decided under protection on this product is
+           relief from commission, on the line the refund is applied to
+           (apply_refund_to_settlement takes a product's first line), at most
+           its gross. Each refund converted and rounded on its own, as
+           apply_refund_to_settlement applies it, so relief and refunds agree
+           to the cent. */
+        v_prf := 0;
+        if v_it.line_id = (select min(s.line_id) from s15_scope s
+                            where s.seller = v_seller and s.product_id = v_it.product_id) then
+          select coalesce(sum(round(coalesce(r.refunded, r.amount) / wi.v_fx, 2)), 0) into v_prf
+            from public.refunds r
+           where r.protection_id is not null and r.order_ref = v_o.order_ref and r.partner_id = v_seller
+             and r.product_id = v_it.product_id and r.state in ('approved', 'partial', 'refunded');
+        end if;
+        v_rel := least(v_prf, v_gross);
+        v_comm := round((v_gross - v_rel) * v_crate / 100, 2);
+        /* Never more than the line can bear (what the seller keeps); the rest
+           goes to the next line. */
+        v_fees := least(v_fee_left, greatest(v_gross - v_rel - v_comm, 0));
+        v_fee_left := v_fee_left - v_fees;
+        v_fflat := least(v_flat_left, v_fees);
+        v_flat_left := v_flat_left - v_fflat;
+        select * into v_money from public.settlement_line_money(v_gross,
+          (case when wi.v_basis = 'standard' then v_o.tax_rate else 0 end), v_crate, v_fees, 0);
+        v_lnet := v_gross - v_comm - v_fees;
+      end if;
+
+      v_exists := v_it.written;
+      if v_exists then
+        update public.settlement_lines l set
+          partner_id      = case when wi.v_hold is null then v_seller end,
+          held_for        = case when wi.v_hold is null then null else v_seller end,
+          held_reason     = wi.v_hold,
+          gross           = case when wi.v_hold is null then wi.v_gross else 0 end,
+          tax             = case when wi.v_hold is null then wi.v_money.o_tax else 0 end,
+          commission_rate = case when wi.v_hold is null then wi.v_crate else 0 end,
+          commission      = case when wi.v_hold is null then wi.v_comm else 0 end,
+          fees            = wi.v_fees,
+          fee_flat        = wi.v_fflat,
+          refunds         = 0,
+          net             = case when wi.v_hold is null then wi.v_lnet else 0 end,
+          occurred_on     = case when wi.v_hold is null then wi.v_date.o_occurred_on else wi.v_on end,
+          late_from       = case when wi.v_hold is null then wi.v_date.o_late_from end,
+          part_id         = coalesce(p_part, l.part_id),
+          orig_currency   = wi.v_o.currency,
+          orig_gross      = wi.v_orig,
+          fx_rate         = case when wi.v_hold is null then wi.v_fx end,
+          fx_as_of        = case when wi.v_hold is null then wi.v_fx_at end,
+          written_at      = now(),
+          tax_basis       = wi.v_basis,
+          protection_id   = wi.v_prot,
+          commission_relief = case when wi.v_hold is null then wi.v_rel else 0 end
+         where l.order_item_id = v_it.item_id and l.held_reason is not null;
+      else
+        insert into public.settlement_lines
+          (id, statement_id, partner_id, order_ref, product_id, product_name, category_id, quantity,
+           gross, tax, commission_rate, commission, fees, fee_flat, refunds, net, occurred_on, sort_order,
+           source, order_item_id, part_id, orig_currency, orig_gross, fx_rate, fx_as_of,
+           held_reason, held_for, late_from, written_at, tax_basis, protection_id, commission_relief)
+        values
+          (v_it.line_id, null, case when v_hold is null then v_seller end, v_o.order_ref,
+           v_it.product_id, v_it.product_name, v_it.category_id, v_it.quantity,
+           case when v_hold is null then v_gross else 0 end,
+           case when v_hold is null then v_money.o_tax else 0 end,
+           case when v_hold is null then v_crate else 0 end,
+           case when v_hold is null then v_comm else 0 end,
+           v_fees, v_fflat,
+           0,
+           case when v_hold is null then v_lnet else 0 end,
+           case when v_hold is null then v_date.o_occurred_on else v_on end,
+           v_k, 'order', v_it.item_id, p_part, v_o.currency, v_orig,
+           case when v_hold is null then v_fx end, case when v_hold is null then v_fx_at end,
+           v_hold, case when v_hold is null then null else v_seller end,
+           case when v_hold is null then v_date.o_late_from end, now(), v_basis, v_prot,
+           case when v_hold is null then v_rel else 0 end);
+      end if;
+      /* Counted when inserted or released; a held line still held is not news. */
+      if not v_exists or v_hold is null then
+        v_n := v_n + 1;
+      end if;
+      v_ids := v_ids || v_it.line_id;
+    end loop;
+
+    if v_hold is null then
+      if v_fee_left > 0 then
+        raise warning 'Order % for %: % of payment fee is more than its lines can bear and was not charged.',
+          v_o.order_ref, v_seller, v_fee_left;
+      end if;
+      foreach v_id in array v_ids loop
+        perform public.post_settlement_line(v_id);
+      end loop;
+      /* A refund decided before the line existed. In its own block: a fault
+         on the refund is recorded against the refund, not the sale. */
+      for v_rf in
+        select r.id from public.refunds r
+         where r.order_ref = v_o.order_ref and r.partner_id = v_seller and not r.first_party
+           and r.state in ('approved', 'partial', 'refunded')
+           and r.product_id in (select s.product_id from s15_scope s where s.seller = v_seller)
+         order by r.id
+      loop
+        perform public.settlement_try('refund', v_rf.id);
+      end loop;
+    end if;
+  end loop;
+
+  return v_n;
+end $$;
+
+revoke all on function public.settlement_write_items(uuid, text, date, boolean) from public, anon, authenticated;
+
+/* `apply_category_plan_rates`, copied from 20261221100000 (spec 33, its
+   latest definition). Changed only: the trailing volume leaves out reseller
+   commission lines, and a reseller line is never repriced (it carries no
+   commission; the marketplace pays it). */
+create or replace function public.apply_category_plan_rates(p_partner text, p_from date, p_to date)
+returns integer language plpgsql security definer set search_path = public as $$
+<<ap>>
+declare
+  v_volume   numeric;
+  v_n        integer := 0;
+begin
+  select coalesce(sum(l.gross), 0) into v_volume
+    from public.settlement_lines l
+   where l.partner_id = p_partner
+     and l.occurred_on > (p_to - interval '12 months')::date and l.occurred_on <= p_to
+     and l.source is distinct from 'reseller_commission';
+
+  with priced as (
+    select l.id, public.commission_rate_on(g.plan_id, v_volume) as rate
+      from public.settlement_lines l
+      cross join lateral (
+        select q.plan_id, q.seeded
+          from public.partner_category_plans q
+         where q.partner_id = l.partner_id and q.category_id = l.category_id
+           and q.state in ('accepted', 'superseded')
+           and q.effective_from is not null and q.effective_from <= coalesce(l.late_from, l.occurred_on)
+           and (q.ended_at is null or coalesce(l.late_from, l.occurred_on) < q.ended_at)
+         order by q.effective_from desc, q.accepted_at desc nulls last
+         limit 1) g
+     where l.partner_id = p_partner and l.statement_id is null
+       and l.occurred_on between p_from and p_to
+       and l.source is distinct from 'tax_basis'
+       and l.source is distinct from 'reseller_commission'
+       and not g.seeded
+  )
+  update public.settlement_lines l
+     set commission_rate = pr.rate,
+         commission = round(greatest(l.gross - l.commission_relief, 0) * pr.rate / 100, 2),
+         net = l.gross - round(greatest(l.gross - l.commission_relief, 0) * pr.rate / 100, 2) - l.fees - l.refunds
+    from priced pr
+   where l.id = pr.id and pr.rate is not null and l.commission_rate is distinct from pr.rate;
+  get diagnostics v_n = row_count;
+  return v_n;
+end $$;
+
+revoke all on function public.apply_category_plan_rates(text, date, date) from public, anon, authenticated;
+
+/* `write_subscription_settlement_line`, copied from 20261220100000 (its
+   latest definition). Changed only: the seller's trailing volume leaves out
+   reseller commission lines (spec 35, the controller's note: everywhere a
+   seller's volume is summed). */
+create or replace function public.write_subscription_settlement_line(p_line text)
+returns integer language plpgsql security definer set search_path = public as $$
+<<wss>>
+declare
+  v_il     public.enterprise_invoice_lines%rowtype;
+  v_inv    public.enterprise_invoices%rowtype;
+  v_sub    public.enterprise_subscriptions%rowtype;
+  v_prod   public.products%rowtype;
+  v_exist  public.settlement_lines%rowtype;
+  v_on     date;
+  v_fx     numeric;
+  v_fx_at  date;
+  v_hold   text;
+  v_orig   numeric;
+  v_gross  numeric;
+  v_vol    numeric;
+  v_plan   text;
+  v_crate  numeric;
+  v_comm   numeric;
+  v_pct    numeric := 0;
+  v_flat   numeric := 0;
+  v_first  boolean;
+  v_fees   numeric := 0;
+  v_fflat  numeric := 0;
+  v_money  record;
+  v_date   record;
+  v_id     text := 'SL-S-' || p_line;
+  v_pname  text;
+  v_basis  text;
+  v_trate  numeric;
+begin
+  select * into v_money from public.settlement_line_money(0, 0, 0, 0, 0);
+  select null::date as o_occurred_on, null::date as o_late_from into v_date;
+
+  select * into v_il from public.enterprise_invoice_lines l where l.id = p_line;
+  if not found or v_il.kind not in ('subscription', 'usage', 'credit') or v_il.partner_id is null then return 0; end if;
+  if v_il.invoice_id !~ '-S2?$' then return 0; end if;
+  if v_il.kind = 'credit' then
+    if v_il.usage_charge_id is null then return 0; end if;
+    return public.settle_usage_credit(p_line);
+  end if;
+  if v_il.kind = 'usage' then
+    v_id := 'SL-U-' || p_line;
+  end if;
+  select * into v_exist from public.settlement_lines l where l.invoice_line_id = p_line;
+  if found and v_exist.held_reason is null then return 0; end if;
+
+  select * into v_inv from public.enterprise_invoices i where i.id = v_il.invoice_id;
+  v_basis := coalesce(v_inv.tax_basis, 'standard');
+  v_trate := (case when v_basis = 'standard' then coalesce(v_inv.tax_rate, 0) else 0 end);
+  v_orig := v_il.amount + round(v_il.amount * v_trate / 100, 2);
+  if v_orig = 0 and v_exist.id is null then
+    return 0;
+  end if;
+  if v_orig < 0 then
+    raise exception 'Invoice line % is negative, so it is not a sale.', p_line;
+  end if;
+
+  select * into v_sub from public.enterprise_subscriptions s where s.id = v_il.subscription_id;
+  select * into v_prod from public.products p where p.id = v_sub.product_id;
+  if v_prod.id is null then
+    raise exception 'Subscription % on % names no product, so there is nothing to settle it against.',
+      coalesce(v_il.subscription_id, 'unknown'), v_il.invoice_id;
+  end if;
+  v_pname := coalesce(v_sub.name, v_il.description);
+  if v_il.kind = 'usage' then
+    select format('Usage · %s · %s', uc.label, to_char(uc.covers_month, 'Mon YYYY')) into v_pname
+      from public.usage_charges uc where uc.id = v_il.usage_charge_id;
+    v_pname := coalesce(v_pname, v_il.description);
+  end if;
+
+  v_on := least(coalesce(v_il.covers_month,
+                         to_date(v_inv.period, 'Mon YYYY'),
+                         date_trunc('month', v_inv.issued)::date), current_date);
+  v_on := date_trunc('month', v_on)::date;
+
+  /* The rate the invoice recorded, so the settlement and the bill agree. */
+  if v_inv.currency = 'USD' then
+    v_fx := 1; v_fx_at := coalesce(v_inv.fx_as_of, v_inv.issued, v_on);
+  else
+    v_fx := v_inv.fx_rate; v_fx_at := v_inv.fx_as_of;
+  end if;
+
+  if not exists (select 1 from public.partner_settlement_terms t where t.partner_id = v_il.partner_id) then
+    v_hold := 'No settlement terms are agreed with this seller, so nothing could pay them.';
+  elsif v_fx is null or v_fx <= 0 then
+    v_hold := format('Invoice %s records no USD rate for %s. Settling would invent a conversion.', v_inv.id, v_inv.currency);
+  else
+    v_plan := public.commission_plan_on(v_il.partner_id, v_prod.category_id, v_on);
+    if public.commission_rate_on(v_plan, 0) is null then
+      v_hold := format('No commission plan is agreed for %s.', coalesce(v_prod.category_id, 'no category'));
+    end if;
+  end if;
+
+  if v_hold is null then
+    v_gross := round(v_orig / v_fx, 2);
+    select coalesce(sum(l.gross), 0) into v_vol
+      from public.settlement_lines l
+     where l.partner_id = v_il.partner_id
+       and l.occurred_on > (wss.v_on - interval '12 months')::date and l.occurred_on <= wss.v_on
+       and l.source is distinct from 'reseller_commission';
+    v_crate := public.commission_rate_on(v_plan, v_vol);
+    v_comm := round(v_gross * v_crate / 100, 2);
+    select coalesce(cp.payment_fee_pct, 0), coalesce(cp.payment_fee_flat, 0) into v_pct, v_flat
+      from public.commission_plans cp where cp.id = wss.v_plan;
+    v_first := not exists (select 1 from public.settlement_lines l
+                            where l.order_ref = v_inv.id and l.source = 'subscription'
+                              and l.partner_id = v_il.partner_id and l.held_reason is null
+                              and l.fee_flat > 0);
+    v_fflat := case when v_first and v_gross > 0 then coalesce(v_flat, 0) else 0 end;
+    v_fees := least(round(v_gross * coalesce(v_pct, 0) / 100 + v_fflat, 2), greatest(v_gross - v_comm, 0));
+    v_fflat := least(v_fflat, v_fees);
+    select * into v_money from public.settlement_line_money(v_gross, v_trate, v_crate, v_fees, 0);
+    select * into v_date from public.settlement_line_date(v_il.partner_id, v_on);
+  end if;
+
+  if v_exist.id is not null then
+    update public.settlement_lines l set
+      partner_id = case when wss.v_hold is null then v_il.partner_id end,
+      held_for = case when wss.v_hold is null then null else v_il.partner_id end,
+      held_reason = wss.v_hold,
+      gross = case when wss.v_hold is null then wss.v_gross else 0 end,
+      tax = case when wss.v_hold is null then wss.v_money.o_tax else 0 end,
+      commission_rate = case when wss.v_hold is null then wss.v_crate else 0 end,
+      commission = case when wss.v_hold is null then wss.v_money.o_commission else 0 end,
+      fees = case when wss.v_hold is null then wss.v_fees else 0 end,
+      fee_flat = case when wss.v_hold is null then wss.v_fflat else 0 end,
+      refunds = 0,
+      net = case when wss.v_hold is null then wss.v_money.o_net else 0 end,
+      occurred_on = case when wss.v_hold is null then wss.v_date.o_occurred_on else wss.v_on end,
+      late_from = case when wss.v_hold is null then wss.v_date.o_late_from end,
+      orig_currency = v_inv.currency, orig_gross = wss.v_orig,
+      fx_rate = case when wss.v_hold is null then wss.v_fx end,
+      fx_as_of = case when wss.v_hold is null then wss.v_fx_at end,
+      written_at = now(),
+      tax_basis = wss.v_basis
+     where l.id = v_exist.id and l.held_reason is not null;
+  else
+    insert into public.settlement_lines
+      (id, statement_id, partner_id, order_ref, product_id, product_name, category_id, quantity,
+       gross, tax, commission_rate, commission, fees, fee_flat, refunds, net, occurred_on, sort_order,
+       source, invoice_line_id, orig_currency, orig_gross, fx_rate, fx_as_of,
+       held_reason, held_for, late_from, written_at, tax_basis)
+    values
+      (v_id, null, case when v_hold is null then v_il.partner_id end, v_inv.id,
+       v_prod.id, v_pname, v_prod.category_id,
+       greatest(coalesce(v_il.quantity, 1), 1),
+       case when v_hold is null then v_gross else 0 end,
+       case when v_hold is null then v_money.o_tax else 0 end,
+       case when v_hold is null then v_crate else 0 end,
+       case when v_hold is null then v_money.o_commission else 0 end,
+       case when v_hold is null then v_fees else 0 end,
+       case when v_hold is null then v_fflat else 0 end,
+       0,
+       case when v_hold is null then v_money.o_net else 0 end,
+       case when v_hold is null then v_date.o_occurred_on else v_on end,
+       coalesce(v_il.sort_order, 0), 'subscription', p_line, v_inv.currency, v_orig,
+       case when v_hold is null then v_fx end, case when v_hold is null then v_fx_at end,
+       v_hold, case when v_hold is null then null else v_il.partner_id end,
+       case when v_hold is null then v_date.o_late_from end, now(), v_basis);
+  end if;
+
+  if v_hold is null then
+    perform public.post_settlement_line(coalesce(v_exist.id, v_id));
+  end if;
+  /* Inserted or released; a held line still held is not news. */
+  if v_exist.id is not null and v_hold is not null then
+    return 0;
+  end if;
+  return 1;
+end $$;
+
+revoke all on function public.write_subscription_settlement_line(text) from public, anon, authenticated;
+
