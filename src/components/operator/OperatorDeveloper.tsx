@@ -11,6 +11,7 @@ import { Tabs } from '../ui/Tabs'
 import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
 import { ComTab } from './OperatorComTab'
+import { OperatorTmfTab } from './OperatorTmfTab'
 import {
   LIFECYCLE_LABEL, KEY_STATE_LABEL, keyNote, maskedSecret, usable, sunsetWarning,
   usageOf, statusBreakdown, productionQueue, publishable, deprecatable, LIMITS, daysUntil, specSize,
@@ -46,7 +47,7 @@ import type { PortalAdmin, InboundView } from '../../lib/devPortalRepo'
  * The queue is the other half. Sellers can now ask for production, so somebody
  * has to answer, and a refusal has to carry a reason the seller can act on.
  */
-type Tab = 'apis' | 'queue' | 'applications' | 'inbound' | 'com' | 'traffic'
+type Tab = 'apis' | 'queue' | 'applications' | 'inbound' | 'com' | 'traffic' | 'tmf'
 
 export function OperatorDeveloper() {
   const [admin, setAdmin] = useState<PortalAdmin | null>(null)
@@ -151,6 +152,7 @@ export function OperatorDeveloper() {
           { id: 'inbound', label: 'Inbound & events', count: silentRequired || undefined },
           { id: 'com', label: 'Order management', count: comStuck || undefined },
           { id: 'traffic', label: 'Traffic' },
+          { id: 'tmf', label: 'TM Forum' },
         ]} />
 
       <div role="tabpanel" id={`dev-panel-${tab}`} aria-labelledby={`dev-panel-${tab}-tab`}
@@ -177,6 +179,8 @@ export function OperatorDeveloper() {
       {tab === 'com' && <ComTab />}
 
       {tab === 'traffic' && <TrafficTab admin={admin} />}
+
+      {tab === 'tmf' && <OperatorTmfTab appNames={new Map(applications.map(a => [a.id, a.name]))} />}
       </div>
 
       {(addingApi || editApi) && (
