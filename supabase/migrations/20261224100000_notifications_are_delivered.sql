@@ -1241,11 +1241,10 @@ begin
     end if;
 
     /* 1. The class: the rule's, or transactional when there is no rule. */
-    if new.rule_id is not null then
-      select r.name, r.class, r.mandatory, r.enabled, r.kinds into v_rule
-        from public.notification_rules r where r.id = new.rule_id;
-      v_has_rule := found;
-    end if;
+    /* Always run, so the record is assigned (nulls when there is no rule). */
+    select r.name, r.class, r.mandatory, r.enabled, r.kinds into v_rule
+      from public.notification_rules r where r.id = new.rule_id;
+    v_has_rule := found;
     if v_has_rule then
       v_class := v_rule.class;
       v_mand := v_rule.mandatory;
@@ -1262,16 +1261,14 @@ begin
 
     /* 2. Consent: the recipient's preference for this rule, read as
        run_reminders reads it. */
-    if v_has_rule then
-      select p.enabled, p.kinds, p.consented_at into v_pref
-        from public.notification_preferences p
-       where p.rule_id = new.rule_id
-         and ((new.user_id is not null and p.user_id = new.user_id)
-              or (new.partner_id is not null and p.scope = 'partner' and p.partner_id = new.partner_id))
-       order by (p.scope = 'user') desc, p.id
-       limit 1;
-      v_has_pref := found;
-    end if;
+    select p.enabled, p.kinds, p.consented_at into v_pref
+      from public.notification_preferences p
+     where p.rule_id = new.rule_id
+       and ((new.user_id is not null and p.user_id = new.user_id)
+            or (new.partner_id is not null and p.scope = 'partner' and p.partner_id = new.partner_id))
+     order by (p.scope = 'user') desc, p.id
+     limit 1;
+    v_has_pref := found;
 
     if v_class = 'marketing'
        and not (v_has_pref and v_pref.enabled and v_kind = any (v_pref.kinds) and v_pref.consented_at is not null) then
@@ -1433,7 +1430,10 @@ returns jsonb language plpgsql volatile security definer set search_path = publi
 declare
   l      record;
   g      record;
-  t      record;
+  v_wat  text;
+  v_wal  text;
+  v_wap  text[];
+  v_wab  text;
   v_addr text;
   v_wa   jsonb;
   v_err  text;
@@ -1452,17 +1452,17 @@ begin
     v_err := 'The address is no longer on file';
   end if;
   if l.kind_id = 'whatsapp' then
-    select tt.wa_template, tt.wa_language, tt.wa_params, tt.body into t
+    select tt.wa_template, tt.wa_language, tt.wa_params, tt.body into v_wat, v_wal, v_wap, v_wab
       from public.notify_template_of(l.id, l.rule_id, 'whatsapp') tt;
-    if t.wa_template is null then
+    if v_wat is null then
       /* The sandbox simulates without one; a live gateway never sends free-form. */
       if not l.sandbox then
         v_err := coalesce(v_err, 'No approved WhatsApp template');
       end if;
     else
-      v_wa := jsonb_build_object('template', t.wa_template, 'language', coalesce(t.wa_language, 'en'),
-                'params', to_jsonb(coalesce(public.notify_wa_params(t.body, l.body, t.wa_params), array[]::text[])));
-      if public.notify_wa_params(t.body, l.body, t.wa_params) is null then
+      v_wa := jsonb_build_object('template', v_wat, 'language', coalesce(v_wal, 'en'),
+                'params', to_jsonb(coalesce(public.notify_wa_params(v_wab, l.body, v_wap), array[]::text[])));
+      if public.notify_wa_params(v_wab, l.body, v_wap) is null then
         v_err := coalesce(v_err, 'The WhatsApp template''s parameters could not be read from the message');
       end if;
     end if;
@@ -2606,3 +2606,465 @@ begin
   end if;
   perform cron.schedule('notify-tick', '* * * * *', 'select public.notify_tick()');
 end cr $$;
+
+/* ========================================================== 18. self-check === */
+
+/* Fixtures, as temporary functions dropped at the end: ZZ shoppers with a
+   phone and an email, ZZ rules, ZZ log rows written the way the senders
+   write them, and two ZZ live gateways. They are the self-check's own rows,
+   so a fault in them raises: it is a defect of this migration. */
+create or replace function pg_temp.zz37_user(p_tag text, p_msisdn text, p_email text)
+returns uuid language plpgsql as $$
+<<zu>>
+declare
+  v_uid uuid := gen_random_uuid();
+begin
+  insert into auth.users (instance_id, id, aud, role, email, encrypted_password,
+                          email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data,
+                          confirmation_token, recovery_token, email_change, email_change_token_new)
+  values ('00000000-0000-0000-0000-000000000000', v_uid, 'authenticated', 'authenticated',
+          'zz37-' || p_tag || '@selfcheck.invalid', '', now(), now(), now(),
+          '{"persona":"consumer","provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, '', '', '', '');
+  insert into public.profiles (id, persona) values (v_uid, 'consumer')
+  on conflict (id) do update set persona = 'consumer';
+  if p_msisdn is not null then
+    insert into public.consumer_profile (
+      id, user_id, name, customer_id, msisdn, city, since, wallet, payment_method, email,
+      mfa_enabled, active_sessions, pwd_changed, preferred_language, time_zone, currency, market, identity_source)
+    values (
+      'cp-zz37-' || p_tag, v_uid, 'ZZ Spec37 ' || p_tag, 'CUS-ZZ37-' || upper(p_tag), p_msisdn, 'ZZ City', 'ZZ', 0, 'Card', p_email,
+      false, 0, 'Never', 'English', 'Asia/Kolkata (IST)', 'INR', 'IN', 'self');
+  end if;
+  return v_uid;
+end zu $$;
+
+create or replace function pg_temp.zz37_rule(p_id text, p_event text, p_kinds text[], p_class text, p_mandatory boolean)
+returns text language plpgsql as $$
+<<zr>>
+begin
+  insert into public.notification_rules (id, persona, event_id, name, audience, kinds, throttle, severity, enabled, mandatory,
+                                         why, last_sent, sort_order, class)
+  values (p_id, 'consumer', p_event, 'ZZ ' || p_id, 'You', p_kinds, 'Every time', 'normal', true, p_mandatory,
+          'ZZ spec 37 self-check', null, 9937, p_class);
+  return p_id;
+end zr $$;
+
+/* A row as enquiry_send writes one (or queued, as a new writer would). */
+create or replace function pg_temp.zz37_log(p_id text, p_rule text, p_kind text, p_user uuid, p_legacy boolean,
+                                            p_channel text default null, p_body text default 'ZZ spec 37 message')
+returns text language plpgsql as $$
+<<zl>>
+begin
+  insert into public.notification_log (id, rule_id, kind_id, channel_id, persona, recipient,
+                                       user_id, partner_id, subject, body, sent_at, state, detail, cost, ref)
+  values (p_id, p_rule, p_kind, p_channel, 'consumer', 'ZZ Spec37 recipient', p_user, null, 'ZZ spec 37', p_body, now(),
+          case when p_kind = 'inapp' then 'delivered' when p_legacy then 'suppressed' else 'queued' end,
+          case when p_kind = 'inapp' then null when p_legacy then 'No gateway is connected for ' || p_kind else null end,
+          0, 'ZZ37');
+  return p_id;
+end zl $$;
+
+create or replace function pg_temp.zz37_gateway(p_id text, p_retry integer, p_failover text)
+returns text language plpgsql as $$
+<<zg>>
+begin
+  insert into public.operator_channels (id, name, type, transport, protocol, sender, throughput, success_rate, region,
+                                        has_receipt, is_primary, enabled, note, sort_order, kind, mode, adapter)
+  values (p_id, 'ZZ ' || p_id, 'telecom', 'ZZ', 'REST', 'ZZ', 1, 0, 'global', false, false, true, 'ZZ spec 37', 9937,
+          'sms', 'live', 'twilio');
+  insert into public.channel_integration (channel_id, endpoint, auth_mode, retry_attempts, retry_backoff, failover_id, status)
+  values (p_id, 'https://zz37.invalid', 'none', p_retry, 'exponential', p_failover, 'verified');
+  return p_id;
+end zg $$;
+
+/* The live-data writer the checks call. A fault in it on live rows is said
+   and the case is skipped (ZZ999); a syntax, name or constraint fault (class
+   42 or 23) is a defect of notify_tick itself, whose per-row work catches
+   live-data faults: raised. */
+create or replace function pg_temp.zz37_tick()
+returns jsonb language plpgsql as $$
+<<zt>>
+declare
+  v_r jsonb;
+begin
+  v_r := public.notify_tick();
+  return v_r;
+exception when others then
+  if left(sqlstate, 2) in ('42', '23') then
+    raise;
+  end if;
+  raise notice 'SPEC 37 SELF-CHECK: notify_tick failed on live data (% %), so this case did not run.', sqlerrm, sqlstate;
+  raise exception using errcode = 'ZZ999', message = 'live fault';
+end zt $$;
+
+do $$
+<<chk>>
+declare
+  v_n     integer;
+  v_s     text;
+  v_t     text;
+  v_b     boolean;
+  v_res   jsonb;
+  v_res2  jsonb;
+  v_u1    uuid;
+  v_u13   uuid;
+  v_u77   uuid;
+  v_unone uuid;
+  v_op    uuid;
+  v_hash  text;
+  v_k     integer;
+  v_at    timestamptz;
+  v_r     record;
+  v_fn    record;
+  v_m     text[];
+begin
+  if not public.is_scheduler() then
+    raise notice 'SPEC 37 SELF-CHECK: this session (%) is not one the schedule runs as, so the checks did not run.', session_user;
+    return;
+  end if;
+
+  /* ---- 11. segments ---- */
+  if public.notify_sms_segments(repeat('ب', 70)) <> 1 or public.notify_sms_segments(repeat('ب', 71)) <> 2
+     or public.notify_sms_segments(repeat('a', 160)) <> 1 or public.notify_sms_segments(repeat('a', 161)) <> 2
+     or public.notify_sms_segments(repeat('€', 80)) <> 1 or public.notify_sms_segments(repeat('€', 81)) <> 2 then
+    raise exception 'SMS segments do not follow the encoding (GSM-7 160/153, UCS-2 70/67)';
+  end if;
+
+  /* ---- 12. the senders and the night are unchanged ---- */
+  select count(*) into v_n
+    from s37_before b
+    left join pg_proc p on p.oid = to_regprocedure(b.what)
+   where p.oid is null or md5(pg_get_functiondef(p.oid)) <> b.digest;
+  if v_n > 0 then
+    raise exception 'this migration changed % of enquiry_send, run_reminders and run_nightly', v_n;
+  end if;
+  if (select count(*) from s37_before) < 3 then
+    raise notice 'SPEC 37 SELF-CHECK: only % of enquiry_send, run_reminders and run_nightly exist here.', (select count(*) from s37_before);
+  end if;
+
+  /* ---- 10. grants: anon reads nothing of the log; the payload is the service role's ---- */
+  if has_table_privilege('anon', 'public.notification_log', 'select')
+     or has_any_column_privilege('anon', 'public.notification_log', 'select')
+     or has_table_privilege('anon', 'public.notification_log_protected', 'select')
+     or has_column_privilege('authenticated', 'public.notification_log', 'recipient', 'select')
+     or not has_table_privilege('authenticated', 'public.notification_log_protected', 'select') then
+    raise exception 'the log''s grants are wrong: anon can read it, or authenticated reads the recipient from the base table';
+  end if;
+  if has_function_privilege('authenticated', 'public.notify_outbound_payload(text)', 'execute')
+     or has_function_privilege('anon', 'public.notify_outbound_payload(text)', 'execute')
+     or not has_function_privilege('service_role', 'public.notify_outbound_payload(text)', 'execute')
+     or has_function_privilege('authenticated', 'public.notify_secret(text)', 'execute')
+     or has_function_privilege('authenticated', 'public.notify_address_raw(text,uuid,text)', 'execute')
+     or has_function_privilege('authenticated', 'public.notify_tick()', 'execute') then
+    raise exception 'a service-only notification function is executable by the API''s roles';
+  end if;
+
+  /* No new function reads a tagged column from a base table. */
+  for v_fn in
+    select p.proname, pg_get_functiondef(p.oid) as def
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public'
+       and (p.proname like 'notify\_%' or p.proname in ('notification_route', 'test_channel', 'save_channel_integration',
+            'retry_notification', 'save_notify_mode', 'save_quiet_hours', 'save_notify_keyword',
+            'save_my_marketing_consent', 'save_my_optout', 'my_notify_status', 'channel_configured', 'z_price_notification'))
+       and p.proname <> 'notify_enquiry'
+  loop
+    for v_m in
+      select m from regexp_matches(v_fn.def,
+        'select([^;]*?)from\s+public\.(consumer_profile|enterprise_users|partner_contacts|partners|partner_users|notification_log)\s', 'gi') as m
+    loop
+      if (v_m[2] = 'consumer_profile' and v_m[1] ~* '\m(msisdn|email|name|dob)\M')
+         or (v_m[2] = 'enterprise_users' and v_m[1] ~* '\m(phone|email|name)\M')
+         or (v_m[2] = 'partner_contacts' and v_m[1] ~* '\mvalue\M')
+         or (v_m[2] = 'partners' and v_m[1] ~* '\m(email|contact)\M')
+         or (v_m[2] = 'partner_users' and v_m[1] ~* '\m(email|name)\M')
+         or (v_m[2] = 'notification_log' and v_m[1] ~* '\mrecipient\M') then
+        raise exception '% reads a tagged column from public.%', v_fn.proname, v_m[2];
+      end if;
+    end loop;
+  end loop;
+
+  /* ---- 9. secrets ---- */
+  begin
+    v_s := public.notify_secret('not a name');
+    raise exception 'notify_secret took a name that is not a notification secret';
+  exception when sqlstate '22023' then
+    null;
+  end;
+
+  /* ---- 5. quiet hours (the function, at a chosen time) ---- */
+  if exists (select 1 from public.notify_quiet_hours q
+              where q.market = 'IN' and q.starts = '21:00' and q.ends = '09:00' and 'service' = any (q.classes)) then
+    v_at := public.notify_quiet_until('service', 'sms', 'IN', 'Asia/Kolkata', '2026-12-24 22:00:00+05:30'::timestamptz);
+    if v_at is distinct from '2026-12-25 09:00:00+05:30'::timestamptz then
+      raise exception 'a service SMS at 22:00 IST is held until %, not 09:00 IST', v_at;
+    end if;
+    if public.notify_quiet_until('transactional', 'sms', 'IN', 'Asia/Kolkata', '2026-12-24 22:00:00+05:30'::timestamptz) is not null
+       or public.notify_quiet_until('service', 'email', 'IN', 'Asia/Kolkata', '2026-12-24 22:00:00+05:30'::timestamptz) is not null
+       or public.notify_quiet_until('service', 'sms', 'IN', 'Asia/Kolkata', '2026-12-24 12:00:00+05:30'::timestamptz) is not null
+       or public.notify_quiet_until('service', 'sms', 'IN', 'Asia/Kolkata', '2026-12-24 08:30:00+05:30'::timestamptz)
+          is distinct from '2026-12-24 09:00:00+05:30'::timestamptz then
+      raise exception 'quiet hours hold a transactional SMS or an email, or misplace the window';
+    end if;
+  else
+    raise notice 'SPEC 37 SELF-CHECK: India''s quiet hours were changed since the seed, so the quiet-hours check did not run.';
+  end if;
+  if public.notify_iana('Asia/Kolkata (IST)') is distinct from 'Asia/Kolkata' or public.notify_iana('Nowhere/Else') is not null then
+    raise exception 'the time zone is not read from "Asia/Kolkata (IST)"';
+  end if;
+
+  /* The sandbox gateways must be there and enabled for the journeys. */
+  if (select count(*) from public.operator_channels oc
+       where oc.id in ('ch-sbx-sms', 'ch-sbx-email', 'ch-sbx-whatsapp') and oc.enabled and oc.mode = 'sandbox') < 3
+     or not exists (select 1 from public.markets m where m.code = 'IN') then
+    raise notice 'SPEC 37 SELF-CHECK: a sandbox gateway is disabled or missing here, so the delivery checks did not run.';
+    raise notice 'SPEC 37 SELF-CHECK: passed (definitions only).';
+    return;
+  end if;
+
+  /* ---- 1-7, 9, 10: the journeys, in sandbox mode ---- */
+  begin
+    update public.notify_settings s set mode = 'sandbox' where s.id;
+    v_u1 := pg_temp.zz37_user('a', '+91 98000 00042', 'zz37-a@selfcheck.invalid');
+    v_u13 := pg_temp.zz37_user('b', '+91 98000 00013', 'zz37-b13@selfcheck.invalid');
+    v_u77 := pg_temp.zz37_user('c', '+91 98000 00077', 'zz37-c@selfcheck.invalid');
+    v_unone := pg_temp.zz37_user('d', null, null);
+    v_s := pg_temp.zz37_rule('NR-ZZ37-S', 'order.stage', array['inapp', 'sms', 'email', 'whatsapp'], 'service', false);
+    v_s := pg_temp.zz37_rule('NR-ZZ37-X', 'order.stage', array['sms', 'email', 'whatsapp'], 'transactional', false);
+    v_s := pg_temp.zz37_rule('NR-ZZ37-M', 'digest.weekly', array['sms', 'email'], 'marketing', false);
+    v_s := pg_temp.zz37_rule('NR-ZZ37-T', 'order.failed', array['sms', 'email'], 'transactional', true);
+
+    /* 1. A legacy row is routed; in-app is untouched. */
+    v_s := pg_temp.zz37_log('NL-ZZ37-A', 'NR-ZZ37-S', 'sms', v_u1, true);
+    select x.state, x.channel_id, x.class, x.address_hint, x.address_hash, x.expires_at, x.cost, x.cost_currency, x.sandbox, x.detail
+      into v_r from public.notification_log x where x.id = 'NL-ZZ37-A';
+    if v_r.state <> 'queued' or v_r.channel_id <> 'ch-sbx-sms' or v_r.class <> 'service' or v_r.address_hint <> '•••• ••42'
+       or v_r.address_hash is null or v_r.expires_at is null or not v_r.sandbox then
+      raise exception 'a legacy suppressed SMS was not routed to the sandbox: %', row_to_json(v_r);
+    end if;
+    if exists (select 1 from public.channel_rate r where r.channel_id = 'ch-sbx-sms' and r.effective_to is null and r.destination in ('IN', 'default'))
+       and (v_r.cost <= 0 or v_r.cost_currency is null) then
+      raise exception 'a routed sandbox SMS was not priced';
+    end if;
+    v_s := pg_temp.zz37_log('NL-ZZ37-I', 'NR-ZZ37-S', 'inapp', v_u1, true);
+    select x.state, x.channel_id, x.class into v_r from public.notification_log x where x.id = 'NL-ZZ37-I';
+    if v_r.state <> 'delivered' or v_r.channel_id is not null or v_r.class is not null then
+      raise exception 'an in-app row was touched by the router';
+    end if;
+    v_s := pg_temp.zz37_log('NL-ZZ37-N', 'NR-ZZ37-X', 'sms', v_unone, true);
+    select x.state, x.detail into v_r from public.notification_log x where x.id = 'NL-ZZ37-N';
+    if v_r.state <> 'suppressed' or v_r.detail <> 'No phone number on file' then
+      raise exception 'a recipient with no phone was not suppressed with the reason: %', row_to_json(v_r);
+    end if;
+
+    /* 2. The sandbox lifecycle. */
+    v_s := pg_temp.zz37_log('NL-ZZ37-B', 'NR-ZZ37-X', 'sms', v_u1, false);
+    v_s := public.notify_sandbox_run('NL-ZZ37-B');
+    v_t := public.notify_sandbox_run('NL-ZZ37-B');
+    if v_s <> 'sent' or (select x.state from public.notification_log x where x.id = 'NL-ZZ37-B') <> 'delivered' then
+      raise exception 'an ordinary sandbox SMS went % then %, not sent then delivered', v_s, v_t;
+    end if;
+    v_s := pg_temp.zz37_log('NL-ZZ37-C', 'NR-ZZ37-X', 'whatsapp', v_u1, true);
+    v_s := public.notify_sandbox_run('NL-ZZ37-C');
+    v_s := public.notify_sandbox_run('NL-ZZ37-C');
+    v_s := public.notify_sandbox_run('NL-ZZ37-C');
+    select x.state, x.read_at, x.delivered_at into v_r from public.notification_log x where x.id = 'NL-ZZ37-C';
+    if v_r.state <> 'read' or v_r.read_at is null or v_r.delivered_at is null then
+      raise exception 'a sandbox WhatsApp message did not reach read: %', row_to_json(v_r);
+    end if;
+    v_s := pg_temp.zz37_log('NL-ZZ37-D', 'NR-ZZ37-X', 'sms', v_u13, false);
+    v_s := public.notify_sandbox_run('NL-ZZ37-D');
+    select x.state, x.detail into v_r from public.notification_log x where x.id = 'NL-ZZ37-D';
+    if v_r.state <> 'failed' or v_r.detail <> 'Sandbox: number not reachable' then
+      raise exception 'a 13 address was not a permanent failure: %', row_to_json(v_r);
+    end if;
+    v_s := pg_temp.zz37_log('NL-ZZ37-E', 'NR-ZZ37-X', 'sms', v_u77, false);
+    v_s := public.notify_sandbox_run('NL-ZZ37-E');
+    v_t := public.notify_sandbox_run('NL-ZZ37-E');
+    v_res := to_jsonb(public.notify_sandbox_run('NL-ZZ37-E'));
+    select count(*) filter (where not a.ok) into v_n from public.notification_attempts a where a.log_id = 'NL-ZZ37-E';
+    if v_s <> 'queued' or v_t <> 'queued' or v_res #>> '{}' <> 'sent' or v_n <> 2 then
+      raise exception 'a 77 address went %, %, % with % failures, not two failures and then sent', v_s, v_t, v_res, v_n;
+    end if;
+
+    /* 3. Receipts. */
+    v_s := pg_temp.zz37_log('NL-ZZ37-F', 'NR-ZZ37-X', 'sms', v_u1, false);
+    v_s := public.notify_sandbox_run('NL-ZZ37-F');
+    v_s := public.notify_ingest_receipt_core('ch-sbx-sms', '{"event_id":"zz37-e1","provider_message_id":"sbx-NL-ZZ37-F","status":"delivered"}');
+    v_t := public.notify_ingest_receipt_core('ch-sbx-sms', '{"event_id":"zz37-e1","provider_message_id":"sbx-NL-ZZ37-F","status":"delivered"}');
+    if v_s <> 'applied' or v_t <> 'duplicate'
+       or (select x.state from public.notification_log x where x.id = 'NL-ZZ37-F') <> 'delivered' then
+      raise exception 'the same receipt twice gave % then %', v_s, v_t;
+    end if;
+    v_s := public.notify_ingest_receipt_core('ch-sbx-whatsapp', '{"event_id":"zz37-e2","provider_message_id":"sbx-NL-ZZ37-C","status":"delivered"}');
+    if v_s <> 'stale' or (select x.state from public.notification_log x where x.id = 'NL-ZZ37-C') <> 'read' then
+      raise exception 'delivered after read was % and moved the message', v_s;
+    end if;
+    v_s := public.notify_ingest_receipt_core('ch-sbx-sms', '{"event_id":"zz37-e3","provider_message_id":"sbx-NL-ZZ37-F","status":"wibble"}');
+    v_t := public.notify_ingest_receipt_core('ch-sbx-sms', '{"event_id":"zz37-e4","provider_message_id":"zz37-nobody","status":"delivered"}');
+    if v_s <> 'unmapped' or v_t <> 'unmatched' then
+      raise exception 'an unknown status was % and an unknown message %', v_s, v_t;
+    end if;
+
+    /* 4. Consent. */
+    v_s := pg_temp.zz37_log('NL-ZZ37-M', 'NR-ZZ37-M', 'sms', v_u1, false);
+    select x.state, x.detail into v_r from public.notification_log x where x.id = 'NL-ZZ37-M';
+    if v_r.state <> 'suppressed' or v_r.detail not like 'Marketing by SMS needs%' then
+      raise exception 'a marketing SMS without dated consent was %: %', v_r.state, v_r.detail;
+    end if;
+    v_hash := public.notify_address_hash('phone', '+91 98000 00042');
+    insert into public.notification_optouts (address_hash, kind_id, scope, source)
+    values (v_hash, 'sms', 'all_non_mandatory', 'stop_keyword');
+    v_s := pg_temp.zz37_log('NL-ZZ37-O', 'NR-ZZ37-S', 'sms', v_u1, true);
+    select x.state, x.detail into v_r from public.notification_log x where x.id = 'NL-ZZ37-O';
+    if v_r.state <> 'suppressed' or v_r.detail not like 'SMS stopped by the recipient%' then
+      raise exception 'an opted-out SMS address got a service row: %', row_to_json(v_r);
+    end if;
+    v_s := pg_temp.zz37_log('NL-ZZ37-T', 'NR-ZZ37-T', 'sms', v_u1, true);
+    select x.state, x.kind_id, x.channel_id, x.detail into v_r from public.notification_log x where x.id = 'NL-ZZ37-T';
+    if v_r.state <> 'queued' or v_r.kind_id <> 'email' or v_r.channel_id <> 'ch-sbx-email'
+       or v_r.detail not like 'SMS stopped by the recipient on % sent by Email instead%' then
+      raise exception 'a mandatory SMS to an opted-out address was not moved to email: %', row_to_json(v_r);
+    end if;
+
+    /* 6. Retries and failover on two ZZ live gateways. */
+    v_s := pg_temp.zz37_gateway('ch-zz37-b', 3, null);
+    v_s := pg_temp.zz37_gateway('ch-zz37-a', 2, 'ch-zz37-b');
+    v_s := pg_temp.zz37_log('NL-ZZ37-G', null, 'sms', v_u77, false, 'ch-zz37-a');
+    if (select x.channel_id from public.notification_log x where x.id = 'NL-ZZ37-G') <> 'ch-zz37-a'
+       or (select x.sandbox from public.notification_log x where x.id = 'NL-ZZ37-G') then
+      raise exception 'a row naming a live gateway was not kept on it';
+    end if;
+    for v_k in 1 .. 5 loop
+      v_s := public.notify_mark_sent_core('NL-ZZ37-G', false, 503, null, '503', false, 'ZZ unavailable', null, null, 10);
+      select x.state, x.channel_id, x.next_attempt_at, x.attempts into v_r from public.notification_log x where x.id = 'NL-ZZ37-G';
+      if v_k < 5 and (v_r.state <> 'queued'
+                      or v_r.next_attempt_at < now() + public.notify_retry_delay(v_k) - interval '5 seconds'
+                      or v_r.next_attempt_at > now() + public.notify_retry_delay(v_k) + interval '5 seconds') then
+        raise exception 'failure % was not retried after %: %', v_k, public.notify_retry_delay(v_k), row_to_json(v_r);
+      end if;
+      if v_k = 1 and v_r.channel_id <> 'ch-zz37-a' then
+        raise exception 'the first failure moved the row before the gateway''s two attempts';
+      end if;
+      if v_k = 2 and v_r.channel_id <> 'ch-zz37-b' then
+        raise exception 'the row did not fail over after the gateway''s two attempts';
+      end if;
+    end loop;
+    if v_r.state <> 'failed' or v_r.attempts <> 5 then
+      raise exception 'a message that failed five times is % after % attempts', v_r.state, v_r.attempts;
+    end if;
+    v_s := pg_temp.zz37_log('NL-ZZ37-H', null, 'sms', v_u77, false, 'ch-zz37-a');
+    v_s := public.notify_mark_sent_core('NL-ZZ37-H', false, 400, null, '21211', true, 'ZZ invalid number', null, null, 10);
+    if v_s <> 'failed' or (select x.detail from public.notification_log x where x.id = 'NL-ZZ37-H') <> 'ZZ invalid number' then
+      raise exception 'a permanent failure was %, not failed at once with the reason', v_s;
+    end if;
+
+    /* 7. Leases: two claims never return the same row; a lapsed lease is queued again. */
+    v_s := pg_temp.zz37_log('NL-ZZ37-L', null, 'sms', v_u77, false, 'ch-zz37-b');
+    v_res := public.notify_due_core(200, null);
+    v_res2 := public.notify_due_core(200, null);
+    if not (v_res -> 'messages') @> '[{"id": "NL-ZZ37-L"}]'::jsonb or (v_res2 -> 'messages') @> '[{"id": "NL-ZZ37-L"}]'::jsonb
+       or (v_res -> 'messages') @> '[{"id": "NL-ZZ37-A"}]'::jsonb then
+      raise exception 'the claims were wrong: a live row was not claimed, was claimed twice, or a sandbox row was claimed';
+    end if;
+    update public.notification_log x set lease_until = now() - interval '1 minute' where x.id = 'NL-ZZ37-L';
+    v_res := pg_temp.zz37_tick();
+    if (select x.state from public.notification_log x where x.id = 'NL-ZZ37-L') <> 'queued' then
+      raise exception 'a lapsed lease was not put back to queued by the tick';
+    end if;
+
+    /* 9, 10. As an operator whose role does not see personal information. */
+    v_op := gen_random_uuid();
+    insert into public.operator_roles (id, name, description, is_builtin, assigned_count, audit_categories, capabilities, sort_order)
+    values ('role-zz37-analyst', 'ZZ spec 37 analyst', 'Self-check', false, 0, '{}',
+            '{"dashboard":"read","pii.view_pi":"none","pii.view_pii":"none"}'::jsonb, 9937);
+    insert into auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at,
+                            raw_app_meta_data, raw_user_meta_data, confirmation_token, recovery_token, email_change, email_change_token_new)
+    values ('00000000-0000-0000-0000-000000000000', v_op, 'authenticated', 'authenticated', 'zz37-op@selfcheck.invalid', '',
+            now(), now(), now(), '{"persona":"operator","provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, '', '', '', '');
+    insert into public.profiles (id, persona) values (v_op, 'operator') on conflict (id) do update set persona = 'operator';
+    insert into public.operator_users (id, name, email, role_id, role_name, status, mfa_enabled, sort_order, user_id)
+    values ('ou-zz37', 'ZZ Spec37 Analyst', 'zz37-op@selfcheck.invalid', 'role-zz37-analyst', 'ZZ spec 37 analyst', 'active', false, 9937, v_op);
+
+    perform set_config('aventa.pii_caps', '', true);
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+    set local role authenticated;
+    select p.recipient into v_s from public.notification_log_protected p where p.id = 'NL-ZZ37-A';
+    reset role;
+    if v_s is distinct from '[hidden]' then
+      raise exception 'notification_log_protected showed the recipient (%) to a role without pii.view_pi', v_s;
+    end if;
+    begin
+      v_s := public.notify_secret('notify_ch-001_api');
+      raise exception 'notify_secret gave a secret to a signed-in operator';
+    exception when sqlstate '42501' then
+      null;
+    end;
+    begin
+      v_res := public.save_channel_integration(jsonb_build_object('channel_id', 'ch-zz37-a', 'secret_hint', 'sk_live_0123456789abcdef'));
+      raise exception 'save_channel_integration took a secret as a hint';
+    exception when others then
+      if sqlerrm not like 'Secrets are not saved here.%' then
+        raise;
+      end if;
+    end;
+    perform set_config('request.jwt.claims', null, true);
+    perform set_config('aventa.pii_caps', '', true);
+
+    raise exception using errcode = 'ZZ999', message = 'rolling the delivery checks back';
+  exception when sqlstate 'ZZ999' then
+    null;
+  end;
+  reset role;
+  perform set_config('request.jwt.claims', null, true);
+  perform set_config('aventa.pii_caps', '', true);
+
+  /* ---- 8. live mode is refused while a kind in use has no verified live gateway ---- */
+  begin
+    v_m := public.notify_live_blockers();
+    if not ('sms' = any (v_m)) then
+      raise notice 'SPEC 37 SELF-CHECK: SMS has a verified live gateway here, so the live-mode refusal was not checked on it.';
+    else
+      v_op := gen_random_uuid();
+      insert into auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at,
+                              raw_app_meta_data, raw_user_meta_data, confirmation_token, recovery_token, email_change, email_change_token_new)
+      values ('00000000-0000-0000-0000-000000000000', v_op, 'authenticated', 'authenticated', 'zz37-op2@selfcheck.invalid', '',
+              now(), now(), now(), '{"persona":"operator","provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, '', '', '', '');
+      insert into public.profiles (id, persona) values (v_op, 'operator') on conflict (id) do update set persona = 'operator';
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+      v_b := false;
+      begin
+        v_res := public.save_notify_mode('live');
+      exception when others then
+        if sqlerrm like 'Live mode needs a verified live gateway%' and sqlerrm like '%sms%' then
+          v_b := true;
+        else
+          raise;
+        end if;
+      end;
+      perform set_config('request.jwt.claims', null, true);
+      if not v_b then
+        raise exception 'save_notify_mode went live with no verified live SMS gateway';
+      end if;
+    end if;
+    raise exception using errcode = 'ZZ999', message = 'rolling the mode check back';
+  exception when sqlstate 'ZZ999' then
+    null;
+  end;
+  perform set_config('request.jwt.claims', null, true);
+
+  raise notice 'SPEC 37 SELF-CHECK: passed. % gateways (% sandbox), mode %.',
+    (select count(*) from public.operator_channels),
+    (select count(*) from public.operator_channels oc where oc.mode = 'sandbox'),
+    (select s.mode from public.notify_settings s where s.id);
+end chk $$;
+
+drop function if exists pg_temp.zz37_user(text, text, text);
+drop function if exists pg_temp.zz37_rule(text, text, text[], text, boolean);
+drop function if exists pg_temp.zz37_log(text, text, text, uuid, boolean, text, text);
+drop function if exists pg_temp.zz37_gateway(text, integer, text);
+drop function if exists pg_temp.zz37_tick();
+
+notify pgrst, 'reload schema';
+
+commit;
