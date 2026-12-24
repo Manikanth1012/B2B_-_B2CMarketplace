@@ -3444,3 +3444,775 @@ comment on function public.retry_settlement_holds() is
 
 revoke all on function public.retry_settlement_holds() from public, anon;
 grant execute on function public.retry_settlement_holds() to authenticated;
+
+/* ==================================================== 18. the links === */
+
+create or replace function public.create_reseller_link(
+  p_label text, p_target text default 'home', p_target_id text default null, p_code text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<crl>>
+declare
+  v_me     text := public.current_partner_id();
+  v_code   text;
+  v_target text := coalesce(nullif(btrim(coalesce(p_target, '')), ''), 'home');
+  v_tid    text := nullif(btrim(coalesce(p_target_id, '')), '');
+  v_id     text;
+  v_k      integer := 0;
+begin
+  if public.current_persona() is distinct from 'partner' or v_me is null or not public.reseller_is_active(v_me) then
+    raise exception using errcode = '42501', message = 'Only an active reseller makes referral links.';
+  end if;
+  if v_target not in ('home', 'category', 'product') then
+    raise exception using errcode = '22023', message = 'A link opens the storefront, a category or a product.';
+  end if;
+  if v_target = 'home' then
+    v_tid := null;
+  elsif v_target = 'category' and not exists (select 1 from public.categories c where c.id = crl.v_tid) then
+    raise exception using errcode = '22023', message = 'There is no such category.';
+  elsif v_target = 'product' and not exists (select 1 from public.products p where p.id = crl.v_tid) then
+    raise exception using errcode = '22023', message = 'There is no such product.';
+  end if;
+  v_code := upper(btrim(coalesce(p_code, '')));
+  if v_code <> '' then
+    if v_code !~ '^[A-Z0-9-]{4,20}$' then
+      raise exception using errcode = '22023', message = 'A code is 4 to 20 capital letters, digits or hyphens.';
+    end if;
+    if exists (select 1 from public.reseller_links l where l.code = crl.v_code) then
+      raise exception using errcode = '22023', message = 'That code is taken. Choose another.';
+    end if;
+  else
+    loop
+      v_k := v_k + 1;
+      v_code := left(coalesce(nullif(upper(regexp_replace(public.reseller_name(v_me), '[^A-Za-z0-9]', '', 'g')), ''), 'REF'), 8)
+                || '-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 5));
+      exit when not exists (select 1 from public.reseller_links l where l.code = crl.v_code) or v_k > 20;
+    end loop;
+  end if;
+  v_id := 'RL-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12));
+  insert into public.reseller_links (id, reseller_id, code, label, target, target_id, created_by)
+  values (v_id, v_me, v_code, coalesce(btrim(p_label), ''), v_target, v_tid, public.requirement_actor());
+  return jsonb_build_object('id', v_id, 'code', v_code);
+end crl $$;
+
+revoke all on function public.create_reseller_link(text, text, text, text) from public, anon;
+grant execute on function public.create_reseller_link(text, text, text, text) to authenticated;
+
+create or replace function public.retire_reseller_link(p_id text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<rtl>>
+begin
+  if public.current_persona() is distinct from 'partner' then
+    raise exception using errcode = '42501', message = 'Only the reseller retires its links.';
+  end if;
+  update public.reseller_links l set retired_at = now()
+   where l.id = p_id and l.reseller_id = public.current_partner_id() and l.retired_at is null;
+  if not found then
+    raise exception using errcode = '42501', message = 'There is no such link to retire.';
+  end if;
+  return jsonb_build_object('id', p_id, 'retired', true);
+end rtl $$;
+
+revoke all on function public.retire_reseller_link(text) from public, anon;
+grant execute on function public.retire_reseller_link(text) to authenticated;
+
+create or replace function public.reseller_link_stats()
+returns table (link_id text, referrals bigint, conversions bigint)
+language plpgsql stable security definer set search_path = public as $$
+<<rls>>
+begin
+  if public.current_persona() is distinct from 'partner' then
+    raise exception using errcode = '42501', message = 'Only a reseller reads its links.';
+  end if;
+  return query
+    select l.id, count(r.id), count(r.id) filter (where r.state = 'converted')
+      from public.reseller_links l
+      left join public.reseller_referrals r on r.link_id = l.id and r.state <> 'conflict'
+     where l.reseller_id = public.current_partner_id()
+     group by l.id;
+end rls $$;
+
+revoke all on function public.reseller_link_stats() from public, anon;
+grant execute on function public.reseller_link_stats() to authenticated;
+
+/* ================================================== 19. the disputes === */
+
+/* The losing reseller names the customer by the key its Customers tab gave
+   it, within 60 days of the conflict or of the named orders. One open
+   dispute per customer. A customer it never saw is the same answer as
+   another reseller's. */
+create or replace function public.raise_attribution_dispute(
+  p_customer_key text, p_order_refs text[], p_reason text, p_evidence text default null)
+returns text language plpgsql security definer set search_path = public as $$
+<<rad>>
+declare
+  v_me     text := public.current_partner_id();
+  v_c      record;
+  v_holder text;
+  v_orders text[];
+  v_recent boolean;
+  v_id     text;
+begin
+  if public.current_persona() is distinct from 'partner' or v_me is null
+     or not exists (select 1 from public.partner_roles r where r.partner_id = rad.v_me and r.role = 'reseller') then
+    raise exception using errcode = '42501', message = 'Only a reseller raises an attribution dispute.';
+  end if;
+  if coalesce(btrim(p_reason), '') = '' then
+    raise exception using errcode = '22023', message = 'Say why the customer is yours.';
+  end if;
+  select r.id, r.customer_kind, r.customer_ref, r.first_seen_at, r.holder_id into v_c
+    from public.reseller_referrals r
+   where r.reseller_id = v_me
+     and public.reseller_customer_key(v_me, r.customer_kind, r.customer_ref) = p_customer_key
+   order by (r.state = 'conflict') desc, r.first_seen_at desc
+   limit 1;
+  if v_c.id is null then
+    raise exception using errcode = '42501', message = 'There is no such customer to dispute.';
+  end if;
+  select c.reseller_id into v_holder from public.reseller_customers c
+   where c.customer_kind = v_c.customer_kind and c.customer_ref = v_c.customer_ref and c.ended_reason is null
+     and c.reseller_id <> v_me
+   order by c.starts_on limit 1;
+  v_holder := coalesce(v_holder, v_c.holder_id);
+  if v_holder is null or v_holder = v_me then
+    raise exception using errcode = '22023', message = 'No other reseller holds this customer.';
+  end if;
+  /* Only the customer's own orders. */
+  select coalesce(array_agg(o.order_ref order by o.order_ref), '{}') into v_orders
+    from public.orders o
+   where o.order_ref = any (coalesce(p_order_refs, '{}'::text[]))
+     and ((v_c.customer_kind = 'business' and o.account_id = v_c.customer_ref)
+          or (v_c.customer_kind = 'shopper' and o.account_id is null and o.user_id::text = v_c.customer_ref));
+  v_recent := v_c.first_seen_at >= now() - interval '60 days'
+              or exists (select 1 from public.orders o
+                          where o.order_ref = any (rad.v_orders) and o.created_at >= now() - interval '60 days');
+  if not v_recent then
+    raise exception using errcode = '22023', message = 'A dispute is raised within 60 days of the conflict or of the orders it names.';
+  end if;
+  if exists (select 1 from public.reseller_attribution_disputes d
+              where d.customer_kind = v_c.customer_kind and d.customer_ref = v_c.customer_ref and d.state = 'open') then
+    raise exception using errcode = '22023', message = 'A dispute about this customer is already open.';
+  end if;
+  v_id := 'RAD-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+  insert into public.reseller_attribution_disputes
+    (id, claimant_id, holder_id, customer_kind, customer_ref, referral_id, order_refs, reason, evidence_note, raised_by)
+  values (v_id, v_me, v_holder, v_c.customer_kind, v_c.customer_ref, v_c.id, v_orders, btrim(p_reason),
+          nullif(btrim(coalesce(p_evidence, '')), ''), public.requirement_actor());
+  perform public.reseller_audit('Attribution dispute raised', 'reseller_attribution_disputes:' || v_id, null,
+    format('%s against %s, %s order(s)', v_me, v_holder, cardinality(v_orders)));
+  return v_id;
+end rad $$;
+
+revoke all on function public.raise_attribution_dispute(text, text[], text, text) from public, anon;
+grant execute on function public.raise_attribution_dispute(text, text[], text, text) to authenticated;
+
+/* Operator only, audited. Upheld: the holder's assignment ends and the
+   claimant's starts today; on each named order the holder's commission
+   still standing is clawed back and the claimant gets the same share at its
+   own rate (SL-RC-D-<dispute>-<item>) in its open period. A posted line is
+   never rewritten under another payee. Rejected: nothing moves. */
+create or replace function public.decide_attribution_dispute(p_id text, p_outcome text, p_note text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+<<dad>>
+declare
+  v_d     record;
+  v_c     record;
+  v_left  numeric;
+  v_moved integer := 0;
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception using errcode = '42501', message = 'Only the marketplace decides an attribution dispute.';
+  end if;
+  if coalesce(btrim(p_note), '') = '' then
+    raise exception using errcode = '22023', message = 'Say why. Both resellers see the decision.';
+  end if;
+  if coalesce(p_outcome, '') not in ('upheld', 'rejected') then
+    raise exception using errcode = '22023', message = 'A dispute is upheld or rejected.';
+  end if;
+  select d.id, d.claimant_id, d.holder_id, d.customer_kind, d.customer_ref, d.order_refs, d.state into v_d
+    from public.reseller_attribution_disputes d where d.id = p_id for update;
+  if v_d.id is null or v_d.state <> 'open' then
+    raise exception using errcode = '22023', message = 'There is no open dispute to decide.';
+  end if;
+
+  if p_outcome = 'upheld' then
+    update public.reseller_customers c
+       set ended_reason = format('Dispute %s upheld: %s', v_d.id, btrim(p_note)), ended_at = now(),
+           ends_on = greatest(c.starts_on, least(c.ends_on, current_date))
+     where c.customer_kind = v_d.customer_kind and c.customer_ref = v_d.customer_ref and c.ended_reason is null;
+    insert into public.reseller_customers
+      (id, reseller_id, customer_kind, customer_ref, basis, starts_on, ends_on, note, created_by)
+    values ('RC-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12)), v_d.claimant_id,
+            v_d.customer_kind, v_d.customer_ref, 'operator', current_date, (current_date + interval '12 months')::date,
+            format('Dispute %s upheld: %s', v_d.id, btrim(p_note)), public.requirement_actor());
+
+    for v_c in
+      select c.line_id, c.amount, c.clawed, c.order_item_id, c.invoice_line_id, c.earned_on_line, c.order_ref,
+             c.product_id, c.category_id, c.sale_on, c.sale_value, c.cap, c.capped, c.month_no, c.item_currency,
+             c.item_orig, c.customer_kind, c.customer_ref, l.product_name, l.quantity, l.part_id
+        from public.reseller_commission_lines c
+        join public.settlement_lines l on l.id = c.line_id
+       where c.reseller_id = v_d.holder_id and c.order_ref = any (v_d.order_refs) and c.amount > c.clawed
+       order by c.order_ref, c.line_id
+    loop
+      v_left := v_c.amount - v_c.clawed;
+      perform public.reseller_claw(v_c.line_id, v_left, null, v_d.id, current_date);
+      perform public.reseller_write_line(
+        'SL-RC-D-' || v_d.id || '-' || coalesce(replace(v_c.order_item_id::text, '-', ''), v_c.invoice_line_id),
+        v_d.claimant_id, 'dispute', null, v_d.id,
+        v_c.order_ref, v_c.product_id, v_c.product_name, v_c.category_id, v_c.quantity, v_c.part_id,
+        v_c.order_item_id, v_c.invoice_line_id, v_c.earned_on_line,
+        v_c.sale_on, v_c.sale_on, v_c.sale_value,
+        case when v_c.cap is null then null else round(v_c.cap * v_left / v_c.amount, 2) end,
+        v_c.month_no, v_c.item_currency, v_c.item_orig, v_c.customer_kind, v_c.customer_ref,
+        current_date, v_left / v_c.amount);
+      v_moved := v_moved + 1;
+    end loop;
+  end if;
+
+  update public.reseller_attribution_disputes d
+     set state = p_outcome, decided_at = now(), decided_by = public.requirement_actor(), decision_note = btrim(p_note)
+   where d.id = v_d.id;
+  perform public.reseller_audit('Attribution dispute ' || p_outcome, 'reseller_attribution_disputes:' || v_d.id, 'open',
+    format('%s: %s (%s line(s) moved)', p_outcome, btrim(p_note), v_moved));
+  return jsonb_build_object('id', v_d.id, 'state', p_outcome, 'moved', v_moved);
+end dad $$;
+
+revoke all on function public.decide_attribution_dispute(text, text, text) from public, anon;
+grant execute on function public.decide_attribution_dispute(text, text, text) to authenticated;
+
+/* ============================================ 20. what each one reads === */
+
+/* The reseller's own picture. A live partner without the role reads
+   whether it may join. No uuid and no tagged column is returned. */
+create or replace function public.reseller_me()
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+<<rme>>
+declare
+  v_me    text := public.current_partner_id();
+  v_role  record;
+  v_plan  text;
+  v_value numeric;
+  v_tiers jsonb;
+  v_next  jsonb;
+  v_out   jsonb;
+begin
+  if public.current_persona() is distinct from 'partner' or v_me is null then
+    raise exception using errcode = '42501', message = 'Only a partner reads its reseller programme.';
+  end if;
+  select r.id, r.state, r.applied_at, r.approved_at, r.suspended_reason, r.end_reason into v_role
+    from public.partner_roles r where r.partner_id = v_me and r.role = 'reseller';
+  if v_role.id is null then
+    return jsonb_build_object('enrolled', false,
+      'eligible', exists (select 1 from public.partners pt where pt.id = rme.v_me and pt.status = 'live'));
+  end if;
+  v_plan := public.reseller_plan_on(v_me, null, current_date);
+  v_value := public.reseller_trailing_value(v_me, current_date);
+  select cp.tiers into v_tiers from public.commission_plans cp where cp.id = rme.v_plan;
+  select t.x into v_next
+    from jsonb_array_elements(case when jsonb_typeof(v_tiers) = 'array' then v_tiers else '[]'::jsonb end) as t(x)
+   where jsonb_typeof(t.x -> 'from') = 'number' and (t.x ->> 'from')::numeric > v_value
+   order by (t.x ->> 'from')::numeric limit 1;
+  v_out := jsonb_build_object(
+    'enrolled', true,
+    'role', jsonb_build_object('id', v_role.id, 'state', v_role.state, 'applied_at', v_role.applied_at,
+                               'approved_at', v_role.approved_at, 'suspended_reason', v_role.suspended_reason,
+                               'end_reason', v_role.end_reason),
+    'plan_id', v_plan,
+    'plan_name', (select cp.name from public.commission_plans cp where cp.id = rme.v_plan),
+    'tiers', coalesce(v_tiers, '[]'::jsonb),
+    'rate', public.commission_rate_on(v_plan, v_value),
+    'value_12m', v_value,
+    'next_from', (v_next ->> 'from')::numeric,
+    'next_rate', (v_next ->> 'rate')::numeric,
+    'earned_open', (select coalesce(sum(l.gross), 0) from public.settlement_lines l
+                     where l.partner_id = rme.v_me and l.source = 'reseller_commission' and l.statement_id is null),
+    'payable_next', (select coalesce(sum(l.net), 0) from public.settlement_lines l
+                      where l.partner_id = rme.v_me and l.source = 'reseller_commission' and l.statement_id is null),
+    'clawed_12m', (select coalesce(sum(l.refunds), 0) from public.settlement_lines l
+                    where l.partner_id = rme.v_me and l.source = 'reseller_commission'
+                      and l.occurred_on > (current_date - interval '12 months')::date),
+    'wholesale_period', (select coalesce(sum(c.gross), 0) from public.partner_charge c
+                          where c.partner_id = rme.v_me and c.period_start <= current_date
+                            and c.period_end >= date_trunc('month', current_date)::date),
+    'steps', (select coalesce(jsonb_agg(jsonb_build_object('step_key', s.step_key, 'name', s.name, 'owner', s.owner,
+                                         'status', s.status, 'note', s.note, 'purpose', s.purpose,
+                                         'documents', (select coalesce(jsonb_agg(jsonb_build_object(
+                                                         'doc_key', d.doc_key, 'label', d.label, 'required', d.required,
+                                                         'file_name', d.file_name, 'uploaded_at', d.uploaded_at)
+                                                         order by d.doc_key), '[]'::jsonb)
+                                                         from public.partner_role_documents d where d.step_id = s.id))
+                                       order by s.sort_order), '[]'::jsonb)
+                from public.partner_role_steps s where s.role_id = v_role.id));
+  return v_out;
+end rme $$;
+
+revoke all on function public.reseller_me() from public, anon;
+grant execute on function public.reseller_me() to authenticated;
+
+create or replace function public.reseller_my_customers()
+returns table (customer_key text, label text, kind text, basis text, since date, ends_on date, state text, holder text)
+language plpgsql stable security definer set search_path = public as $$
+<<rmc>>
+declare
+  v_me text := public.current_partner_id();
+begin
+  if public.current_persona() is distinct from 'partner' or v_me is null
+     or not exists (select 1 from public.partner_roles r where r.partner_id = rmc.v_me and r.role = 'reseller') then
+    raise exception using errcode = '42501', message = 'Only a reseller reads its customers.';
+  end if;
+  return query
+    select public.reseller_customer_key(v_me, c.customer_kind, c.customer_ref),
+           public.reseller_customer_label(v_me, c.customer_kind, c.customer_ref),
+           c.customer_kind, c.basis, c.starts_on, c.ends_on,
+           case when c.ended_reason is not null then 'ended'
+                when c.ends_on < current_date then 'lapsed' else 'assigned' end,
+           null::text
+      from public.reseller_customers c
+     where c.reseller_id = v_me
+    union all
+    select public.reseller_customer_key(v_me, r.customer_kind, r.customer_ref),
+           public.reseller_customer_label(v_me, r.customer_kind, r.customer_ref),
+           r.customer_kind, 'link', r.first_seen_at::date, r.expires_at::date,
+           case when r.state = 'open' and r.expires_at <= now() then 'expired' else r.state end,
+           case when r.state = 'conflict' then 'Another reseller' end
+      from public.reseller_referrals r
+     where r.reseller_id = v_me and r.state in ('open', 'conflict', 'expired');
+end rmc $$;
+
+revoke all on function public.reseller_my_customers() from public, anon;
+grant execute on function public.reseller_my_customers() to authenticated;
+
+/* One reseller's sales, or every reseller's for the operator (p_all). */
+create or replace function public.reseller_sales_rows(p_reseller text)
+returns table (order_ref text, sale_on date, reseller_id text, reseller text, customer text, product text,
+               category_id text, sale_value numeric, rate numeric, commission numeric, clawed_back numeric,
+               state text, month_no integer, capped boolean, basis text)
+language sql stable security definer set search_path = public as $$
+  select c.order_ref, c.sale_on, c.reseller_id, public.reseller_name(c.reseller_id),
+         public.reseller_customer_label(c.reseller_id, c.customer_kind, c.customer_ref),
+         l.product_name, c.category_id, c.sale_value, c.rate, c.amount, c.clawed,
+         case when l.statement_id is null then 'not_yet_payable'
+              when s.status = 'paid' then 'paid' else 'on_statement' end,
+         c.month_no, c.capped, c.basis
+    from public.reseller_commission_lines c
+    join public.settlement_lines l on l.id = c.line_id
+    left join public.settlement_statements s on s.id = l.statement_id
+   where p_reseller is null or c.reseller_id = p_reseller
+   order by c.sale_on desc, c.order_ref
+$$;
+
+revoke all on function public.reseller_sales_rows(text) from public, anon, authenticated;
+
+create or replace function public.reseller_my_sales()
+returns table (order_ref text, sale_on date, customer text, product text, category_id text, sale_value numeric,
+               rate numeric, commission numeric, clawed_back numeric, state text, month_no integer, capped boolean)
+language plpgsql stable security definer set search_path = public as $$
+<<rms>>
+declare
+  v_me text := public.current_partner_id();
+begin
+  if public.current_persona() is distinct from 'partner' or v_me is null
+     or not exists (select 1 from public.partner_roles r where r.partner_id = rms.v_me and r.role = 'reseller') then
+    raise exception using errcode = '42501', message = 'Only a reseller reads its sales.';
+  end if;
+  return query
+    select x.order_ref, x.sale_on, x.customer, x.product, x.category_id, x.sale_value, x.rate, x.commission,
+           x.clawed_back, x.state, x.month_no, x.capped
+      from public.reseller_sales_rows(v_me) x;
+end rms $$;
+
+revoke all on function public.reseller_my_sales() from public, anon;
+grant execute on function public.reseller_my_sales() to authenticated;
+
+create or replace function public.reseller_my_disputes()
+returns table (id text, customer text, order_refs text[], reason text, state text, raised_at timestamptz,
+               decided_at timestamptz, decision_note text, as_claimant boolean)
+language plpgsql stable security definer set search_path = public as $$
+<<rmd>>
+declare
+  v_me text := public.current_partner_id();
+begin
+  if public.current_persona() is distinct from 'partner' or v_me is null then
+    raise exception using errcode = '42501', message = 'Only a reseller reads its disputes.';
+  end if;
+  return query
+    select d.id, public.reseller_customer_label(v_me, d.customer_kind, d.customer_ref), d.order_refs, d.reason,
+           d.state, d.raised_at, d.decided_at, d.decision_note, d.claimant_id = v_me
+      from public.reseller_attribution_disputes d
+     where d.claimant_id = v_me or d.holder_id = v_me
+     order by d.raised_at desc;
+end rmd $$;
+
+revoke all on function public.reseller_my_disputes() from public, anon;
+grant execute on function public.reseller_my_disputes() to authenticated;
+
+/* The operator's programme: each reseller, its plan, customers, 12-month
+   value and what is payable. */
+create or replace function public.reseller_programme()
+returns table (role_id text, partner_id text, partner text, state text, plan_id text, customers bigint,
+               value_12m numeric, payable numeric, applied_at timestamptz, approved_at timestamptz,
+               steps_open bigint)
+language plpgsql stable security definer set search_path = public as $$
+<<rpg>>
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception using errcode = '42501', message = 'Only the marketplace reads the reseller programme.';
+  end if;
+  return query
+    select r.id, r.partner_id, public.reseller_name(r.partner_id), r.state,
+           public.reseller_plan_on(r.partner_id, null, current_date),
+           (select count(*) from public.reseller_customers c
+             where c.reseller_id = r.partner_id and c.ended_reason is null and c.ends_on >= current_date),
+           public.reseller_trailing_value(r.partner_id, current_date),
+           (select coalesce(sum(l.net), 0) from public.settlement_lines l
+             where l.partner_id = r.partner_id and l.source = 'reseller_commission' and l.statement_id is null),
+           r.applied_at, r.approved_at,
+           (select count(*) from public.partner_role_steps s where s.role_id = r.id and s.status not in ('cleared', 'waived'))
+      from public.partner_roles r
+     where r.role = 'reseller'
+     order by public.reseller_name(r.partner_id);
+end rpg $$;
+
+revoke all on function public.reseller_programme() from public, anon;
+grant execute on function public.reseller_programme() to authenticated;
+
+create or replace function public.operator_reseller_customers()
+returns table (id text, reseller_id text, reseller text, customer text, customer_kind text, account_id text,
+               basis text, starts_on date, ends_on date, state text, note text)
+language plpgsql stable security definer set search_path = public as $$
+<<orc>>
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception using errcode = '42501', message = 'Only the marketplace reads every reseller''s customers.';
+  end if;
+  return query
+    select c.id, c.reseller_id, public.reseller_name(c.reseller_id),
+           public.reseller_customer_label(c.reseller_id, c.customer_kind, c.customer_ref),
+           c.customer_kind, case when c.customer_kind = 'business' then c.customer_ref end,
+           c.basis, c.starts_on, c.ends_on,
+           case when c.ended_reason is not null then 'ended'
+                when c.ends_on < current_date then 'lapsed' else 'active' end,
+           coalesce(c.ended_reason, c.note)
+      from public.reseller_customers c
+     order by (c.ended_reason is null) desc, c.starts_on desc;
+end orc $$;
+
+revoke all on function public.operator_reseller_customers() from public, anon;
+grant execute on function public.operator_reseller_customers() to authenticated;
+
+create or replace function public.operator_reseller_disputes()
+returns table (id text, claimant_id text, claimant text, holder_id text, holder text, customer text,
+               order_refs text[], reason text, evidence_note text, state text, raised_at timestamptz,
+               decided_at timestamptz, decision_note text, history jsonb)
+language plpgsql stable security definer set search_path = public as $$
+<<ord>>
+begin
+  if public.current_persona() is distinct from 'operator' then
+    raise exception using errcode = '42501', message = 'Only the marketplace reads the dispute queue.';
+  end if;
+  return query
+    select d.id, d.claimant_id, public.reseller_name(d.claimant_id), d.holder_id, public.reseller_name(d.holder_id),
+           public.reseller_customer_label(d.claimant_id, d.customer_kind, d.customer_ref),
+           d.order_refs, d.reason, d.evidence_note, d.state, d.raised_at, d.decided_at, d.decision_note,
+           jsonb_build_object(
+             'referrals', (select coalesce(jsonb_agg(jsonb_build_object('reseller', public.reseller_name(r.reseller_id),
+                                    'state', r.state, 'first_seen', r.first_seen_at, 'expires', r.expires_at)
+                                    order by r.first_seen_at), '[]'::jsonb)
+                             from public.reseller_referrals r
+                            where r.customer_kind = d.customer_kind and r.customer_ref = d.customer_ref),
+             'assignments', (select coalesce(jsonb_agg(jsonb_build_object('reseller', public.reseller_name(c.reseller_id),
+                                    'basis', c.basis, 'starts_on', c.starts_on, 'ends_on', c.ends_on,
+                                    'ended', c.ended_reason) order by c.starts_on), '[]'::jsonb)
+                               from public.reseller_customers c
+                              where c.customer_kind = d.customer_kind and c.customer_ref = d.customer_ref))
+      from public.reseller_attribution_disputes d
+     order by (d.state = 'open') desc, d.raised_at desc;
+end ord $$;
+
+revoke all on function public.operator_reseller_disputes() from public, anon;
+grant execute on function public.operator_reseller_disputes() to authenticated;
+
+/* A business reads its own active assignment, and nothing else. */
+create or replace function public.account_reseller()
+returns table (reseller text, since date, ends_on date, basis text)
+language plpgsql stable security definer set search_path = public as $$
+<<acr2>>
+declare
+  v_acc text := public.current_account_id();
+begin
+  if public.current_persona() is distinct from 'enterprise' or v_acc is null then
+    raise exception using errcode = '42501', message = 'Only a business reads its own reseller.';
+  end if;
+  return query
+    select public.reseller_name(c.reseller_id), c.starts_on, c.ends_on, c.basis
+      from public.reseller_customers c
+     where c.customer_kind = 'business' and c.customer_ref = v_acc and c.ended_reason is null
+       and c.ends_on >= current_date
+     order by c.starts_on limit 1;
+end acr2 $$;
+
+revoke all on function public.account_reseller() from public, anon;
+grant execute on function public.account_reseller() to authenticated;
+
+/* The channel of orders a caller may already see: the operator any, a
+   seller an order with its items on it (or one it resold), a business its
+   own account's. */
+create or replace function public.order_channels(p_refs text[])
+returns table (order_ref text, channel text, reseller text)
+language plpgsql stable security definer set search_path = public as $$
+<<och>>
+declare
+  v_persona text := public.current_persona();
+  v_me      text := public.current_partner_id();
+  v_acc     text := public.current_account_id();
+begin
+  if v_persona is null or v_persona not in ('operator', 'partner', 'enterprise') then
+    raise exception using errcode = '42501', message = 'Only the marketplace, a seller or a business reads an order''s channel.';
+  end if;
+  return query
+    select o.order_ref, o.channel, case when o.reseller_id is not null then public.reseller_name(o.reseller_id) end
+      from public.orders o
+     where o.order_ref = any (coalesce(p_refs, '{}'::text[]))
+       and (v_persona = 'operator'
+            or (v_persona = 'enterprise' and o.account_id = v_acc)
+            or (v_persona = 'partner' and (o.reseller_id = v_me
+                 or exists (select 1 from public.order_items i join public.products p on p.id = i.product_id
+                             where i.order_id = o.id and p.partner_id = v_me))));
+end och $$;
+
+revoke all on function public.order_channels(text[]) from public, anon;
+grant execute on function public.order_channels(text[]) to authenticated;
+
+/* ===================================================== 21. the report === */
+
+/* Channel sales (spec 28): the operator reads every reseller, a reseller its
+   own. The Sales tab's columns, in USD. */
+drop function if exists public.report_channel_sales(jsonb);
+create function public.report_channel_sales(filters jsonb default '{}'::jsonb)
+returns table (order_ref text, sale_on date, reseller_id text, reseller text, customer text, product text,
+               category_id text, currency text, sale_value numeric, rate numeric, commission numeric,
+               clawed_back numeric, state text)
+language plpgsql stable security definer set search_path = public as $$
+#variable_conflict use_column
+<<rcs>>
+declare
+  v_from     date;
+  v_to       date;
+  v_persona  text := public.current_persona();
+  v_only     text;
+  v_seller   text := public.report_filter(filters, 'seller');
+  v_category text := public.report_filter(filters, 'category');
+begin
+  if v_persona = 'operator' then
+    v_only := v_seller;
+  elsif v_persona = 'partner' and public.current_partner_id() is not null then
+    v_only := public.current_partner_id();
+  else
+    raise exception using errcode = '42501', message = 'Only the marketplace or a reseller reads channel sales.';
+  end if;
+  select g.r_from, g.r_to into v_from, v_to from public.report_range(filters) g;
+  return query
+    select x.order_ref, x.sale_on, x.reseller_id, x.reseller, x.customer, x.product, x.category_id, 'USD'::text,
+           x.sale_value, x.rate, x.commission, x.clawed_back, x.state
+      from public.reseller_sales_rows(v_only) x
+     where x.sale_on between v_from and v_to
+       and (v_category is null or x.category_id = v_category)
+       and (v_only is not null or v_persona = 'operator');
+end rcs $$;
+
+revoke all on function public.report_channel_sales(jsonb) from public, anon;
+grant execute on function public.report_channel_sales(jsonb) to authenticated;
+
+/* `report_totals`, copied from 20261219100000 (spec 32, its latest
+   definition). Changed only: `channel_sales` joins the list of reports it
+   may total. */
+create or replace function public.report_totals(p_report text, filters jsonb, p_spec jsonb)
+returns table (id text, currency text, total numeric)
+language plpgsql stable security invoker set search_path = public as $$
+#variable_conflict use_column
+<<rt>>
+declare
+  v_item  jsonb;
+  v_id    text;
+  v_key   text;
+  v_cur   text;
+  v_ex    text;
+  v_only  text;
+  v_exv   text[];
+  v_onv   text[];
+  v_part  text;
+  v_parts text[] := array[]::text[];
+  v_name  constant text := '^[a-z][a-z0-9_]{0,62}$';
+begin
+  if p_report is null or not (p_report = any (array['revenue_by_market', 'commission_by_seller', 'settlements',
+                                                    'receivables_ageing', 'refunds_disputes', 'einvoice_clearance',
+                                                    'orders_by_status', 'ticket_sla', 'onboarding_funnel', 'risk',
+                                                    'sales_by_category', 'fulfilment_times',
+                                                    'spend_against_budget', 'requisition_approvals', 'usage', 'channel_sales'])) then
+    raise exception using errcode = '22023', message = format('There is no report %s to total.', coalesce(p_report, 'null'));
+  end if;
+  if jsonb_typeof(coalesce(p_spec, 'null'::jsonb)) is distinct from 'array' then
+    raise exception using errcode = '22023', message = 'The totals asked for are not a list.';
+  end if;
+  if jsonb_array_length(p_spec) > 20 then
+    raise exception using errcode = '22023', message = 'At most 20 totals can be asked for at once.';
+  end if;
+  for v_item in select e.value from jsonb_array_elements(p_spec) e loop
+    v_id   := v_item ->> 'id';
+    v_key  := v_item ->> 'key';
+    v_cur  := nullif(v_item ->> 'currency_key', '');
+    v_ex   := v_item #>> '{exclude,key}';
+    v_only := v_item #>> '{only,key}';
+    if v_id is null or v_key is null or v_key !~ v_name
+       or (v_cur is not null and v_cur !~ v_name)
+       or (v_ex is not null and v_ex !~ v_name)
+       or (v_only is not null and v_only !~ v_name) then
+      raise exception using errcode = '22023', message = format('A total asked for is not well formed: %s', v_item);
+    end if;
+    v_exv := array(select jsonb_array_elements_text(coalesce(v_item #> '{exclude,values}', '[]'::jsonb)));
+    v_onv := array(select jsonb_array_elements_text(coalesce(v_item #> '{only,values}', '[]'::jsonb)));
+    v_part := format('(select %L::text, %s, sum(t.%I)::numeric from t where true',
+                     v_id, coalesce(format('t.%I::text', v_cur), 'null::text'), v_key);
+    if v_ex is not null then v_part := v_part || format(' and coalesce(t.%I::text, '''') <> all (%L::text[])', v_ex, v_exv); end if;
+    if v_only is not null then v_part := v_part || format(' and t.%I::text = any (%L::text[])', v_only, v_onv); end if;
+    if v_cur is not null then v_part := v_part || ' group by 2'; end if;
+    v_parts := v_parts || (v_part || ')');
+  end loop;
+  if cardinality(v_parts) = 0 then
+    return;
+  end if;
+  return query execute
+    format('with t as materialized (select * from public.%I($1)) ', 'report_' || p_report)
+    || array_to_string(v_parts, ' union all ')
+    using filters;
+end rt $$;
+
+revoke all on function public.report_totals(text, jsonb, jsonb) from public, anon;
+grant execute on function public.report_totals(text, jsonb, jsonb) to authenticated;
+
+/* `report_revenue_by_market`, copied from 20261215200000 (its latest definition). Changed only: reseller
+   commission lines (spec 35) are left out, so sales are the sellers' sales;
+   channel commission is reported by report_channel_sales. */
+create or replace function public.report_revenue_by_market(filters jsonb default '{}'::jsonb)
+returns table (month date, market text, currency text, lines bigint,
+               gross numeric, tax numeric, net_sales numeric,
+               commission numeric, fees numeric, refunds numeric, net numeric)
+language plpgsql stable security invoker set search_path = public as $$
+#variable_conflict use_column
+<<rv>>
+declare
+  v_from     date;
+  v_to       date;
+  v_market   text := public.report_filter(filters, 'market');
+  v_currency text := public.report_filter(filters, 'currency');
+  v_seller   text := public.report_filter(filters, 'seller');
+  v_category text := public.report_filter(filters, 'category');
+begin
+  select g.r_from, g.r_to into v_from, v_to from public.report_range(filters) g;
+  return query
+    select date_trunc('month', l.occurred_on)::date,
+           coalesce(od.market, p.market),
+           s.currency,
+           count(*)::bigint,
+           sum(l.gross), sum(l.tax), sum(l.gross - l.tax),
+           sum(l.commission), sum(l.fees), sum(l.refunds), sum(l.net)
+      from public.settlement_lines l
+      join public.settlement_statements s on s.id = l.statement_id
+      left join public.partners p on p.id = l.partner_id
+      left join public.orders od on od.order_ref = l.order_ref
+     where l.occurred_on between v_from and v_to
+       and l.source is distinct from 'reseller_commission'
+       and (v_currency is null or s.currency = v_currency)
+       and (v_seller is null or l.partner_id = v_seller)
+       and (v_category is null or l.category_id = v_category)
+       and (v_market is null or coalesce(od.market, p.market) = v_market)
+     group by 1, 2, 3
+     order by 1, 2, 3;
+end rv $$;
+
+revoke all on function public.report_revenue_by_market(jsonb) from public, anon;
+grant execute on function public.report_revenue_by_market(jsonb) to authenticated;
+
+/* `report_commission_by_seller`, copied from 20261215200000 (its latest definition). Changed only: reseller
+   commission lines (spec 35) are left out, so sales are the sellers' sales;
+   channel commission is reported by report_channel_sales. */
+create or replace function public.report_commission_by_seller(filters jsonb default '{}'::jsonb)
+returns table (seller_id text, seller text, category_id text, category text, currency text,
+               lines bigint, gross numeric, tax numeric, commission numeric, effective_rate numeric,
+               plan_id text, plan text, plan_rate numeric)
+language plpgsql stable security invoker set search_path = public as $$
+#variable_conflict use_column
+<<cs>>
+declare
+  v_from     date;
+  v_to       date;
+  v_market   text := public.report_filter(filters, 'market');
+  v_currency text := public.report_filter(filters, 'currency');
+  v_seller   text := public.report_filter(filters, 'seller');
+  v_category text := public.report_filter(filters, 'category');
+begin
+  select g.r_from, g.r_to into v_from, v_to from public.report_range(filters) g;
+  return query
+    select x.partner_id, max(x.pname), x.category_id, max(x.cname), x.cur,
+           count(*)::bigint, sum(x.gross), sum(x.tax), sum(x.commission),
+           round(100 * sum(x.commission) / nullif(sum(x.gross), 0), 2),
+           x.plan_id, max(cp.name), max(cp.base_rate)
+      from (
+        select l.partner_id, l.category_id, l.gross, l.tax, l.commission,
+               p.name as pname, c.name as cname, s.currency as cur,
+               public.category_plan_for(l.partner_id, l.category_id, l.occurred_on) as plan_id
+          from public.settlement_lines l
+          join public.settlement_statements s on s.id = l.statement_id
+          left join public.partners p on p.id = l.partner_id
+          left join public.categories c on c.id = l.category_id
+         where l.occurred_on between v_from and v_to
+           and l.source is distinct from 'reseller_commission'
+       and l.source is distinct from 'reseller_commission'
+           and l.partner_id is not null
+           and (v_currency is null or s.currency = v_currency)
+           and (v_seller is null or l.partner_id = v_seller)
+           and (v_category is null or l.category_id = v_category)
+           and (v_market is null or p.market = v_market)
+      ) x
+      left join public.commission_plans cp on cp.id = x.plan_id
+     group by x.partner_id, x.category_id, x.cur, x.plan_id
+     order by sum(x.commission) desc, x.partner_id, x.category_id, x.cur, x.plan_id;
+end cs $$;
+
+revoke all on function public.report_commission_by_seller(jsonb) from public, anon;
+grant execute on function public.report_commission_by_seller(jsonb) to authenticated;
+
+/* `report_sales_by_category`, copied from 20261216200000 (its latest definition). Changed only: reseller
+   commission lines (spec 35) are left out, so sales are the sellers' sales;
+   channel commission is reported by report_channel_sales. */
+create or replace function public.report_sales_by_category(filters jsonb default '{}'::jsonb)
+returns table (month date, category_id text, category text, currency text, lines bigint,
+               gross numeric, tax numeric, net_sales numeric, commission numeric, effective_rate numeric)
+language plpgsql stable security invoker set search_path = public as $$
+#variable_conflict use_column
+<<sc>>
+declare
+  v_from     date;
+  v_to       date;
+  v_currency text := public.report_filter(filters, 'currency');
+  v_category text := public.report_filter(filters, 'category');
+begin
+  select g.r_from, g.r_to into v_from, v_to from public.report_range(filters) g;
+  return query
+    select date_trunc('month', l.occurred_on)::date, l.category_id, max(c.name), s.currency,
+           count(*)::bigint, sum(l.gross), sum(l.tax), sum(l.gross - l.tax), sum(l.commission),
+           round(100 * sum(l.commission) / nullif(sum(l.gross), 0), 2)
+      from public.settlement_lines l
+      join public.settlement_statements s on s.id = l.statement_id
+      left join public.categories c on c.id = l.category_id
+     where l.occurred_on between v_from and v_to
+       and l.source is distinct from 'reseller_commission'
+       and (v_currency is null or s.currency = v_currency)
+       and (v_category is null or l.category_id = v_category)
+     group by 1, l.category_id, s.currency
+     order by 1, l.category_id, s.currency;
+end sc $$;
+
+revoke all on function public.report_sales_by_category(jsonb) from public, anon;
+grant execute on function public.report_sales_by_category(jsonb) to authenticated;
+
