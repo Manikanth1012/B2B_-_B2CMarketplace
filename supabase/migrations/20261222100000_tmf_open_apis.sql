@@ -172,6 +172,10 @@ begin
   perform public.pii_build_view('api_applications');
 end protect $$;
 
+/* pii_build_view grants the untagged columns to anon too; nobody signed out
+   reads an application. Revoking at table level revokes the column grants. */
+revoke select on public.api_applications from anon;
+
 /* ============================================================== tokens === */
 
 /* Opaque tokens: only the sha256 of each is kept. Nobody but the service role
