@@ -43,7 +43,7 @@ const integrations = (over: Record<string, unknown> = {}) => ({
   versions: [], listeners: { available: true, listeners: [hub], outbox: [] }, ...over,
 })
 
-function seed(book = lead, data: unknown = integrations(), answers = true) {
+function seed(book: object = lead, data: unknown = integrations(), answers = true) {
   h.account.mockResolvedValue(book)
   h.load.mockResolvedValue(data)
   h.deployed.mockResolvedValue({ base: answers ? 'https://ref.supabase.co/functions/v1/tmf-api' : null, answers })
