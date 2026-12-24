@@ -70,6 +70,9 @@ describe('buyer protection, as a migration', () => {
     expect(after).toContain('v_comm := round((v_gross - v_rel) * v_crate / 100, 2);')
     expect(after).toContain('v_fees := least(v_fee_left, greatest(v_gross - v_rel - v_comm, 0));')
     expect(after).toContain('commission_relief = case when wi.v_hold is null then wi.v_rel else 0 end')
+    // Relief rounded per refund, as apply_refund_to_settlement applies them (R1).
+    expect(after).toContain('sum(round(coalesce(r.refunded, r.amount) / wi.v_fx, 2))')
+    expect(code).toContain("'ord-zzs33-20'")
     // A scope refunded in full under protection is never written again (I1).
     expect(after).toMatch(/continue when exists \(select 1 from public\.order_protection pr[\s\S]{0,200}pr\.state = 'refunded'\);/)
   })

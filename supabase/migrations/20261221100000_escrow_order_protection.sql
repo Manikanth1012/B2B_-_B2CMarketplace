@@ -1204,16 +1204,18 @@ begin
         /* Spec 33: a refund decided under protection on this product is
            relief from commission, on the line the refund is applied to
            (apply_refund_to_settlement takes a product's first line), at most
-           its gross. */
+           its gross. Each refund converted and rounded on its own, as
+           apply_refund_to_settlement applies it, so relief and refunds agree
+           to the cent. */
         v_prf := 0;
         if v_it.line_id = (select min(s.line_id) from s15_scope s
                             where s.seller = v_seller and s.product_id = v_it.product_id) then
-          select coalesce(sum(coalesce(r.refunded, r.amount)), 0) into v_prf
+          select coalesce(sum(round(coalesce(r.refunded, r.amount) / wi.v_fx, 2)), 0) into v_prf
             from public.refunds r
            where r.protection_id is not null and r.order_ref = v_o.order_ref and r.partner_id = v_seller
              and r.product_id = v_it.product_id and r.state in ('approved', 'partial', 'refunded');
         end if;
-        v_rel := least(round(v_prf / v_fx, 2), v_gross);
+        v_rel := least(v_prf, v_gross);
         v_comm := round((v_gross - v_rel) * v_crate / 100, 2);
         /* Never more than the line can bear (what the seller keeps); the rest
            goes to the next line. */
@@ -2293,6 +2295,7 @@ declare
   v_item    uuid;
   v_rf      numeric;
   v_fx      numeric;
+  v_amt     numeric;
   v_days    integer;
 begin
   if not public.is_scheduler() then
@@ -2884,6 +2887,48 @@ begin
     if v_res ->> 'outcome' is distinct from 'refunded'
        or (select pr.state from public.order_protection pr where pr.id = v_prt4) <> 'refunded' or v_n <> 0 then
       raise exception 'a part refund of everything was not a refund in full (%; % lines)', v_res, v_n;
+    end if;
+
+    /* ---- 12d. two refunds on one product: relief rounded per refund, as
+             the refunds are applied, so the line never pays out less than
+             nothing ---- */
+    if v_fx = 1 then
+      raise notice 'SPEC 33 SELF-CHECK: % is in USD, so rounding cannot differ and 12d was skipped.', v_mkt;
+    else
+      v_amt := null;
+      for v_k in 1 .. 5000 loop
+        v_rf := v_k / 100.0;
+        if round(v_rf / v_fx, 2) * 2 <> round(v_rf * 2 / v_fx, 2) then
+          v_amt := v_rf;
+          exit;
+        end if;
+      end loop;
+      if v_amt is null then
+        raise notice 'SPEC 33 SELF-CHECK: no amount up to 50.00 rounds differently at %, so 12d was skipped.', v_fx;
+      else
+        v_o := pg_temp.s33_order('ORD-ZZS33-20', v_mkt, v_cur, v_u, null, 'card',
+                 jsonb_build_array(jsonb_build_object('product', v_ship.id, 'qty', 1, 'price', 100),
+                                   jsonb_build_object('product', v_ship.id, 'qty', 1, 'price', 100)));
+        update public.order_part pt set state = 'delivered', delivered_on = current_date where pt.order_id = v_o;
+        select pr.id, pr.part_id into v_prt4, v_part from public.order_protection pr where pr.order_id = v_o;
+        perform set_config('request.jwt.claims', json_build_object('sub', v_u, 'role', 'authenticated')::text, true);
+        v_res := public.raise_protection_dispute(v_prt4, 'faulty', 'Both units arrived scratched along the side');
+        perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+        v_res := public.decide_protection_dispute(v_prt4, 'partial',
+                   (select jsonb_agg(jsonb_build_object('item', i.id, 'amount', v_amt))
+                      from public.order_items i where i.order_id = v_o),
+                   'A little back on each unit.');
+        perform set_config('request.jwt.claims', null, true);
+        select l.* into v_line from public.settlement_lines l
+         where l.part_id = v_part and l.commission_relief > 0 order by l.id limit 1;
+        if v_line.id is null then
+          raise notice 'SPEC 33 SELF-CHECK: the twice-refunded line stayed held or took no refund on live data, so 12d was skipped.';
+        elsif v_line.commission_relief <> v_line.refunds or v_line.refunds <> round(v_amt / v_fx, 2) * 2
+              or v_line.net < 0 or public.settlement_line_unbalanced(v_line.id) is not null then
+          raise exception 'two refunds of % on one product left relief %, refunds %, net % (%)', v_amt,
+            v_line.commission_relief, v_line.refunds, v_line.net, public.settlement_line_unbalanced(v_line.id);
+        end if;
+      end if;
     end if;
 
     /* ---- 13. decide: send again ---- */
