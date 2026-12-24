@@ -4216,3 +4216,164 @@ end sc $$;
 revoke all on function public.report_sales_by_category(jsonb) from public, anon;
 grant execute on function public.report_sales_by_category(jsonb) to authenticated;
 
+
+/* ======================================================= 22. the seed === */
+
+/* Beacon Reseller Co enrolled (seeded, active) on CP-CHAN-STD for every
+   category, accepted on its behalf, with two links. No customer is assigned
+   and no order attributed. */
+do $$
+<<bcn>>
+declare
+  v_by   text := 'Seeded by 20261223100000 (spec 35)';
+  v_note text := 'Carried over from the reseller agreement on file (demo)';
+  v_role text := 'ROLE-PTR-1009-RESELLER';
+  v_mkt  text;
+begin
+  if not exists (select 1 from public.partners pt where pt.id = 'PTR-1009') then
+    raise notice 'SPEC 35: Beacon Reseller Co (PTR-1009) is not on file, so nobody was enrolled.';
+    return;
+  end if;
+  if not exists (select 1 from public.commission_plans cp where cp.id = 'CP-CHAN-STD' and cp.kind = 'payout') then
+    raise exception 'CP-CHAN-STD is not a payout plan on file, so Beacon cannot be enrolled on it';
+  end if;
+  select pt.market into v_mkt from public.partners pt where pt.id = 'PTR-1009';
+  insert into public.partner_roles
+    (id, partner_id, role, state, requirement_version_id, applied_at, applied_by, approved_at, approved_by, seeded)
+  values (v_role, 'PTR-1009', 'reseller', 'active', public.resolve_requirement_version('reseller', v_mkt),
+          now(), bcn.v_by, now(), bcn.v_by, true)
+  on conflict (partner_id, role) do nothing;
+  select r.id into v_role from public.partner_roles r where r.partner_id = 'PTR-1009' and r.role = 'reseller';
+  perform public.partner_role_copy_steps(v_role);
+  update public.partner_role_steps s
+     set status = 'cleared', decided_at = now(), decided_name = bcn.v_by, note = bcn.v_note
+   where s.role_id = bcn.v_role and s.status = 'pending'
+     and exists (select 1 from public.partner_roles r where r.id = bcn.v_role and r.seeded);
+
+  insert into public.reseller_category_plans
+    (id, reseller_id, category_id, plan_id, state, proposed_by, proposed_at, accepted_by, accepted_at,
+     accepted_on_behalf, accept_note, effective_from, note, seeded)
+  select 'RCP-PTR-1009-ALL-SEED', 'PTR-1009', null, 'CP-CHAN-STD', 'accepted', bcn.v_by, now(), bcn.v_by, now(),
+         true, bcn.v_note, current_date, bcn.v_note, true
+   where not exists (select 1 from public.reseller_category_plans q
+                      where q.reseller_id = 'PTR-1009' and q.category_id is null and q.state = 'accepted')
+  on conflict (id) do nothing;
+
+  insert into public.reseller_links (id, reseller_id, code, label, target, target_id, created_by)
+  values ('RL-BEACON-KE', 'PTR-1009', 'BEACON-KE', 'Kenya storefront', 'home', null, bcn.v_by)
+  on conflict do nothing;
+  insert into public.reseller_links (id, reseller_id, code, label, target, target_id, created_by)
+  select 'RL-BEACON-IOT', 'PTR-1009', 'BEACON-IOT', 'IoT connectivity',
+         case when exists (select 1 from public.categories c where c.id = 'iot') then 'category' else 'home' end,
+         case when exists (select 1 from public.categories c where c.id = 'iot') then 'iot' end, bcn.v_by
+  on conflict do nothing;
+
+  if not exists (select 1 from public.partner_settlement_terms t where t.partner_id = 'PTR-1009') then
+    raise notice 'SPEC 35: Beacon Reseller Co has no settlement terms, so its commission would be a fault until terms are agreed.';
+  end if;
+end bcn $$;
+
+/* ============================================ 23. the channel signal === */
+
+update public.risk_signals s
+   set available = true, hint = 'direct, reseller',
+       meaning = 'The channel the order came through: direct, or reseller when a reseller brought the customer (spec 35).'
+ where s.id = 'channel';
+
+/* ================================================== 24. help articles === */
+
+do $$
+<<kb>>
+declare
+  v_id   text;
+  n      int;
+  v_para jsonb;
+begin
+  if to_regclass('public.kb_articles') is null then
+    raise notice 'SPEC 35: no kb_articles table, so the reseller help articles were not added.';
+    return;
+  end if;
+  if not exists (select 1 from public.kb_articles where view = 'pt-reseller') then
+    select coalesce(max(substring(id from '^KB-P(\d+)$')::int), 0) + 1 into n
+      from public.kb_articles where id ~ '^KB-P\d+$';
+    v_id := 'KB-P' || lpad(n::text, 2, '0');
+    insert into public.kb_articles
+      (id, persona, kind, title, mins, updated, view, roles, tags, summary,
+       body, status, sort_order, personas, audience_note, audience_ids)
+    values (
+      v_id, 'partner', 'howto', 'The reseller programme', 5, to_char(current_date, 'DD Mon YYYY'), 'pt-reseller',
+      array['PR-OWNER'], array['reseller', 'commission', 'referral', 'settlement'],
+      'Bring customers to the marketplace, and be paid a commission on what they buy.',
+      jsonb_build_array(
+        jsonb_build_object('kind', 'prose', 'heading', 'Joining',
+          'text', 'Any live partner can join from Trade › Reseller programme. You file the signed reseller agreement and the customer data undertaking, accept an all-categories reseller plan, and the marketplace reviews how you will promote it. Once active, you make referral links.'),
+        jsonb_build_object('kind', 'prose', 'heading', 'Who is yours',
+          'text', 'A customer who signs in after following your link is referred to you for 30 days. Their first order makes them your customer for 12 months, and every order after moves that on. The marketplace can also assign a business you brought offline. The first reseller to bring a customer keeps them; a later code is recorded as a conflict, which you can dispute within 60 days.'),
+        jsonb_build_object('kind', 'prose', 'heading', 'What you earn',
+          'text', 'Your plan''s rate, at your 12-month attributed sales, on the sale value without tax, fixed when the line is written. It is written once the sale is payable to its seller, and never more than the marketplace earned on it. Subscriptions earn for the plan''s recurring months. A refund within 180 days claws back the same share. Your commission is paid with your settlement, on the same statement as your own sales; it never changes the customer''s price or the seller''s money. You see a shopper only as a code, never by name.')
+      ),
+      'published', n, array['partner'], '', array[]::text[]);
+  end if;
+  if not exists (select 1 from public.kb_articles where view = 'op-reseller') then
+    select coalesce(max(substring(id from '^KB-O(\d+)$')::int), 0) + 1 into n
+      from public.kb_articles where id ~ '^KB-O\d+$';
+    v_id := 'KB-O' || lpad(n::text, 2, '0');
+    insert into public.kb_articles
+      (id, persona, kind, title, mins, updated, view, roles, tags, summary,
+       body, status, sort_order, personas, audience_note, audience_ids)
+    values (
+      v_id, 'operator', 'howto', 'Running the reseller programme', 5, to_char(current_date, 'DD Mon YYYY'), 'op-reseller',
+      array['OR-ADMIN', 'OR-FIN', 'OR-SUPPORT'], array['reseller', 'commission', 'channel', 'disputes'],
+      'Enrol resellers, agree their payout plans, assign customers and decide attribution disputes.',
+      jsonb_build_array(
+        jsonb_build_object('kind', 'prose', 'heading', 'Applications and plans',
+          'text', 'Partners › Reseller programme lists every reseller and its steps. Clear each step as you would a gate, propose a payout plan (Commission plans, kind Payout) for all categories and any category of its own, and activate once every step is cleared and the plan is accepted. Suspend or end with a reason: no new customers are attributed, and what was earned stays payable.'),
+        jsonb_build_object('kind', 'prose', 'heading', 'Who pays',
+          'text', 'The marketplace pays the reseller out of its own commission, capped at the commission on the seller''s line; on Aventa''s own items it comes out of revenue. Each line posts Dr 5040 Reseller commission, Cr 2010; a clawback reverses it. The seller''s line, rate, fees and net never change.'),
+        jsonb_build_object('kind', 'prose', 'heading', 'Customers and disputes',
+          'text', 'Assign a business a reseller brought offline (a note is required), or end an assignment. A dispute shows both resellers and the referral and assignment history. Upheld: the holder''s assignment ends, its commission on the named orders is clawed back and the claimant is paid its own rate on what was left. Rejected: nothing moves.')
+      ),
+      'published', n, array['operator'], '', array[]::text[]);
+  end if;
+
+  /* The shopper's privacy notice: one sentence, on a body of block objects. */
+  v_id := null;
+  select a.id into v_id from public.kb_articles a
+   where a.persona = 'consumer' and (a.view ilike '%privacy%' or a.title ilike '%privacy%')
+     and jsonb_typeof(a.body) = 'array' and jsonb_typeof(a.body -> 0) = 'object'
+   order by a.id limit 1;
+  v_para := jsonb_build_object('kind', 'prose', 'heading', 'Resellers',
+    'text', 'If a reseller referred you to the marketplace, it sees that you bought, but not who you are.');
+  if v_id is null then
+    raise notice 'SPEC 35: no shopper privacy article in block form, so the reseller sentence is on the privacy card only.';
+  else
+    update public.kb_articles a
+       set body = a.body || jsonb_build_array(v_para), updated = to_char(current_date, 'DD Mon YYYY')
+     where a.id = v_id and a.body::text not like '%it sees that you bought%';
+  end if;
+end kb $$;
+
+/* ======================================================= 25. what to say === */
+
+do $$
+<<say>>
+declare
+  v_r record;
+begin
+  for v_r in
+    select r.partner_id, public.reseller_name(r.partner_id) as name, r.state,
+           coalesce(public.reseller_plan_on(r.partner_id, null, current_date), 'no plan') as plan
+      from public.partner_roles r where r.role = 'reseller' order by r.partner_id
+  loop
+    raise notice 'SPEC 35: reseller % (%) is %, on %.', v_r.partner_id, v_r.name, v_r.state, v_r.plan;
+  end loop;
+  for v_r in
+    select pt.id, pt.name from public.partners pt
+     where pt.type = 'Reseller'
+       and not exists (select 1 from public.partner_roles r where r.partner_id = pt.id and r.role = 'reseller')
+     order by pt.id
+  loop
+    raise notice 'SPEC 35: % (%) describes itself as a reseller but holds no reseller role; invite it from Partners › Reseller programme.', v_r.id, v_r.name;
+  end loop;
+end say $$;
+
