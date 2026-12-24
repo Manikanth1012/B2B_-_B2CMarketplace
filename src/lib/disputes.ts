@@ -60,6 +60,8 @@ export interface DisputeRow {
   resolution: string | null
   resolved_on: string | null
   sort_order: number
+  /* Spec 33: set on a case raised under buyer protection, decided on Buyer protection. */
+  protection_id?: string | null
 }
 
 /* ------------------------------------------------------------- the vocabulary -- */

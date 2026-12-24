@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { payableOf } from '../../lib/settlementCycle'
 import { supabase } from '../../lib/supabase'
 import type { SettlementStatement } from '../../types'
+import type { OperatorView } from '../../types/view'
 import { SectionCard, Table, Td, StatusPill, EmptyState, fmtDate, Btn, Modal, FormField, TextInput, TextArea, Select, toast, ConfirmDialog, FilterBar, PageHeader, RowActions } from './shared'
 import { Tabs } from '../ui/Tabs'
 import { StatusBadge } from '../ui/StatusBadge'
@@ -33,7 +34,10 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'tax', label: 'Tax at source' },
 ]
 
-export function OperatorSettlement({ focus = null }: { focus?: string | null } = {}) {
+export function OperatorSettlement({ focus = null, onNavigate }: {
+  focus?: string | null
+  onNavigate?: (v: OperatorView) => void
+} = {}) {
   const [tab, setTab] = useState<Tab>('statements')
   const { book: moneyBook, fmtIn } = useMarket()
   /* The reporting currency, which is what every statement is computed in. */
@@ -126,7 +130,7 @@ export function OperatorSettlement({ focus = null }: { focus?: string | null } =
       {tab === 'cycles' && <SettlementCycles />}
       {tab === 'runs' && <SettlementRuns />}
       {tab === 'tax' && <WithholdingPositions />}
-      {tab === 'unsettled' && <NotYetSettled />}
+      {tab === 'unsettled' && <NotYetSettled onOpenProtection={onNavigate ? () => onNavigate('op-protection') : undefined} />}
 
       {tab === 'statements' && <>
       <FilterBar ariaLabel="Statement filters"

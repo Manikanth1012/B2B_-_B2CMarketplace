@@ -27,6 +27,7 @@ export type OperatorView =
   | 'op-dataprotection'
   | 'op-renewals'
   | 'op-disputes'
+  | 'op-protection'
   | 'op-credit'
   | 'op-contracts'
   | 'op-pricebooks'

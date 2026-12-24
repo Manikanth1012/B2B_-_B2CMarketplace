@@ -17,6 +17,7 @@ import { PageLoading } from '../ui/PageLoading'
    correcting line (source tax_basis) shows its own, negative, figures. */
 const untaxed = (l: SettlementLine) => l.source !== 'tax_basis' && !!taxBasisLabel(l.tax_basis)
 const basisWords = (b: string | null | undefined) => (b === 'reverse_charge' ? 'reverse charge' : b === 'exempt' ? 'exempt' : 'standard rate')
+import { isProtectionHold } from '../../lib/protection'
 
 /* The seller's half of the reconciliation.
  *
@@ -247,8 +248,36 @@ function CorrectedLine({ line, lines, onOpen }: {
    rate for the order's money on its date, no settlement terms, or no
    commission plan for the category. They carry no figure until that is put
    right, and then join the next statement like any other sale. */
-function HeldLines({ lines }: { lines: SettlementLine[] }) {
-  if (lines.length === 0) return null
+function HeldLines({ lines: all }: { lines: SettlementLine[] }) {
+  /* Spec 33: sales held under buyer protection are counted apart from the
+     structural holds; the buyer has paid, and each is released on its date. */
+  const protectedLines = all.filter(isProtectionHold)
+  const lines = all.filter(l => !isProtectionHold(l))
+  return (
+    <>
+      {protectedLines.length > 0 && (
+        <SectionCard
+          title="Paid, held under buyer protection"
+          subtitle={`${protectedLines.length} ${protectedLines.length === 1 ? 'sale is' : 'sales are'} paid by the buyer and held until they confirm or the window passes. Each joins your next statement once it is released.`}>
+          <Table headers={['Order', 'Product', 'Delivered', 'Amount', 'Held until']}>
+            {protectedLines.map(l => (
+              <tr key={l.id}>
+                <Td kind="id">{l.order_ref}</Td>
+                <Td>{l.product_name}</Td>
+                <Td kind="date">{l.occurred_on}</Td>
+                <Td kind="num">{l.orig_gross == null ? '—' : `${fmtMoney(Number(l.orig_gross))} ${l.orig_currency ?? ''}`.trim()}</Td>
+                <Td><StatusPill status="degraded" label="protected" /> <span className="c-sub">{l.held_reason}</span></Td>
+              </tr>
+            ))}
+          </Table>
+        </SectionCard>
+      )}
+      {lines.length > 0 && <StructuralHolds lines={lines} />}
+    </>
+  )
+}
+
+function StructuralHolds({ lines }: { lines: SettlementLine[] }) {
   return (
     <SectionCard
       title="Sold, not yet payable"

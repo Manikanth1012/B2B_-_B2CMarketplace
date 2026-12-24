@@ -64,10 +64,10 @@ export function nights(rows: JobLogRow[]): Night[] {
     })
 }
 
-/** The fourteen jobs run_nightly runs, in order, by the names the log carries. `financing` (spec 36) runs just before `settlements`. */
+/** The fifteen jobs run_nightly runs, in order, by the names the log carries. `protection` (spec 33) runs after `risk`; `financing` (spec 36) just before `settlements`. */
 export const JOB_NAMES = [
   'reminders', 'agreements', 'enterprise subscriptions', 'subscriptions', 'documents', 'payments',
-  'bundle selections', 'baskets', 'tax-rules', 'usage', 'invoices', 'risk', 'financing', 'settlements',
+  'bundle selections', 'baskets', 'tax-rules', 'usage', 'invoices', 'risk', 'protection', 'financing', 'settlements',
 ] as const
 
 export interface JobFilters {
@@ -238,6 +238,16 @@ export function summarise(job: string, result: unknown): string {
         `${plural(n ?? 0, 'meter')} rated`, `${plural(m ?? 0, 'adjustment')}`,
         held ? `${held} could not be rated` : null,
       ].filter(Boolean).join(', ')
+    }
+    case 'protection': {
+      /* 20261221100000: release_due_protections, {released, closed, reminded, faults}. */
+      const parts = [
+        c('released', n => `${plural(n, 'protection')} released`),
+        c('closed', n => `${n} closed`),
+        c('reminded', n => `${plural(n, 'buyer')} reminded`),
+        c('faults', n => `${plural(n, 'fault')} recorded`),
+      ]
+      return join(parts, 'No protections due')
     }
     case 'tax-rules': {
       /* 20261214300000: {applied} = e-invoicing rule changes whose date came. */

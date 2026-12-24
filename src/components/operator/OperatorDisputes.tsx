@@ -7,6 +7,8 @@ import { Tabs } from '../ui/Tabs'
 import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
 import { Callout } from '../OnboardingJourney'
 import { loadDisputeBook, closeDispute, reassign, addDetail } from '../../lib/disputesRepo'
+import { StatusBadge } from '../ui'
+import { ProtectionDecision } from './ProtectionDecision'
 import type { DisputeBook } from '../../lib/disputesRepo'
 import {
   KIND_LABEL, KIND_PARTIES, STATUS_LABEL, STATUS_TONE, OUTCOME_LABEL, isClosed,
@@ -167,6 +169,7 @@ function Queue({ book, today, onOpen }: {
                     <div style={{ marginTop: '3px' }}>
                       <StatusPill status={STATUS_TONE[d.status]} label={STATUS_LABEL[d.status]} />
                     </div>
+                    {d.protection_id && <div><StatusBadge tone="info">Buyer protection</StatusBadge></div>}
                   </Td>
 
                   <Td kind="text" style={{ maxWidth: '48ch' }}>
@@ -269,6 +272,8 @@ function Detail({ dispute, book, today, onClose, onChanged }: {
   const [answer, setAnswer] = useState('')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
+  /* Spec 33: a protection case is decided in the protection drawer. */
+  const [deciding, setDeciding] = useState(false)
 
   const subject = book.subjects.find(s => s.kind === dispute.kind && s.ref === dispute.subject_ref) ?? null
   const check = canClose(dispute, outcome || null, answer)
@@ -356,6 +361,19 @@ function Detail({ dispute, book, today, onClose, onChanged }: {
             </Btn>
           </div>
 
+          {dispute.protection_id ? (
+            <div className="c-vstack c-vstack--tight">
+              <Callout tone="info" title="Raised under buyer protection">
+                The seller's payout for this delivery is frozen. Decide it in the buyer protection drawer, so the refund
+                and the payout move with the decision.
+              </Callout>
+              <div><Btn size="sm" onClick={() => setDeciding(true)}>Close – decide it</Btn></div>
+              <ProtectionDecision protectionId={deciding ? dispute.protection_id : null}
+                title={`${dispute.id} · ${dispute.order_ref ?? ''}`} currency={dispute.currency}
+                onClose={() => setDeciding(false)}
+                onDecided={() => { setDeciding(false); toast(`${dispute.id} decided.`, 'success'); void onChanged().then(onClose) }} />
+            </div>
+          ) : (
           <div style={{ borderTop: '1px solid var(--border)', paddingTop: '14px' }}>
             <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, marginBottom: '6px' }}>Decide it</div>
 
@@ -394,6 +412,7 @@ function Detail({ dispute, book, today, onClose, onChanged }: {
               </div>
             )}
           </div>
+          )}
         </>
       )}
 
