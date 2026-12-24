@@ -29,7 +29,7 @@
  *   9. Help articles.
  *  10. Self-check, rolled back with ZZ999.
  *
- * Applies after 20261220100000 (ledger gap). Needs specs 6, 9, 21, 23, 24, 25.
+ * Applies after 20261221100000 (spec 33, escrow). Needs specs 6, 9, 21, 23, 24, 25.
  * One transaction, idempotent. Every function replaced here is copied from its
  * latest definition with only the stated change.
  */
@@ -90,7 +90,7 @@ create or replace function public.tmf_base_url()
 returns text language sql stable set search_path = public as $$
   select coalesce((select s.public_base_url from public.tmf_settings s where s.id), 'https://<project-ref>.supabase.co/functions/v1/tmf-api')
 $$;
-revoke all on function public.tmf_base_url() from public;
+revoke all on function public.tmf_base_url() from public, anon;
 grant execute on function public.tmf_base_url() to authenticated, service_role;
 
 /* ======================================================== applications === */
@@ -450,6 +450,267 @@ on conflict (id) do update set
   file_bytes = excluded.file_bytes, sha256 = excluded.sha256, operation_count = excluded.operation_count,
   is_tmf_standard = excluded.is_tmf_standard, note = excluded.note, operations = excluded.operations;
 
+/* ============================================ 3b. who an application is === */
+
+/* Which transactions are inside a definer function that writes an
+   application's identity (owner, account, integration user, Can raise).
+   A row here, not a session setting, because any client can set a setting;
+   nobody but the definer functions can write this table (the
+   enquiry_rpc_tokens pattern of spec 6). */
+create table if not exists public.tmf_identity_tokens (
+  txid bigint primary key
+);
+alter table public.tmf_identity_tokens enable row level security;
+revoke all on public.tmf_identity_tokens from public, anon, authenticated;
+
+/* The integration user an application acts as is genuine: the auth user
+   made for it (<app id>@integrations.invalid), with the profile its owner
+   implies, and, for an account or the desk, an active member row. False for
+   anything else, so a token, a resolve or a dispatch never acts as a person. */
+create or replace function public.tmf_integration_user_ok(p_application_id text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce((
+    select (case a.owner_kind
+              when 'partner'  then pr.persona = 'partner' and pr.partner_id is not distinct from a.partner_id
+              when 'account'  then pr.persona = 'enterprise' and pr.account_id is not distinct from a.account_id
+                                   and exists (select 1 from public.enterprise_users eu
+                                                where eu.user_id = a.integration_user_id and eu.account_id = a.account_id
+                                                  and eu.status = 'active')
+              when 'operator' then pr.persona = 'operator'
+                                   and exists (select 1 from public.operator_users ou
+                                                where ou.user_id = a.integration_user_id
+                                                  and coalesce(ou.status, 'active') = 'active')
+              else false end)
+           and lower(u.email) = lower(a.id) || '@integrations.invalid'
+      from public.api_applications a
+      join public.profiles pr on pr.id = a.integration_user_id
+      join auth.users u on u.id = a.integration_user_id
+     where a.id = p_application_id), false)
+$$;
+revoke all on function public.tmf_integration_user_ok(text) from public, anon, authenticated;
+
+/* A listener callback (decision 9, review I3): https, a host name or public
+   address, no credentials. Loopback, private, shared, link-local (the cloud
+   metadata address), benchmarking, documentation and multicast ranges are
+   refused, and so are IPv6 loopback, unique-local, link-local, mapped,
+   compatible and NAT64 forms and numeric or hex host spellings. The
+   dispatcher checks again at send time, on the resolved addresses. */
+create or replace function public.tmf_callback_problem(p_url text)
+returns text language plpgsql immutable set search_path = public as $$
+<<cb>>
+declare
+  v_auth text;
+  v_host text;
+  v_o    text[];
+  v_a    integer;
+  v_b    integer;
+begin
+  if p_url is null or char_length(p_url) > 2000 or p_url !~ '^https://[^\s/?#]+([/?#][^\s]*)?$' then
+    return 'The callback must be an https URL of at most 2,000 characters.';
+  end if;
+  v_auth := lower(substring(p_url from '^https://([^/?#]+)'));
+  if position('@' in v_auth) > 0 then
+    return 'The callback cannot carry credentials.';
+  end if;
+  if v_auth like '[%' then
+    v_host := substring(v_auth from '^\[([^\]]+)\]');
+  else
+    v_host := regexp_replace(v_auth, ':[0-9]+$', '');
+  end if;
+  if v_host is null or v_host = '' then
+    return 'The callback has no host.';
+  end if;
+  if v_host = 'localhost' or v_host ~ '\.(localhost|local|internal|home|lan)\.?$' then
+    return 'The callback must be a public host.';
+  end if;
+  if position(':' in v_host) > 0 then
+    if v_host in ('::', '::1') or v_host ~ '^(fc|fd|fe[89ab]|ff)' or v_host like '::ffff:%' or v_host like '::%'
+       or v_host like '64:ff9b:%' then
+      return 'The callback must be a public address.';
+    end if;
+    return null;
+  end if;
+  if v_host ~ '^[0-9]+$' or v_host ~ '^0x' then
+    return 'The callback must be a host name or a dotted address.';
+  end if;
+  if v_host ~ '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' then
+    v_o := string_to_array(v_host, '.');
+    if v_host ~ '(^|\.)0[0-9]' then
+      return 'The callback must be a public address.';
+    end if;
+    v_a := v_o[1]::integer;
+    v_b := v_o[2]::integer;
+    if v_a in (0, 10, 127) or v_a >= 224
+       or (v_a = 100 and v_b between 64 and 127)
+       or (v_a = 169 and v_b = 254)
+       or (v_a = 172 and v_b between 16 and 31)
+       or (v_a = 192 and v_b = 168)
+       or (v_a = 192 and v_b = 0 and v_o[3] in ('0', '2'))
+       or (v_a = 198 and v_b in (18, 19))
+       or (v_a = 198 and v_b = 51 and v_o[3] = '100')
+       or (v_a = 203 and v_b = 0 and v_o[3] = '113') then
+      return 'The callback must be a public address.';
+    end if;
+  end if;
+  return null;
+end cb $$;
+revoke all on function public.tmf_callback_problem(text) from public, anon;
+grant execute on function public.tmf_callback_problem(text) to authenticated, service_role;
+
+/* Clients cannot write who an application is (review C2, I7). The seller's
+   FOR ALL policy (20260806350000) still lets it rename its own application,
+   but the owner, account, integration user and Can raise are written only by
+   the definer functions (tmf_identity_tokens), the service role or a
+   migration; a suspension is set and lifted only by the desk. A new row a
+   client inserts directly is a plain, active seller application. */
+create or replace function public.tmf_guard_application_identity()
+returns trigger language plpgsql security definer set search_path = public as $$
+<<gi>>
+declare
+  v_claims  text := nullif(current_setting('request.jwt.claims', true), '');
+  v_trusted boolean;
+begin
+  v_trusted := (v_claims is not null and (v_claims::jsonb ->> 'role') = 'service_role')
+            or auth.uid() is null
+            or exists (select 1 from public.tmf_identity_tokens t where t.txid = txid_current());
+  if v_trusted then
+    return new;
+  end if;
+  if tg_op = 'INSERT' then
+    if new.owner_kind is distinct from 'partner' or new.account_id is not null or new.integration_user_id is not null
+       or new.integration_can_raise is distinct from true or new.status is distinct from 'active' then
+      raise exception using errcode = '42501',
+        message = 'An application is registered through the portal, not written directly.';
+    end if;
+    return new;
+  end if;
+  if new.integration_user_id is distinct from old.integration_user_id
+     or new.owner_kind is distinct from old.owner_kind
+     or new.account_id is distinct from old.account_id
+     or new.partner_id is distinct from old.partner_id
+     or new.integration_can_raise is distinct from old.integration_can_raise
+     or new.id is distinct from old.id then
+    raise exception using errcode = '42501',
+      message = 'Who an application is, and who it acts as, cannot be changed directly.';
+  end if;
+  if (new.status is distinct from old.status or new.suspended_at is distinct from old.suspended_at
+      or new.suspended_why is distinct from old.suspended_why)
+     and coalesce(current_persona(), '') <> 'operator' then
+    raise exception using errcode = '42501',
+      message = 'Only the marketplace suspends an application or lifts a suspension.';
+  end if;
+  return new;
+end gi $$;
+revoke all on function public.tmf_guard_application_identity() from public, anon, authenticated;
+
+drop trigger if exists z_tmf_guard_identity on public.api_applications;
+create trigger z_tmf_guard_identity before insert or update on public.api_applications
+  for each row execute function public.tmf_guard_application_identity();
+
+/* Who may manage an application's keys (review C3): its seller, its
+   account's procurement lead, or the desk. */
+create or replace function public.tmf_may_manage_application(p_application_id text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce(current_persona() = 'operator', false) or exists (
+    select 1 from public.api_applications a
+     where a.id = p_application_id
+       and ((a.owner_kind = 'partner' and coalesce(current_persona(), '') = 'partner'
+             and current_partner_id() is not null and a.partner_id = current_partner_id())
+         or (a.owner_kind = 'account' and coalesce(current_persona(), '') = 'enterprise'
+             and current_account_id() is not null and a.account_id = current_account_id()
+             and public.tmf_is_procurement_lead())))
+$$;
+revoke all on function public.tmf_may_manage_application(text) from public, anon, authenticated;
+
+/* Latest copy: 20260806360000, search path from 20260806400000. Changed:
+   the owner check reads the application's owner kind (seller, the account's
+   procurement lead, or the desk) instead of comparing partner ids, which let
+   any caller with no partner rotate an account's or the desk's key; a wrong
+   caller is 42501. */
+create or replace function rotate_credential(p_credential_id text, p_grace_days int default 7)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $fn$
+<<rot>>
+declare
+  old     record;
+  secret  text;
+  cred_id text;
+begin
+  select c.*, a.partner_id, a.contact_name into old
+    from api_credentials c join api_applications a on a.id = c.application_id
+   where c.id = p_credential_id;
+  if old is null then raise exception 'No such credential.'; end if;
+  if not public.tmf_may_manage_application(old.application_id) then
+    raise exception using errcode = '42501', message = 'That credential belongs to somebody else.';
+  end if;
+  if old.revoked_at is not null then
+    raise exception 'That credential was revoked on %. Rotating it would revive a key somebody stopped on purpose.', old.revoked_at::date;
+  end if;
+  if p_grace_days < 0 or p_grace_days > 30 then
+    raise exception 'The grace period runs from 0 to 30 days.';
+  end if;
+
+  secret  := mint_secret(old.environment);
+  cred_id := 'CRD-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+  insert into api_credentials (id, application_id, environment, client_id, secret_hash,
+                               secret_prefix, secret_last4, issued_to, rotated_from)
+  values (cred_id, old.application_id, old.environment,
+          'cid_' || case when old.environment = 'production' then 'live' else 'sandbox' end
+            || '_' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 20),
+          crypt(secret, gen_salt('bf')),
+          left(secret, case when old.environment = 'production' then 12 else 15 end),
+          right(secret, 4), old.contact_name, old.id);
+
+  /* The old key keeps working for the grace window. A rotation that breaks
+     production the instant it is clicked is a rotation nobody ever performs,
+     which is how keys end up five years old. */
+  update api_credentials set grace_until = now() + make_interval(days => p_grace_days)
+   where id = old.id;
+
+  return jsonb_build_object(
+    'credential_id', cred_id,
+    'client_id', (select client_id from api_credentials where id = cred_id),
+    'client_secret', secret,
+    'old_credential_id', old.id,
+    'old_stops_working', (now() + make_interval(days => p_grace_days))::date,
+    'note', case when p_grace_days = 0
+      then 'The previous key stopped working immediately.'
+      else 'The previous key keeps working for ' || p_grace_days || ' more days. Deploy this one before then.' end
+  );
+end rot $fn$;
+
+/* Latest copy: 20260806360000, search path from 20260806400000. Changed:
+   the same owner check as rotate_credential, and a credential is found by
+   its own row (an account or desk application has no partner id). */
+create or replace function revoke_credential(p_credential_id text, p_why text)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $fn$
+<<rev>>
+declare
+  v_app text;
+begin
+  if coalesce(trim(p_why), '') = '' then
+    raise exception 'Say why. A revoked key with no reason is one nobody can explain later.';
+  end if;
+  select c.application_id into v_app
+    from api_credentials c join api_applications a on a.id = c.application_id
+   where c.id = p_credential_id;
+  if v_app is null then raise exception 'No such credential.'; end if;
+  if not public.tmf_may_manage_application(v_app) then
+    raise exception using errcode = '42501', message = 'That credential belongs to somebody else.';
+  end if;
+
+  update api_credentials
+     set revoked_at = now(), revoked_why = trim(p_why), grace_until = null
+   where id = p_credential_id and revoked_at is null;
+
+  return jsonb_build_object('credential_id', p_credential_id, 'state', 'revoked',
+    'note', 'Calls with that key now fail with 401. Nothing else on the application is affected.');
+end rev $fn$;
+
+revoke all on function rotate_credential(text, int) from public, anon;
+revoke all on function revoke_credential(text, text) from public, anon;
+grant execute on function rotate_credential(text, int) to authenticated;
+grant execute on function revoke_credential(text, text) to authenticated;
+
 /* ======================================================= 4. the functions === */
 
 /* ---- the two maps (immutable, so views and tests use one copy) ---------- */
@@ -498,10 +759,10 @@ returns text language sql stable set search_path = public as $$
   select to_char(p_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
 $$;
 
-revoke all on function public.tmf_lifecycle(text) from public;
-revoke all on function public.tmf_quote_state(text, boolean) from public;
-revoke all on function public.tmf_quote_patch_status(text) from public;
-revoke all on function public.tmf_ts(timestamptz) from public;
+revoke all on function public.tmf_lifecycle(text) from public, anon;
+revoke all on function public.tmf_quote_state(text, boolean) from public, anon;
+revoke all on function public.tmf_quote_patch_status(text) from public, anon;
+revoke all on function public.tmf_ts(timestamptz) from public, anon;
 grant execute on function public.tmf_lifecycle(text) to authenticated, service_role;
 grant execute on function public.tmf_quote_state(text, boolean) to authenticated, service_role;
 grant execute on function public.tmf_quote_patch_status(text) to authenticated, service_role;
@@ -515,6 +776,7 @@ create or replace function public.tmf_my_application()
 returns text language sql stable security definer set search_path = public as $$
   select a.id from public.api_applications a
    where a.integration_user_id = auth.uid() and auth.uid() is not null and a.status = 'active'
+     and public.tmf_integration_user_ok(a.id)
 $$;
 revoke all on function public.tmf_my_application() from public, anon;
 grant execute on function public.tmf_my_application() to authenticated;
@@ -655,6 +917,9 @@ begin
    where c.client_id = p_client_id
      and c.revoked_at is null
      and (c.grace_until is null or c.grace_until > now());
+  if v_cred.id is null then
+    perform crypt(coalesce(p_secret, ''), gen_salt('bf'));
+  end if;
   if v_cred.id is null or coalesce(p_secret, '') = '' or crypt(p_secret, v_cred.secret_hash) <> v_cred.secret_hash then
     insert into public.tmf_token_attempts (client_id, ok, outcome) values (coalesce(p_client_id, ''), false, 'invalid_client');
     return jsonb_build_object('error', 'invalid_client', 'error_description', 'Unknown client, wrong secret, or a revoked key.');
@@ -684,6 +949,11 @@ begin
     v_scopes := (select array_agg(distinct x order by x) from unnest(p_scopes) x);
   end if;
 
+  if v_cred.integration_user_id is not null and not public.tmf_integration_user_ok(v_cred.application_id) then
+    insert into public.tmf_token_attempts (client_id, ok, outcome) values (p_client_id, false, 'unauthorized_client');
+    return jsonb_build_object('error', 'unauthorized_client',
+      'error_description', 'The application''s integration user is suspended or does not match the application.');
+  end if;
   if v_cred.integration_user_id is null then
     insert into public.tmf_token_attempts (client_id, ok, outcome) values (p_client_id, true, 'needs_binding');
     return jsonb_build_object('needs_binding', true, 'application_id', v_cred.application_id,
@@ -722,6 +992,7 @@ language sql stable security definer set search_path = public as $$
      and a.integration_user_id is not null
      and c.revoked_at is null
      and (c.grace_until is null or c.grace_until > now())
+     and public.tmf_integration_user_ok(a.id)
 $$;
 revoke all on function public.tmf_resolve_token(text) from public, anon, authenticated;
 grant execute on function public.tmf_resolve_token(text) to service_role;
@@ -829,11 +1100,13 @@ begin
   end if;
 
   app_id := 'APP-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+  insert into public.tmf_identity_tokens (txid) values (txid_current()) on conflict do nothing;
   insert into public.api_applications (id, partner_id, account_id, owner_kind, name, description, contact_name,
                                        contact_email, created_by, integration_can_raise)
   values (app_id, null, v_acct, 'account', trim(p_name), trim(p_description), trim(coalesce(p_contact_name, '')),
           lower(trim(p_contact_email)), coalesce(public.enquiry_actor_name(), 'The procurement lead'),
           coalesce(p_can_raise, true));
+  delete from public.tmf_identity_tokens where txid = txid_current();
 
   secret  := mint_secret('sandbox');
   cred_id := 'CRD-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
@@ -878,10 +1151,12 @@ begin
   end if;
 
   app_id := 'APP-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
+  insert into public.tmf_identity_tokens (txid) values (txid_current()) on conflict do nothing;
   insert into public.api_applications (id, partner_id, account_id, owner_kind, name, description, contact_name,
                                        contact_email, created_by)
   values (app_id, null, null, 'operator', trim(p_name), trim(p_description), trim(coalesce(p_contact_name, '')),
           lower(trim(p_contact_email)), coalesce(public.operator_actor_name(), 'Marketplace operator'));
+  delete from public.tmf_identity_tokens where txid = txid_current();
 
   secret  := mint_secret('sandbox');
   cred_id := 'CRD-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
@@ -922,7 +1197,9 @@ begin
   if p_can_raise is null then
     raise exception 'Say whether the integration may raise quotes.';
   end if;
+  insert into public.tmf_identity_tokens (txid) values (txid_current()) on conflict do nothing;
   update public.api_applications set integration_can_raise = p_can_raise where id = v_app.id;
+  delete from public.tmf_identity_tokens where txid = txid_current();
   if v_app.integration_user_id is not null then
     v_role := public.tmf_integration_role(v_app.account_id, p_can_raise);
     if v_role is null then
@@ -1038,6 +1315,7 @@ begin
       else 'Sent to the marketplace. You keep sandbox access while they decide.' end
   );
 end sub $fn$;
+revoke all on function subscribe_application(text, text, text, text[], text) from public, anon;
 grant execute on function subscribe_application(text, text, text, text[], text) to authenticated;
 
 /* ---- api_spec: servers and the token URL from tmf_settings -------------- */
@@ -1474,7 +1752,8 @@ select 'PSP-' || s.market || '-v' || v.version as id, v.id as version_id, s.mark
                         'id', cp.id, 'name', cp.name,
                         'description', (case when c.name is null then null else 'Category: ' || c.name end),
                         '@referredType', 'AgreementSpecification')) order by cp.sort_order, cp.id)
-                 from public.commission_plans cp left join public.categories c on c.id = cp.category_id))),
+                 from public.commission_plans cp left join public.categories c on c.id = cp.category_id
+                where cp.retired_at is null))),
            jsonb_build_object('@type', 'PartnershipRoleSpecification', 'name', 'marketplace')),
          'onboardingStep', (
            select jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
@@ -1509,7 +1788,7 @@ returns jsonb language sql stable set search_path = public as $$
                order by (s2.market = 'default'), v2.version desc limit 1))),
     jsonb_build_object('id', 'PSP-unstamped', 'name', 'Selling on Aventa', '@referredType', 'PartnershipSpecification'))
 $$;
-revoke all on function public.tmf668_spec_ref(uuid, text) from public;
+revoke all on function public.tmf668_spec_ref(uuid, text) from public, anon;
 grant execute on function public.tmf668_spec_ref(uuid, text) to authenticated, service_role;
 
 /* One per seller: the partner once accepted, else a submitted seller
@@ -1656,7 +1935,7 @@ returns text[] language sql immutable set search_path = public as $$
     when 'AP-PSH' then array['onboardingState']
     else array[]::text[] end
 $$;
-revoke all on function public.tmf_hub_filters_allowed(text) from public;
+revoke all on function public.tmf_hub_filters_allowed(text) from public, anon;
 grant execute on function public.tmf_hub_filters_allowed(text) to authenticated, service_role;
 
 /**
@@ -1689,8 +1968,12 @@ begin
                     and s.environment = p_environment and s.state = 'active') then
     raise exception using errcode = '42501', message = 'The application holds no active subscription to this API.';
   end if;
-  if coalesce(p_callback, '') !~ '^https://[^\s]+$' or char_length(p_callback) > 2000 then
-    raise exception using errcode = '22P02', message = 'The callback must be an https URL.';
+  v_bad := public.tmf_callback_problem(p_callback);
+  if v_bad is not null then
+    raise exception using errcode = '22P02', message = v_bad;
+  end if;
+  if char_length(coalesce(p_query, '')) > 2000 then
+    raise exception using errcode = '22P02', message = 'The query is at most 2,000 characters.';
   end if;
   select string_agg(x, ', ') into v_bad from unnest(coalesce(p_event_types, '{}')) x
    where not exists (select 1 from public.event_topics t where t.name = x and t.api_id = p_api_id and t.transport = 'tmf_hub');
@@ -1746,7 +2029,11 @@ begin
   end if;
   delete from public.tmf_hubs where id = v_hub.id;
   if v_hub.secret_id is not null then
-    delete from vault.secrets where id = v_hub.secret_id;
+    begin
+      delete from vault.secrets where id = v_hub.secret_id;
+    exception when others then
+      raise notice 'TMF: the signing secret of % was left in Vault (% %).', v_hub.id, sqlstate, sqlerrm;
+    end;
   end if;
   return true;
 end del $$;
@@ -1966,7 +2253,9 @@ language sql volatile security definer set search_path = public as $$
   with due as (
     select o.id
       from public.tmf_outbox o join public.tmf_hubs h on h.id = o.hub_id
+      join public.api_applications ap on ap.id = h.application_id
      where o.state = 'pending' and o.next_attempt_at <= now() and h.state = 'active'
+       and ap.status = 'active' and public.tmf_integration_user_ok(ap.id)
      order by o.next_attempt_at, o.id
      limit greatest(1, least(coalesce(p_limit, 20), 100))
      for update of o skip locked),
