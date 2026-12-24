@@ -6,10 +6,15 @@ import {
 } from 'lucide-react'
 import {
   SectionCard, Btn, Modal, FormField, TextInput, TextArea, Select,
-  Table, Td, EmptyState, toast, fmtInt, StatusPill, FilterBar, DateRangeFilter,
+  Table, Td, TableRow, EmptyState, toast, fmtInt, StatusPill, FilterBar, DateRangeFilter,
   PageHeader, RowActions, ConfirmDialog,
 } from './shared'
 import { Tabs } from '../ui/Tabs'
+import { StatusBadge } from '../ui/StatusBadge'
+import { Drawer } from '../ui/Drawer'
+import type { OperatorView } from '../../types/view'
+import { loadDeliveryBook, loadTimeline, retryNotification } from '../../lib/notifyRepo'
+import type { DeliveryBook, CostRow, Attempt, Receipt } from '../../lib/notifyRepo'
 import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
 import { useMarket } from '../../lib/MarketContext'
 import { rankingIn } from '../../lib/money'
@@ -20,7 +25,7 @@ import { loadSteps } from '../../lib/remindersRepo'
 import { PlaceholdersTab, liveWording } from './NotificationPlaceholders'
 import {
   loadConfiguration, saveRule, setRuleEnabled, deleteRule, saveTemplate, loadPlaceholders,
-  saveIntegration, setGatewaySecret, testGateway, saveRate,
+  saveIntegration, testGateway, saveRate,
 } from '../../lib/notificationRepo'
 import type { NotificationBook, PlaceholderBook } from '../../lib/notificationRepo'
 import { pickable, sampleMap } from '../../lib/placeholders'
@@ -60,10 +65,10 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'placeholders', label: 'Placeholders' },
   { id: 'channels', label: 'Channels' },
   { id: 'recipients', label: 'Who chose what' },
-  { id: 'history', label: 'History' },
+  { id: 'history', label: 'Delivery log' },
 ]
 
-export function OperatorNotifications() {
+export function OperatorNotifications({ onNavigate }: { onNavigate?: (v: OperatorView) => void } = {}) {
   const [book, setBook] = useState<NotificationBook | null>(null)
   const [tab, setTab] = useState<Tab>('rules')
   const [persona, setPersona] = useState<Persona>('consumer')
@@ -179,7 +184,7 @@ export function OperatorNotifications() {
           <PlaceholdersTab cat={catalogue} events={book.events} wording={liveWording(book.rules, book.templates, schedule.steps)}
             currency={home} adding={addingPlaceholder} onAddClose={() => setAddingPlaceholder(false)} onReload={reloadCatalogue} />
         )}
-        {tab === 'channels' && <ChannelsTab book={book} onReload={reload} />}
+        {tab === 'channels' && <ChannelsTab book={book} onReload={reload} onOpenChannels={onNavigate ? () => onNavigate('op-channels') : undefined} />}
         {tab === 'recipients' && <RecipientsTab book={book} />}
         {tab === 'history' && <HistoryTab book={book} />}
       </div>
@@ -641,7 +646,12 @@ function WordingModal({ book, template, catalogue, onClose, onSaved }: {
 
 /* -------------------------------------------------------------- channels -- */
 
-function ChannelsTab({ book, onReload }: { book: NotificationBook; onReload: () => Promise<void> }) {
+function ChannelsTab({ book, onReload, onOpenChannels }: {
+  book: NotificationBook; onReload: () => Promise<void>; onOpenChannels?: () => void
+}) {
+  /* Spec 37: health and cost per gateway, from their views; absent before the migration. */
+  const [delivery, setDelivery] = useState<DeliveryBook | null>(null)
+  useEffect(() => { void loadDeliveryBook().then(setDelivery) }, [])
   const perKind = byKind(book.log, book.kinds)
   const gatewayUse = costByGateway(book.log, book.gateways)
   const broken = liveButBroken(book.gateways, book.integrations, book.rates)
@@ -670,6 +680,32 @@ function ChannelsTab({ book, onReload }: { book: NotificationBook; onReload: () 
         reports every message it carries as costing nothing.
       </Callout>
 
+      {delivery?.available && (
+        <Callout tone="info" title="Keys, modes and test sends are on Operator › Channels">
+          Gateway keys are kept in Vault and their status is shown in one place only.{' '}
+          {onOpenChannels && <Btn size="sm" variant="secondary" onClick={onOpenChannels}>Open Channels</Btn>}
+        </Callout>
+      )}
+
+      {delivery?.available && delivery.health.length > 0 && (
+        <SectionCard title="Delivery health" subtitle="The last 24 hours per gateway, from the delivery log and its receipts.">
+          <Table headers={['Gateway', { label: 'Sent', align: 'right' }, { label: 'Delivered', align: 'right' },
+            { label: 'Failed', align: 'right' }, { label: 'Rate', align: 'right' }, 'Circuit', 'Cost this month']}>
+            {delivery.health.filter(h => h.sent_24h + h.failed_24h > 0 || book.gateways.some(g => g.id === h.channel_id && g.enabled)).map(h => (
+              <tr key={h.channel_id}>
+                <Td kind="text">{nameOf(h.channel_id)}</Td>
+                <Td kind="num">{fmtInt(h.sent_24h)}</Td>
+                <Td kind="num">{fmtInt(h.delivered_24h)}</Td>
+                <Td kind="num">{fmtInt(h.failed_24h)}</Td>
+                <Td kind="num">{h.delivery_rate_24h === null ? '—' : `${h.delivery_rate_24h}%`}</Td>
+                <Td kind="status"><StatusBadge tone={h.circuit === 'open' ? 'danger' : 'success'}>{h.circuit === 'open' ? 'Open' : 'Closed'}</StatusBadge></Td>
+                <Td kind="text">{costLine(delivery.costs.filter(c => c.channel_id === h.channel_id)) || '—'}</Td>
+              </tr>
+            ))}
+          </Table>
+        </SectionCard>
+      )}
+
       {/* Switched on and unable to send is the state worth shouting about: it is
           live, and every message routed to it is lost. */}
       {broken.length > 0 && (
@@ -684,7 +720,7 @@ function ChannelsTab({ book, onReload }: { book: NotificationBook; onReload: () 
 
       <SectionCard title="What is behind each gateway"
                    subtitle="The address, the credential and the sender registration a real send needs — and whether anybody has proved it works.">
-        <Table headers={['Gateway', 'Carries', 'Address', 'Credential', 'Receipts', 'Falls over to', 'Checked', 'Actions']}>
+        <Table headers={['Gateway', 'Carries', 'Address', delivery?.available ? 'Key' : 'Credential', 'Receipts', 'Falls over to', 'Checked', 'Actions']}>
           {book.gateways.map(g => {
             const ci = integrationOf(g.id)
             const gaps = configGaps(g, ci, book.rates)
@@ -704,7 +740,8 @@ function ChannelsTab({ book, onReload }: { book: NotificationBook; onReload: () 
                     : <span style={{ color: 'var(--danger)' }}>none</span>}
                 </Td>
                 <Td kind="text">
-                  {!ci ? '—' : ci.auth_mode === 'none' ? 'none needed'
+                  {delivery?.available ? (ci?.auth_mode === 'none' ? 'none needed' : 'See Operator › Channels')
+                    : !ci ? '—' : ci.auth_mode === 'none' ? 'none needed'
                     : ci.secret_hint
                       /* The last four and the date, because a credential you can
                          read back is a credential you have leaked. */
@@ -868,7 +905,6 @@ function IntegrationModal({ gateway, book, onClose, onSaved }: {
     retry_after_ms: 2000, failover_id: null, status: 'not_configured',
     last_test_at: null, last_test_ms: null, last_test_note: null, note: null,
   })
-  const [secret, setSecret] = useState('')
   const [busy, setBusy] = useState(false)
 
   const set = <K extends keyof Integration>(k: K, v: Integration[K]) => setForm({ ...form, [k]: v })
@@ -878,13 +914,7 @@ function IntegrationModal({ gateway, book, onClose, onSaved }: {
     setBusy(true)
     const r = await saveIntegration(form)
     if (!r.ok) { setBusy(false); toast(r.reason, 'error'); return }
-    if (secret.trim()) {
-      const s = await setGatewaySecret(gateway.id, secret.trim())
-      if (!s.ok) { setBusy(false); toast(s.reason, 'error'); return }
-      toast(s.note ?? 'Credential set', 'success')
-    } else {
-      toast(r.note ?? 'Saved', 'success')
-    }
+    toast(r.note ?? 'Saved', 'success')
     setBusy(false)
     await onSaved()
     onClose()
@@ -942,13 +972,12 @@ function IntegrationModal({ gateway, book, onClose, onSaved }: {
         </div>
       </div>
 
-      <FormField label="Credential"
-                 hint={form.secret_hint
-                   ? `One is loaded, ending ${form.secret_hint}${form.secret_set_on ? `, set on ${form.secret_set_on}` : ''}. It is stored hashed and cannot be read back — typing here replaces it.`
-                   : 'Stored hashed. It is never shown again, here or anywhere.'}>
-        <TextInput type="password" value={secret} onChange={e => setSecret(e.target.value)}
-                   placeholder={form.secret_hint ? 'Leave blank to keep the current one' : 'At least eight characters'} />
-      </FormField>
+      {/* Spec 37: keys live in Vault, never in a form. Their status is shown on
+          Operator › Channels, the one place it is shown. */}
+      <Callout tone="info" title="Keys are kept in Vault">
+        The credential is never entered here. Put it in Vault as notify_{gateway.id}_api and give its last four
+        characters as the hint on Operator › Channels.
+      </Callout>
 
       <div style={{ display: 'flex', gap: '12px' }}>
         <div style={{ flex: 1 }}>
@@ -1297,24 +1326,69 @@ function RecipientsTab({ book }: { book: NotificationBook }) {
 
 /* ----------------------------------------------------------------- history -- */
 
+/* Spec 37: the estimate and the billed figure per currency, never added across currencies. */
+function costLine(rows: readonly CostRow[]): string {
+  const est = new Map<string, number>()
+  for (const r of rows) if (r.estimate_currency) est.set(r.estimate_currency, (est.get(r.estimate_currency) ?? 0) + Number(r.estimate || 0))
+  return [...est].map(([c, n]) => money(n, c)).join(' · ')
+}
+
+const STATE_TONE: Record<LogState, 'success' | 'warning' | 'danger' | 'info' | 'neutral'> = {
+  queued: 'neutral', sending: 'info', sent: 'info', delivered: 'success', read: 'success', failed: 'danger', suppressed: 'warning',
+}
+
+function OutcomePill({ state }: { state: LogState }) {
+  return (
+    <StatusBadge tone={STATE_TONE[state] ?? 'neutral'} icon={state === 'failed' ? <AlertTriangle size={10} aria-hidden="true" /> : undefined}>
+      {STATE_LABEL[state] ?? state}
+    </StatusBadge>
+  )
+}
+
+/* The delivery log (spec 37; the History tab before it). A row's drawer
+   shows its timeline: queued, held until, each attempt with its HTTP status
+   and time, a failover, sent, the receipts. */
 function HistoryTab({ book }: { book: NotificationBook }) {
   const [persona, setPersona] = useState<Persona | 'all'>('all')
   const [kind, setKind] = useState<KindId | 'all'>('all')
   const [state, setState] = useState<LogState | 'all'>('all')
+  const [gateway, setGateway] = useState('all')
+  const [cls, setCls] = useState('all')
+  const [held, setHeld] = useState(false)
   const [search, setSearch] = useState('')
   const [range, setRange] = useState({ from: '', to: '' })
   const [open, setOpen] = useState<string | null>(null)
+  const [timeline, setTimeline] = useState<{ attempts: Attempt[]; receipts: Receipt[] } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [retried, setRetried] = useState<Set<string>>(new Set())
 
-  /* sent_at is a timestamp; the date inputs are days, compared as the operator's local day. */
-  const rows = filterLog(book.log, { persona, kind, state, search }).filter(e => inLocalRange(e.sent_at, range.from, range.to))
-  /* The log is the longest table in the console and had no paging at all.
-     Any change of filter is a different list, so it goes back to page 1. */
-  const logPage = usePaging(rows, { resetKey: `${persona}:${kind}:${state}:${search}:${range.from}:${range.to}` })
+  const delivery = book.log.some(e => e.address_hint !== undefined || e.sandbox !== undefined)
+  const rows = filterLog(book.log, { persona, kind, state, search })
+    .filter(e => inLocalRange(e.sent_at, range.from, range.to))
+    .filter(e => gateway === 'all' || e.channel_id === gateway)
+    .filter(e => cls === 'all' || e.class === cls)
+    .filter(e => !held || (!!e.not_before && e.state === 'queued'))
+  const logPage = usePaging(rows, { resetKey: `${persona}:${kind}:${state}:${gateway}:${cls}:${held}:${search}:${range.from}:${range.to}` })
   const problems = notDelivered(book.log)
   const rules = new Map(book.rules.map(r => [r.id, r]))
+  const gwName = (id: string | null) => (id ? book.gateways.find(g => g.id === id)?.name ?? id : '—')
+  const entry = book.log.find(e => e.id === open) ?? null
+
+  useEffect(() => {
+    setTimeline(null)
+    if (open && delivery) void loadTimeline(open).then(setTimeline)
+  }, [open, delivery])
+
+  const retry = async (id: string) => {
+    setBusy(true)
+    const r = await retryNotification(id)
+    setBusy(false)
+    toast(r.ok ? r.note ?? 'Re-queued' : r.reason, r.ok ? 'success' : 'error')
+    if (r.ok) setRetried(new Set([...retried, id]))
+  }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+    <div className="c-stack">
       {problems.length > 0 && (
         <Callout tone="warning" title={`${problems.length} messages did not reach anybody`}>
           Each carries the reason, and most are not faults — a customer who turned SMS off and a contact number
@@ -1341,72 +1415,111 @@ function HistoryTab({ book }: { book: NotificationBook }) {
             <option key={s} value={s}>{STATE_LABEL[s]}</option>
           ))}
         </Select>
+        {delivery && (
+          <>
+            <Select aria-label="Gateway" value={gateway} onChange={e => setGateway(e.target.value)}>
+              <option value="all">Every gateway</option>
+              {book.gateways.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+            </Select>
+            <Select aria-label="Class" value={cls} onChange={e => setCls(e.target.value)}>
+              <option value="all">Every class</option>
+              <option value="transactional">Transactional</option>
+              <option value="service">Service</option>
+              <option value="marketing">Marketing</option>
+            </Select>
+            <Select aria-label="Held" value={held ? 'held' : 'all'} onChange={e => setHeld(e.target.value === 'held')}>
+              <option value="all">Held or not</option>
+              <option value="held">Held for quiet hours</option>
+            </Select>
+          </>
+        )}
       </FilterBar>
 
       <SectionCard title={`${rows.length} of ${book.log.length} messages`}
-                   subtitle="Nobody edits what was sent. Click a row to read what actually went out.">
+                   subtitle="Nobody edits what was sent. Click a row for its timeline.">
         {rows.length === 0 ? <EmptyState message="Nothing matches those filters" /> : (
-          <><Table headers={['When', 'Who', 'Recipient', 'Channel', 'Subject', 'Rule', 'Outcome', 'Cost']}>
+          <><Table headers={delivery
+            ? ['When', 'Rule', 'Channel', 'Gateway', 'Recipient', 'Class', 'Outcome', { label: 'Attempts', align: 'right' }, { label: 'Cost', align: 'right' }]
+            : ['When', 'Who', 'Recipient', 'Channel', 'Subject', 'Rule', 'Outcome', { label: 'Cost', align: 'right' }]}>
             {logPage.rows.map(e => (
-              <>
-                <tr key={e.id} onClick={() => setOpen(open === e.id ? null : e.id)} style={{ cursor: 'pointer' }}>
-                  <Td kind="date">{when(e.sent_at)}</Td>
-                  <Td kind="text">{PERSONA_LABEL[e.persona]}</Td>
-                  <Td kind="text">{e.recipient}</Td>
-                  <Td kind="status"><KindChip kind={e.kind_id} /></Td>
-                  <Td kind="text" style={{ maxWidth: '260px' }}>{e.subject}</Td>
-                  <Td kind="text">{rules.get(e.rule_id ?? '')?.name ?? '—'}</Td>
-                  <Td kind="status"><OutcomePill state={e.state} /></Td>
-                  <Td kind="num">
-                    {e.cost > 0 && e.cost_currency ? (
-                      <>
-                        {money(e.cost, e.cost_currency)}
-                        {(e.segments ?? 1) > 1 && (
-                          <div style={{ color: 'var(--text-tertiary)' }}>{e.segments} segments</div>
-                        )}
-                      </>
-                    ) : '—'}
-                  </Td>
-                </tr>
-                {open === e.id && (
-                  <tr key={`${e.id}-body`}>
-                    <td colSpan={8} style={{ padding: '12px 16px', background: 'var(--bg-alt)', borderBottom: '1px solid var(--border)' }}>
-                      <div style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--text)' }}>{e.subject}</div>
-                      <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', whiteSpace: 'pre-wrap', marginTop: '4px', lineHeight: 1.5 }}>{e.body}</div>
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-tertiary)', marginTop: '8px' }}>
-                        {e.ref ? `${e.ref} · ` : ''}{explain(e)}
-                      </div>
-                    </td>
-                  </tr>
+              <TableRow key={e.id} onClick={() => setOpen(e.id)}>
+                <Td kind="date">{when(e.sent_at)}</Td>
+                {delivery ? (
+                  <>
+                    <Td kind="text">{rules.get(e.rule_id ?? '')?.name ?? (e.rule_id ? e.rule_id : e.subject)}</Td>
+                    <Td kind="status"><KindChip kind={e.kind_id} /></Td>
+                    <Td kind="text">{gwName(e.channel_id)}{e.sandbox && <div><StatusBadge tone="warning">Sandbox: simulated</StatusBadge></div>}</Td>
+                    <Td kind="text">{e.address_hint ?? e.recipient}</Td>
+                    <Td kind="text">{e.class ?? '—'}</Td>
+                  </>
+                ) : (
+                  <>
+                    <Td kind="text">{PERSONA_LABEL[e.persona]}</Td>
+                    <Td kind="text">{e.recipient}</Td>
+                    <Td kind="status"><KindChip kind={e.kind_id} /></Td>
+                    <Td kind="text" clamp={2}>{e.subject}</Td>
+                    <Td kind="text">{rules.get(e.rule_id ?? '')?.name ?? '—'}</Td>
+                  </>
                 )}
-              </>
+                <Td kind="status"><OutcomePill state={e.state} /></Td>
+                {delivery && <Td kind="num">{e.attempts ?? 0}</Td>}
+                <Td kind="num">
+                  {e.cost > 0 && e.cost_currency ? (
+                    <>
+                      {money(e.cost, e.cost_currency)}
+                      <div className="c-sub">{e.sandbox ? 'estimate (sandbox)' : 'estimate'}{(e.segments ?? 1) > 1 ? ` · ${e.segments} segments` : ''}</div>
+                      {e.provider_cost != null && e.provider_cost_currency && (
+                        <div className="c-sub">billed {money(Number(e.provider_cost), e.provider_cost_currency)}</div>
+                      )}
+                    </>
+                  ) : '—'}
+                </Td>
+              </TableRow>
             ))}
           </Table>
-          <div style={{ padding: '0 18px 12px' }}><Pager page={logPage} noun="messages" /></div></>
+          <div className="c-section-pad"><Pager page={logPage} noun="messages" /></div></>
         )}
       </SectionCard>
-    </div>
-  )
-}
 
-function OutcomePill({ state }: { state: LogState }) {
-  const map: Record<LogState, { bg: string; color: string }> = {
-    delivered: { bg: 'var(--success-bg)', color: 'var(--success)' },
-    sent: { bg: 'var(--info-bg)', color: 'var(--info)' },
-    queued: { bg: 'var(--bg-alt)', color: 'var(--text-tertiary)' },
-    failed: { bg: 'var(--danger-bg)', color: 'var(--danger)' },
-    suppressed: { bg: 'var(--warning-bg)', color: 'var(--warning)' },
-  }
-  const s = map[state]
-  return (
-    <span style={{
-      display: 'inline-flex', alignItems: 'center', gap: '4px',
-      padding: '2px 10px', borderRadius: 'var(--radius-full)',
-      fontSize: 'var(--text-xs)', fontWeight: 600, background: s.bg, color: s.color,
-    }}>
-      {state === 'failed' && <AlertTriangle size={10} />}
-      {STATE_LABEL[state]}
-    </span>
+      <Drawer open={!!entry} onClose={() => setOpen(null)} title={entry?.subject ?? ''}
+        description={entry ? `${STATE_LABEL[entry.state]} · ${gwName(entry.channel_id)}` : undefined}
+        footer={entry && delivery && entry.state === 'failed' && entry.channel_id && !entry.requeued_at && !retried.has(entry.id)
+          ? <Btn loading={busy} onClick={() => void retry(entry.id)}>Retry now</Btn> : undefined}>
+        {entry && (
+          <div className="c-stack">
+            {entry.sandbox && <StatusBadge tone="warning">Sandbox: simulated, nothing left the platform</StatusBadge>}
+            <SectionCard title="What went out">
+              <div className="c-section-pad c-text-sm c-lh-body">{entry.body}</div>
+            </SectionCard>
+            <SectionCard title="Timeline">
+              <Table headers={['When', 'What', 'Detail']}>
+                <tr><Td kind="date">{when(entry.sent_at)}</Td><Td kind="text">Written</Td><Td kind="text">{explain(entry)}</Td></tr>
+                {entry.not_before && (
+                  <tr><Td kind="date">{when(entry.not_before)}</Td><Td kind="text">Held until</Td><Td kind="text">Quiet hours</Td></tr>
+                )}
+                {(timeline?.attempts ?? []).map(a => (
+                  <tr key={`a${a.attempt_no}`}>
+                    <Td kind="date">{when(a.at)}</Td>
+                    <Td kind="text">Attempt {a.attempt_no} · {gwName(a.channel_id)}</Td>
+                    <Td kind="text">{a.ok ? 'Accepted' : a.permanent ? 'Refused' : 'Failed, retried'}
+                      {a.http_status != null ? ` · HTTP ${a.http_status}` : ''}{a.ms != null ? ` · ${a.ms} ms` : ''}{a.error ? ` · ${a.error}` : ''}</Td>
+                  </tr>
+                ))}
+                {(timeline?.receipts ?? []).map(r => (
+                  <tr key={`r${r.event_id}`}>
+                    <Td kind="date">{when(r.received_at)}</Td>
+                    <Td kind="text">Receipt: {r.provider_status ?? '?'}</Td>
+                    <Td kind="text">{r.outcome}{r.duplicates ? ` (+${r.duplicates} repeats)` : ''}</Td>
+                  </tr>
+                ))}
+              </Table>
+            </SectionCard>
+            {entry.provider_message_id && <div className="c-sub">Provider message id: {entry.provider_message_id}</div>}
+            {entry.ref && <div className="c-sub">Reference: {entry.ref}</div>}
+          </div>
+        )}
+      </Drawer>
+    </div>
   )
 }
 
