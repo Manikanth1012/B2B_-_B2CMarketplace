@@ -772,7 +772,7 @@ revoke all on function public.reseller_shopper_code(text, text) from public, ano
 create or replace function public.reseller_customer_label(p_reseller text, p_kind text, p_ref text)
 returns text language sql stable security definer set search_path = public as $$
   select case when p_kind = 'business'
-              then coalesce((select ea.name from public.enterprise_accounts ea where ea.id = p_ref), 'A business')
+              then coalesce((select ea.company from public.enterprise_accounts ea where ea.id = p_ref), 'A business')
               else 'Shopper ' || public.reseller_shopper_code(p_reseller, p_ref) end
 $$;
 
