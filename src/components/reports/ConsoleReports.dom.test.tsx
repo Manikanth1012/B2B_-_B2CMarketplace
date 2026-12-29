@@ -41,7 +41,7 @@ describe('Seller › Reports', () => {
     render(<PartnerReports />)
     expect(screen.getByRole('heading', { level: 1, name: 'Reports' })).toBeTruthy()
     expect(items().map(b => b.querySelector('.op-report__item-title')!.textContent)).toEqual([
-      'Sales and commission by category', 'Settlements and payouts', 'Refunds and disputes', 'Fulfilment times', 'Usage billing',
+      'Sales and commission by category', 'Settlements and payouts', 'Refunds and disputes', 'Fulfilment times', 'Usage billing', 'Channel sales',
     ])
     expect(screen.queryByRole('button', { name: /Revenue by market/ })).toBeNull()
   })
