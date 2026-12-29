@@ -47,6 +47,19 @@ const EMPTY: NotificationBook = {
 
 /** Everything the operator configures. One read, because a screen that fetches
     rules without templates will happily show a rule that can say nothing. */
+/** The log through `notification_log_protected` (spec 25: the recipient is
+    masked by role); the base table before migration 20261224100000. Once the
+    recipient is tagged the base table's `*` is not readable through the API. */
+async function readLog(limit?: number) {
+  const q = (t: string) => {
+    const b = supabase.from(t).select('*').order('sent_at', { ascending: false })
+    return limit ? b.limit(limit) : b
+  }
+  const p = await q('notification_log_protected')
+  if (p.error && isMissing(p.error)) return q('notification_log')
+  return p
+}
+
 export async function loadConfiguration(): Promise<NotificationBook> {
   const [k, e, r, t, p, l, g, d, ci, cr, ct] = await Promise.all([
     supabase.from('notification_kinds').select('*').order('sort_order'),
@@ -54,7 +67,7 @@ export async function loadConfiguration(): Promise<NotificationBook> {
     supabase.from('notification_rules').select('*').order('sort_order'),
     supabase.from('notification_templates').select('*').order('id'),
     supabase.from('notification_preferences').select('*').order('id'),
-    supabase.from('notification_log').select('*').order('sent_at', { ascending: false }),
+    readLog(),
     /* `has_receipt` and `sender` are not decoration: a channel that claims
        delivery receipts with nowhere to receive them reports delivery of
        messages nobody got, and a sender that is not registered is the commonest
@@ -113,7 +126,7 @@ export async function loadMine(persona: Persona): Promise<NotificationBook> {
     supabase.from('notification_rules').select('*').eq('persona', persona).order('sort_order'),
     supabase.from('notification_templates').select('*').order('id'),
     supabase.from('notification_preferences').select('*'),
-    supabase.from('notification_log').select('*').order('sent_at', { ascending: false }).limit(100),
+    readLog(100),
   ])
   const errors: string[] = []
   const grab = <T>(res: { data: unknown; error: { message: string } | null }, what: string): T[] => {
@@ -389,6 +402,12 @@ export async function saveIntegration(ci: Integration): Promise<Result> {
     failover_id: rest.failover_id || null,
     note: rest.note?.trim() || null,
   }
+  /* Spec 37: through save_channel_integration (audited, refuses secrets and
+     foreign hosts, and drops a verification the change invalidates). The
+     direct upsert is only for a database before migration 20261224100000. */
+  const rpc = await supabase.rpc('save_channel_integration', { p: { channel_id, ...payload } })
+  if (!rpc.error) return { ok: true, note: 'Saved. Test the connection to verify it.' }
+  if (!isMissing(rpc.error)) return { ok: false, reason: friendly(rpc.error.message) }
   const { error } = await supabase.from('channel_integration')
     .upsert({ channel_id, ...payload }, { onConflict: 'channel_id' })
   if (error) return { ok: false, reason: friendly(error.message) }

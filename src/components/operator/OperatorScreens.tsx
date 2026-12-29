@@ -83,7 +83,7 @@ export function OperatorScreens({ view, focus, onNavigate, onSetView }: {
       {view === 'op-billtemplates' && <OperatorBillTemplates />}
       {view === 'op-profile' && <OperatorProfile anchor={focus ?? undefined} />}
       {view === 'op-markets' && <OperatorMarkets />}
-      {view === 'op-notifications' && <OperatorNotifications />}
+      {view === 'op-notifications' && <OperatorNotifications onNavigate={onNavigate} />}
       {view === 'op-channels' && <OperatorChannels />}
       {view === 'op-jobs' && <OperatorJobs />}
       {view === 'op-ticketing' && <OperatorTicketing />}

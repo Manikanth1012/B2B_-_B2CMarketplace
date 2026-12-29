@@ -7,7 +7,10 @@ import {
   filterLog, notDelivered, explain, when, STATE_LABEL, PERSONA_LABEL,
 } from '../lib/notifications'
 import { Btn } from './ui/Btn'
-import type { Persona, KindId, Effective, LogState, LogEntry } from '../lib/notifications'
+import { loadMyStatus, saveMyOptout, saveMyMarketingConsent } from '../lib/notifyRepo'
+import type { MyStatus } from '../lib/notifyRepo'
+import { quietLine } from '../lib/notify'
+import type { Persona, KindId, Effective, LogState, LogEntry, Preference } from '../lib/notifications'
 
 /* One preferences screen, shared by the seller, the enterprise buyer and the
  * customer. Their consoles look different but their choice is the same one, and
@@ -134,6 +137,8 @@ export function NotificationPreferencesView({
         </Panel>
       )}
 
+      {scope === 'user' && <DeliveryChoices book={book} persona={persona} onSaid={say} />}
+
       <Panel
         icon={<History size={18} aria-hidden="true" />}
         title="What was actually sent to you"
@@ -160,6 +165,85 @@ export function NotificationPreferencesView({
         subjects still let you choose the channel, as long as one is left on.
       </div>
     </div>
+  )
+}
+
+/* ------------------------------------------------ delivery (spec 37) -- */
+
+/* What only the recipient can decide about delivery: dated consent to
+   marketing, stopping a kind, and the quiet hours, stated. Absent before
+   migration 20261224100000. */
+function DeliveryChoices({ book, persona, onSaid }: {
+  book: NotificationBook; persona: Persona; onSaid: (text: string, bad?: boolean) => void
+}) {
+  const [status, setStatus] = useState<MyStatus | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const reload = useCallback(async () => setStatus(await loadMyStatus()), [])
+  useEffect(() => { void reload() }, [reload])
+  if (!status?.available) return null
+
+  const marketing = book.rules.filter(r => r.persona === persona && r.enabled && (r as { class?: string }).class === 'marketing')
+  const external = (['email', 'sms', 'whatsapp', 'push'] as KindId[])
+    .filter(k => book.rules.some(r => r.persona === persona && r.kinds.includes(k)))
+  const stoppedOf = (k: string) => status.stopped.find(s => s.kind === k)
+  const label = (k: string) => book.kinds.find(x => x.id === k)?.label ?? k
+  const quiet = quietLine(status.quiet)
+
+  const act = async (key: string, f: () => Promise<{ ok: true; note?: string } | { ok: false; reason: string }>) => {
+    setBusy(key)
+    const r = await f()
+    setBusy(null)
+    onSaid(r.ok ? r.note ?? 'Saved' : r.reason, !r.ok)
+    if (r.ok) await reload()
+  }
+
+  return (
+    <Panel icon={<Bell size={18} aria-hidden="true" />} title="How messages reach you"
+      subtitle={quiet ?? 'Where messages may be stopped, and what you have agreed to'}>
+      <div>
+        {external.map(k => {
+          const s = stoppedOf(k)
+          return (
+            <div key={k} className="np-row">
+              <div className="np-row__main">
+                <strong>{label(k)}</strong>
+                <div className="np-row__sub">
+                  {s ? `${label(k)} stopped on ${new Date(s.at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}${s.source === 'stop_keyword' ? ' because you replied STOP' : ''}. Mandatory messages still reach you another way.`
+                     : 'On for everything you have chosen above.'}
+                </div>
+              </div>
+              <Btn variant="secondary" size="sm" loading={busy === `o-${k}`}
+                onClick={() => void act(`o-${k}`, () => saveMyOptout(k, !s))}>{s ? 'Resume' : `Stop ${label(k)}`}</Btn>
+            </div>
+          )
+        })}
+        {marketing.map(r => {
+          const pref = book.preferences.find(p => p.rule_id === r.id && p.scope === 'user') as (Preference & { consented_at?: string | null }) | undefined
+          const agreed = pref?.consented_at ? pref.kinds : []
+          return (
+            <div key={r.id} className="np-row">
+              <div className="np-row__main">
+                <strong>{r.name}</strong>
+                <div className="np-row__sub">
+                  Marketing is sent only with your consent.{pref?.consented_at ? ` Given on ${new Date(pref.consented_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}.` : ' Not given.'}
+                </div>
+              </div>
+              <div className="np-chips">
+                {r.kinds.filter(k => k !== 'inapp').map(k => {
+                  const on = agreed.includes(k)
+                  return (
+                    <Btn key={k} variant={on ? 'primary' : 'secondary'} size="sm" aria-pressed={on} loading={busy === `m-${r.id}-${k}`}
+                      onClick={() => void act(`m-${r.id}-${k}`, () => saveMyMarketingConsent(r.id, on ? agreed.filter(x => x !== k) : [...agreed, k]))}>
+                      {label(k)}
+                    </Btn>
+                  )
+                })}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </Panel>
   )
 }
 

@@ -15,7 +15,7 @@ import type { Placeholder } from './placeholders'
 export type KindId = 'inapp' | 'email' | 'push' | 'sms' | 'whatsapp'
 export type Persona = 'operator' | 'partner' | 'enterprise' | 'consumer'
 export type Severity = 'high' | 'normal' | 'low'
-export type LogState = 'queued' | 'sent' | 'delivered' | 'failed' | 'suppressed'
+export type LogState = 'queued' | 'sending' | 'sent' | 'delivered' | 'read' | 'failed' | 'suppressed'
 
 export interface Kind {
   id: KindId
@@ -99,6 +99,22 @@ export interface LogEntry {
   destination: string | null
   segments: number | null
   ref: string | null
+  /* Spec 37 (delivery). Absent before migration 20261224100000. */
+  class?: 'transactional' | 'service' | 'marketing' | null
+  not_before?: string | null
+  expires_at?: string | null
+  attempts?: number
+  dispatched_at?: string | null
+  delivered_at?: string | null
+  read_at?: string | null
+  failed_at?: string | null
+  provider_message_id?: string | null
+  provider_status?: string | null
+  provider_cost?: number | null
+  provider_cost_currency?: string | null
+  address_hint?: string | null
+  sandbox?: boolean
+  requeued_at?: string | null
 }
 
 /** Who a preference or a log line belongs to, by name, from the
@@ -552,8 +568,10 @@ export const SAMPLE: Record<string, string> = {
 
 export const STATE_LABEL: Record<LogState, string> = {
   queued: 'Queued',
+  sending: 'Sending',
   sent: 'Sent',
   delivered: 'Delivered',
+  read: 'Read',
   failed: 'Failed',
   suppressed: 'Not sent',
 }
@@ -592,7 +610,7 @@ export function deliverySummary(log: LogEntry[]): {
   total: number; delivered: number; failed: number; suppressed: number
   attempted: number; rate: number | null; spend: Spend[]
 } {
-  const delivered = log.filter((e) => e.state === 'delivered' || e.state === 'sent').length
+  const delivered = log.filter((e) => e.state === 'delivered' || e.state === 'sent' || e.state === 'read').length
   const failed = log.filter((e) => e.state === 'failed').length
   const suppressed = log.filter((e) => e.state === 'suppressed').length
   const attempted = delivered + failed
@@ -860,6 +878,8 @@ export function explain(entry: LogEntry): string {
   if (entry.detail) return entry.detail
   if (entry.state === 'delivered') return 'Delivered'
   if (entry.state === 'sent') return 'Handed to the gateway; no delivery receipt on this channel'
+  if (entry.state === 'read') return 'Read by the recipient'
+  if (entry.state === 'sending') return 'Being handed to the gateway'
   if (entry.state === 'queued') return 'Waiting to go out'
   return 'No reason was recorded, which is itself worth reporting'
 }
