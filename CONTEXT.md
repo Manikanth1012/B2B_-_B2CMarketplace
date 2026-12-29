@@ -435,6 +435,11 @@ otherwise. `README.md` "What changed recently" has one paragraph per item.
 - **Demo data pass**. The calendar was brought to December, and the Kenyan personas' screens filled.
   Delivery dates, risk scores and clearances were added, and test leftovers removed.
 - **In progress**:
+  - spec 38, security hardening from the 2026-12-29 assessment, part 1 (SEC-03): built on
+    `security-hardening-1`, not merged; migration `20261229100000` to apply after 20261225100000.
+    Definer functions are no longer executable by anon except the `anon_callable` allow-list;
+    new functions get no default EXECUTE, so each migration grants its own; `has_capability` and
+    `require_capability` gate operator functions by role capability;
   - spec 34, TM Forum Open APIs: built on `tmf-open-apis`, not merged; migration `20261222100000`
     and Edge Functions to deploy;
   - spec 35, reseller sales, phase 1 referral: built on `reseller-sales` (2026-12-29), not merged;
