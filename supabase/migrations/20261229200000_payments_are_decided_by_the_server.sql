@@ -537,13 +537,19 @@ create trigger zz_reprice_order_item
   before insert or update of product_id, quantity, price, order_id on public.order_items
   for each row execute function public.reprice_order_item();
 
-/* AFTER INSERT, UPDATE or DELETE on order_items: the order's figures again. */
+/* AFTER INSERT, UPDATE or DELETE on order_items: the order's figures again.
+   A delete that leaves the order with no lines is the clean-up of an unpaid
+   basket (settle's refusal, expire_stale_payments, the cascade from the
+   order), which removes the order next: nothing to total, and an operator
+   running a clean-up must not be refused by the guard on order figures. */
 create or replace function public.total_order_from_lines()
 returns trigger language plpgsql security definer set search_path = public as $$
 <<tol>>
 begin
   if tg_op = 'DELETE' then
-    perform public.basket_order_retotal(old.order_id);
+    if exists (select 1 from public.order_items i where i.order_id = old.order_id) then
+      perform public.basket_order_retotal(old.order_id);
+    end if;
     return old;
   end if;
   perform public.basket_order_retotal(new.order_id);

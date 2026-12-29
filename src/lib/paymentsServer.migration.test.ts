@@ -183,6 +183,9 @@ describe('payments are decided by the server, as a migration', () => {
     expect(sql).toContain('create trigger zz_total_order\n  after insert or delete or update of product_id, quantity, price, order_id on public.order_items')
     expect(sql).toContain('create trigger zz_zero_basket_order_totals\n  before insert on public.orders')
     expect(sql).toContain('public.order_tax_basis(v_ref)')
+    /* A clean-up that empties an unpaid basket does not total it (the order goes next). */
+    const tol = fnIn(sql, 'total_order_from_lines')!
+    expect(tol).toContain('if exists (select 1 from public.order_items i where i.order_id = old.order_id) then')
   })
 
   it('has the PAN-shaped guards, validated first', () => {
