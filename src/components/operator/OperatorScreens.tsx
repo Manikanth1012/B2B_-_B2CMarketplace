@@ -37,6 +37,7 @@ const OperatorPriceBooks = lazy(() => import('./OperatorPriceBooks').then(m => (
 const OperatorEnquiries = lazy(() => import('./OperatorEnquiries').then(m => ({ default: m.OperatorEnquiries })))
 const OperatorReviews = lazy(() => import('./OperatorReviews').then(m => ({ default: m.OperatorReviews })))
 const OperatorFinancing = lazy(() => import('./OperatorFinancing').then(m => ({ default: m.OperatorFinancing })))
+const OperatorPayments = lazy(() => import('./OperatorPayments').then(m => ({ default: m.OperatorPayments })))
 const OperatorWallets = lazy(() => import('./OperatorWallets').then(m => ({ default: m.OperatorWallets })))
 const OperatorContentFeedback = lazy(() => import('./OperatorContentFeedback').then(m => ({ default: m.OperatorContentFeedback })))
 const OperatorRefunds = lazy(() => import('./OperatorRefunds').then(m => ({ default: m.OperatorRefunds })))
@@ -92,6 +93,7 @@ export function OperatorScreens({ view, focus, onNavigate, onSetView }: {
       {view === 'op-reviews' && <OperatorReviews />}
       {view === 'op-wallets' && <OperatorWallets />}
       {view === 'op-financing' && <OperatorFinancing />}
+      {view === 'op-payments' && <OperatorPayments />}
       {view === 'op-refunds' && <OperatorRefunds />}
       {view === 'op-rewards' && <OperatorRewards />}
       {view === 'op-revshare' && <OperatorRevenueShare />}

@@ -1,96 +1,123 @@
 /**
- * The payment provider's own page.
+ * The payment provider's page.
  *
- * One component for every rail and both things you can pay for — a wallet
- * top-up and a basket — because they are the same trip. What differs is what
- * the provider asks for, and that comes from `gateway.ts` rather than from
- * branches in here.
+ * One component for every rail and both things you can pay for, a wallet
+ * top-up and a basket, because they are the same trip.
  *
- * Two steps, deliberately. Every one of these rails has a second act and it is
- * the act that decides whether the payment happens: the bank's one-time code,
- * the wallet's PIN, the approval that arrives in a UPI app, the code texted to
- * the number the bill belongs to. A page that takes a card number and
- * immediately says "paid" is not a payment page, it is a form.
+ * Spec 38 (SEC-01, SEC-13): this page never decides a payment.
+ *   - Live mode: the card is typed into the provider's hosted fields (or the
+ *     shopper is redirected to the provider's page), through `CardEntry`.
+ *     Nothing card-shaped is ever an input of ours.
+ *   - Sandbox mode: `SandboxCardForm`, under a banner that says it is not a
+ *     real card form; it sends nothing that is typed, and asks the sandbox
+ *     (`payment_sandbox_simulate`) for the outcome.
+ * Either way the page then waits for the server's outcome of the attempt and
+ * shows only that. The browser may cancel, and nothing else.
  *
  * It does not look like the marketplace on purpose. A payment page that looks
  * exactly like the site you came from is the thing customers are told to be
  * suspicious of, and a demo that blurs the handoff teaches the wrong shape.
  */
-import { useState } from 'react'
-import { ShieldCheck, ArrowLeft, Smartphone } from 'lucide-react'
-import { Btn, FormField, TextInput, Select, toast } from './operator/shared'
-import {
-  fieldsFor, validateFields, instrumentLabel, confirmFor, validateConfirm,
-  isFinanced, tenureOf, longestTenure, instalmentOf, settledAs,
-} from '../lib/gateway'
+import { useEffect, useRef, useState } from 'react'
+import { ShieldCheck } from 'lucide-react'
+import { Btn, toast } from './operator/shared'
+import { Callout } from './OnboardingJourney'
+import { Spinner } from './ui/Spinner'
+import { settledAs } from '../lib/gateway'
 import type { PaymentMethod, PaymentAttempt } from '../lib/gateway'
 import { settle } from '../lib/gatewayRepo'
+import { loadPaymentMode, simulateSandbox, waitForOutcome as waitForServer } from '../lib/payments/paymentsRepo'
+import type { PaymentMode } from '../lib/payments/paymentsRepo'
+import { liveCardEntry } from '../lib/payments/cardEntry'
+import type { CardEntry } from '../lib/payments/cardEntry'
+import { SandboxCardForm, SANDBOX_BANNER } from './payments/SandboxCardForm'
 
-export function PaymentGateway({ attempt, method, savedLabel, merchant, money, onSettled }: {
+export function PaymentGateway({ attempt, method, savedLabel, merchant, money, onSettled, mode: givenMode, waitForOutcome = waitForServer, entry: givenEntry }: {
   attempt: PaymentAttempt
   method: PaymentMethod
   /* A card already on the account, so the provider asks for the CVV alone. */
   savedLabel: string | null
   merchant: string
   money: (n: number) => string
+  /* Called once, with the attempt as the server decided it. */
   onSettled: (settled: PaymentAttempt) => Promise<void>
+  /* The payment mode; read from payment_settings when not given. */
+  mode?: PaymentMode | null
+  /* The server's outcome. Injected by tests. */
+  waitForOutcome?: (id: string) => Promise<PaymentAttempt | null>
+  /* The live card entry. Injected by tests. */
+  entry?: CardEntry
 }) {
-  /* What the customer typed on each screen. Kept apart so going back to the
-     first does not lose the second, and so the code the provider checks is
-     never mixed up with the card number it was issued against. */
-  const [values, setValues] = useState<Record<string, string>>(
-    savedLabel ? { __saved: savedLabel } : {})
-  const [answer, setAnswer] = useState<Record<string, string>>({})
-  const [step, setStep] = useState<'details' | 'confirm'>('details')
+  const [mode, setMode] = useState<PaymentMode | null | undefined>(givenMode)
   const [busy, setBusy] = useState(false)
+  const [waiting, setWaiting] = useState(false)
+  const [stillOpen, setStillOpen] = useState(false)
+  const [hostedError, setHostedError] = useState<string | null>(null)
+  const hosted = useRef<HTMLDivElement | null>(null)
+  const entryRef = useRef<CardEntry | null>(null)
 
-  const fields = fieldsFor(method, savedLabel)
-  const detailsCheck = validateFields(method, values)
-  const confirm = confirmFor({
-    method, values, reference: attempt.reference, amount: attempt.amount, savedLabel, money,
-  })
-  const confirmCheck = validateConfirm(confirm, answer, attempt.reference)
+  useEffect(() => {
+    if (givenMode !== undefined) return
+    let live = true
+    void loadPaymentMode().then(m => { if (live) setMode(m) })
+    return () => { live = false }
+  }, [givenMode])
 
-  const finish = async (outcome: 'succeeded' | 'failed' | 'cancelled', reason?: string) => {
+  /* Live: the provider's hosted fields in their container. */
+  useEffect(() => {
+    if (mode !== 'live' || !hosted.current) return
+    const e = givenEntry ?? liveCardEntry(null)
+    entryRef.current = e
+    e.mount(hosted.current, {
+      attempt: { id: attempt.id, reference: attempt.reference, amount: attempt.amount, currency: attempt.currency },
+      purpose: 'payment',
+      onReady: () => setHostedError(null),
+      onError: m => setHostedError(m),
+    })
+    return () => { e.unmount(); entryRef.current = null }
+  }, [mode, givenEntry, attempt.id, attempt.reference, attempt.amount, attempt.currency])
+
+  /* What the server says, and only that. */
+  const awaitServer = async () => {
+    setWaiting(true)
+    setStillOpen(false)
+    try {
+      const decided = await waitForOutcome(attempt.id)
+      if (!decided || decided.state === 'initiated') { setStillOpen(true); return }
+      await onSettled({ ...attempt, ...decided })
+    } finally { setWaiting(false) }
+  }
+
+  const paySandbox = async (outcome: 'succeeded' | 'failed', tenure: number | null) => {
     setBusy(true)
     try {
-      const instrument = outcome === 'cancelled'
-        ? undefined
-        : instrumentLabel(method, values, savedLabel)
-      /* The plan the financier approved travels back with the answer. Only on
-         a success — a declined application has no plan, and sending one would
-         record an agreement nobody entered into. */
-      const months = isFinanced(method) && outcome === 'succeeded'
-        ? tenureOf(values.tenure) ?? longestTenure(method)
-        : null
-      const each = months ? instalmentOf(attempt.amount, months) : null
-      const res = await settle({
-        attemptId: attempt.id, outcome, instrument,
-        gatewayRef: `${(attempt.provider ?? 'PSP').replace(/\W/g, '').slice(0, 4).toUpperCase()}-${attempt.id.slice(-6)}`,
-        reason,
-        tenure: months, instalment: each,
-        financier: months ? (attempt.provider ?? null) : null,
-      })
-      if (!res.ok) { toast(res.reason, 'error'); return }
-      /* What the database made of it, not what this page asked for: a success
-         from the provider can be refused when it settles (a bundle not bought
-         whole), and then nothing was charged and the shopper must be told. */
-      const { state, failure_reason } = settledAs(outcome, res, reason)
-      const kept = state === 'succeeded'
-      await onSettled({
-        ...attempt,
-        state,
-        instrument: instrument ?? attempt.instrument,
-        failure_reason,
-        decided_at: new Date().toISOString(),
-        tenure_months: kept ? months : null,
-        instalment: kept ? each : null,
-        financier: kept && months ? (attempt.provider ?? null) : null,
-      })
+      const r = await simulateSandbox({ attemptId: attempt.id, outcome, tenure })
+      if (!r.ok) { toast(r.reason, 'error'); return }
+      await awaitServer()
     } finally { setBusy(false) }
   }
 
-  const touched = Object.keys(values).filter(k => k !== '__saved').length > 0
+  const payLive = async () => {
+    if (!entryRef.current) return
+    setBusy(true)
+    try {
+      const r = await entryRef.current.confirm()
+      if (r.status === 'cancelled') return
+      await awaitServer()
+    } finally { setBusy(false) }
+  }
+
+  const cancel = async () => {
+    setBusy(true)
+    try {
+      const res = await settle({ attemptId: attempt.id, outcome: 'cancelled' })
+      if (!res.ok) { toast(res.reason, 'error'); return }
+      const { state, failure_reason } = settledAs('cancelled', res)
+      await onSettled({ ...attempt, state, failure_reason, decided_at: new Date().toISOString() })
+    } finally { setBusy(false) }
+  }
+
+  const answering = waiting || stillOpen
 
   return (
     <div className="pgw-page">
@@ -100,165 +127,72 @@ export function PaymentGateway({ attempt, method, savedLabel, merchant, money, o
             <ShieldCheck size={16} />
             <strong className="c-text-sm">{attempt.provider}</strong>
           </div>
-          <div className="pgw-sub">
-            Secure payment page · {attempt.reference}
-          </div>
+          <div className="pgw-sub">Secure payment page · {attempt.reference}</div>
         </div>
 
         <div className="pgw-body">
           <div className="pgw-amount">
             <div>
-              <div className="pgw-eyebrow">
-                Paying
-              </div>
+              <div className="pgw-eyebrow">Paying</div>
               <div className="c-text-sm c-w-700">{merchant}</div>
-              {attempt.order_ref && (
-                <div className="c-text-xs c-text-muted">Order {attempt.order_ref}</div>
-              )}
+              {attempt.order_ref && <div className="c-text-xs c-text-muted">Order {attempt.order_ref}</div>}
             </div>
             <div className="c-text-2xl c-w-800">{money(attempt.amount)}</div>
           </div>
 
-          {step === 'details' ? (
-            <>
-              <div className="c-text-xs c-text-subtle">
-                {method.label} · {method.asks_for}
-              </div>
+          {mode === undefined && (
+            <div role="status" className="c-row c-text-xs c-text-subtle"><Spinner size={14} /> Checking how payments are taken…</div>
+          )}
 
-              {fields.map(f => (
-                <FormField key={f.key} label={f.label} required hint={f.hint}>
-                  {f.kind === 'select' ? (
-                    <Select value={values[f.key] ?? ''} onChange={e => setValues({ ...values, [f.key]: e.target.value })}>
-                      <option value="">Choose…</option>
-                      {(f.options ?? []).map(o => <option key={o} value={o}>{o}</option>)}
-                    </Select>
-                  ) : (
-                    <TextInput type={f.kind === 'password' ? 'password' : 'text'}
-                               value={values[f.key] ?? ''}
-                               onChange={e => setValues({ ...values, [f.key]: e.target.value })} />
-                  )}
-                </FormField>
-              ))}
-
-              {!detailsCheck.ok && touched && (
-                <div className="c-text-xs c-text-danger">{detailsCheck.reason}</div>
+          {answering && (
+            <div role="status" aria-live="polite">
+              {stillOpen ? (
+                <Callout tone="warning" title="No answer yet">
+                  {attempt.provider ?? 'The provider'} has not answered yet. Do not pay again: quote {attempt.reference} if you contact support.
+                  <div className="c-mt-2"><Btn size="sm" variant="secondary" onClick={() => void awaitServer()}>Check again</Btn></div>
+                </Callout>
+              ) : (
+                <Callout tone="info" title="Waiting for the provider">
+                  The payment is decided by {attempt.provider ?? 'the provider'}, not by this page. This takes a moment.
+                </Callout>
               )}
+            </div>
+          )}
 
-              <Btn disabled={!detailsCheck.ok || busy} onClick={() => setStep('confirm')}>Continue</Btn>
-
-              <div className="c-flex c-gap-2">
-                <Btn variant="secondary" size="sm" disabled={busy} style={{ flex: 1 }}
-                     onClick={() => void finish('cancelled')}>
-                  Cancel and go back
-                </Btn>
-              </div>
+          {mode === 'sandbox' && !answering && (
+            <>
+              <Callout tone="warning" title="Sandbox">{SANDBOX_BANNER}</Callout>
+              <SandboxCardForm attempt={attempt} method={method} savedLabel={savedLabel} money={money} busy={busy}
+                onPay={(o, _r, t) => void paySandbox(o, t)} onCancel={() => void cancel()} />
             </>
-          ) : (
+          )}
+
+          {(mode === 'live' || mode === null) && !answering && (
             <>
-              <div>
-                <div className="c-text-base c-w-700 c-mb-1">{confirm.title}</div>
-                <div className="pgw-note">
-                  {confirm.blurb}
-                </div>
-              </div>
-
-              {/* What the provider knows about this payment and would show back:
-                  the card it is against, the balance it leaves, the bill it
-                  lands on. This is the part a customer reads before deciding. */}
-              <div className="pgw-facts">
-                {confirm.facts.map((f, i) => (
-                  <div key={f.label} className="pgw-fact" style={{ borderTop: i === 0 ? 'none' : '1px solid var(--border-light)' }}>
-                    <span className="c-text-muted">{f.label}</span>
-                    <span className="c-w-600 c-right">{f.value}</span>
-                  </div>
-                ))}
-              </div>
-
-              {/* There is no SMS and no bank, so the code is shown. This is the
-                  one place the flow admits mid-way that it is a stand-in, and
-                  it beats a code field nobody can fill. */}
-              {confirm.shown && (
-                <div className="pgw-otp">
-                  <Smartphone size={15} style={{ color: 'var(--warning)', flexShrink: 0 }} />
-                  <div className="c-text-xs c-text-subtle">
-                    Nothing is really sent, so here it is:{' '}
-                    <strong className="pgw-code">
-                      {confirm.shown}
-                    </strong>
-                  </div>
-                </div>
-              )}
-
-              {confirm.fields.map(f => (
-                <FormField key={f.key} label={f.label} required hint={f.hint}>
-                  <TextInput type={f.kind === 'password' ? 'password' : 'text'}
-                             value={answer[f.key] ?? ''}
-                             onChange={e => setAnswer({ ...answer, [f.key]: e.target.value })} />
-                </FormField>
-              ))}
-
-              {!confirmCheck.ok && Object.keys(answer).length > 0 && (
-                <div className="c-text-xs c-text-danger">{confirmCheck.reason}</div>
-              )}
-
-              <Btn disabled={!confirmCheck.ok || busy} onClick={() => void finish('succeeded')}>
-                {busy ? 'Talking to your bank…' : confirm.action}
-              </Btn>
-
+              {/* The provider's hosted fields go here: their document, not ours. */}
+              <div ref={hosted} className="pgw-hosted" data-testid="hosted-fields"
+                   aria-label={`${attempt.provider ?? 'Provider'} card entry`} />
+              {mode === null && <Callout tone="danger">The payment settings could not be read, so no payment can be taken here.</Callout>}
+              {hostedError && <Callout tone="warning">{hostedError}</Callout>}
+              <Btn disabled={busy || !!hostedError || mode === null} onClick={() => void payLive()}>Pay {money(attempt.amount)}</Btn>
               <div className="c-flex c-gap-2">
-                <Btn variant="secondary" size="sm" disabled={busy} style={{ flex: 1 }}
-                     onClick={() => { setStep('details'); setAnswer({}) }}>
-                  <ArrowLeft size={13} /> Back
-                </Btn>
-                {/* The refusal path, reachable. A payment screen that can only
-                    succeed is a payment screen nobody has ever seen fail. */}
-                <Btn variant="secondary" size="sm" disabled={busy} style={{ flex: 1 }}
-                     onClick={() => void finish('failed', declineFor(method.kind))}>
-                  Decline it
+                <Btn variant="secondary" size="sm" disabled={busy} style={{ flex: 1 }} onClick={() => void cancel()}>
+                  Cancel and go back
                 </Btn>
               </div>
             </>
           )}
 
           <div className="pgw-foot">
-            This stands in for {attempt.provider}’s hosted page so the handoff can be walked end to end.
-            Nothing typed here leaves your browser, and nothing is charged. {attempt.order_ref
-              ? 'The order is placed only when a payment succeeds, which is the whole point of the trip.'
-              : 'The wallet is credited only when a payment succeeds, which is the whole point of the trip.'}
+            {mode === 'sandbox'
+              ? `This stands in for ${attempt.provider ?? 'the provider'}’s page so the handoff can be walked end to end. Nothing typed here leaves your browser, and nothing is charged.`
+              : `Your card details go to ${attempt.provider ?? 'the provider'}, never to Aventa.`}
+            {' '}{attempt.order_ref
+              ? 'The order is placed only when the provider says the payment succeeded.'
+              : 'The wallet is credited only when the provider says the payment succeeded.'}
           </div>
         </div>
       </div>
     </div>
   )
-}
-
-/* What each rail says when it refuses. A generic "declined" tells the customer
-   nothing about who to ring, and who to ring is different for every one of
-   these. */
-function declineFor(kind: PaymentMethod['kind']): string {
-  switch (kind) {
-    case 'card':
-      return 'Your bank declined the payment. They did not say why — your bank can tell you.'
-    case 'netbanking':
-      return 'Your bank refused the transfer. There may not be enough in the account, or the daily limit is reached.'
-    case 'upi':
-      return 'The collect request was declined in your UPI app, or it expired before it was approved.'
-    case 'mobile_money':
-      return 'M-Pesa refused the payment. The PIN prompt may have timed out, or the balance is short.'
-    case 'mobile_wallet':
-      return 'The wallet refused the payment. The balance may be short of the amount.'
-    case 'carrier_billing':
-      return 'Aventa billing refused the charge. The account may be past due, or this month’s billing limit is reached.'
-    case 'bank_transfer':
-      return 'The transfer was not authorised.'
-    /* A credit decline is not a payment decline, and telling somebody their
-       card failed when they were turned down for a loan sends them to the
-       wrong phone number — and to try the same card again. */
-    case 'emi':
-      return 'Your bank did not offer an instalment plan on this card. It may not be a credit card, or the available limit is short of the purchase. The card may still work as an ordinary payment.'
-    case 'financing':
-      return 'The financier did not approve this plan. The decision was theirs, not Aventa’s; you can still pay another way.'
-    case 'bnpl':
-      return 'The provider did not approve this plan. That decision is theirs and they can tell you why; it says nothing about your card or your Aventa account.'
-  }
 }

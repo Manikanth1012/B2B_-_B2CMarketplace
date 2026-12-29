@@ -7,12 +7,14 @@
  * no — or does not come back at all.
  *
  * Everything here is about the shape of that trip and nothing about the network
- * it happens over, so it can be tested without one. What the money does when
- * the answer arrives is `settle_payment_attempt` in the database, on purpose:
+ * it happens over, so it can be tested without one. The answer itself is the
+ * provider's, given to the server (spec 38): a signed webhook, or the sandbox
+ * in sandbox mode. What the money does then happens in the database, where
  * the wallet, the ledger row and the attempt move together or not at all.
  */
 export type { Check } from './enterprise'
 import type { Check } from './enterprise'
+import { maskMsisdn, maskUpi } from './payments/labels'
 
 export type MethodKind =
   | 'card' | 'netbanking' | 'upi' | 'mobile_money' | 'bank_transfer'
@@ -573,8 +575,10 @@ export function instrumentLabel(
     case 'card':
       return savedLabel ?? `card ending ${digits(values.number ?? '').slice(-4)}`
     case 'netbanking': return `${values.bank} net banking`
-    case 'upi': return `UPI ${values.vpa}`
-    case 'mobile_money': return `M-Pesa ${values.msisdn}`
+    /* Masked, as the server writes it (SEC-30): a UPI ID or an M-Pesa number
+       is enough to send a collect request or a PIN prompt to. */
+    case 'upi': return `UPI ${maskUpi(values.vpa)}`
+    case 'mobile_money': return `M-Pesa ${maskMsisdn(values.msisdn)}`
     case 'bank_transfer': return `bank transfer from ${digits(values.account ?? '').slice(-4)}`
     case 'mobile_wallet': return `${values.wallet} wallet ${mask(values.msisdn ?? '')}`
     case 'carrier_billing': return `the Aventa bill for ${mask(values.msisdn ?? '')}`
@@ -773,14 +777,13 @@ export function confirmFor(
       }
     }
 
+    /* Spec 38 (SEC-13): the bank's own sign-in is on the bank's page. No
+       customer ID and no password are ever asked for here. */
     case 'netbanking':
       return {
         title: `${values.bank} — internet banking`,
-        blurb: 'Sign in to authorise the payment. You are on your bank’s page; the merchant never sees these details.',
-        fields: [
-          { key: 'customer', label: 'Customer ID', kind: 'text' },
-          { key: 'password', label: 'Password', kind: 'password' },
-        ],
+        blurb: 'You would now be redirected to your bank, and sign in there to authorise the payment. The marketplace never sees your banking details.',
+        fields: [],
         shown: null,
         facts: [
           { label: 'Paying', value: 'AVENTA TELECOM' },
@@ -788,7 +791,7 @@ export function confirmFor(
           { label: 'From', value: `${values.bank} savings account` },
           { label: 'Reference', value: reference },
         ],
-        action: 'Sign in and pay',
+        action: 'I have authorised it at my bank',
       }
 
     case 'upi':
@@ -800,7 +803,7 @@ export function confirmFor(
         facts: [
           { label: 'To', value: 'aventatelecom@razorpay' },
           { label: 'Amount', value: money(amount) },
-          { label: 'From', value: values.vpa ?? '' },
+          { label: 'From', value: maskUpi(values.vpa) },
           { label: 'Reference', value: reference },
         ],
         action: 'I have approved it',
@@ -948,14 +951,6 @@ export function validateConfirm(
   if (step.fields.some(f => f.key === 'pin')) {
     if (values.pin !== walletPin(reference)) {
       return { ok: false, reason: 'That PIN is wrong. Two more attempts before the wallet is locked.' }
-    }
-  }
-  if (step.fields.some(f => f.key === 'password')) {
-    if ((values.customer ?? '').trim().length < 4) {
-      return { ok: false, reason: 'A customer ID is at least four characters.' }
-    }
-    if ((values.password ?? '').length < 6) {
-      return { ok: false, reason: 'Your internet banking password is at least six characters.' }
     }
   }
   return { ok: true }

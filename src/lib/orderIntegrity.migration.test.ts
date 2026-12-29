@@ -72,14 +72,17 @@ describe('orders are records once paid, as a migration', () => {
     const flat = squash(head)
     expect(flat).toContain('drop policy if exists "owner_insert_orders" on public.orders;')
     expect(flat).toContain(`create policy "owner_insert_orders" on public.orders for insert to authenticated with check (user_id = auth.uid() and current_persona() = 'consumer' and status = 'awaiting_payment' and account_id is null and (payment_ref is null or exists (select 1 from public.payment_attempts pa where pa.reference = orders.payment_ref and pa.user_id = auth.uid() and pa.state = 'initiated')));`)
-    /* Checkout starts the attempt before it writes the orders that carry it. */
+    /* Spec 38 part 2 (20261229200000) turned this round: checkout writes the
+       orders that carry the reference first, the database prices them, and
+       then start_payment starts the attempt at their total. The policy is
+       replaced there (payment_ref_open), see paymentsServer.migration.test.ts. */
     const checkout = readFileSync(new URL('../components/Checkout.tsx', import.meta.url), 'utf8')
     const started = checkout.indexOf('const started = await startPayment(')
     const written = checkout.indexOf("await supabase.from('orders').insert(")
-    expect(started).toBeGreaterThan(0)
-    expect(written).toBeGreaterThan(started)
-    expect(checkout.slice(written, written + 400)).toContain('payment_ref: reference,')
-    expect(checkout.slice(started, written)).toContain('reference,')
+    expect(written).toBeGreaterThan(0)
+    expect(started).toBeGreaterThan(written)
+    expect(checkout.slice(written, written + 800)).toContain('payment_ref: reference,')
+    expect(checkout.slice(started, started + 200)).toContain('reference,')
     expect(flat).toContain('drop policy if exists "owner_insert_order_items" on public.order_items;')
     expect(flat).toContain(`create policy "owner_insert_order_items" on public.order_items for insert to authenticated with check (user_id = auth.uid() and current_persona() = 'consumer' and exists (select 1 from public.orders o where o.id = order_items.order_id and o.user_id = auth.uid() and o.status = 'awaiting_payment'));`)
   })

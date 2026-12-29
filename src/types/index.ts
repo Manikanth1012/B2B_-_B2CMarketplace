@@ -315,6 +315,12 @@ export interface ConsumerPaymentMethod {
   is_primary: boolean
   status: string
   added: string
+  /* Spec 38: a saved card is the provider's token; these say which card. */
+  psp?: string | null
+  brand?: string | null
+  last4?: string | null
+  exp_month?: number | null
+  exp_year?: number | null
 }
 
 export interface ConsumerNotification {

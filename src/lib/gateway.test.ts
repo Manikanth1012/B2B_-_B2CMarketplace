@@ -201,7 +201,9 @@ describe('the provider’s own page', () => {
     expect(instrumentLabel(method(), { number: '4111111111111111' }, null)).toBe('card ending 1111')
     expect(instrumentLabel(method(), {}, '•••• 4419')).toBe('•••• 4419')
     expect(instrumentLabel(method({ kind: 'netbanking' }), { bank: 'HDFC Bank' }, null)).toBe('HDFC Bank net banking')
-    expect(instrumentLabel(method({ kind: 'upi' }), { vpa: 'priya@okhdfcbank' }, null)).toBe('UPI priya@okhdfcbank')
+    /* Spec 38 (SEC-30): masked, as the server writes it. */
+    expect(instrumentLabel(method({ kind: 'upi' }), { vpa: 'priya@okhdfcbank' }, null)).toBe('UPI pri…@okhdfcbank')
+    expect(instrumentLabel(method({ kind: 'mobile_money' }), { msisdn: '0722 431 908' }, null)).toBe('M-Pesa •••• 1908')
   })
 })
 
@@ -346,8 +348,9 @@ describe('the provider\u2019s second step', () => {
   it('puts a net-banking customer on their bank\u2019s own sign-in', () => {
     const s = step(method({ kind: 'netbanking' }), { bank: 'HDFC Bank' })
     expect(s.title).toBe('HDFC Bank \u2014 internet banking')
-    expect(s.fields.map(f => f.key)).toEqual(['customer', 'password'])
-    expect(s.blurb).toMatch(/merchant never sees these details/)
+    /* Spec 38 (SEC-13): the bank's sign-in is on the bank's page, never here. */
+    expect(s.fields).toEqual([])
+    expect(s.blurb).toMatch(/You would now be redirected to your bank/)
   })
 
   it('shows a wallet customer what the payment leaves behind', () => {
@@ -391,10 +394,10 @@ describe('the provider\u2019s second step', () => {
     expect(validateConfirm(s, { pin: walletPin(REF) }, REF).ok).toBe(true)
   })
 
-  it('asks for both halves of a bank sign-in', () => {
+  it('asks for no bank credentials at all (spec 38, SEC-13)', () => {
     const s = step(method({ kind: 'netbanking' }), { bank: 'HDFC Bank' })
-    expect(validateConfirm(s, { customer: 'ab', password: 'secret1' }, REF).ok).toBe(false)
-    expect(validateConfirm(s, { customer: '48819021', password: 'secret1' }, REF).ok).toBe(true)
+    expect(s.fields.some(f => f.kind === 'password' || /password|customer/i.test(f.key))).toBe(false)
+    expect(validateConfirm(s, {}, REF).ok).toBe(true)
   })
 
   it('needs nothing typed where the confirmation happens elsewhere', () => {

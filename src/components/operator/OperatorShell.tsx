@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Building2, Users, Package, DollarSign, Warehouse, Ticket,
   Shield, Code, Megaphone, Tag, TrendingUp, Settings, Gauge,
   Search, ChevronDown, Bell as BellIcon, LogOut, Menu, X, BookOpen, Store, Wallet as WalletIcon, MessageSquareWarning, RotateCcw, Gift, Scale, BookText, Radio, Receipt, LibraryBig, Globe,
-  User, KeyRound, Monitor, Smartphone, Layers, FileText, PackageSearch, Landmark, FileSignature, CalendarClock, MessagesSquare, BookMarked, Clock, ShoppingBasket, ShieldAlert, ShieldCheck, BarChart3 } from 'lucide-react'
+  User, KeyRound, Monitor, Smartphone, Layers, FileText, PackageSearch, Landmark, FileSignature, CalendarClock, MessagesSquare, BookMarked, Clock, ShoppingBasket, ShieldAlert, ShieldCheck, BarChart3, CreditCard } from 'lucide-react'
 import type { OperatorView } from '../../types/view'
 import { ContextualHelp } from '../ContextualHelp'
 import { AccountMenu } from '../AccountMenu'
@@ -75,6 +75,8 @@ const NAV_SECTIONS: { label: string; items: NavItem[] }[] = [
       /* Device plans through third-party financiers (spec 36): the financier
          lends; this is the integration and the reconciliation. */
       { id: 'op-financing', label: 'Financing', icon: <CalendarClock size={18} /> },
+      /* Spec 38: sandbox or live, and the payment providers. */
+      { id: 'op-payments', label: 'Payments', icon: <CreditCard size={18} /> },
       /* Beside revenue share rather than beside billing: a note is what the
          marketplace pays a seller outside the commission model, and the two are
          read together when somebody is asking why a payout moved. */
