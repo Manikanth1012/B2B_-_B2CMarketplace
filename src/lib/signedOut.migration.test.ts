@@ -154,6 +154,73 @@ describe('signed out runs nothing it should not, as a migration', () => {
     expect(found).toContain("'found at apply time: ' || s.why")
     expect(found).toContain('where p.pronamespace = \'public\'::regnamespace and p.prosecdef')
     expect(found).toContain('on conflict (fn) do nothing')
+    /* Only policies on relations anon holds a privilege on: anything else fails for anon first. */
+    expect(found).toContain("and has_table_privilege('anon', pol.polrelid, 'select,insert,update,delete')")
+    /* Names in comments do not count. */
+    expect(raw).toContain("regexp_replace(regexp_replace(p1.prosrc, '/\\*.*?\\*/', ' ', 'g'), '--[^' || chr(10) || ']*', ' ', 'g')")
+  })
+
+  it('takes anon off order_part and account_credit_position before the apply-time pass (C1, I1)', () => {
+    const revoke = 'revoke all on table public.order_part, public.account_credit_position from anon;'
+    expect(sql).toContain(revoke)
+    expect(sql.indexOf(revoke)).toBeLessThan(sql.indexOf('<<found>>'))
+    /* No signed-out page reads either: every reader is a signed-in screen. */
+    const readers = (rel: string) => (readdirSync(src, { recursive: true }) as string[])
+      .filter(f => /\.(ts|tsx)$/.test(f) && !/\.test\.tsx?$/.test(f))
+      .filter(f => readFileSync(new URL(f.replace(/\\/g, '/'), src), 'utf8').includes(`from('${rel}')`))
+      .map(f => f.replace(/\\/g, '/')).sort()
+    expect(readers('order_part')).toEqual(['components/OrdersView.tsx', 'lib/fulfilmentRepo.ts'])
+    expect(readers('account_credit_position')).toEqual(['lib/creditRepo.ts', 'lib/enterpriseRepo.ts'])
+    const listed = sql.slice(sql.indexOf('<<listed>>'), sql.indexOf('end listed $$;'))
+    for (const n of ['order_is_held', 'order_fraud_cancelled', 'partner_supplies_order', 'contract_in_force']) {
+      expect(listed, n).not.toContain(`('${n}',`)
+    }
+    const last = sql.slice(sql.lastIndexOf('<<chk>>'))
+    for (const n of ['contract_in_force', 'account_exposure', 'account_credit_limit', 'order_is_held']) expect(last, n).toContain(`'${n}'`)
+    expect(last).toContain("and has_function_privilege('anon', p.oid, 'execute');\n  if v_txt is not null then\n    raise exception 'spec 38 part 1 self-check: anon can still execute %'")
+  })
+
+  it('snapshots grants and anon refusals before the sweep, and the self-check raises only on what the sweep caused', () => {
+    const snap = sql.slice(sql.indexOf('<<snap>>'), sql.indexOf('end snap $$;'))
+    expect(sql.indexOf('<<snap>>')).toBeLessThan(sql.indexOf('<<sweep>>'))
+    expect(sql.indexOf('<<snap>>')).toBeGreaterThan(sql.indexOf('function expire_stale_payments('))
+    expect(snap).toContain('insert into s38_denied_before (rel, kind, msg)\n  select d.rel, d.kind, d.msg from pg_temp.s38_anon_denials() d;')
+    expect(snap).toContain("has_function_privilege('authenticated', p.oid, 'execute')")
+    const probe = fnIn(sql, 'pg_temp\\.s38_anon_denials')!
+    expect(probe).toContain('set local role anon;')
+    expect(probe).toContain('reset role;')
+    expect(probe).toContain("when sqlerrm like 'permission denied for function%' then 'function'")
+    const last = sql.slice(sql.lastIndexOf('<<chk>>'))
+    expect(last).toContain('from pg_temp.s38_anon_denials() d;')
+    expect(last).toContain("and not exists (select 1 from s38_denied_before b\n                                                 where b.rel = d.rel and b.kind = 'function')")
+    expect(last).toContain('the sweep took a grant from authenticated or the service role')
+    expect(sql).toContain('drop function if exists pg_temp.s38_anon_denials();')
+  })
+
+  it('refuses the wrong persona and another tenant, and a non-operator any number but a retail one for themselves (I3)', () => {
+    const last = sql.slice(sql.lastIndexOf('<<chk>>'))
+    expect(last).toContain("format('select public.assign_number(''msisdn'', ''in'', ''iot'', %l::uuid)', v_uid)")
+    expect(last).toContain("format('select public.assign_number(''msisdn'', ''in'', ''retail'', %l::uuid, ''ent-zz999'')', v_uid)")
+    expect(last).toContain("where pr.persona = 'consumer'")
+    expect(last).toContain("format('select public.assign_number(''msisdn'', ''in'', ''retail'', %l::uuid, %l)', v_who, v_other_acct)")
+    expect(last).toContain("v_res := public.receive_units(v_prod, 'zz999', 1);")
+  })
+
+  it('every function a migration from 20261229100000 on creates is granted or revoked in that migration (I4)', () => {
+    const later = readdirSync(dir).filter(f => f.endsWith('.sql') && f >= FILE).sort()
+    expect(later).toContain(FILE)
+    for (const f of later) {
+      const text = strip(read(f))
+      /* The self-check's default-privilege probe is created and dropped inside the rolled-back block. */
+      const names = [...text.matchAll(/create (?:or replace )?function (?!pg_temp\.)(?:public\.)?([a-z0-9_]+)\s*\(/g)]
+        .map(m => m[1]).filter(n => !n.startsWith('zz999_'))
+      expect(names.length, f).toBeGreaterThan(0)
+      for (const n of new Set(names)) {
+        const granted = new RegExp(`grant execute on function (public\\.)?${n}\\(`).test(text)
+        const revoked = new RegExp(`revoke (all|execute) on function (public\\.)?${n}\\([^;]*from public`).test(text)
+        expect(granted || revoked, `${f}: ${n} is neither granted nor revoked from public`).toBe(true)
+      }
+    }
   })
 
   it('sweeps every definer function off the allow-list, keeping what other roles could run', () => {
@@ -217,7 +284,7 @@ describe('signed out runs nothing it should not, as a migration', () => {
   end if;`]])).toBe(norm(t.body))
   })
 
-  it('copies the order-manager functions with the operator or scheduler check first, and masks the MSISDN', () => {
+  it('copies the order-manager functions with the operator or scheduler check first, and masks the name, e-mail and MSISDN', () => {
     const cases: [string, string][] = [
       ['com_poll', '20260807510000_the_worst_row_on_the_screen_had_no_button.sql'],
       ['push_to_com', '20260807480000_the_marketplace_sold_the_network_and_never_told_it.sql'],
@@ -237,27 +304,35 @@ describe('signed out runs nothing it should not, as a migration', () => {
       "  perform set_config('aventa.com_send', 'off', true);"])).toBe(norm(send.body))
     const ctx = latestBefore('com_context')
     expect(ctx.file).toBe('20260807480000_the_marketplace_sold_the_network_and_never_told_it.sql')
-    expect(undo(fnIn(sql, 'com_context')!, [SCHED_READ], [[
-      `    'msisdn',        case when public.is_scheduler()
-                            or public.operator_can('pii.view_pii')
-                            or coalesce(current_setting('aventa.com_send', true), '') = 'on'
-                          then cp.msisdn
+    expect(undo(fnIn(sql, 'com_context')!, [SCHED_READ, '  v_pi boolean;', `  v_pi := public.is_scheduler()
+          or public.operator_can('pii.view_pi')
+          or coalesce(current_setting('aventa.com_send', true), '') = 'on';`], [
+      [`    'customer_name', case when v_pi then coalesce(o.buyer_name, cp.name)
+                          else public.pii_mask('name', 'initials', coalesce(o.buyer_name, cp.name)) end,
+    'customer_email', case when v_pi then coalesce(o.buyer_email, cp.email)
+                           else public.pii_mask('email', 'partial_email', coalesce(o.buyer_email, cp.email)) end,`,
+       `    'customer_name', coalesce(o.buyer_name, cp.name),
+    'customer_email', coalesce(o.buyer_email, cp.email),`],
+      [`    'msisdn',        case when v_pi then cp.msisdn
                           else public.pii_mask('phone', 'partial_phone', cp.msisdn) end,`,
-      "    'msisdn',        cp.msisdn,"]])).toBe(norm(ctx.body))
+       "    'msisdn',        cp.msisdn,"]])).toBe(norm(ctx.body))
+    /* Spec 25 tags all three as personal information (pi), so pii.view_pi decides. */
+    expect(fnIn(sql, 'com_context')).not.toContain('pii.view_pii')
     const pay = latestBefore('com_payload')
     expect(undo(fnIn(sql, 'com_payload')!, [SCHED_READ])).toBe(norm(pay.body))
     /* The flag is set only around the payload com_send stores. */
     expect(sql.match(/set_config\('aventa\.com_send', 'on', true\)/g)).toHaveLength(1)
   })
 
-  it('copies the number and stock functions with the owner-or-operator check', () => {
+  it('copies the number and stock functions with the owner-or-operator check (a non-operator: a retail number for themselves)', () => {
     const an = latestBefore('assign_number')
     expect(an.file).toBe('20260807290000_a_marketplace_is_not_the_only_channel_the_telco_sells_through.sql')
-    expect(undo(fnIn(sql, 'assign_number')!, [`  if not ((p_user is not null and p_user = auth.uid())
-          or (p_user is not null and exists (select 1 from public.enterprise_users eu
-                                              where eu.user_id = p_user
-                                                and eu.account_id = public.current_account_id()))) then
-    perform public.require_capability('inventory', 'full');
+    expect(undo(fnIn(sql, 'assign_number')!, [`  if not public.has_capability('inventory', 'full') then
+    if p_user is null or p_user is distinct from auth.uid()
+       or p_purpose is distinct from 'retail'
+       or (p_account is not null and p_account is distinct from public.current_account_id()) then
+      perform public.require_capability('inventory', 'full');
+    end if;
   end if;`])).toBe(norm(an.body))
     const rn = latestBefore('release_number')
     expect(rn.file).toBe('20260807170000_a_marketplace_that_sold_connectivity_and_held_no_numbers.sql')
@@ -331,10 +406,11 @@ describe('signed out runs nothing it should not, as a migration', () => {
     /* 1. nothing outside the allow-list */
     expect(last).toContain("has_function_privilege('anon', p.oid, 'execute')")
     expect(last).toContain('anon can still execute definer functions that are not on the allow-list')
-    /* 2. anon reads every relation it may, and a refused function raises */
-    expect(last).toContain('set local role anon;')
-    expect(last).toContain("execute format('select 1 from %s limit 1', v_rel);")
-    expect(last).toContain("if sqlerrm like 'permission denied for function%' then")
+    /* 2. anon reads every relation it may (as anon, in the probe), and a
+          function refused that was not refused before the sweep raises */
+    const probe = fnIn(sql, 'pg_temp\\.s38_anon_denials')!
+    expect(probe).toContain("execute format('select 1 from %s limit 1', v_rel);")
+    expect(last).toContain('the sweep broke what anon reads')
     /* 3. the guards refuse a signed-in user with no persona with 42501, and nothing else */
     expect(last).toContain('set local role authenticated;')
     expect(last).toContain("when sqlstate '42501' then\n          null;")

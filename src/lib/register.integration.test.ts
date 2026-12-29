@@ -63,7 +63,9 @@ describe('a shopper registers', () => {
      * from a VITE_ variable (those are built into the app). */
     const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY ?? ''
     if (!serviceKey) {
-      /* Loud, though not a failure: without the key nothing may sweep. */
+      /* In CI a missing key fails the run: a cleanup that is skipped quietly
+         is how the pile grew. On a laptop it warns. */
+      if (process.env.CI) throw new Error('register.integration: set SUPABASE_SERVICE_ROLE_KEY so the test shoppers are swept.')
       console.warn(`register.integration: SUPABASE_SERVICE_ROLE_KEY is not set, so ${made.length} test shoppers were left for the next sweep.`)
       return
     }
