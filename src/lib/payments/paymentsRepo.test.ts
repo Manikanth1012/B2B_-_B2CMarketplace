@@ -8,6 +8,7 @@ vi.mock('../supabase', () => ({ supabase: { rpc } }))
 
 import { startOrderPayment, startTopUp, simulateSandbox, tokeniseSandboxCard, waitForOutcome, reasonOf } from './paymentsRepo'
 import { liveCardEntry, NO_PROVIDER } from './cardEntry'
+import { newReference } from '../gatewayRepo'
 import type { PaymentAttempt } from '../gateway'
 
 const attempt = (state: PaymentAttempt['state']): PaymentAttempt => ({
@@ -70,5 +71,16 @@ describe('the live card entry', () => {
     e.mount({} as HTMLElement, { attempt: null, purpose: 'save_card', onReady: vi.fn(), onError })
     expect(onError).toHaveBeenCalledWith(NO_PROVIDER)
     expect(await e.confirm()).toEqual({ status: 'cancelled' })
+  })
+})
+
+describe('the checkout reference', () => {
+  it('carries twelve random characters after the date (M1)', () => {
+    const r = newReference(new Date('2026-12-29T10:00:00Z'))
+    expect(r).toMatch(/^PAY-261229-[0-9A-Z]{12}$/)
+    expect(newReference(new Date('2026-12-29T10:00:00Z'))).not.toBe(r)
+    expect(newReference(new Date('2026-12-29T10:00:00Z'), n => new Uint8Array(n).fill(35))).toBe('PAY-261229-ZZZZZZZZZZZZ')
+    /* start_payment's pattern and length. */
+    expect(r).toMatch(/^[A-Za-z0-9_-]{3,64}$/)
   })
 })

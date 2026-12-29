@@ -36,6 +36,14 @@ export async function handlePaymentWebhook(req: Request, deps: WebhookDeps): Pro
   const adapter = psp ? paymentAdapterFor(psp) : null
   if (!psp || !adapter) return reply(404, { error: 'Not found', request_id })
 
+  /* Refused before the body is read when the sender says it is too big
+     (fix round 1, M8); and checked again after, for a sender that lied or
+     sent no length. */
+  const declared = Number(req.headers.get('content-length') ?? '')
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+    log(`[payment-webhook ${request_id}] declared body too large for ${psp}`)
+    return reply(413, { error: 'Not accepted', request_id })
+  }
   const raw = await req.text()
   if (new TextEncoder().encode(raw).length > MAX_BODY_BYTES) {
     log(`[payment-webhook ${request_id}] body too large for ${psp}`)

@@ -6,7 +6,6 @@
    (a signed webhook, or the sandbox in sandbox mode). The browser only asks,
    waits, and may cancel. */
 import { supabase } from './supabase'
-import { referenceFor } from './gateway'
 import { startOrderPayment, startTopUp } from './payments/paymentsRepo'
 import type { PaymentMethod, MethodMarket, PaymentAttempt } from './gateway'
 
@@ -60,8 +59,15 @@ export async function loadAttempts(walletId: string): Promise<PaymentAttempt[]> 
 }
 
 /** A reference the checkout can put on its orders before the attempt exists. */
-export function newReference(now = new Date()): string {
-  return referenceFor(now, now.getTime() + Math.floor(Math.random() * 1e6))
+export function newReference(now = new Date(), random: (n: number) => Uint8Array = n => crypto.getRandomValues(new Uint8Array(n))): string {
+  /* Spec 38 fix round 1 (M1): twelve random base-36 characters (about 62
+     bits), not four, so nobody can guess today's references and write orders
+     under them first. The date stays readable; start_payment takes up to 64
+     characters. */
+  const stamp = now.toISOString().slice(2, 10).replace(/-/g, '')
+  const ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+  const tail = [...random(12)].map(b => ALPHABET[b % 36]).join('')
+  return `PAY-${stamp}-${tail}`
 }
 
 /**

@@ -60,15 +60,84 @@ describe('payments are decided by the server, as a migration', () => {
     const was = latestBefore('settle_payment_attempt', '$function$')
     expect(was.file).toBe('20261220200000_device_financing.sql')
     const now = fnIn(sql, 'settle_payment_attempt', '$function$')!
-    const added = `if p_outcome <> 'cancelled' then
+    const added = `if p_outcome is distinct from 'cancelled' then
     raise exception using errcode = '42501', message = 'a payment''s result comes from the provider, not the browser.';
   end if;`
     expect(norm(now)).toContain(norm(added))
     expect(norm(now).replace(norm(added), ' ').replace(/\s+/g, ' ')).toBe(norm(was.body).replace(/\s+/g, ' '))
     /* Before the attempt is read: a refused caller learns nothing about it. */
-    expect(now.indexOf("p_outcome <> 'cancelled'")).toBeLessThan(now.indexOf('select * into a from payment_attempts'))
+    expect(now.indexOf("p_outcome is distinct from 'cancelled'")).toBeLessThan(now.indexOf('select * into a from payment_attempts'))
+    /* A null outcome is not cancelled (fix round 1, C1). */
+    expect(now).not.toContain("p_outcome <> 'cancelled'")
     expect(raw).toContain('Latest copy: 20261220200000_device_financing.sql.')
     expect(sql).toContain('revoke all on function public.settle_payment_attempt(text,text,text,text,text,integer,numeric,text) from public, anon;')
+  })
+
+  it('the core is the latest copy, refusing a null outcome (fix round 1, C1)', () => {
+    const was = latestBefore('settle_payment_attempt_core', '$function$')
+    expect(was.file).toBe('20261220200000_device_financing.sql')
+    const now = fnIn(sql, 'settle_payment_attempt_core', '$function$')!
+    const before = `if p_outcome not in ('succeeded', 'failed', 'cancelled', 'expired') then
+    raise exception 'a payment is not %.', p_outcome;
+  end if;`
+    const after = `if p_outcome is null or p_outcome not in ('succeeded', 'failed', 'cancelled', 'expired') then
+    raise exception 'a payment is not %.', coalesce(p_outcome, 'without an outcome');
+  end if;`
+    expect(norm(now)).toContain(norm(after))
+    expect(norm(now).replace(norm(after), norm(before))).toBe(norm(was.body))
+    expect(sql).toContain('revoke all on function public.settle_payment_attempt_core(text,text,text,text,text,integer,numeric,text) from public, anon, authenticated;')
+    expect(sql).not.toMatch(/grant execute on function public\.settle_payment_attempt_core/)
+    const last = sql.slice(sql.lastIndexOf('<<chk>>'))
+    expect(last).toContain("format('select public.settle_payment_attempt(%l, null)', v_att)")
+    expect(last).toContain("format('select public.settle_payment_attempt(%l, null, null, null, null, 6, 100, ''zz999'')', v_att)")
+    expect(last).toContain("'select public.settle_payment_attempt_core(''pa-zz999-i2'', null)'")
+    expect(last).toContain("v_res := public.settle_payment_attempt(v_att, 'bogus');")
+  })
+
+  it('refuses a basket line of none or fewer, by trigger and by constraint (fix round 1, C2)', () => {
+    const rp = fnIn(sql, 'reprice_order_item')!
+    expect(rp).toContain('if new.quantity is null or new.quantity < 1 or new.quantity > 999 then')
+    const pan = sql.slice(sql.indexOf('<<pan>>'), sql.indexOf('end pan $$;'))
+    expect(pan).toContain('where i.quantity <= 0;')
+    expect(pan).toContain('add constraint order_items_quantity_positive check (quantity > 0) not valid;')
+    expect(pan).toContain('add constraint order_items_quantity_positive check (quantity > 0);')
+    const last = sql.slice(sql.lastIndexOf('<<chk>>'))
+    expect(last).toContain('foreach v_q in array array[-1, 0] loop')
+  })
+
+  it('never drops a late success: it is failed with a refund due, stamped and alerted (fix round 1, I1)', () => {
+    const ing = fnIn(sql, 'ingest_payment_event')!
+    const late = ing.indexOf("if v_outcome = 'succeeded' and a.state not in ('initiated', 'succeeded') then")
+    expect(late).toBeGreaterThan(0)
+    /* Before the stale refusal and the core's "already" answer. */
+    expect(late).toBeLessThan(ing.indexOf('if a.decided_at is not null and v_at < a.decided_at then'))
+    const branch = ing.slice(late, ing.indexOf('end if;', ing.indexOf("return jsonb_build_object('result', 'late_success'", late)))
+    expect(branch).toContain('late_capture_at = now()')
+    expect(branch).toContain("refund_due = (pa.purpose = 'order' and pa.refunded_at is null) or pa.refund_due")
+    expect(branch).toContain('perform public.payment_alert(')
+    expect(sql).toContain('alter table public.payment_attempts add column if not exists late_capture_at timestamptz;')
+    const last = sql.slice(sql.lastIndexOf('<<chk>>'))
+    expect(last).toContain("v_r5 ->> 'result' is distinct from 'late_success'")
+  })
+
+  it('reads a missing mode as live, refuses a truncate, and locks attempts before going live (M4, M5)', () => {
+    expect(fnIn(sql, 'payment_mode_now')).toContain("where ps.id), 'live')")
+    expect(sql).toContain('before truncate on public.payment_settings')
+    expect(fnIn(sql, 'guard_payment_settings')).toContain('lock table public.payment_attempts in share mode;')
+  })
+
+  it('keeps PSP tokens where no client role reads them, and masks saved mobile numbers (M6, M7)', () => {
+    expect(sql).not.toMatch(/consumer_payment_methods add column if not exists psp_token/)
+    expect(sql).toContain('create table if not exists public.consumer_payment_tokens (')
+    expect(sql).toContain('revoke all on table public.consumer_payment_tokens from public, anon, authenticated;')
+    expect(sql).toContain('grant select on table public.consumer_payment_tokens to service_role;')
+    expect(sql).not.toMatch(/create policy [^;]* on public\.consumer_payment_tokens/)
+    expect(sql).toContain('set detail = public.payment_mask_msisdn(c.detail)')
+  })
+
+  it('answers a double start in words (M9)', () => {
+    const sp = fnIn(sql, 'start_payment')!
+    expect(sp).toContain('exception when unique_violation then')
   })
 
   it('the order insert policy is the latest copy with only the payment clause changed', () => {
@@ -222,7 +291,7 @@ describe('payments are decided by the server, as a migration', () => {
   it('self-checks the cases the spec lists', () => {
     const last = sql.slice(sql.lastIndexOf('<<chk>>'))
     for (const s of [
-      "public.settle_payment_attempt(v_att, 'succeeded'",            // the wrapper refuses succeeded
+      "format('select public.settle_payment_attempt(%l, ''succeeded''", // the wrapper refuses succeeded
       "public.start_payment('order', 'pay-zz999-p2', v_meth, v_t + 1)", // a wrong expected amount
       "values (gen_random_uuid(), v_oid, v_prod, 'zz999 self-check line', 1, 2,", // a line at price 1
       "update public.payment_settings ps set mode = 'live' where ps.id;", // live refused with sandbox payments

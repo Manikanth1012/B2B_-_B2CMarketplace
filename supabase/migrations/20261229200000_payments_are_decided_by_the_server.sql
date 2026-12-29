@@ -42,7 +42,8 @@
  *      The instrument label is built on the server (card ending 1234,
  *      UPI pri…@okhdfcbank, M-Pesa •••• 1234).
  *   6. Saved cards are PSP tokens: `consumer_payment_methods` gains psp,
- *      psp_token, brand, last4, exp_month and exp_year, and the PAN-shaped
+ *      brand, last4, exp_month and exp_year (the token itself in the
+ *      service-only consumer_payment_tokens), and the PAN-shaped
  *      guard on kind and detail. Owner INSERT, UPDATE and DELETE go; writes
  *      are `save_payment_method` (service role, or the sandbox tokeniser),
  *      `payment_sandbox_tokenise` (no card number), `set_primary_payment_method`
@@ -128,7 +129,9 @@ create policy signed_in_read_payment_settings on public.payment_settings
 /* The mode, for the functions below. */
 create or replace function public.payment_mode_now()
 returns text language sql stable security definer set search_path = public as $$
-  select coalesce((select ps.mode from public.payment_settings ps where ps.id), 'sandbox')
+  /* No row reads as live (fix round 1, M4): a missing row must never
+     re-open the sandbox, so the sandbox is refused rather than allowed. */
+  select coalesce((select ps.mode from public.payment_settings ps where ps.id), 'live')
 $$;
 
 revoke all on function public.payment_mode_now() from public, anon, authenticated; -- internal: no client role
@@ -203,6 +206,10 @@ alter table public.payment_attempts add column if not exists sandbox boolean not
 alter table public.payment_attempts alter column sandbox set default false;
 alter table public.payment_attempts add column if not exists psp text;
 alter table public.payment_attempts add column if not exists psp_payment_id text;
+/* When the provider said it took the money after the attempt was already
+   decided otherwise (cancelled, expired, failed): to be refunded at the
+   provider, and the operators told (fix round 1, I1). */
+alter table public.payment_attempts add column if not exists late_capture_at timestamptz;
 
 alter table public.payment_attempts drop constraint if exists payment_attempts_psp_check;
 alter table public.payment_attempts add constraint payment_attempts_psp_check
@@ -297,16 +304,15 @@ update public.payment_attempts pa
 /* ============================================ 4. the PAN-shaped guards === */
 
 alter table public.consumer_payment_methods add column if not exists psp text;
-alter table public.consumer_payment_methods add column if not exists psp_token text;
 alter table public.consumer_payment_methods add column if not exists brand text;
 alter table public.consumer_payment_methods add column if not exists last4 text;
 alter table public.consumer_payment_methods add column if not exists exp_month integer;
 alter table public.consumer_payment_methods add column if not exists exp_year integer;
 
 alter table public.consumer_payment_methods drop constraint if exists consumer_payment_methods_token_check;
-alter table public.consumer_payment_methods add constraint consumer_payment_methods_token_check
-  check ((psp_token is null and psp is null)
-         or (psp ~ '^[a-z][a-z0-9_]{1,31}$' and psp_token ~ '^[A-Za-z0-9_-]{6,200}$' and psp_token !~ '[0-9]{12,}'));
+alter table public.consumer_payment_methods drop constraint if exists consumer_payment_methods_psp_check;
+alter table public.consumer_payment_methods add constraint consumer_payment_methods_psp_check
+  check (psp is null or psp ~ '^[a-z][a-z0-9_]{1,31}$');
 alter table public.consumer_payment_methods drop constraint if exists consumer_payment_methods_card_check;
 alter table public.consumer_payment_methods add constraint consumer_payment_methods_card_check
   check ((last4 is null or last4 ~ '^[0-9]{4}$')
@@ -314,11 +320,32 @@ alter table public.consumer_payment_methods add constraint consumer_payment_meth
          and (exp_month is null or exp_month between 1 and 12)
          and (exp_year is null or exp_year between 2000 and 2100));
 
-create unique index if not exists consumer_payment_methods_psp_token_key
-  on public.consumer_payment_methods (psp, psp_token) where psp_token is not null;
+/* The provider's token for a saved card, apart from the card's description
+   (fix round 1, M6): no browser, the owner's included, needs it, so it is
+   kept in a table only the service role reads. The card itself is held by
+   the provider; the marketplace never sees or keeps its number. */
+create table if not exists public.consumer_payment_tokens (
+  method_id  text primary key references public.consumer_payment_methods(id) on delete cascade,
+  psp        text not null check (psp ~ '^[a-z][a-z0-9_]{1,31}$'),
+  psp_token  text not null check (psp_token ~ '^[A-Za-z0-9_-]{6,200}$' and psp_token !~ '[0-9]{12,}'),
+  saved_at   timestamptz not null default now(),
+  constraint consumer_payment_tokens_once unique (psp, psp_token)
+);
 
-comment on column public.consumer_payment_methods.psp_token is
-  'Spec 38: the provider''s token for a saved card. The card itself is held by the provider; the marketplace never sees or keeps its number.';
+comment on table public.consumer_payment_tokens is
+  'Spec 38: the provider token of each saved card. Service role only: no client role reads it.';
+
+alter table public.consumer_payment_tokens enable row level security;
+revoke all on table public.consumer_payment_tokens from public, anon, authenticated;
+grant select on table public.consumer_payment_tokens to service_role;
+
+/* SEC-30 on saved methods (fix round 1, M7): a "Bill to mobile" method kept
+   the whole number in its detail. Masked as the labels are. */
+update public.consumer_payment_methods c
+   set detail = public.payment_mask_msisdn(c.detail)
+ where c.kind !~* '^(visa|mastercard|amex|rupay|discover|diners)'
+   and length(regexp_replace(c.detail, '\D', '', 'g')) >= 8
+   and position('•' in c.detail) = 0;
 
 /* Existing rows are validated first: a guard that matches a row already
    there is added NOT VALID (new rows are checked; those are not) and named
@@ -349,6 +376,16 @@ begin
     alter table public.consumer_payment_methods add constraint consumer_payment_methods_not_pan
       check (kind !~ '[0-9]{12,}' and detail !~ '[0-9]{12,}') not valid;
     raise notice 'SPEC 38 PART 2: % saved payment methods carry a PAN-shaped label or detail, so consumer_payment_methods_not_pan is NOT VALID (new rows are checked).', v_n;
+  end if;
+
+  /* No order line of none or fewer (fix round 1, C2). */
+  alter table public.order_items drop constraint if exists order_items_quantity_positive;
+  select count(*)::integer into v_n from public.order_items i where i.quantity <= 0;
+  if v_n = 0 then
+    alter table public.order_items add constraint order_items_quantity_positive check (quantity > 0);
+  else
+    alter table public.order_items add constraint order_items_quantity_positive check (quantity > 0) not valid;
+    raise notice 'SPEC 38 PART 2: % order lines have a quantity of zero or less, so order_items_quantity_positive is NOT VALID (new rows are checked).', v_n;
   end if;
 end pan $$;
 
@@ -522,6 +559,11 @@ begin
   if v_o.id is null or v_o.account_id is not null or v_o.status is distinct from 'awaiting_payment' then
     return new;
   end if;
+  /* The quantity is the shopper's to choose, within reason (fix round 1, C2):
+     a line of none or fewer would take its price off the order's total. */
+  if new.quantity is null or new.quantity < 1 or new.quantity > 999 then
+    raise exception using errcode = '22023', message = 'A basket line is for at least one, and at most 999.';
+  end if;
   v_price := public.basket_line_price(new.product_id, v_o.currency);
   if v_price is null then
     raise exception 'This product has no price in %.', coalesce(v_o.market, v_o.currency, 'this market');
@@ -583,6 +625,8 @@ begin
         message = 'A live project never goes back to sandbox: play money must never meet real money.';
     end if;
     if old.mode = 'sandbox' and new.mode = 'live' then
+      /* No attempt may start while the count is taken (fix round 1, M5). */
+      lock table public.payment_attempts in share mode;
       select count(*)::integer into v_n from public.payment_attempts pa where pa.sandbox;
       if v_n > 0 then
         raise exception using errcode = '42501',
@@ -601,6 +645,21 @@ drop trigger if exists guard_payment_settings on public.payment_settings;
 create trigger guard_payment_settings
   before insert or update or delete on public.payment_settings
   for each row execute function public.guard_payment_settings();
+
+/* TRUNCATE skips row triggers (fix round 1, M4). */
+create or replace function public.refuse_payment_settings_truncate()
+returns trigger language plpgsql security definer set search_path = public as $$
+<<rpt>>
+begin
+  raise exception using errcode = '42501', message = 'The payment mode is changed, never removed.';
+end rpt $$;
+
+revoke all on function public.refuse_payment_settings_truncate() from public, anon, authenticated; -- internal: no client role
+
+drop trigger if exists refuse_payment_settings_truncate on public.payment_settings;
+create trigger refuse_payment_settings_truncate
+  before truncate on public.payment_settings
+  for each statement execute function public.refuse_payment_settings_truncate();
 
 create or replace function public.save_payment_mode(p_mode text)
 returns jsonb language plpgsql security definer set search_path = public as $$
@@ -740,7 +799,7 @@ begin
     raise exception using errcode = '22023', message = 'The expiry is a month from 1 to 12 and a four-digit year.';
   end if;
 
-  select c.id into v_id from public.consumer_payment_methods c where c.psp = v_psp and c.psp_token = v_token;
+  select t.method_id into v_id from public.consumer_payment_tokens t where t.psp = v_psp and t.psp_token = v_token;
   if v_id is not null then
     return jsonb_build_object('id', v_id, 'already', true);
   end if;
@@ -751,11 +810,13 @@ begin
   v_id := 'PM-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 10));
   insert into public.consumer_payment_methods
     (id, user_id, kind, detail, holder, expires, is_primary, status, added,
-     psp, psp_token, brand, last4, exp_month, exp_year)
+     psp, brand, last4, exp_month, exp_year)
   values
     (v_id, v_user, v_brand, '•••• ' || v_last4, '', lpad(v_month::text, 2, '0') || '/' || v_year::text,
      v_first and v_live, case when v_live then 'active' else 'expired' end, to_char(current_date, 'DD Mon YYYY'),
-     v_psp, v_token, v_brand, v_last4, v_month, v_year);
+     v_psp, v_brand, v_last4, v_month, v_year);
+  insert into public.consumer_payment_tokens (method_id, psp, psp_token)
+  values (v_id, v_psp, v_token);
   return jsonb_build_object('id', v_id, 'already', false, 'brand', v_brand, 'last4', v_last4,
                             'exp_month', v_month, 'exp_year', v_year, 'is_primary', v_first and v_live);
 end spmt $$;
@@ -1042,13 +1103,18 @@ begin
   end if;
 
   v_id := 'PA-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12));
-  insert into public.payment_attempts
-    (id, reference, user_id, wallet_id, order_ref, purpose, amount, currency,
-     method_id, market_code, provider, state, psp)
-  values
-    (v_id, v_ref, v_uid, v_wallet, v_order, v_purpose, round(v_amount, 2), v_currency,
-     m.id, v_market, v_provider, 'initiated', v_psp)
-  returning * into v_row;
+  begin
+    insert into public.payment_attempts
+      (id, reference, user_id, wallet_id, order_ref, purpose, amount, currency,
+       method_id, market_code, provider, state, psp)
+    values
+      (v_id, v_ref, v_uid, v_wallet, v_order, v_purpose, round(v_amount, 2), v_currency,
+       m.id, v_market, v_provider, 'initiated', v_psp)
+    returning * into v_row;
+  exception when unique_violation then
+    /* Two clicks at once (fix round 1, M9): the second is told, in words. */
+    raise exception 'That payment has already been started. Refresh the basket and try again.';
+  end;
 
   return to_jsonb(v_row);
 end sp $$;
@@ -1236,6 +1302,25 @@ begin
     update public.payment_events e set result = 'not_this_webhook' where e.id = v_eid;
     return jsonb_build_object('result', 'not_this_webhook');
   end if;
+  /* The provider took the money after the attempt was decided otherwise
+     (the shopper cancelled, the attempt expired or failed): never dropped,
+     whatever the event's date (fix round 1, I1). An order's attempt is
+     failed with a refund due; every one is stamped and the operators told. */
+  if v_outcome = 'succeeded' and a.state not in ('initiated', 'succeeded') then
+    update public.payment_attempts pa
+       set state = 'failed',
+           failure_reason = format('The provider reported the payment succeeded after it was %s (late capture). Refund it at the provider.', a.state),
+           refund_due = (pa.purpose = 'order' and pa.refunded_at is null) or pa.refund_due,
+           late_capture_at = now(),
+           psp_payment_id = coalesce(pa.psp_payment_id, v_ppid)
+     where pa.id = a.id;
+    perform public.payment_alert(a.reference,
+      format('%s reported payment %s (%s %s) as succeeded after it was %s. Nothing was placed or credited; refund it at the provider.',
+             v_psp, a.reference, round(v_amount, 2), v_curr, a.state));
+    update public.payment_events e set result = 'late_success' where e.id = v_eid;
+    return jsonb_build_object('result', 'late_success', 'state', 'failed');
+  end if;
+
   /* Older than the attempt's last decision: refused. */
   if a.decided_at is not null and v_at < a.decided_at then
     update public.payment_events e set result = 'stale' where e.id = v_eid;
@@ -1283,10 +1368,353 @@ comment on function public.ingest_payment_event(jsonb) is
 revoke all on function public.ingest_payment_event(jsonb) from public, anon, authenticated;
 grant execute on function public.ingest_payment_event(jsonb) to service_role;
 
+/* ========================================= 12a. the core: no outcome is none === */
+
+/* Latest copy: 20261220200000_device_financing.sql. Changed: a null outcome
+   is refused with the others (`p_outcome not in (...)` is null for a null,
+   and every later test of it was null too, so a null fell through to the
+   success branch). Still granted to nobody: the wrapper, the sandbox and the
+   provider's events call it as its owner. */
+create or replace function public.settle_payment_attempt_core(
+  p_attempt text, p_outcome text,
+  p_instrument text default null, p_gateway_ref text default null, p_reason text default null,
+  /* What the financier came back with. Null on every method that is not
+     financing; required on one that is, and refused below rather than by a
+     constraint the client cannot read. */
+  p_tenure integer default null, p_instalment numeric default null, p_financier text default null
+) returns jsonb language plpgsql security definer set search_path to 'public' as $function$
+declare
+  a          payment_attempts%rowtype;
+  w          wallets%rowtype;
+  m          payment_methods%rowtype;
+  mine       boolean;
+  led        text;
+  ceiling    numeric;
+  n_orders   integer;
+  v_broken   text;
+  v_why      text := 'A bundle was not bought whole, so nothing was charged.';
+  v_refs     text[];
+  v_held     text[] := '{}';
+  v_owed     numeric;
+  v_count    integer;
+  v_odd      integer;
+  v_short    text;
+begin
+  if p_outcome is null or p_outcome not in ('succeeded', 'failed', 'cancelled', 'expired') then
+    raise exception 'A payment is not %.', coalesce(p_outcome, 'without an outcome');
+  end if;
+
+  select * into a from payment_attempts where id = p_attempt for update;
+  if not found then
+    raise exception 'There is no payment %.', p_attempt;
+  end if;
+
+  select * into m from payment_methods where id = a.method_id;
+
+  /* Who is allowed to answer for this payment. A top-up hangs off the wallet's
+     owner; an order payment off whoever started it, because an order has no
+     wallet to ask. */
+  if a.purpose = 'wallet_topup' then
+    select * into w from wallets where id = a.wallet_id for update;
+    if not found then
+      raise exception 'That payment is against a wallet that no longer exists.';
+    end if;
+    mine := (w.user_id = auth.uid())
+         or (w.account_id is not null and w.account_id = current_account_id());
+  else
+    mine := (a.user_id = auth.uid());
+  end if;
+
+  if a.state <> 'initiated' then
+    /* Not an error. A provider calling back twice is ordinary, and the second
+       call must find the first call's answer rather than a failure. */
+    /* A payment refused with a refund due (20261128100000) says so again,
+       so a provider retrying is shown the same outcome. */
+    if a.refund_due then
+      return jsonb_build_object(
+        'already', true, 'state', a.state, 'reference', a.reference,
+        'note', a.failure_reason, 'reason', a.failure_reason, 'refund_due', true);
+    end if;
+    return jsonb_build_object(
+      'already', true, 'state', a.state, 'reference', a.reference,
+      'note', format('Payment %s was already %s.', a.reference, a.state));
+  end if;
+
+  /* A financier that approved somebody has to say on what. Refused here, in
+     words, rather than leaving the trigger to raise a constraint message at a
+     customer who is looking at a confirmation screen. */
+  if p_outcome = 'succeeded' and m.financed and p_tenure is null then
+    raise exception
+      '% came back approved without saying over how long. A plan with no tenure cannot be put on an order.',
+      m.label;
+  end if;
+
+  if p_outcome <> 'succeeded' then
+    update payment_attempts
+       set state = p_outcome,
+           decided_at = now(),
+           gateway_ref = coalesce(p_gateway_ref, gateway_ref),
+           instrument = coalesce(p_instrument, instrument),
+           failure_reason = case when p_outcome = 'failed'
+                                 then coalesce(nullif(trim(p_reason), ''), 'The provider refused the payment and gave no reason.')
+                                 else p_reason end
+     where id = a.id;
+    return jsonb_build_object('already', false, 'state', p_outcome, 'reference', a.reference);
+  end if;
+
+  /* ------------------------------------------------------------- an order */
+  if a.purpose = 'order' then
+    /* Bought whole. A shopper's bundle arrives as one order per seller, so no
+       single order can hold it; this payment's orders together must. Each
+       selection on them is locked first, so two payments for the same bundle
+       settle one after the other and the second sees the first's orders. */
+    perform 1 from bundle_selections bs
+     where bs.id in (select oi.bundle_selection_id
+                       from order_items oi join orders o on o.id = oi.order_id
+                      where o.payment_ref = a.reference and o.status = 'awaiting_payment'
+                        and oi.bundle_selection_id is not null)
+     order by bs.id
+       for update;
+
+    select string_agg(distinct t.name, ', ') into v_broken
+      from bundle_selections bs
+      join bundle_templates t on t.id = bs.template_id
+     where bs.id in (select oi.bundle_selection_id
+                       from order_items oi join orders o on o.id = oi.order_id
+                      where o.payment_ref = a.reference and o.status = 'awaiting_payment'
+                        and oi.bundle_selection_id is not null)
+       and (
+         /* A part that is not on this payment's orders, at its quantity. */
+         exists (select 1 from bundle_selection_lines l
+                  where l.selection_id = bs.id
+                    and not exists (select 1 from order_items oi join orders o on o.id = oi.order_id
+                                     where o.payment_ref = a.reference and o.status = 'awaiting_payment'
+                                       and oi.bundle_selection_id = bs.id
+                                       and oi.product_id = l.product_id
+                                       and oi.quantity = l.quantity))
+         /* Or a part already ordered on an order that is not waiting to be paid. */
+         or exists (select 1 from order_items oi join orders o on o.id = oi.order_id
+                     where oi.bundle_selection_id = bs.id
+                       and o.status <> 'awaiting_payment'));
+
+    if v_broken is not null then
+      update payment_attempts
+         set state = 'failed', decided_at = now(),
+             gateway_ref = coalesce(p_gateway_ref, gateway_ref),
+             instrument = coalesce(p_instrument, instrument),
+             failure_reason = v_why
+       where id = a.id;
+
+      select array_agg(o.order_ref) into v_refs
+        from orders o
+       where o.payment_ref = a.reference and o.status = 'awaiting_payment';
+
+      /* Nothing was charged, so there is nothing to keep: as
+         `expire_stale_payments` does for a payment nobody answered. */
+      delete from order_items oi
+       using orders o
+       where oi.order_id = o.id
+         and o.payment_ref = a.reference
+         and o.status = 'awaiting_payment';
+
+      delete from orders
+       where payment_ref = a.reference
+         and status = 'awaiting_payment';
+
+      /* Checkout writes a monthly part's subscription with its order. One that
+         has never been charged goes with the order, or it would renew a
+         purchase that did not happen, and block the retry as a duplicate. */
+      if v_refs is not null then
+        delete from subscriptions sb
+         where sb.ref = any(v_refs)
+           and sb.user_id is not distinct from a.user_id
+           and not exists (select 1 from subscription_charge c where c.subscription_id = sb.id);
+      end if;
+
+      return jsonb_build_object('already', false, 'state', 'failed', 'reference', a.reference,
+        'note', v_why, 'reason', v_why, 'bundles', v_broken);
+    end if;
+
+    /* What was charged is what the orders come to (20261128100000). Orders
+       in another money, or a total more than a cent away from the payment,
+       are refused before anything is placed: the attempt is failed and
+       marked `refund_due` (the provider took the money), and its unpaid
+       orders are removed, as on the bundle refusal above. */
+    select coalesce(sum(o.total), 0), count(*), count(*) filter (where o.currency is distinct from a.currency)
+      into v_owed, v_count, v_odd
+      from orders o
+     where o.payment_ref = a.reference and o.status = 'awaiting_payment';
+    if v_count > 0 and (v_odd > 0 or abs(v_owed - a.amount) > 0.01) then
+      if v_odd > 0 then
+        v_short := format('Paid amount %s %s differs from the orders'' total: %s of the orders on it are in another currency. Nothing was placed; the payment is to be refunded at the provider.',
+                          round(a.amount, 2), a.currency, v_odd);
+      else
+        /* Both to two places: an order total stored as 25 reads "25.00". */
+        v_short := format('Paid amount %s %s differs from the orders'' total %s %s. Nothing was placed; the payment is to be refunded at the provider.',
+                          round(a.amount, 2), a.currency, round(v_owed, 2), a.currency);
+      end if;
+
+      update payment_attempts
+         set state = 'failed', decided_at = now(),
+             gateway_ref = coalesce(p_gateway_ref, gateway_ref),
+             instrument = coalesce(p_instrument, instrument),
+             failure_reason = v_short,
+             refund_due = true
+       where id = a.id;
+
+      select array_agg(o.order_ref) into v_refs
+        from orders o
+       where o.payment_ref = a.reference and o.status = 'awaiting_payment';
+
+      delete from order_items oi
+       using orders o
+       where oi.order_id = o.id
+         and o.payment_ref = a.reference
+         and o.status = 'awaiting_payment';
+
+      delete from orders
+       where payment_ref = a.reference
+         and status = 'awaiting_payment';
+
+      if v_refs is not null then
+        delete from subscriptions sb
+         where sb.ref = any(v_refs)
+           and sb.user_id is not distinct from a.user_id
+           and not exists (select 1 from subscription_charge c where c.subscription_id = sb.id);
+      end if;
+
+      return jsonb_build_object('already', false, 'state', 'failed', 'reference', a.reference,
+        'note', v_short, 'reason', v_short, 'refund_due', true);
+    end if;
+
+    update orders
+       set status = 'placed',
+           payment_method = a.method_id
+     where payment_ref = a.reference
+       and status = 'awaiting_payment';
+    get diagnostics n_orders = row_count;
+
+    if n_orders = 0 then
+      update payment_attempts
+         set state = 'failed', decided_at = now(),
+             gateway_ref = coalesce(p_gateway_ref, gateway_ref),
+             instrument = coalesce(p_instrument, instrument),
+             failure_reason = 'The basket this paid for is no longer waiting to be paid. Nothing was charged.'
+       where id = a.id;
+      return jsonb_build_object('already', false, 'state', 'failed', 'reference', a.reference,
+        'note', 'There was nothing left to pay for.');
+    end if;
+
+    /* Scored, and held where the band is `hold`: each shopper order on this
+       payment. One order's scoring fault is caught on its own, so it rolls
+       back only that order's score and hold; the order stays placed. */
+    <<risk>>
+    declare
+      v_o  record;
+      v_s  jsonb;
+    begin
+      for v_o in
+        select o.id, o.order_ref
+          from orders o
+         where o.payment_ref = a.reference and o.status = 'placed' and o.account_id is null
+         order by o.order_ref
+      loop
+        begin
+          v_s := public.score_order(v_o.id);
+          insert into public.order_risk (order_id, score, band, reasons, scored_at)
+          values (v_o.id, (v_s ->> 'score')::integer, v_s ->> 'band', coalesce(v_s -> 'reasons', '[]'::jsonb), now())
+          on conflict (order_id) do update
+            set score = excluded.score, band = excluded.band, reasons = excluded.reasons, scored_at = excluded.scored_at;
+          if v_s ->> 'band' = 'hold' then
+            /* The one write allowed to put an order on hold. */
+            perform set_config('aventa.risk_decision', 'on', true);
+            update public.orders set status = 'held' where id = v_o.id and status = 'placed';
+            perform set_config('aventa.risk_decision', 'off', true);
+            v_held := v_held || v_o.order_ref::text;
+          end if;
+        exception when others then
+          raise warning 'Order % was placed without a risk score: % (%)', v_o.order_ref, sqlerrm, sqlstate;
+          /* The trace (20261128100000): a row saying the scoring failed and
+             why, for the Risk screen. In its own block, so a fault writing
+             the trace still never fails a paid checkout. */
+          <<trace>>
+          declare
+            v_fault text := left(format('%s (%s)', sqlerrm, sqlstate), 500);
+          begin
+            insert into public.order_risk (order_id, score, band, reasons, scored_at, status, fault)
+            values (v_o.id, null, null, '[]'::jsonb, now(), 'score_failed', v_fault)
+            on conflict (order_id) do nothing;
+          exception when others then
+            raise warning 'Order % has no trace of its scoring fault: %', v_o.order_ref, sqlerrm;
+          end trace;
+        end;
+      end loop;
+    end risk;
+
+    update payment_attempts
+       set state = 'succeeded', decided_at = now(),
+           gateway_ref = coalesce(p_gateway_ref, gateway_ref),
+           instrument = coalesce(p_instrument, instrument),
+           tenure_months = p_tenure,
+           /* Divided here only where the financier did not say. A plan that
+              carries interest states its own instalment, and computing one
+              would under-report what the customer agreed to. */
+           instalment = case when p_tenure is null then null
+                             else coalesce(p_instalment, round(a.amount / p_tenure, 2)) end,
+           financier = p_financier
+     where id = a.id;
+
+    return jsonb_build_object('already', false, 'state', 'succeeded',
+                              'reference', a.reference, 'orders', n_orders,
+                              'tenure_months', p_tenure, 'held', to_jsonb(v_held));
+  end if;
+
+  /* -------------------------------------------------------------- a wallet */
+  /* The ceiling is checked here and not only when the form opened. A customer
+     can be away at the provider for two minutes, and a refund landing in that
+     window is exactly how a wallet ends up over its limit. */
+  select max_balance into ceiling from wallet_limits where currency = w.currency;
+  if ceiling is not null and w.balance + a.amount > ceiling then
+    update payment_attempts
+       set state = 'failed', decided_at = now(),
+           gateway_ref = coalesce(p_gateway_ref, gateway_ref),
+           instrument = coalesce(p_instrument, instrument),
+           failure_reason = format(
+             'The wallet reached %s while this payment was with the provider, and crediting it would pass the %s ceiling. Nothing was charged.',
+             w.balance, ceiling)
+     where id = a.id;
+    return jsonb_build_object('already', false, 'state', 'failed', 'reference', a.reference,
+      'note', 'The payment was not applied — the wallet would have passed its ceiling.');
+  end if;
+
+  led := 'W' || a.id;
+
+  insert into wallet_ledger (id, wallet_id, when_date, source, what, amount, pot, ref, sort_order)
+  values (led, w.id, current_date, 'topup',
+          format('Top-up by %s', coalesce(p_instrument, a.instrument, 'card')),
+          a.amount, 'cash', a.reference, 999);
+
+  update wallets
+     set cash = cash + a.amount,
+         last_move = current_date
+   where id = w.id;
+
+  update payment_attempts
+     set state = 'succeeded', decided_at = now(), ledger_id = led,
+         gateway_ref = coalesce(p_gateway_ref, gateway_ref),
+         instrument = coalesce(p_instrument, instrument)
+   where id = a.id;
+
+  return jsonb_build_object('already', false, 'state', 'succeeded',
+                            'reference', a.reference, 'ledger_id', led);
+end $function$;
+
+revoke all on function public.settle_payment_attempt_core(text,text,text,text,text,integer,numeric,text) from public, anon, authenticated; -- internal: no client role
+
 /* ============================== 12. the public door: cancel only === */
 
 /* Latest copy: 20261220200000_device_financing.sql. Changed: for any outcome
-   but `cancelled` it raises 42501 ("A payment's result comes from the
+   but `cancelled`, a null one included, it raises 42501 ("A payment's result comes from the
    provider, not the browser."), right after the outcome is read. The rest,
    the financing branch included, is unchanged. */
 create or replace function public.settle_payment_attempt(
@@ -1307,8 +1735,9 @@ begin
     raise exception 'A payment is not %.', p_outcome;
   end if;
 
-  /* Spec 38 part 2: the browser may only cancel. */
-  if p_outcome <> 'cancelled' then
+  /* Spec 38 part 2: the browser may only cancel. A null outcome is not
+     cancelled (fix round 1, C1): `<>` would be null for it, and pass. */
+  if p_outcome is distinct from 'cancelled' then
     raise exception using errcode = '42501', message = 'A payment''s result comes from the provider, not the browser.';
   end if;
 
@@ -1396,7 +1825,9 @@ declare
     'public.basket_line_price(text,text)', 'public.basket_order_figures(uuid)',
     'public.basket_order_retotal(uuid)', 'public.zero_basket_order_totals()',
     'public.reprice_order_item()', 'public.total_order_from_lines()',
-    'public.guard_payment_settings()', 'public.payment_alert(text,text)'];
+    'public.guard_payment_settings()', 'public.payment_alert(text,text)',
+    'public.refuse_payment_settings_truncate()',
+    'public.settle_payment_attempt_core(text,text,text,text,text,integer,numeric,text)'];
   v_anon_calls text[] := array[
     'select public.start_payment(''order'', ''PAY-ZZ999-P2'', ''card'', 1)',
     'select public.payment_sandbox_simulate(''PA-ZZ999-I1'', ''succeeded'')',
@@ -1444,6 +1875,9 @@ declare
   v_r2       jsonb;
   v_r3       jsonb;
   v_r4       jsonb;
+  v_r5       jsonb;
+  v_late     timestamptz;
+  v_q        integer;
   v_icur     text;
   v_imeth    text;
 begin
@@ -1588,6 +2022,25 @@ begin
             v_t, v_s, v_x, v_fig.o_total, v_fig.o_net, v_fig.o_tax;
         end if;
 
+        /* a line of none or fewer is refused (C2) */
+        foreach v_q in array array[-1, 0] loop
+          begin
+            insert into public.order_items (id, order_id, product_id, product_name, price, quantity, fulfil, status, user_id)
+            values (gen_random_uuid(), v_oid, v_prod, 'ZZ999 self-check line', 1, v_q, 'instant', 'placed', v_who);
+            v_bad := v_bad || ('a basket line of ' || v_q || ' was written');
+          exception
+            when check_violation then null;
+            when others then
+              if sqlerrm not like 'A basket line is for at least one%' then
+                v_bad := v_bad || ('a basket line of ' || v_q || ': ' || sqlerrm);
+              end if;
+          end;
+        end loop;
+        select o.total into v_x from public.orders o where o.id = v_oid;
+        if v_x is distinct from v_t then
+          raise exception 'SPEC 38 PART 2 SELF-CHECK: a refused line changed the basket total from % to %', v_t, v_x;
+        end if;
+
         /* start_payment, as the shopper: a wrong expected amount is refused */
         perform set_config('request.jwt.claims',
           json_build_object('sub', v_who, 'role', 'authenticated', 'aud', 'authenticated')::text, true);
@@ -1626,14 +2079,34 @@ begin
           perform set_config('request.jwt.claims',
             json_build_object('sub', v_who, 'role', 'authenticated', 'aud', 'authenticated')::text, true);
           set local role authenticated;
+          foreach v_call in array array[
+              format('select public.settle_payment_attempt(%L, ''succeeded'', ''card ending 4242'', ''ZZ999'')', v_att),
+              format('select public.settle_payment_attempt(%L, null)', v_att),
+              format('select public.settle_payment_attempt(%L, null, null, null, null, 6, 100, ''ZZ999'')', v_att),
+              format('select public.settle_payment_attempt(%L, ''succeeded'', null, null, null, 6, 100, ''ZZ999'')', v_att),
+              format('select public.settle_payment_attempt(%L, ''failed'')', v_att),
+              format('select public.settle_payment_attempt(%L, ''expired'')', v_att)] loop
+            begin
+              execute v_call;
+              v_bad := v_bad || ('the wrapper: ' || v_call || ': it ran');
+            exception
+              when sqlstate '42501' then null;
+              when others then v_bad := v_bad || ('the wrapper: ' || v_call || ': ' || sqlerrm);
+            end;
+          end loop;
           begin
-            v_res := public.settle_payment_attempt(v_att, 'succeeded', 'card ending 4242', 'ZZ999');
-            v_bad := v_bad || 'settle_payment_attempt took succeeded from the browser'::text;
-          exception
-            when sqlstate '42501' then null;
-            when others then v_bad := v_bad || ('settle_payment_attempt succeeded: ' || sqlerrm);
+            v_res := public.settle_payment_attempt(v_att, 'bogus');
+            v_bad := v_bad || 'settle_payment_attempt took an outcome that is not one'::text;
+          exception when others then
+            if sqlerrm not like 'A payment is not %' then
+              v_bad := v_bad || ('settle_payment_attempt bogus: ' || sqlerrm);
+            end if;
           end;
           reset role;
+          select pa.state into v_state from public.payment_attempts pa where pa.id = v_att;
+          if v_state is distinct from 'initiated' then
+            raise exception 'SPEC 38 PART 2 SELF-CHECK: the browser moved the attempt to %', v_state;
+          end if;
 
           /* another shopper may neither simulate it nor pay for the basket */
           if v_other is null then
@@ -1710,8 +2183,9 @@ begin
       reset role;
       if v_pm is not null then
         select count(*)::integer into v_n from public.consumer_payment_methods c
+          join public.consumer_payment_tokens t on t.method_id = c.id
          where c.id = v_pm and c.user_id = v_who and c.last4 = '4242' and c.brand = 'Visa' and c.psp = 'sandbox'
-           and c.psp_token like 'sbx\_%' and c.psp_token !~ '[0-9]' and c.detail = '•••• 4242';
+           and t.psp = 'sandbox' and t.psp_token like 'sbx\_%' and t.psp_token !~ '[0-9]' and c.detail = '•••• 4242';
         if v_n <> 1 then
           raise exception 'SPEC 38 PART 2 SELF-CHECK: the sandbox card was not saved as a token with its last four';
         end if;
@@ -1787,6 +2261,12 @@ begin
       values ('PA-ZZ999-I1', 'PAY-ZZ999-I1', null, 'order', 'ORD-ZZ999-I1', 10, v_icur, v_imeth, null, 'Sandbox PSP', 'initiated', 'sandbox'),
              ('PA-ZZ999-I2', 'PAY-ZZ999-I2', null, 'order', 'ORD-ZZ999-I2', 10, v_icur, v_imeth, null, 'Sandbox PSP', 'initiated', 'sandbox');
 
+      /* A third, cancelled before the provider's success arrives (I1). */
+      insert into public.payment_attempts (id, reference, user_id, purpose, order_ref, amount, currency,
+                                           method_id, market_code, provider, state, psp)
+      values ('PA-ZZ999-I3', 'PAY-ZZ999-I3', null, 'order', 'ORD-ZZ999-I3', 10, v_icur, v_imeth, null, 'Sandbox PSP', 'initiated', 'sandbox');
+      v_res := public.settle_payment_attempt_core('PA-ZZ999-I3', 'cancelled');
+
       perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
       v_r1 := public.ingest_payment_event(jsonb_build_object(
         'psp', 'sandbox', 'event_id', 'evt_ZZ999_1', 'kind', 'payment', 'outcome', 'failed',
@@ -1801,10 +2281,36 @@ begin
         'attempt_id', 'PA-ZZ999-I2', 'amount', 11, 'currency', v_icur, 'psp_payment_id', 'pay_ZZ999_2',
         'occurred_at', now(), 'instrument', jsonb_build_object('brand', 'Visa', 'last4', '4242')));
       v_r4 := public.ingest_payment_event(jsonb_build_object(
-        'psp', 'sandbox', 'event_id', 'evt_ZZ999_3', 'kind', 'payment', 'outcome', 'succeeded',
+        'psp', 'sandbox', 'event_id', 'evt_ZZ999_3', 'kind', 'payment', 'outcome', 'failed',
         'attempt_id', 'PA-ZZ999-I1', 'amount', 10, 'currency', v_icur, 'psp_payment_id', 'pay_ZZ999_1',
         'occurred_at', now() - interval '1 hour'));
+      v_r5 := public.ingest_payment_event(jsonb_build_object(
+        'psp', 'sandbox', 'event_id', 'evt_ZZ999_4', 'kind', 'payment', 'outcome', 'succeeded',
+        'attempt_id', 'PA-ZZ999-I3', 'amount', 10, 'currency', v_icur, 'psp_payment_id', 'pay_ZZ999_3',
+        'occurred_at', now() - interval '1 hour'));
       perform set_config('request.jwt.claims', null, true);
+
+      select pa.state, pa.refund_due, pa.late_capture_at into v_state, v_due, v_late
+        from public.payment_attempts pa where pa.id = 'PA-ZZ999-I3';
+      if v_r5 ->> 'result' is distinct from 'late_success' or v_state is distinct from 'failed'
+         or v_due is distinct from true or v_late is null then
+        raise exception 'SPEC 38 PART 2 SELF-CHECK: a success after a cancel was % and left the attempt % refund due % late %',
+          v_r5, v_state, v_due, v_late;
+      end if;
+
+      /* The core takes no outcome that is not one (C1). */
+      foreach v_call in array array[
+          'select public.settle_payment_attempt_core(''PA-ZZ999-I2'', null)',
+          'select public.settle_payment_attempt_core(''PA-ZZ999-I2'', ''bogus'')'] loop
+        begin
+          execute v_call;
+          v_bad := v_bad || ('the core: ' || v_call || ': it ran');
+        exception when others then
+          if sqlerrm not like 'A payment is not %' then
+            v_bad := v_bad || ('the core: ' || v_call || ': ' || sqlerrm);
+          end if;
+        end;
+      end loop;
 
       select pa.state into v_state from public.payment_attempts pa where pa.id = 'PA-ZZ999-I1';
       if v_r1 ->> 'result' is distinct from 'applied' or v_state is distinct from 'failed' then
@@ -1823,7 +2329,7 @@ begin
       if v_r4 ->> 'result' is distinct from 'stale' then
         raise exception 'SPEC 38 PART 2 SELF-CHECK: an event older than the decision was % rather than stale', v_r4;
       end if;
-      if (select count(*) from public.payment_events e where e.psp = 'sandbox' and e.event_id like 'evt\_ZZ999\_%') <> 3 then
+      if (select count(*) from public.payment_events e where e.psp = 'sandbox' and e.event_id like 'evt\_ZZ999\_%') <> 4 then
         raise exception 'SPEC 38 PART 2 SELF-CHECK: the provider events were not each kept once';
       end if;
 

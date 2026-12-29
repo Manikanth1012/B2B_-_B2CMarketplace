@@ -163,6 +163,11 @@ describe('the handler', () => {
     expect((await handlePaymentWebhook(await post(body, undefined, URL_.replace('sandbox', 'nobody')), d)).status).toBe(404)
     const big = 'x'.repeat(MAX_BODY_BYTES + 1)
     expect((await handlePaymentWebhook(await post(big), d)).status).toBe(413)
+    /* Refused on the declared length, before the body is read (M8). */
+    const declared = new Request(URL_, { method: 'POST', body: '{}', headers: { 'content-length': String(MAX_BODY_BYTES + 1) } })
+    const text = vi.spyOn(declared, 'text')
+    expect((await handlePaymentWebhook(declared, d)).status).toBe(413)
+    expect(text).not.toHaveBeenCalled()
     expect(d.ingest).not.toHaveBeenCalled()
   })
 

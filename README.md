@@ -254,6 +254,8 @@ All synthetic. Fictional operator, partner and buyer names throughout.
 
 Spec 38 part 2 (`20261229200000`) makes the server the only place a payment is decided: a payment provider's signed webhook, through the Edge Function `payment-webhook`, or, in sandbox mode only, the labelled sandbox (`payment_sandbox_simulate`). Nothing is deployed for you, and the demo keeps working in sandbox mode without the function.
 
+**Order: apply the migration first, then deploy the app built from this branch, within minutes, or both in a quiet window.** The two only work together: the old app writes `payment_attempts` and saved cards directly, which the migration revokes, so its checkout and top-ups fail once the SQL is applied; the new app calls `start_payment`, which does not exist until it is. Between the two steps no payment can be started; nothing already paid is affected. The Edge Function can be deployed any time after the migration.
+
 1. Apply `20261229200000` in the SQL editor (after `20261229100000`). The output ends `SPEC 38 PART 2 SELF-CHECK: passed. Payment mode sandbox; N attempts marked sandbox.`; NOTICEs say which checks live data did not allow, and whether a PAN-shaped guard had to be added `NOT VALID`.
 2. For the signed sandbox PSP (tests only), put its webhook secret in Vault (random, 32+ characters; keep it in a password manager, never in the repo):
 
