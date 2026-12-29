@@ -91,6 +91,16 @@ begin
   if to_regnamespace('cron') is null then
     raise exception 'pg_cron is not installed here: apply 20261112600000 (renewals and settlement every night) first.';
   end if;
+  /* The class update below re-fires guard_rule_persona on every rule: one
+     whose event no longer names its persona would abort the apply there. */
+  if exists (select 1 from public.notification_rules r
+              where not exists (select 1 from public.notification_events e
+                                 where e.id = r.event_id and r.persona = any (e.personas))) then
+    raise exception 'These notification rules are aimed at a persona their event no longer applies to: %. Fix or delete them first.',
+      (select string_agg(r.id, ', ' order by r.id) from public.notification_rules r
+        where not exists (select 1 from public.notification_events e
+                           where e.id = r.event_id and r.persona = any (e.personas)));
+  end if;
   /* The spec orders this after the TMF APIs (spec 34) and reseller sales
      (spec 35). Neither was merged when this was built and phase 1 uses
      nothing of theirs, so their absence is said, not refused. */
@@ -462,7 +472,7 @@ revoke all on function public.notify_audit(text, text, text, text, text) from pu
 create or replace function public.notify_secret_name_ok(p_name text)
 returns boolean language sql immutable set search_path = public as $$
   select coalesce(p_name ~ '^notify_[a-z0-9][a-z0-9-]{1,60}_(api|webhook|verify)$'
-                  or p_name in ('notify_address_salt', 'notify_reply_token'), false)
+                  or p_name in ('notify_address_salt', 'notify_push_topic_salt', 'notify_reply_token'), false)
 $$;
 
 revoke all on function public.notify_secret_name_ok(text) from public, anon;
@@ -505,8 +515,8 @@ begin
   return coalesce(v_b, false);
 end nsp $$;
 
-revoke all on function public.notify_secret_present(text) from public, anon;
-grant execute on function public.notify_secret_present(text) to authenticated;
+/* Only definer functions ask (channel_configured, test_channel, notify_key_status). */
+revoke all on function public.notify_secret_present(text) from public, anon, authenticated;
 
 /* The salt of the address hash, created once in Vault so the demo needs no
    key. Read only inside definer functions. */
@@ -518,22 +528,75 @@ begin
     perform vault.create_secret(encode(extensions.gen_random_bytes(32), 'hex'), 'notify_address_salt',
                                 'Salt for notification address hashes (spec 37). Never shown; rotating it forgets every opt-out.');
   end if;
+  /* The push topic: an HMAC of the user id, so a topic cannot be guessed
+     from a user id (FCM topics are open to any client of the app). */
+  if to_regclass('vault.secrets') is not null
+     and not exists (select 1 from vault.secrets s where s.name = 'notify_push_topic_salt') then
+    perform vault.create_secret(encode(extensions.gen_random_bytes(32), 'hex'), 'notify_push_topic_salt',
+                                'Key for push topic names (spec 37). Never shown; rotating it moves every app to a new topic at its next sign-in.');
+  end if;
 end salt $$;
 
-create or replace function public.notify_salt()
+/* A missing salt raises: an unsalted hash of a phone number is reversible,
+   and a salt created later would forget every opt-out. The router catches
+   it and keeps the row as not routed. Callers read it once per call. */
+create or replace function public.notify_salt(p_name text default 'notify_address_salt')
 returns text language plpgsql stable security definer set search_path = public as $$
 <<ns>>
 declare
   v_s text;
 begin
-  if to_regclass('vault.decrypted_secrets') is null then
-    return '';
+  if p_name not in ('notify_address_salt', 'notify_push_topic_salt') then
+    raise exception using errcode = '22023', message = 'That is not a notification salt.';
   end if;
-  execute 'select decrypted_secret from vault.decrypted_secrets where name = ''notify_address_salt'' limit 1' into v_s;
-  return coalesce(v_s, '');
+  if to_regclass('vault.decrypted_secrets') is not null then
+    execute 'select decrypted_secret from vault.decrypted_secrets where name = $1 limit 1' into v_s using p_name;
+  end if;
+  if coalesce(v_s, '') = '' then
+    raise exception 'The Vault secret % is missing, so addresses cannot be hashed. Create it (32+ random characters) and try again.', p_name;
+  end if;
+  return v_s;
 end ns $$;
 
-revoke all on function public.notify_salt() from public, anon, authenticated;
+revoke all on function public.notify_salt(text) from public, anon, authenticated;
+
+/* Phone numbers and emails out of provider text before it is stored: those
+   columns are not masked by role. */
+create or replace function public.notify_scrub(p_text text)
+returns text language sql immutable set search_path = public as $$
+  select regexp_replace(
+           regexp_replace(p_text, '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', '[email]', 'g'),
+           '\+?[0-9](?:[ ().-]?[0-9]){6,}', '[number]', 'g')
+$$;
+
+revoke all on function public.notify_scrub(text) from public, anon;
+grant execute on function public.notify_scrub(text) to authenticated;
+
+/* An endpoint an adapter may call: https, and the provider's own host, as
+   an exact host or a dot-suffix of its registered domain. A key is sent
+   only there, so a changed endpoint cannot carry it elsewhere. */
+create or replace function public.notify_endpoint_ok(p_adapter text, p_endpoint text)
+returns boolean language plpgsql immutable set search_path = public as $$
+<<eo>>
+declare
+  v_host text := lower(substring(coalesce(p_endpoint, '') from '^https://([^/:?#@]+)(?::[0-9]+)?(?:[/?#]|$)'));
+begin
+  if v_host is null or p_adapter is null then
+    return false;
+  end if;
+  return case p_adapter
+    when 'twilio'        then v_host = 'api.twilio.com'
+    when 'meta_whatsapp' then v_host = 'graph.facebook.com'
+    when 'sendgrid'      then v_host = 'api.sendgrid.com'
+    when 'fcm'           then v_host = 'fcm.googleapis.com'
+    when 'ses'           then v_host ~ '^email\.[a-z0-9-]+\.amazonaws\.com$'
+    when 'route_mobile'  then v_host in ('rmlconnect.net', 'routemobile.com')
+                               or v_host like '%.rmlconnect.net' or v_host like '%.routemobile.com'
+    else false end;
+end eo $$;
+
+revoke all on function public.notify_endpoint_ok(text, text) from public, anon;
+grant execute on function public.notify_endpoint_ok(text, text) to authenticated;
 
 /* An address in one form, so a hash matches however it was typed: a phone
    as + and its digits, an email in lower case. */
@@ -549,14 +612,47 @@ $$;
 revoke all on function public.notify_norm_address(text, text) from public, anon;
 grant execute on function public.notify_norm_address(text, text) to authenticated;
 
-/* Salted SHA-256: matches without revealing. */
-create or replace function public.notify_address_hash(p_needs text, p_address text)
-returns text language sql stable security definer set search_path = public, extensions as $$
+/* Salted SHA-256: matches without revealing. The salt is passed in, so a
+   caller hashing several addresses reads it once. */
+create or replace function public.notify_address_hash_with(p_salt text, p_needs text, p_address text)
+returns text language sql immutable set search_path = public, extensions as $$
   select case when public.notify_norm_address(p_needs, p_address) is null then null
-    else encode(extensions.digest(public.notify_salt() || '|' || public.notify_norm_address(p_needs, p_address), 'sha256'), 'hex') end
+    else encode(extensions.digest(p_salt || '|' || public.notify_norm_address(p_needs, p_address), 'sha256'), 'hex') end
 $$;
 
+create or replace function public.notify_address_hash(p_needs text, p_address text)
+returns text language sql stable security definer set search_path = public, extensions as $$
+  select public.notify_address_hash_with(public.notify_salt('notify_address_salt'), p_needs, p_address)
+$$;
+
+revoke all on function public.notify_address_hash_with(text, text, text) from public, anon, authenticated;
 revoke all on function public.notify_address_hash(text, text) from public, anon, authenticated;
+
+/* The account's push topic: user_ and 32 hex of an HMAC of the user id. */
+create or replace function public.notify_push_topic(p_user uuid)
+returns text language sql stable security definer set search_path = public, extensions as $$
+  select case when p_user is null then null
+    else 'user_' || left(encode(extensions.hmac(p_user::text, public.notify_salt('notify_push_topic_salt'), 'sha256'), 'hex'), 32) end
+$$;
+
+revoke all on function public.notify_push_topic(uuid) from public, anon, authenticated;
+
+/* The signed-in app subscribes to its own topic, which it asks for here. */
+create or replace function public.my_push_topic()
+returns text language plpgsql stable security definer set search_path = public as $$
+<<mt>>
+declare
+  v_t text;
+begin
+  if auth.uid() is null then
+    raise exception using errcode = '42501', message = 'Sign in to receive push messages.';
+  end if;
+  v_t := public.notify_push_topic(auth.uid());
+  return v_t;
+end mt $$;
+
+revoke all on function public.my_push_topic() from public, anon, authenticated;
+grant execute on function public.my_push_topic() to authenticated;
 
 /* What the log may show: the masked form spec 25 already uses. */
 create or replace function public.notify_address_hint(p_needs text, p_address text)
@@ -592,7 +688,7 @@ begin
   end if;
   if v_needs = 'device' then
     if p_user is not null and exists (select 1 from public.consumer_profile cp where cp.user_id = p_user) then
-      return 'fcm:user_' || replace(p_user::text, '-', '');
+      return 'fcm:' || public.notify_push_topic(p_user);
     end if;
     return null;
   end if;
@@ -613,8 +709,8 @@ begin
       if v_out is null and p_partner is not null then
         select nullif(btrim(pc.value), '') into v_out
           from public.partner_contacts_protected pc
-         where pc.partner_id = p_partner and pc.kind = 'phone'
-         order by pc.verified desc, (pc.purpose = 'escalation') desc, (pc.purpose = 'notices') desc, pc.sort_order, pc.id
+         where pc.partner_id = p_partner and pc.kind = 'phone' and pc.verified
+         order by (pc.purpose = 'escalation') desc, (pc.purpose = 'notices') desc, pc.sort_order, pc.id
          limit 1;
       end if;
     elsif v_needs = 'email' then
@@ -635,8 +731,8 @@ begin
       if v_out is null and p_partner is not null then
         select nullif(btrim(pc.value), '') into v_out
           from public.partner_contacts_protected pc
-         where pc.partner_id = p_partner and pc.kind = 'email'
-         order by pc.verified desc, (pc.purpose = 'notices') desc, (pc.purpose = 'settlement') desc, pc.sort_order, pc.id
+         where pc.partner_id = p_partner and pc.kind = 'email' and pc.verified
+         order by (pc.purpose = 'notices') desc, (pc.purpose = 'settlement') desc, pc.sort_order, pc.id
          limit 1;
         if v_out is null then
           select nullif(btrim(pp.email), '') into v_out from public.partners_protected pp where pp.id = p_partner;
@@ -644,10 +740,11 @@ begin
       end if;
     end if;
   exception when others then
-    perform set_config('request.jwt.claims', coalesce(v_prev, ''), true);
+    perform set_config('request.jwt.claims', v_prev, true);
     raise;
   end;
-  perform set_config('request.jwt.claims', coalesce(v_prev, ''), true);
+  /* Put back exactly what was there (null stays null). */
+  perform set_config('request.jwt.claims', v_prev, true);
   return v_out;
 end ar $$;
 
@@ -862,6 +959,9 @@ returns boolean language sql stable security definer set search_path = public as
           or public.notify_secret_present('notify_' || ci.channel_id || '_api'))
 $$;
 
+revoke all on function public.channel_configured(public.channel_integration) from public, anon;
+grant execute on function public.channel_configured(public.channel_integration) to authenticated;
+
 /* 20260807120000, with only the stated changes: operator only (or the
    schedule) and audited; the credential check reads Vault; a sandbox gateway
    passes at once and says so; a live gateway that passes the completeness
@@ -896,9 +996,11 @@ begin
     tid := 'CT-' || to_char(now(), 'YYYYMMDDHH24MISS') || '-' || upper(substr(md5(p_channel || random()::text), 1, 4));
     insert into public.channel_test (id, channel_id, ran_by, ok, ms, detail, checks)
     values (tid, p_channel, p_by, true, null, detail, jsonb_build_array('Sandbox gateway: answered inside the database'));
+    perform set_config('aventa.notify_verify', 'on', true);
     update public.channel_integration
        set status = 'verified', last_test_at = now(), last_test_ms = null, last_test_note = detail
      where channel_id = p_channel;
+    perform set_config('aventa.notify_verify', 'off', true);
     perform public.notify_audit('Gateway tested', p_channel, null, detail);
     return jsonb_build_object('ok', true, 'ms', null, 'detail', detail, 'sandbox', true,
                               'checks', jsonb_build_array('Sandbox gateway: answered inside the database'));
@@ -957,6 +1059,8 @@ begin
 
   if ch.adapter is null then
     problems := problems || array['no adapter is named, so the dispatcher cannot call this provider'];
+  elsif not public.notify_endpoint_ok(ch.adapter, ci.endpoint) then
+    problems := problems || array['the endpoint is not an https address on ' || ch.adapter || '''s own host'];
   end if;
 
   ok := array_length(problems, 1) is null;
@@ -1001,6 +1105,9 @@ begin
            || coalesce(p_channel, '<channel id>') || '_api'')), then give the last four characters as the hint.');
 end $$;
 
+revoke all on function public.set_channel_secret(text, text) from public, anon;
+grant execute on function public.set_channel_secret(text, text) to authenticated;
+
 /* Save a gateway's integration record: everything but the secret. A hint
    longer than eight characters is a secret pasted in the wrong place.
    `p`: {channel_id, endpoint, port, auth_mode, auth_user, secret_hint,
@@ -1017,6 +1124,10 @@ declare
   v_whint  text := nullif(btrim(p ->> 'webhook_token_hint'), '');
   v_before text;
   v_out    jsonb;
+  v_adapter  text;
+  v_old_ep   text;
+  v_old_user text;
+  v_old_auth text;
 begin
   if not public.notify_is_operator() then
     raise exception using errcode = '42501', message = 'Only the marketplace operator changes a gateway.';
@@ -1032,7 +1143,17 @@ begin
   if v_mode = 'sandbox' then
     raise exception 'The sandbox gateway runs inside the database, so there is nothing to configure.';
   end if;
-  select format('%s, %s, %s', coalesce(ci.endpoint, 'no endpoint'), ci.auth_mode, ci.status) into v_before
+  select oc.adapter into v_adapter from public.operator_channels oc where oc.id = v_ch;
+  if nullif(btrim(p ->> 'endpoint'), '') is not null and v_adapter is not null
+     and not public.notify_endpoint_ok(v_adapter, btrim(p ->> 'endpoint')) then
+    raise exception 'The endpoint must be an https address on %''s own host (for example %).', v_adapter,
+      case v_adapter when 'twilio' then 'https://api.twilio.com' when 'meta_whatsapp' then 'https://graph.facebook.com/v19.0'
+                     when 'sendgrid' then 'https://api.sendgrid.com' when 'fcm' then 'https://fcm.googleapis.com'
+                     when 'ses' then 'https://email.ap-south-1.amazonaws.com' else 'https://api.rmlconnect.net' end;
+  end if;
+  select format('%s, %s, %s', coalesce(ci.endpoint, 'no endpoint'), ci.auth_mode, ci.status),
+         ci.endpoint, ci.auth_user, ci.auth_mode
+    into v_before, v_old_ep, v_old_user, v_old_auth
     from public.channel_integration ci where ci.channel_id = v_ch;
 
   insert into public.channel_integration as ci
@@ -1056,6 +1177,17 @@ begin
     retry_backoff = excluded.retry_backoff, retry_after_ms = excluded.retry_after_ms, failover_id = excluded.failover_id,
     note = excluded.note;
 
+  /* What is called, or who calls it, changed: the old ping proves nothing
+     about the new one. */
+  if v_old_ep is distinct from nullif(btrim(p ->> 'endpoint'), '')
+     or v_old_user is distinct from nullif(btrim(p ->> 'auth_user'), '')
+     or v_old_auth is distinct from coalesce(nullif(p ->> 'auth_mode', ''), 'none') then
+    update public.channel_integration ci
+       set status = 'configured', last_test_at = null, last_test_ms = null,
+           last_test_note = 'Changed since the last test: test the connection again.'
+     where ci.channel_id = v_ch and ci.status in ('verified', 'failing');
+  end if;
+
   if v_whint is not null then
     update public.operator_channels oc set webhook_token_hint = v_whint where oc.id = v_ch;
   end if;
@@ -1070,6 +1202,64 @@ end sci $$;
 
 revoke all on function public.save_channel_integration(jsonb) from public, anon, authenticated;
 grant execute on function public.save_channel_integration(jsonb) to authenticated;
+
+/* Writes to the integration record and its tests go through the functions
+   above, which audit and refuse secrets: the API's direct writes go. */
+revoke insert, update, delete on public.channel_integration from authenticated, anon;
+revoke insert, update, delete on public.channel_test from authenticated, anon;
+
+/* Only a passing test verifies a gateway: the sandbox's own test, or a
+   provider ping (notify_mark_ping), each of which sets the flag for its one
+   write; or the schedule (migrations, the tick closing a circuit). */
+create or replace function public.guard_channel_verified() returns trigger
+language plpgsql set search_path = public as $$
+<<gv>>
+begin
+  if new.status = 'verified' and (tg_op = 'INSERT' or old.status is distinct from 'verified')
+     and coalesce(current_setting('aventa.notify_verify', true), '') <> 'on' and not public.is_scheduler() then
+    raise exception using errcode = '42501', message = 'Only a passing connection test verifies a gateway.';
+  end if;
+  return new;
+end gv $$;
+
+revoke all on function public.guard_channel_verified() from public, anon, authenticated;
+
+drop trigger if exists channel_integration_verified_guard on public.channel_integration;
+create trigger channel_integration_verified_guard
+  before insert or update on public.channel_integration
+  for each row execute function public.guard_channel_verified();
+
+/* Consent to marketing is the recipient's own, given through
+   save_my_marketing_consent (which sets the flag for its one write). Nobody
+   else may set or move the date; a kind added later another way carries no
+   consent, so the date is cleared. */
+create or replace function public.guard_preference_consent() returns trigger
+language plpgsql set search_path = public as $$
+<<gc>>
+declare
+  v_mine boolean := coalesce(current_setting('aventa.notify_consent', true), '') = 'on'
+                    and auth.uid() is not null and auth.uid() = new.user_id;
+  v_old  timestamptz := case when tg_op = 'UPDATE' then old.consented_at end;
+begin
+  if new.consented_at is distinct from v_old and not v_mine and not public.is_scheduler() then
+    if new.consented_at is null then
+      return new;
+    end if;
+    raise exception using errcode = '42501', message = 'Consent to marketing is given only by the recipient, on their own preferences page.';
+  end if;
+  if tg_op = 'UPDATE' and not v_mine and new.consented_at is not null
+     and exists (select 1 from unnest(new.kinds) k where not (k = any (old.kinds))) then
+    new.consented_at := null;
+  end if;
+  return new;
+end gc $$;
+
+revoke all on function public.guard_preference_consent() from public, anon, authenticated;
+
+drop trigger if exists notification_preferences_consent_guard on public.notification_preferences;
+create trigger notification_preferences_consent_guard
+  before insert or update on public.notification_preferences
+  for each row execute function public.guard_preference_consent();
 
 /* ================================================= 7. pricing, routing === */
 
@@ -1226,6 +1416,7 @@ declare
   v_nb        timestamptz;
   v_max       integer;
   v_sandbox   boolean;
+  v_salt      text;
 begin
   if new.kind_id is null or new.kind_id = 'inapp' then
     return new;
@@ -1316,7 +1507,8 @@ begin
                                  else 'No device on file: the recipient has not signed in to the app' end;
       return new;
     end if;
-    v_hash := public.notify_address_hash(v_needs, v_addr);
+    v_salt := public.notify_salt('notify_address_salt');
+    v_hash := public.notify_address_hash_with(v_salt, v_needs, v_addr);
 
     /* Opt-outs. A non-mandatory row is not sent; a mandatory one is moved to
        the recipient's next chosen kind, or in-app, never silenced. */
@@ -1347,7 +1539,7 @@ begin
           continue;
         end if;
         select k.needs into v_alt_needs from public.notification_kinds k where k.id = v_alt;
-        v_alt_hash := public.notify_address_hash(v_alt_needs, v_alt_addr);
+        v_alt_hash := public.notify_address_hash_with(v_salt, v_alt_needs, v_alt_addr);
         if exists (select 1 from public.notification_optouts o
                     where o.address_hash = v_alt_hash and o.kind_id = v_alt and o.scope = 'all_non_mandatory') then
           continue;
@@ -1439,7 +1631,8 @@ declare
   v_wa   jsonb;
   v_err  text;
 begin
-  select x.id, x.kind_id, x.channel_id, x.user_id, x.partner_id, x.rule_id, x.subject, x.body, x.sandbox, x.class
+  select x.id, x.kind_id, x.channel_id, x.user_id, x.partner_id, x.rule_id, x.subject, x.body, x.sandbox, x.class,
+         x.provider_message_id
     into l from public.notification_log x where x.id = p_log;
   if not found then
     raise exception 'There is no message %.', p_log;
@@ -1472,7 +1665,12 @@ begin
     'log_id', l.id, 'idempotency_key', l.id, 'kind', l.kind_id, 'class', l.class,
     'channel_id', l.channel_id, 'adapter', g.adapter, 'endpoint', g.endpoint, 'port', g.port,
     'auth_user', g.auth_user, 'sender', coalesce(g.sender_ref, g.sender), 'timeout_ms', g.timeout_ms,
-    'address', v_addr, 'subject', l.subject, 'body', l.body, 'whatsapp', v_wa,
+    'address', v_addr,
+    /* A push lands on a lock screen and an open topic: it says only that
+       there is something to read, never what (defence in depth). */
+    'subject', case when l.kind_id = 'push' then 'Aventa' else l.subject end,
+    'body', case when l.kind_id = 'push' then 'You have an update in Aventa. Open the app to read it.' else l.body end,
+    'whatsapp', v_wa, 'provider_message_id', l.provider_message_id,
     'sandbox', l.sandbox, 'error', v_err));
 end pl $$;
 
@@ -1499,43 +1697,54 @@ grant execute on function public.notify_outbound_payload(text) to service_role;
    and then oldest; and the provider pings the connection test queued. A row
    on a gateway whose circuit is open moves to its verified failover first.
    Sandbox rows are never here: the tick answers them in the database. */
-create or replace function public.notify_due_core(p_limit integer default 200, p_only text default null)
+create or replace function public.notify_due_core(p_limit integer default 25, p_only text default null)
 returns jsonb language plpgsql volatile security definer set search_path = public as $$
 <<nd>>
 declare
   v_msgs  jsonb;
   v_pings jsonb;
 begin
+  /* A row on a gateway that is disabled, or whose circuit is open, moves to
+     that gateway's failover when it is enabled, live, verified and closed;
+     otherwise it waits, queued. */
   update public.notification_log l
      set channel_id = ci.failover_id,
-         detail = 'Moved to ' || fo.name || ': the circuit on ' || oc.name || ' is open'
-    from public.notify_gateway_state gs
-    join public.channel_integration ci on ci.channel_id = gs.channel_id
-    join public.operator_channels oc on oc.id = gs.channel_id
+         detail = 'Moved to ' || fo.name || ': ' || oc.name
+                  || case when oc.enabled then ' has its circuit open' else ' is disabled' end
+    from public.channel_integration ci
+    join public.operator_channels oc on oc.id = ci.channel_id
+    left join public.notify_gateway_state gs on gs.channel_id = ci.channel_id
     join public.operator_channels fo on fo.id = ci.failover_id
     join public.channel_integration fi on fi.channel_id = fo.id
     left join public.notify_gateway_state fs on fs.channel_id = fo.id
-   where l.channel_id = gs.channel_id and l.state = 'queued' and not l.sandbox
-     and gs.circuit_opened_at is not null
+   where l.channel_id = ci.channel_id and l.state = 'queued' and not l.sandbox
+     and (not oc.enabled or gs.circuit_opened_at is not null)
      and fo.enabled and fo.mode = 'live' and fo.kind = l.kind_id and fi.status = 'verified' and fs.circuit_opened_at is null
      and (p_only is null or l.id = p_only);
 
+  /* At most 25 a call; the lease outlasts the dispatcher's time budget (50 s)
+     plus twice the gateway's timeout, so a row still in flight is not handed
+     to a second run. */
   with c as (
-    select l.id
+    select l.id, ci.timeout_ms
       from public.notification_log l
       join public.operator_channels oc on oc.id = l.channel_id
+      join public.channel_integration ci on ci.channel_id = l.channel_id
       left join public.notify_gateway_state gs on gs.channel_id = l.channel_id
-     where l.state = 'queued' and not l.sandbox and oc.mode = 'live' and gs.circuit_opened_at is null
+     where l.state = 'queued' and not l.sandbox and oc.mode = 'live' and oc.enabled
+       and ci.status <> 'not_configured' and gs.circuit_opened_at is null
        and (p_only is null or l.id = p_only)
        and coalesce(l.not_before, '-infinity'::timestamptz) <= now()
        and coalesce(l.next_attempt_at, '-infinity'::timestamptz) <= now()
        and (l.expires_at is null or l.expires_at > now())
      order by (l.class = 'transactional') desc nulls last, l.sent_at
-     limit greatest(coalesce(p_limit, 200), 1)
+     limit least(greatest(coalesce(p_limit, 25), 1), 25)
      for update of l skip locked
   ), u as (
     update public.notification_log l
-       set state = 'sending', lease_until = now() + interval '2 minutes'
+       set state = 'sending',
+           lease_until = now() + greatest(interval '120 seconds',
+                                          interval '50 seconds' + make_interval(secs => 2 * coalesce(c.timeout_ms, 10000) / 1000.0))
       from c where l.id = c.id
     returning l.id, l.channel_id, l.kind_id, l.attempts
   )
@@ -1549,7 +1758,7 @@ begin
       update public.notify_gateway_state gs
          set ping_requested_at = null, ping_sent_at = now(), updated_at = now()
         from public.operator_channels oc
-       where oc.id = gs.channel_id and oc.mode = 'live' and gs.ping_requested_at is not null
+       where oc.id = gs.channel_id and oc.mode = 'live' and oc.enabled and gs.ping_requested_at is not null
       returning gs.channel_id, oc.adapter
     )
     select coalesce(jsonb_agg(jsonb_build_object('channel_id', p.channel_id, 'adapter', p.adapter)), '[]'::jsonb)
@@ -1561,7 +1770,7 @@ end nd $$;
 
 revoke all on function public.notify_due_core(integer, text) from public, anon, authenticated;
 
-create or replace function public.notify_due(p_limit integer default 200, p_only text default null)
+create or replace function public.notify_due(p_limit integer default 25, p_only text default null)
 returns jsonb language plpgsql volatile security definer set search_path = public as $$
 <<du>>
 declare
@@ -1576,6 +1785,26 @@ end du $$;
 
 revoke all on function public.notify_due(integer, text) from public, anon, authenticated;
 grant execute on function public.notify_due(integer, text) to service_role;
+
+/* Claims the dispatcher did not get to before its time budget ran out go
+   back to the queue at once, with no attempt counted. */
+create or replace function public.notify_release(p_ids text[])
+returns integer language plpgsql volatile security definer set search_path = public as $$
+<<rl>>
+declare
+  v_n integer;
+begin
+  if not public.notify_is_service() then
+    raise exception using errcode = '42501', message = 'Only the notification dispatcher hands claims back.';
+  end if;
+  update public.notification_log l set state = 'queued', lease_until = null
+   where l.state = 'sending' and l.id = any (coalesce(p_ids, array[]::text[]));
+  get diagnostics v_n = row_count;
+  return v_n;
+end rl $$;
+
+revoke all on function public.notify_release(text[]) from public, anon, authenticated;
+grant execute on function public.notify_release(text[]) to service_role;
 
 /* What one attempt came to. Success: `sent` (push: `delivered` on
    acceptance, FCM having no device receipt). A permanent failure: `failed`
@@ -1604,7 +1833,7 @@ declare
   v_fails  integer;
   v_cur    text := case when upper(btrim(coalesce(p_cost_currency, ''))) ~ '^[A-Z]{3}$' then upper(btrim(p_cost_currency)) end;
 begin
-  select x.id, x.state, x.kind_id, x.channel_id, x.attempts, x.sandbox, x.address_hash, x.address_hint, x.detail
+  select x.id, x.state, x.kind_id, x.channel_id, x.attempts, x.sandbox, x.address_hash, x.address_hint, x.detail, x.requeued_at
     into l from public.notification_log x where x.id = p_log for update;
   if not found then
     raise exception 'There is no message %.', p_log;
@@ -1612,6 +1841,8 @@ begin
   if l.state not in ('queued', 'sending') then
     return l.state;
   end if;
+  /* Provider text can name the number or the address: never stored as it came. */
+  p_error := public.notify_scrub(p_error);
 
   select count(*) + 1 into v_no from public.notification_attempts a where a.log_id = p_log;
   insert into public.notification_attempts (log_id, attempt_no, channel_id, ms, http_status, provider_code, error, permanent, ok, sandbox)
@@ -1682,7 +1913,8 @@ begin
     return 'failed';
   end if;
 
-  select count(*) into v_on_gw from public.notification_attempts a where a.log_id = p_log and a.channel_id = l.channel_id;
+  select count(*) into v_on_gw from public.notification_attempts a
+   where a.log_id = p_log and a.channel_id = l.channel_id and a.at > coalesce(l.requeued_at, '-infinity'::timestamptz);
   select greatest(coalesce(ci.retry_attempts, 2), 1), ci.failover_id into v_limit, v_fo
     from public.channel_integration ci where ci.channel_id = l.channel_id;
   v_to := l.channel_id;
@@ -1747,19 +1979,22 @@ begin
     raise exception 'There is no gateway %.', p_channel;
   end if;
   v_detail := case when p_ok then format('Provider answered the ping (HTTP %s)', coalesce(p_http, 200))
-                   else left('Provider ping failed: ' || coalesce(p_error, 'no answer') || coalesce(format(' (HTTP %s)', p_http), ''), 500) end;
+                   else left('Provider ping failed: ' || coalesce(public.notify_scrub(p_error), 'no answer') || coalesce(format(' (HTTP %s)', p_http), ''), 500) end;
   insert into public.channel_test (id, channel_id, ran_by, ok, ms, detail, checks)
   values ('CT-' || to_char(now(), 'YYYYMMDDHH24MISS') || '-' || upper(substr(md5(p_channel || random()::text), 1, 4)),
           p_channel, 'Provider ping', coalesce(p_ok, false), case when p_ok then greatest(coalesce(p_ms, 0), 0) end, v_detail,
           jsonb_build_array(v_detail));
   update public.notify_gateway_state gs set ping_sent_at = null, updated_at = now() where gs.channel_id = p_channel;
   begin
+    perform set_config('aventa.notify_verify', 'on', true);
     update public.channel_integration ci
        set status = case when p_ok then 'verified' else 'failing' end, last_test_at = now(),
            last_test_ms = case when p_ok then greatest(coalesce(p_ms, 0), 0) end, last_test_note = v_detail
      where ci.channel_id = p_channel
     returning ci.status into v_status;
+    perform set_config('aventa.notify_verify', 'off', true);
   exception when others then
+    perform set_config('aventa.notify_verify', 'off', true);
     raise warning 'Messaging: the ping of % was recorded, but its integration record refused the result: %', p_channel, sqlerrm;
   end;
   return coalesce(v_status, case when p_ok then 'verified' else 'failing' end);
@@ -1785,7 +2020,7 @@ declare
   v_cost    numeric;
   v_cur     text := case when upper(btrim(coalesce(p_receipt ->> 'cost_currency', ''))) ~ '^[A-Z]{3}$'
                          then upper(btrim(p_receipt ->> 'cost_currency')) end;
-  v_err     text := nullif(btrim(p_receipt ->> 'error'), '');
+  v_err     text := public.notify_scrub(nullif(btrim(p_receipt ->> 'error'), ''));
   v_rid     bigint;
   v_adapter text;
   v_to      text;
@@ -1941,6 +2176,11 @@ begin
     else
       v_s := public.notify_mark_sent_core(p_log, true, 202, 'sbx-' || p_log, 'accepted', false, null, null, null,
                                           20 + abs(hashtext(p_log)) % 180);
+      if l.kind_id = 'whatsapp' and v_p -> 'whatsapp' is null then
+        update public.notification_log x
+           set detail = 'Sandbox: no approved WhatsApp template; a live gateway would refuse this'
+         where x.id = p_log;
+      end if;
     end if;
     return v_s;
   end if;
@@ -1986,9 +2226,20 @@ begin
     return jsonb_build_object('skipped', true);
   end if;
 
-  update public.notification_log x set state = 'queued', lease_until = null
-   where x.state = 'sending' and x.lease_until < now();
-  get diagnostics v_lease = row_count;
+  /* A lapsed lease is an attempt the dispatcher never reported: it counts,
+     so a crashing dispatcher cannot resend for ever. */
+  for v_id in
+    select x.id from public.notification_log x where x.state = 'sending' and x.lease_until < now() order by x.lease_until limit 500
+  loop
+    begin
+      v_s := public.notify_mark_sent_core(v_id, false, 0, null, 'lease_lapsed', false,
+                                          'The dispatcher did not report back before its lease lapsed', null, null, null);
+      v_lease := v_lease + 1;
+    exception when others then
+      v_err := v_err + 1;
+      raise warning 'Messaging: a lapsed lease on % could not be put back (% %)', v_id, sqlerrm, sqlstate;
+    end;
+  end loop;
 
   update public.notification_log x
      set state = 'failed', failed_at = now(), lease_until = null,
@@ -2020,10 +2271,13 @@ begin
   get diagnostics v_closed = row_count;
   if v_closed > 0 then
     begin
+      perform set_config('aventa.notify_verify', 'on', true);
       update public.channel_integration ci set status = 'verified', last_test_note = 'Circuit closed after five minutes; trying again'
        where ci.status = 'failing' and ci.last_test_note like 'Circuit open%'
          and not exists (select 1 from public.notify_gateway_state gs where gs.channel_id = ci.channel_id and gs.circuit_opened_at is not null);
+      perform set_config('aventa.notify_verify', 'off', true);
     exception when others then
+      perform set_config('aventa.notify_verify', 'off', true);
       raise warning 'Messaging: a closed circuit could not be written to its integration record: %', sqlerrm;
     end;
   end if;
@@ -2083,8 +2337,7 @@ $$;
 
 revoke all on function public.save_notify_mode(text) from public, anon, authenticated;
 grant execute on function public.save_notify_mode(text) to authenticated;
-revoke all on function public.notify_live_blockers() from public, anon;
-grant execute on function public.notify_live_blockers() to authenticated;
+revoke all on function public.notify_live_blockers() from public, anon, authenticated;
 
 /* A test message through one gateway, to a chosen operator or demo user, no
    fallback. Ten an hour per gateway. A sandbox gateway answers its first
@@ -2113,11 +2366,16 @@ begin
   if not g.enabled then
     raise exception '% is disabled. Enable it before sending a test.', g.name;
   end if;
+  if not exists (select 1 from jsonb_array_elements(public.notify_test_recipients()) r where r ->> 'user_id' = p_user::text) then
+    raise exception 'Test messages go only to operator staff or the demo shoppers listed on the screen.';
+  end if;
+  /* Ten an hour per operator, counted under a lock on their own profile row,
+     so two clicks at once cannot both pass. */
+  perform 1 from public.profiles p where p.id = auth.uid() for update;
   select count(*) into v_n from public.notification_log x
-   where x.channel_id = p_channel and x.rule_id is null and x.subject = 'Test message from Aventa'
-     and x.sent_at > now() - interval '1 hour';
+   where x.ref = 'test-send:' || auth.uid()::text and x.sent_at > now() - interval '1 hour';
   if v_n >= 10 then
-    raise exception 'Ten test messages an hour is the limit for %. Try again later.', g.name;
+    raise exception 'Ten test messages an hour is the limit for each operator. Try again later.';
   end if;
   select p.persona into v_pers from public.profiles p where p.id = p_user;
   if v_pers is null then
@@ -2128,7 +2386,8 @@ begin
     (id, rule_id, kind_id, channel_id, persona, recipient, user_id, partner_id, subject, body, sent_at, state, detail, cost, ref)
   values
     (v_id, null, g.kind, p_channel, v_pers, 'Test recipient', p_user, null, 'Test message from Aventa',
-     'This is a test of ' || g.name || ' from the Aventa operator console. No reply is needed.', now(), 'queued', null, 0, null);
+     'This is a test of ' || g.name || ' from the Aventa operator console. No reply is needed.', now(), 'queued', null, 0,
+     'test-send:' || auth.uid()::text);
 
   select x.state into v_state from public.notification_log x where x.id = v_id;
   if v_state = 'queued' and g.mode = 'sandbox' then
@@ -2179,7 +2438,8 @@ begin
   if not public.notify_is_operator() then
     raise exception using errcode = '42501', message = 'Only the marketplace operator re-queues a message.';
   end if;
-  select x.id, x.state, x.channel_id, x.requeued_at, x.class into l from public.notification_log x where x.id = p_log for update;
+  select x.id, x.state, x.channel_id, x.requeued_at, x.class, x.kind_id, x.rule_id, x.user_id, x.partner_id, x.address_hash
+    into l from public.notification_log x where x.id = p_log for update;
   if not found then
     raise exception 'There is no message %.', p_log;
   end if;
@@ -2188,6 +2448,19 @@ begin
   end if;
   if l.requeued_at is not null then
     raise exception 'This message was already retried once, on %.', to_char(l.requeued_at, 'DD Mon YYYY HH24:MI');
+  end if;
+  /* Consent can have changed since it was written. */
+  if not coalesce((select r.mandatory from public.notification_rules r where r.id = l.rule_id), false)
+     and exists (select 1 from public.notification_optouts o
+                  where o.address_hash = l.address_hash and o.kind_id = l.kind_id
+                    and (o.scope = 'all_non_mandatory' or (o.scope = 'marketing' and l.class = 'marketing'))) then
+    raise exception 'The recipient has since stopped these messages, so it cannot be retried.';
+  end if;
+  if l.class = 'marketing' and not exists (
+       select 1 from public.notification_preferences p
+        where p.rule_id = l.rule_id and p.enabled and l.kind_id = any (p.kinds) and p.consented_at is not null
+          and ((l.user_id is not null and p.user_id = l.user_id) or (l.partner_id is not null and p.partner_id = l.partner_id))) then
+    raise exception 'The recipient''s consent to this marketing message is no longer on file, so it cannot be retried.';
   end if;
   update public.notification_log x
      set state = 'queued', attempts = 0, next_attempt_at = now(), lease_until = null, failed_at = null,
@@ -2200,6 +2473,51 @@ end rn $$;
 
 revoke all on function public.retry_notification(text) from public, anon, authenticated;
 grant execute on function public.retry_notification(text) to authenticated;
+
+/* Whether each gateway's keys are actually in Vault: booleans only. */
+create or replace function public.notify_key_status()
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+<<ks>>
+declare
+  v_out jsonb;
+begin
+  if not public.notify_is_operator() then
+    raise exception using errcode = '42501', message = 'Only the marketplace operator reads the key status.';
+  end if;
+  select coalesce(jsonb_agg(jsonb_build_object('channel_id', oc.id,
+           'api', public.notify_secret_present('notify_' || oc.id || '_api'),
+           'webhook', public.notify_secret_present('notify_' || oc.id || '_webhook')) order by oc.sort_order), '[]'::jsonb)
+    into v_out from public.operator_channels oc where oc.mode = 'live';
+  return v_out;
+end ks $$;
+
+revoke all on function public.notify_key_status() from public, anon, authenticated;
+grant execute on function public.notify_key_status() to authenticated;
+
+/* Enable or disable a gateway, audited. A disabled gateway's queue moves to
+   its failover or waits (notify_due_core). */
+create or replace function public.save_gateway_enabled(p_channel text, p_enabled boolean)
+returns jsonb language plpgsql volatile security definer set search_path = public as $$
+<<ge>>
+declare
+  v_name text;
+  v_was  boolean;
+begin
+  if not public.notify_is_operator() then
+    raise exception using errcode = '42501', message = 'Only the marketplace operator enables or disables a gateway.';
+  end if;
+  select oc.name, oc.enabled into v_name, v_was from public.operator_channels oc where oc.id = p_channel for update;
+  if not found then
+    raise exception 'There is no gateway %.', p_channel;
+  end if;
+  update public.operator_channels oc set enabled = coalesce(p_enabled, oc.enabled) where oc.id = p_channel;
+  perform public.notify_audit(case when p_enabled then 'Gateway enabled' else 'Gateway disabled' end, p_channel,
+                              v_was::text, p_enabled::text, case when p_enabled then 'info' else 'warning' end);
+  return jsonb_build_object('channel_id', p_channel, 'name', v_name, 'enabled', p_enabled);
+end ge $$;
+
+revoke all on function public.save_gateway_enabled(text, boolean) from public, anon, authenticated;
+grant execute on function public.save_gateway_enabled(text, boolean) to authenticated;
 
 create or replace function public.save_quiet_hours(p_market text, p_starts time, p_ends time, p_classes text[])
 returns jsonb language plpgsql volatile security definer set search_path = public as $$
@@ -2284,6 +2602,7 @@ begin
     raise exception '% is not sent on every channel you picked.', r.name;
   end if;
   v_at := case when cardinality(v_kinds) > 0 then now() end;
+  perform set_config('aventa.notify_consent', 'on', true);
   update public.notification_preferences p
      set enabled = cardinality(v_kinds) > 0, kinds = v_kinds, consented_at = v_at
    where p.rule_id = p_rule and p.user_id = v_uid;
@@ -2291,6 +2610,7 @@ begin
     insert into public.notification_preferences (id, rule_id, scope, user_id, enabled, kinds, consented_at)
     values ('NP-' || left(v_uid::text, 8) || '-' || p_rule, p_rule, 'user', v_uid, cardinality(v_kinds) > 0, v_kinds, v_at);
   end if;
+  perform set_config('aventa.notify_consent', 'off', true);
   return jsonb_build_object('rule', p_rule, 'kinds', to_jsonb(v_kinds), 'consented_at', v_at);
 end mc $$;
 
