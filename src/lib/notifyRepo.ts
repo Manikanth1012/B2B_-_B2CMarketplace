@@ -59,7 +59,13 @@ const INTEGRATION_COLS = 'channel_id,endpoint,port,auth_mode,auth_user,secret_hi
 
 export async function loadDeliveryBook(): Promise<DeliveryBook> {
   const empty: DeliveryBook = { available: false, mode: 'sandbox', gateways: [], integrations: [], health: [], costs: [], rates: [], rules: [], today: [] }
-  const s = await supabase.from('notify_settings').select('mode').maybeSingle()
+  let s: { data: unknown; error: WireError }
+  try {
+    s = await supabase.from('notify_settings').select('mode').maybeSingle()
+  } catch {
+    /* No client or no answer: the screens fall back to how they were. */
+    return empty
+  }
   if (s.error) return isMissing(s.error) ? empty : { ...empty, error: msg(s.error) }
   const since = new Date(); since.setHours(0, 0, 0, 0)
   const month = new Date().toISOString().slice(0, 7) + '-01'
