@@ -437,8 +437,10 @@ otherwise. `README.md` "What changed recently" has one paragraph per item.
 - **In progress**:
   - spec 34, TM Forum Open APIs: built on `tmf-open-apis`, not merged; migration `20261222100000`
     and Edge Functions to deploy;
-  - spec 35, reseller sales, phase 1 referral: building on `reseller-sales`, migration
-    `20261223100000`;
+  - spec 35, reseller sales, phase 1 referral: built on `reseller-sales` (2026-12-29), not merged;
+    migration `20261225100000` to apply after 20261224100000. Resellers are a role on a partner,
+    paid by the marketplace out of its own commission through `reseller_commission` settlement
+    lines (account 5040);
   - spec 37, omnichannel notifications, phase 1 delivery: built on `omnichannel-delivery`, for
     review; migration `20261224100000` and Edge Functions `notify-dispatch` and `notify-webhook`
     to deploy; phases 2 (new kinds) and 3 (inbound to tickets) designed.
