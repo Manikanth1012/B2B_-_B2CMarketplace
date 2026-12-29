@@ -68,7 +68,10 @@ async function ensureIntegrationUser(applicationId: string, persona: string): Pr
     await res.body?.cancel()
     // A retry after a bind that failed: the user exists; the bind still refuses
     // it if it has a profile, so this cannot take over a person.
-    const rows = await asOwner((tx: any) => tx`select id from auth.users where lower(email) = ${email}`)
+    // Only a login the admin API marked for this application (app metadata
+    // is set by the service role alone), never one somebody signed up with.
+    const rows = await asOwner((tx: any) => tx`select id from auth.users
+      where lower(email) = ${email} and raw_app_meta_data ->> 'tmf_integration' = ${applicationId}`)
     userId = rows[0]?.id ?? null
   }
   if (!userId) throw new Error(`The integration user for ${applicationId} could not be made (${res.status}).`)

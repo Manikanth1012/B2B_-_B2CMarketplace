@@ -312,6 +312,25 @@ create policy owner_read_tmf_outbox on public.tmf_outbox for select to authentic
 revoke all on public.tmf_outbox from public, anon, authenticated;
 grant select on public.tmf_outbox to authenticated;
 
+/* Signing secrets a listener's removal could not delete from Vault (review
+   N4). The operator sees them on Developer › TM Forum; the dispatcher's
+   purge retries each one every minute. */
+create table if not exists public.tmf_vault_leftovers (
+  secret_id     uuid primary key,
+  secret_name   text not null,
+  hub_id        text not null,
+  last_error    text,
+  attempts      integer not null default 1 check (attempts >= 1),
+  noted_at      timestamptz not null default now(),
+  last_tried_at timestamptz not null default now()
+);
+alter table public.tmf_vault_leftovers enable row level security;
+drop policy if exists operator_read_tmf_vault_leftovers on public.tmf_vault_leftovers;
+create policy operator_read_tmf_vault_leftovers on public.tmf_vault_leftovers for select to authenticated
+  using (current_persona() = 'operator');
+revoke all on public.tmf_vault_leftovers from public, anon, authenticated;
+grant select on public.tmf_vault_leftovers to authenticated;
+
 /* ==================================================== 3. the register === */
 
 insert into public.tmf_standard (code, name, domain, note) values
@@ -482,6 +501,7 @@ returns boolean language sql stable security definer set search_path = public as
                                                   and coalesce(ou.status, 'active') = 'active')
               else false end)
            and lower(u.email) = lower(a.id) || '@integrations.invalid'
+           and (u.raw_app_meta_data ->> 'tmf_integration') is not distinct from a.id
       from public.api_applications a
       join public.profiles pr on pr.id = a.integration_user_id
       join auth.users u on u.id = a.integration_user_id
@@ -489,21 +509,73 @@ returns boolean language sql stable security definer set search_path = public as
 $$;
 revoke all on function public.tmf_integration_user_ok(text) from public, anon, authenticated;
 
-/* A listener callback (decision 9, review I3): https, a host name or public
-   address, no credentials. Loopback, private, shared, link-local (the cloud
-   metadata address), benchmarking, documentation and multicast ranges are
-   refused, and so are IPv6 loopback, unique-local, link-local, mapped,
-   compatible and NAT64 forms and numeric or hex host spellings. The
-   dispatcher checks again at send time, on the resolved addresses. */
+/* An all-numeric host as inet_aton reads it (review N3): one to four parts,
+   each decimal, octal (leading 0) or hex (0x), the last part filling the
+   bytes left, so 127.1, 2130706433, 0x7f.1 and 0177.0.0.1 all come out as
+   127.0.0.1. Null when the host is not such a number (a name, or a part out
+   of range), and then it is judged as a name. */
+create or replace function public.tmf_ipv4_from_numeric(p_host text)
+returns text language plpgsql immutable set search_path = public as $$
+<<v4>>
+declare
+  v_parts text[] := string_to_array(p_host, '.');
+  v_n     integer := coalesce(array_length(string_to_array(p_host, '.'), 1), 0);
+  v_vals  bigint[] := '{}';
+  v_p     text;
+  v_v     bigint;
+  v_addr  bigint := 0;
+  v_i     integer;
+begin
+  if v_n < 1 or v_n > 4 then
+    return null;
+  end if;
+  foreach v_p in array v_parts loop
+    if v_p ~ '^0x[0-9a-f]{1,8}$' then
+      v_v := ('x' || lpad(substr(v_p, 3), 16, '0'))::bit(64)::bigint;
+    elsif v_p ~ '^0[0-7]{0,11}$' then
+      v_v := 0;
+      for v_i in 2..char_length(v_p) loop
+        v_v := v_v * 8 + substr(v_p, v_i, 1)::integer;
+      end loop;
+    elsif v_p ~ '^[1-9][0-9]{0,9}$' then
+      v_v := v_p::bigint;
+    else
+      return null;
+    end if;
+    v_vals := v_vals || v_v;
+  end loop;
+  for v_i in 1..v_n - 1 loop
+    if v_vals[v_i] > 255 then
+      return null;
+    end if;
+    v_addr := v_addr * 256 + v_vals[v_i];
+  end loop;
+  if v_vals[v_n] >= (256::bigint ^ (5 - v_n))::bigint then
+    return null;
+  end if;
+  v_addr := v_addr * (256::bigint ^ (5 - v_n))::bigint + v_vals[v_n];
+  return (v_addr >> 24) || '.' || ((v_addr >> 16) & 255) || '.' || ((v_addr >> 8) & 255) || '.' || (v_addr & 255);
+end v4 $$;
+revoke all on function public.tmf_ipv4_from_numeric(text) from public, anon;
+grant execute on function public.tmf_ipv4_from_numeric(text) to authenticated, service_role;
+
+/* A listener callback (decision 9, review I3 and N3): https, a host name or
+   a public address, no credentials. The host is normalised first: a
+   trailing dot dropped, an all-numeric host read as inet_aton reads it, an
+   IPv6 literal parsed by inet (so zero runs and mixed forms compare as the
+   address they are). Then loopback, private, shared, link-local (the cloud
+   metadata address), benchmarking, documentation, reserved and multicast
+   ranges are refused, and IPv6 loopback, unspecified, IPv4-compatible,
+   mapped, NAT64, unique-local, link-local, documentation and multicast.
+   The dispatcher checks again at send time, on the resolved addresses. */
 create or replace function public.tmf_callback_problem(p_url text)
 returns text language plpgsql immutable set search_path = public as $$
 <<cb>>
 declare
   v_auth text;
   v_host text;
-  v_o    text[];
-  v_a    integer;
-  v_b    integer;
+  v_v4   text;
+  v_ip   inet;
 begin
   if p_url is null or char_length(p_url) > 2000 or p_url !~ '^https://[^\s/?#]+([/?#][^\s]*)?$' then
     return 'The callback must be an https URL of at most 2,000 characters.';
@@ -515,42 +587,34 @@ begin
   if v_auth like '[%' then
     v_host := substring(v_auth from '^\[([^\]]+)\]');
   else
-    v_host := regexp_replace(v_auth, ':[0-9]+$', '');
+    v_host := regexp_replace(v_auth, ':[0-9]*$', '');
   end if;
-  if v_host is null or v_host = '' then
+  v_host := regexp_replace(coalesce(v_host, ''), '\.+$', '');
+  if v_host = '' then
     return 'The callback has no host.';
   end if;
-  if v_host = 'localhost' or v_host ~ '\.(localhost|local|internal|home|lan)\.?$' then
+  if v_host = 'localhost' or v_host ~ '\.(localhost|local|internal|home|lan)$' then
     return 'The callback must be a public host.';
   end if;
   if position(':' in v_host) > 0 then
-    if v_host in ('::', '::1') or v_host ~ '^(fc|fd|fe[89ab]|ff)' or v_host like '::ffff:%' or v_host like '::%'
-       or v_host like '64:ff9b:%' then
-      return 'The callback must be a public address.';
+    begin
+      v_ip := v_host::inet;
+    exception when others then
+      return 'The callback''s address cannot be read.';
+    end;
+  else
+    v_v4 := public.tmf_ipv4_from_numeric(v_host);
+    if v_v4 is null then
+      return null;
     end if;
-    return null;
+    v_ip := v_v4::inet;
   end if;
-  if v_host ~ '^[0-9]+$' or v_host ~ '^0x' then
-    return 'The callback must be a host name or a dotted address.';
-  end if;
-  if v_host ~ '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' then
-    v_o := string_to_array(v_host, '.');
-    if v_host ~ '(^|\.)0[0-9]' then
-      return 'The callback must be a public address.';
-    end if;
-    v_a := v_o[1]::integer;
-    v_b := v_o[2]::integer;
-    if v_a in (0, 10, 127) or v_a >= 224
-       or (v_a = 100 and v_b between 64 and 127)
-       or (v_a = 169 and v_b = 254)
-       or (v_a = 172 and v_b between 16 and 31)
-       or (v_a = 192 and v_b = 168)
-       or (v_a = 192 and v_b = 0 and v_o[3] in ('0', '2'))
-       or (v_a = 198 and v_b in (18, 19))
-       or (v_a = 198 and v_b = 51 and v_o[3] = '100')
-       or (v_a = 203 and v_b = 0 and v_o[3] = '113') then
-      return 'The callback must be a public address.';
-    end if;
+  if v_ip <<= any (array['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12',
+                         '192.0.0.0/24', '192.0.2.0/24', '192.168.0.0/16', '198.18.0.0/15', '198.51.100.0/24',
+                         '203.0.113.0/24', '224.0.0.0/3',
+                         '::/96', '::ffff:0:0/96', '64:ff9b::/96', '100::/64', '2001:db8::/32',
+                         'fc00::/7', 'fe80::/10', 'ff00::/8']::inet[]) then
+    return 'The callback must be a public address.';
   end if;
   return null;
 end cb $$;
@@ -838,6 +902,16 @@ begin
   end if;
   if not exists (select 1 from auth.users u where u.id = p_user_id) then
     raise exception 'No such auth user.';
+  end if;
+  /* Only the login tmf-api made for this application through the admin API:
+     app metadata is set by the service role alone, so a person who signed
+     up with the same address first is never bound (review N1). */
+  if not exists (select 1 from auth.users u
+                  where u.id = p_user_id
+                    and lower(u.email) = lower(v_app.id) || '@integrations.invalid'
+                    and (u.raw_app_meta_data ->> 'tmf_integration') is not distinct from v_app.id) then
+    raise exception using errcode = '42501',
+      message = 'That login was not made for this application by the API, so it cannot become its integration user.';
   end if;
   if exists (select 1 from public.profiles pr where pr.id = p_user_id) then
     raise exception using errcode = '42501',
@@ -2033,6 +2107,10 @@ begin
       delete from vault.secrets where id = v_hub.secret_id;
     exception when others then
       raise notice 'TMF: the signing secret of % was left in Vault (% %).', v_hub.id, sqlstate, sqlerrm;
+      insert into public.tmf_vault_leftovers (secret_id, secret_name, hub_id, last_error)
+      values (v_hub.secret_id, 'tmf_hub_' || v_hub.id, v_hub.id, left(sqlstate || ' ' || sqlerrm, 500))
+      on conflict (secret_id) do update set last_error = excluded.last_error, attempts = public.tmf_vault_leftovers.attempts + 1,
+                                            last_tried_at = now();
     end;
   end if;
   return true;
@@ -2348,6 +2426,8 @@ declare
   v_tokens   integer;
   v_outbox   integer;
   v_attempts integer;
+  v_left     record;
+  v_cleared  integer := 0;
 begin
   delete from public.tmf_access_tokens where expires_at < now();
   get diagnostics v_tokens = row_count;
@@ -2355,7 +2435,20 @@ begin
   get diagnostics v_outbox = row_count;
   delete from public.tmf_token_attempts where attempted_at < now() - interval '1 day';
   get diagnostics v_attempts = row_count;
-  return jsonb_build_object('tokens', v_tokens, 'outbox', v_outbox, 'attempts', v_attempts);
+  /* Leftover Vault secrets (a delete that failed when a listener was
+     removed): try again, each in its own block. */
+  for v_left in select l.secret_id from public.tmf_vault_leftovers l order by l.noted_at limit 50 loop
+    begin
+      delete from vault.secrets where id = v_left.secret_id;
+      delete from public.tmf_vault_leftovers where secret_id = v_left.secret_id;
+      v_cleared := v_cleared + 1;
+    exception when others then
+      update public.tmf_vault_leftovers
+         set attempts = attempts + 1, last_tried_at = now(), last_error = left(sqlstate || ' ' || sqlerrm, 500)
+       where secret_id = v_left.secret_id;
+    end;
+  end loop;
+  return jsonb_build_object('tokens', v_tokens, 'outbox', v_outbox, 'attempts', v_attempts, 'vault_leftovers_cleared', v_cleared);
 end purge $$;
 revoke all on function public.tmf_dispatch_purge() from public, anon, authenticated;
 grant execute on function public.tmf_dispatch_purge() to service_role;
@@ -2473,7 +2566,7 @@ begin
       'Connect your procurement system to the catalogue and to quotes.',
       jsonb_build_array(
         jsonb_build_object('kind', 'prose', 'heading', 'Applications and keys',
-          'text', 'The procurement lead registers an application and gets sandbox keys at once; the secret is shown only then. Production access is requested with a sentence on what it is for, and the marketplace decides. Once it is approved, Rotate the production key on Integrations to get a secret of your own, shown once; the key the desk issued stops working at the end of the grace period you choose.'),
+          'text', 'The procurement lead registers an application and gets sandbox keys at once; the secret is shown only then. Production access is requested with a sentence on what it is for, and the marketplace decides. Once it is approved, Rotate the production key on Integrations to get a secret of your own, shown once; the key the desk issued keeps working for 7 more days, then stops.'),
         jsonb_build_object('kind', 'prose', 'heading', 'The integration user',
           'text', 'Each application acts as its own user, "Integration: <name>", listed on Users. Turn off "Can raise quotes" to let it read only. Suspending it on Users stops it at once.'),
         jsonb_build_object('kind', 'prose', 'heading', 'Quotes over the API',
@@ -2531,6 +2624,7 @@ declare
   v_ux  uuid := '00000000-0000-4000-8000-0000000034a5';
   v_ul  uuid := '00000000-0000-4000-8000-0000000034a6';
   v_uq  uuid := '00000000-0000-4000-8000-0000000034a7';
+  v_un  uuid := '00000000-0000-4000-8000-0000000034a8';
   v_svc text := '{"role":"service_role"}';
 begin
   perform set_config('search_path', 'public, extensions', true);
@@ -2591,7 +2685,16 @@ begin
      or public.tmf_callback_problem('https://169.254.169.254/latest') is null
      or public.tmf_callback_problem('https://[::1]/x') is null
      or public.tmf_callback_problem('https://2130706433/') is null
-     or public.tmf_callback_problem('http://hooks.example.com/') is null then
+     or public.tmf_callback_problem('http://hooks.example.com/') is null
+     or public.tmf_callback_problem('https://127.1/') is null
+     or public.tmf_callback_problem('https://0177.0.0.1/') is null
+     or public.tmf_callback_problem('https://0x7f.1/') is null
+     or public.tmf_callback_problem('https://[0:0:0:0:0:0:0:1]/') is null
+     or public.tmf_callback_problem('https://[0:0:0:0:0:ffff:a9fe:a9fe]/') is null
+     or public.tmf_callback_problem('https://localhost./') is null
+     or public.tmf_callback_problem('https://169.254.169.254./') is null
+     or public.tmf_callback_problem('https://8.8.8.8/') is not null
+     or public.tmf_callback_problem('https://1e100.net/x') is not null then
     raise exception 'SPEC 34 SELF-CHECK: tmf_callback_problem does not judge callbacks as it should';
   end if;
   select string_agg(p.oid::regprocedure::text, ', ') into v_txt
@@ -2727,18 +2830,22 @@ begin
                               email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data,
                               confirmation_token, recovery_token, email_change, email_change_token_new)
       select '00000000-0000-0000-0000-000000000000', x.uid, 'authenticated', 'authenticated', x.mail, '',
-             now(), now(), now(), '{"provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb, '', '', '', ''
-        from (values (v_us, 'app-zz34-s@integrations.invalid'), (v_ua, 'app-zz34-a@integrations.invalid'),
-                     (v_ub, 'app-zz34-b@integrations.invalid'), (v_uo, 'app-zz34-o@integrations.invalid'),
-                     (v_ux, 'zz34-person@selfcheck.invalid'), (v_ul, 'app-zz34-l@integrations.invalid'),
-                     (v_uq, 'zz34-quoter@selfcheck.invalid')) as x(uid, mail);
+             now(), now(), now(),
+             jsonb_strip_nulls(jsonb_build_object('provider', 'email', 'providers', array['email'], 'tmf_integration', x.app)),
+             '{}'::jsonb, '', '', '', ''
+        from (values (v_us, 'app-zz34-s@integrations.invalid', 'APP-ZZ34-S'), (v_ua, 'app-zz34-a@integrations.invalid', 'APP-ZZ34-A'),
+                     (v_ub, 'app-zz34-b@integrations.invalid', 'APP-ZZ34-B'), (v_uo, 'app-zz34-o@integrations.invalid', 'APP-ZZ34-O'),
+                     (v_ux, 'zz34-person@selfcheck.invalid', null), (v_ul, 'app-zz34-l@integrations.invalid', 'APP-ZZ34-L'),
+                     (v_uq, 'zz34-quoter@selfcheck.invalid', null),
+                     (v_un, 'app-zz34-n@integrations.invalid', null)) as x(uid, mail, app);
       insert into public.profiles (id, persona) values (v_ux, 'consumer');
       insert into public.api_applications (id, partner_id, account_id, owner_kind, name, description, contact_name,
                                            contact_email, created_by, integration_can_raise)
       values ('APP-ZZ34-S', 'PTR-ZZ34', null, 'partner', 'ZZ34 seller app', 'Spec 34 self-check', 'ZZ', 'zz@selfcheck.invalid', 'self-check', true),
              ('APP-ZZ34-A', null, 'ENT-ZZ34A', 'account', 'ZZ34 account app', 'Spec 34 self-check', 'ZZ', 'zz@selfcheck.invalid', 'self-check', true),
              ('APP-ZZ34-B', null, 'ENT-ZZ34B', 'account', 'ZZ34 other account app', 'Spec 34 self-check', 'ZZ', 'zz@selfcheck.invalid', 'self-check', false),
-             ('APP-ZZ34-O', null, null, 'operator', 'ZZ34 desk app', 'Spec 34 self-check', 'ZZ', 'zz@selfcheck.invalid', 'self-check', true);
+             ('APP-ZZ34-O', null, null, 'operator', 'ZZ34 desk app', 'Spec 34 self-check', 'ZZ', 'zz@selfcheck.invalid', 'self-check', true),
+             ('APP-ZZ34-N', 'PTR-ZZ34', null, 'partner', 'ZZ34 squatted app', 'Spec 34 self-check', 'ZZ', 'zz@selfcheck.invalid', 'self-check', true);
       insert into public.api_credentials (id, application_id, environment, client_id, secret_hash, secret_prefix,
                                           secret_last4, issued_to, grace_until, revoked_at, revoked_why)
       values ('CRD-ZZ34-S', 'APP-ZZ34-S', 'sandbox', 'cid_zz34_s', crypt('zz34-secret-s', gen_salt('bf')), 'zz34', '-s', 'ZZ', null, null, null),
@@ -2788,6 +2895,17 @@ begin
     end;
     if v_err is distinct from '42501' then
       raise exception 'SPEC 34 SELF-CHECK: binding with the wrong persona answered %', v_err;
+    end if;
+    /* N1: a login with the application's address that the API did not make
+       (a person who signed up first) is never bound. */
+    begin
+      perform public.tmf_bind_integration_user('APP-ZZ34-N', v_un, 'partner');
+      v_err := 'accepted';
+    exception when others then
+      v_err := sqlstate;
+    end;
+    if v_err is distinct from '42501' then
+      raise exception 'SPEC 34 SELF-CHECK: binding a same-address login the API did not make answered %', v_err;
     end if;
     v_res := public.tmf_bind_integration_user('APP-ZZ34-S', v_us, 'partner');
     v_res := public.tmf_bind_integration_user('APP-ZZ34-A', v_ua, 'enterprise');

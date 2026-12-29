@@ -36,6 +36,12 @@ export function OperatorTmfTab({ appNames }: { appNames: Map<string, string> }) 
   return (
     <div className="c-stack">
       {ops.loadError && <Callout tone="danger" title="Some of this did not load">{ops.loadError}</Callout>}
+      {ops.leftovers.length > 0 && (
+        <Callout tone="warning" title={`${ops.leftovers.length} signing secret${ops.leftovers.length === 1 ? ' is' : 's are'} still in Vault`}>
+          A deleted listener's secret could not be removed from Vault. The dispatcher tries again every minute; to remove one by hand, delete it from vault.secrets in the SQL editor:{' '}
+          {ops.leftovers.map(l => `${l.secret_name} (${l.attempts} tries, last: ${l.last_error ?? 'unknown'})`).join('; ')}.
+        </Callout>
+      )}
 
       <SectionCard title="Listeners" subtitle="Every TM Forum hub, whoever registered it.">
         <TmfListeners listeners={ops.listeners} outbox={ops.outbox} appNames={appNames} showOwner onChanged={() => void reload()} />

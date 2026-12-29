@@ -45,18 +45,33 @@ export const deleteListener = (hubId: string) => callFn<boolean>('tmf_delete_hub
 
 export const retryDelivery = (outboxId: number) => callFn<string>('tmf_retry_outbox', { p_outbox_id: outboxId })
 
+export interface VaultLeftover {
+  secret_id: string
+  secret_name: string
+  hub_id: string
+  last_error: string | null
+  attempts: number
+  last_tried_at: string
+}
+
 export interface TmfOps extends ListenerView {
   attempts: TokenAttempt[]
+  leftovers: VaultLeftover[]
 }
 
 /* The operator's TM Forum tab: every listener, the outbox, token failures. */
 export async function loadTmfOps(): Promise<TmfOps> {
   const base = await loadListeners()
-  if (!base.available) return { ...base, attempts: [] }
+  if (!base.available) return { ...base, attempts: [], leftovers: [] }
   const since = new Date(Date.now() - 24 * 3600_000).toISOString()
   const att = await supabase.from('tmf_token_attempts').select('id, client_id, ok, outcome, attempted_at')
     .eq('ok', false).gte('attempted_at', since).order('attempted_at', { ascending: false }).limit(500)
-  return { ...base, attempts: (att.data ?? []) as TokenAttempt[], loadError: base.loadError ?? att.error?.message }
+  const left = await supabase.from('tmf_vault_leftovers').select('secret_id, secret_name, hub_id, last_error, attempts, last_tried_at')
+    .order('noted_at').limit(100)
+  return {
+    ...base, attempts: (att.data ?? []) as TokenAttempt[], leftovers: (left.data ?? []) as VaultLeftover[],
+    loadError: base.loadError ?? att.error?.message,
+  }
 }
 
 export interface AccountApplication extends Application {

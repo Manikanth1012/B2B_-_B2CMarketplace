@@ -32,7 +32,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 describe('OperatorTmfTab', () => {
   it('retries a failed delivery', async () => {
-    h.ops.mockResolvedValue({ available: true, listeners: [hub], outbox: [failed], attempts })
+    h.ops.mockResolvedValue({ available: true, listeners: [hub], outbox: [failed], attempts, leftovers: [] })
     h.retry.mockResolvedValue({ ok: true, data: 'pending' })
     const user = userEvent.setup()
     render(<OperatorTmfTab appNames={new Map([['APP-1', 'Nimbus catalogue sync']])} />)
@@ -43,13 +43,21 @@ describe('OperatorTmfTab', () => {
   })
 
   it('names a locked-out client', async () => {
-    h.ops.mockResolvedValue({ available: true, listeners: [], outbox: [], attempts })
+    h.ops.mockResolvedValue({ available: true, listeners: [], outbox: [], attempts, leftovers: [] })
     render(<OperatorTmfTab appNames={new Map()} />)
     expect(await screen.findByText(/1 client is locked out/)).toBeTruthy()
   })
 
+  it('names a signing secret left in Vault', async () => {
+    h.ops.mockResolvedValue({ available: true, listeners: [], outbox: [], attempts: [],
+      leftovers: [{ secret_id: 's1', secret_name: 'tmf_hub_HUB-9', hub_id: 'HUB-9', last_error: '42501 permission denied', attempts: 3, last_tried_at: '' }] })
+    render(<OperatorTmfTab appNames={new Map()} />)
+    expect(await screen.findByText(/1 signing secret is still in Vault/)).toBeTruthy()
+    expect(screen.getByText(/tmf_hub_HUB-9 \(3 tries/)).toBeTruthy()
+  })
+
   it('says not set up yet before the migration', async () => {
-    h.ops.mockResolvedValue({ available: false, listeners: [], outbox: [], attempts: [] })
+    h.ops.mockResolvedValue({ available: false, listeners: [], outbox: [], attempts: [], leftovers: [] })
     render(<OperatorTmfTab appNames={new Map()} />)
     expect(await screen.findByText('Not set up yet')).toBeTruthy()
   })

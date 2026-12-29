@@ -96,7 +96,8 @@ export function ipProblem(ip: string): string | null {
     return null
   }
   if (h.includes(':')) {
-    if (h === '::' || h === '::1' || /^(fc|fd|fe[89ab]|ff)/.test(h) || h.startsWith('::') || h.startsWith('64:ff9b:')) {
+    if (h === '::' || h === '::1' || /^(fc|fd|fe[89ab]|ff)/.test(h) || h.startsWith('::') || h.startsWith('64:ff9b:') ||
+        h.startsWith('2001:db8:') || h.startsWith('100::')) {
       return 'callback must be a public address.'
     }
   }

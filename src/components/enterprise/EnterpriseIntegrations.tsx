@@ -165,7 +165,8 @@ export function EnterpriseIntegrations() {
                       <RowActions label={app.name} max={1} actions={lead && app.status === 'active' ? [...data.credentials
                         .filter(c => c.application_id === app.id && (c.state === 'active' || c.state === 'retiring'))
                         .flatMap(c => [
-                          { label: `Rotate ${c.environment} key ${c.client_id}`, onClick: (): void => { void rotate(c) } },
+                          /* A retiring key is already being replaced: rotating it again would only shorten the grace. */
+                          c.state === 'active' && { label: `Rotate ${c.environment} key ${c.client_id}`, onClick: (): void => { void rotate(c) } },
                           { label: `Revoke ${c.environment} key ${c.client_id}`, variant: 'danger' as const, onClick: (): void => setRevoking(c) },
                         ]), ...ACCOUNT_VERSIONS.flatMap(v => [
                         !held(app, v, 'sandbox') && { label: `Subscribe in sandbox: ${TMF_API_LABEL[v.split('@')[0]]}`, onClick: (): void => { void subscribe(app, v, 'sandbox') } },

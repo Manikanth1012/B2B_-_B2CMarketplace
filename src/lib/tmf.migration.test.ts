@@ -266,3 +266,29 @@ describe('fix round 1', () => {
     expect(raw).toContain('Applies after 20261221100000 (spec 33, escrow)')
   })
 })
+
+describe('fix round 2', () => {
+  it('N1: only a login the admin API marked for the application is ever bound or trusted', () => {
+    expect(fn('tmf_integration_user_ok')).toContain("(u.raw_app_meta_data ->> 'tmf_integration') is not distinct from a.id")
+    expect(fn('tmf_bind_integration_user')).toContain("(u.raw_app_meta_data ->> 'tmf_integration') is not distinct from v_app.id")
+    const edge = readFileSync(new URL('../../supabase/functions/tmf-api/index.ts', import.meta.url), 'utf8')
+    expect(edge).toContain("app_metadata: { tmf_integration: applicationId }")
+    expect(edge).toContain("raw_app_meta_data ->> 'tmf_integration' = ${applicationId}")
+    expect(sql).toContain("perform public.tmf_bind_integration_user('app-zz34-n', v_un, 'partner');")
+  })
+  it('N3: the callback host is normalised before it is judged', () => {
+    const f = fn('tmf_callback_problem')
+    expect(f).toContain('public.tmf_ipv4_from_numeric(v_host)')
+    expect(f).toContain('v_ip := v_host::inet;')
+    expect(f).toContain("'::ffff:0:0/96'")
+    expect(fn('tmf_ipv4_from_numeric')).toContain("'^0x[0-9a-f]{1,8}$'")
+  })
+  it('N4: a Vault secret that could not be deleted is kept for the desk and retried', () => {
+    expect(fn('tmf_delete_hub')).toContain('insert into public.tmf_vault_leftovers')
+    expect(fn('tmf_dispatch_purge')).toContain('from public.tmf_vault_leftovers')
+    expect(sql).toContain('create policy operator_read_tmf_vault_leftovers on public.tmf_vault_leftovers')
+  })
+  it('N2: the help says a rotation keeps the old key for 7 days', () => {
+    expect(raw).toContain('keeps working for 7 more days, then stops')
+  })
+})
