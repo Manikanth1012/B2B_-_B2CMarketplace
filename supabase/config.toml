@@ -1,0 +1,13 @@
+# Supabase CLI settings for the Edge Functions this repo deploys by hand.
+# Only what differs from the defaults is written here.
+
+# tmf-api checks its own opaque TMF bearer tokens (spec 34), so the platform
+# must not demand a Supabase JWT in front of it. Deploy it with
+# `supabase functions deploy tmf-api --no-verify-jwt` as well.
+[functions.tmf-api]
+verify_jwt = false
+
+# tmf-hub-dispatch keeps JWT verification on (the cron job sends the
+# service-role key) and also requires the x-dispatch-secret header.
+[functions.tmf-hub-dispatch]
+verify_jwt = true

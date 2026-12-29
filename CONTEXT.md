@@ -270,7 +270,12 @@ with CSV export and saved views. Each report reads only what RLS lets the viewer
 **Developer portal.** Seller applications get per-environment credentials, issued once and stored
 hashed, plus generated OpenAPI documents and a sandbox "Try it". Spec 34 (built, not merged) serves
 TMF620 v5, TMF648 v4 and TMF668 v4 through an Edge Function. It uses OAuth2 client credentials,
-with RLS deciding rows as an integration user, and TMF hubs over an outbox.
+with RLS deciding rows as an integration user, and TMF hubs over an outbox. Business accounts and
+the desk can own applications too. Only definer functions write who an application is (its owner,
+integration user and Can raise), only the desk suspends one, and rotate and revoke belong to the
+application's seller, its account's procurement lead or the desk. A token acts only as the genuine,
+active integration user. Listener callbacks must be public https hosts, checked again on every
+resolved address at send time (DNS rebinding between the check and the send is a known residual risk).
 
 ## The nightly run
 

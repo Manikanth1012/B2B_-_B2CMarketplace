@@ -90,6 +90,8 @@ const NAV_SECTIONS: { label: string; items: { id: EnterpriseView; label: string;
     items: [
       { id: 'en-notifications', label: 'Notifications', icon: <BellIcon size={18} /> },
       { id: 'en-team', label: 'Team & Roles', icon: <Users size={18} /> },
+      /* TM Forum APIs for the account's own systems (spec 34). */
+      { id: 'en-tmf', label: 'Integrations', icon: <KeyRound size={18} /> },
       { id: 'en-audit', label: 'Audit Log', icon: <History size={18} /> },
       { id: 'en-profile', label: 'My Details', icon: <User size={18} /> },
       { id: 'en-kb', label: 'Knowledge base', icon: <BookOpen size={18} /> },

@@ -35,6 +35,17 @@ const EMPTY: DeveloperWorkspace = {
    The rollup is one row per bucket and fits whole. */
 const RECENT_LIMIT = 200
 
+/* Applications are read through api_applications_protected (spec 34 tags the
+   contact as personal data): the owner sees its own rows in full as the data
+   subject, the operator masked by role. Before that migration the view does
+   not exist, and the base table is read as before. */
+type AppQuery = PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>
+export async function selectApplications(build: (table: string) => AppQuery) {
+  const r = await build('api_applications_protected')
+  if (!r.error) return r
+  return build('api_applications')
+}
+
 /* The catalogue of everything published, with its endpoints. Public by design —
    documentation nobody can read before they sign up is documentation nobody
    reads. */
@@ -82,7 +93,7 @@ export async function loadPublishedApis(): Promise<Version[]> {
    whose policy predates this model. */
 export async function loadWorkspace(partnerId: string): Promise<DeveloperWorkspace> {
   const [apps, creds, subs, versions, usage, calls] = await Promise.all([
-    supabase.from('api_applications').select('*').eq('partner_id', partnerId).order('created_at'),
+    selectApplications(table => supabase.from(table).select('*').eq('partner_id', partnerId).order('created_at')),
     supabase.from('api_credential_state').select('*').order('issued_at', { ascending: false }),
     supabase.from('operator_api_subscriptions').select('*').eq('partner_id', partnerId).order('sort_order'),
     loadPublishedApis(),
@@ -126,7 +137,7 @@ export interface PortalAdmin {
 
 export async function loadPortalAdmin(): Promise<PortalAdmin> {
   const [apps, creds, subs, versions, usage, calls, partners] = await Promise.all([
-    supabase.from('api_applications').select('*').order('created_at', { ascending: false }),
+    selectApplications(table => supabase.from(table).select('*').order('created_at', { ascending: false })),
     supabase.from('api_credential_state').select('*').order('issued_at', { ascending: false }),
     supabase.from('operator_api_subscriptions').select('*').order('sort_order'),
     loadPublishedApis(),

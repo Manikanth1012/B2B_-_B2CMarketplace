@@ -9,6 +9,7 @@ import {
 import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Tabs } from '../ui/Tabs'
 import { Callout } from '../OnboardingJourney'
+import { OwnListeners } from '../tmf/OwnListeners'
 import {
   KEY_STATE_LABEL, LIFECYCLE_LABEL, LIMITS, keyNote, usable, maskedSecret,
   sunsetWarning, usageOf, curlFor, endpointUrl, scopesHeld, callability,
@@ -115,6 +116,9 @@ export function PartnerDeveloper({ partnerId }: { partnerId: string }) {
           versions={versions} usage={usage}
           onRotate={setRotating} onRevoke={setRevoking}
           onSubscribe={() => setTab('apis')} />
+      )}
+      {tab === 'apps' && (
+        <OwnListeners appNames={new Map(applications.map(a => [a.id, a.name]))} />
       )}
 
       {tab === 'apis' && (

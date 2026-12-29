@@ -55,6 +55,9 @@ describe('statusTone', () => {
   for (const [status, tone] of Object.entries(account)) {
     it(`account: ${status} -> ${tone}`, () => expect(statusTone(status)).toBe(tone))
   }
+  for (const [status, tone] of [['retiring', 'warning'], ['dropped', 'neutral'], ['disabled', 'danger'], ['sent', 'success']] as const) {
+    it(`TM Forum: ${status} -> ${tone}`, () => expect(statusTone(status)).toBe(tone))
+  }
   it('unknown statuses are neutral', () => {
     expect(statusTone('something_new')).toBe('neutral')
     expect(statusTone('')).toBe('neutral')

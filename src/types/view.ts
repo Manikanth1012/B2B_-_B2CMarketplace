@@ -78,6 +78,7 @@ export type EnterpriseView =
   | 'en-agreement'
   | 'en-pricebook'
   | 'en-reorder'
+  | 'en-tmf'
   | 'en-dashboard'
   | 'en-browse'
   | 'en-iot'
