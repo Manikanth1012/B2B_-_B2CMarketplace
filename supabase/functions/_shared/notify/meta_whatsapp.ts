@@ -8,8 +8,9 @@ import { hmac, safeEqual, toHex } from '../crypto.ts'
 import { failure, timed, readJson } from './adapter.ts'
 import type { NotifyAdapter, Payload, Gateway, Fetcher, SendResult, MappedReceipt } from './adapter.ts'
 import { isoOrUndefined } from './segments.ts'
+import { hostAllowed } from './hosts.ts'
 
-const graph = (g: Gateway) => (g.endpoint && /^https:\/\/graph\.facebook\.com/.test(g.endpoint) ? g.endpoint : 'https://graph.facebook.com/v19.0').replace(/\/$/, '')
+const graph = (g: Gateway) => (hostAllowed('meta_whatsapp', g.endpoint) ? g.endpoint! : 'https://graph.facebook.com/v19.0').replace(/\/$/, '')
 
 /** Meta's codes worth retrying: rate limits and a service that is unavailable. */
 const TRANSIENT = new Set([4, 80007, 130429, 131016, 131048, 133004])

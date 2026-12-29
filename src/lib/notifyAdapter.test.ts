@@ -196,7 +196,7 @@ describe('Route Mobile', () => {
     const r = await routeMobileAdapter.send(payload({ body: 'مرحبا' }), gw({ endpoint: 'https://api.rmlconnect.net' }), f)
     expect(r).toMatchObject({ ok: true, providerMessageId: 'rm-9' })
     expect(new URLSearchParams(String((f.mock.calls[0] as unknown as [string, RequestInit])[1].body)).get('type')).toBe('2')
-    expect(await routeMobileAdapter.send(payload(), gw({ endpoint: 'smpp.routemobile.com' }), f)).toMatchObject({ ok: false, permanent: true })
+    expect(await routeMobileAdapter.send(payload(), gw({ endpoint: 'smpp.routemobile.com' }), f)).toMatchObject({ ok: false, permanent: false })
     const g = vi.fn(async () => new Response('1706', { status: 200 }))
     expect(await routeMobileAdapter.send(payload(), gw({ endpoint: 'https://api.rmlconnect.net' }), g)).toMatchObject({ ok: false, permanent: true })
   })

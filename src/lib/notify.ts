@@ -186,13 +186,16 @@ export function liveBlockers(rules: readonly { enabled: boolean; kinds: string[]
   return [...used].filter(k => !gateways.some(g => g.kind === k && g.mode === 'live' && g.enabled && g.status === 'verified')).sort()
 }
 
-/** "Set in Vault · ends 4821 · 12 Dec 2026", or "Not set". The key itself is never here. */
-export function keyStatus(hint: string | null | undefined, setOn: string | null | undefined, sandbox: boolean): string {
+/** What is known about a key, never the key: "Set in Vault" only when Vault
+    says one is there; otherwise the hint as typed, or "Not set". */
+export function keyStatus(hint: string | null | undefined, setOn: string | null | undefined, sandbox: boolean,
+                          present?: boolean | null): string {
   if (sandbox) return 'Sandbox: no key'
-  if (!hint) return 'Not set'
   const d = setOn ? new Date(setOn) : null
   const when = d && !Number.isNaN(d.getTime()) ? ` · ${d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}` : ''
-  return `Set in Vault · ends ${hint.slice(-4)}${when}`
+  if (present === false) return hint ? `Not set in Vault (hint ends ${hint.slice(-4)})` : 'Not set'
+  if (present === true) return hint ? `Set in Vault · ends ${hint.slice(-4)}${when}` : 'Set in Vault'
+  return hint ? `Hint ends ${hint.slice(-4)}${when}` : 'Not set'
 }
 
 export function webhookUrl(base: string, channel: string): string {

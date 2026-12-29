@@ -60,6 +60,44 @@ describe('notifications are delivered, as a migration', () => {
     expect(enquiry.body).toContain("'no gateway is connected for ' || k")
     expect(reminders.body).toContain("'no gateway is connected for ' || v_k")
     expect(raw).toContain("new.detail = 'No gateway is connected for ' || new.kind_id")
+    expect(latestBefore('protection_send').body).toContain("'no gateway is connected for ' || v_k")
+  })
+
+  it('defines every function a LANGUAGE sql function or a view calls before it (42883 otherwise)', () => {
+    const earlier = readdirSync(dir).filter(f => f.endsWith('.sql') && f < FILE).map(f => strip(read(f))).join(' ')
+    const defined = (c: string, at: number) => {
+      const i = sql.search(new RegExp('create or replace function public[.]' + c + '[(]'))
+      return (i >= 0 && i < at) || new RegExp('function (public[.])?' + c + '[(]').test(earlier)
+    }
+    const tables = new Set(['operator_audit_log'])
+    const bad: string[] = []
+    for (const m of sql.matchAll(/create or replace function public\.(\w+)\(/g)) {
+      const open = sql.indexOf('$$', m.index!), close = sql.indexOf('$$', open + 2)
+      if (!/language sql/.test(sql.slice(m.index!, open))) continue
+      for (const c of new Set([...sql.slice(open, close).matchAll(/public\.(\w+)\s*\(/g)].map(x => x[1])))
+        if (!tables.has(c) && !defined(c, m.index!)) bad.push(`${m[1]} -> ${c}`)
+    }
+    for (const v of sql.matchAll(/create or replace view public\.(\w+)[\s\S]*?;\n/g))
+      for (const c of new Set([...v[0].matchAll(/public\.(\w+)\s*\(/g)].map(x => x[1])))
+        if (!defined(c, v.index!)) bad.push(`${v[1]} -> ${c}`)
+    expect(bad).toEqual([])
+  })
+
+  it('revokes every new or replaced function from public and anon', () => {
+    const missing = [...sql.matchAll(/create or replace function public\.(\w+)\(/g)].map(m => m[1])
+      .filter(n => !new RegExp('revoke all on function public[.]' + n + '[(][^)]*[)]\\s+from public, anon').test(sql))
+    expect(missing).toEqual([])
+  })
+
+  it('takes direct writes on the integration record away from the API, and guards verified and consent', () => {
+    expect(sql).toContain('revoke insert, update, delete on public.channel_integration from authenticated, anon;')
+    expect(sql).toMatch(/create trigger channel_integration_verified_guard\s+before insert or update on public.channel_integration/)
+    expect(sql).toMatch(/create trigger notification_preferences_consent_guard\s+before insert or update on public.notification_preferences/)
+    expect(fnIn(sql, 'save_my_marketing_consent')).toContain("set_config('aventa.notify_consent', 'on', true)")
+    expect(fnIn(sql, 'notify_mark_ping')).toContain("set_config('aventa.notify_verify', 'on', true)")
+    expect(fnIn(sql, 'notify_due_core')).toContain('least(greatest(coalesce(p_limit, 25), 1), 25)')
+    expect(fnIn(sql, 'notify_due_core')).toContain('oc.enabled')
+    expect(fnIn(sql, 'notify_mark_sent_core')).toContain('p_error := public.notify_scrub(p_error);')
   })
 
   it('routes in a BEFORE INSERT trigger that sorts before the pricing trigger and never raises', () => {

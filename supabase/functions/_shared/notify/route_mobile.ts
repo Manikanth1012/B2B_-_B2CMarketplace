@@ -7,6 +7,7 @@ import { safeEqual } from '../crypto.ts'
 import { failure, timed, parseForm } from './adapter.ts'
 import type { NotifyAdapter, Payload, Gateway, Fetcher, SendResult, MappedReceipt } from './adapter.ts'
 import { isGsm7, isoOrUndefined } from './segments.ts'
+import { hostAllowed } from './hosts.ts'
 
 /** Route Mobile's answer codes: 1701 is success; the rest name what is wrong. */
 const PERMANENT = new Set(['1702', '1703', '1704', '1705', '1706', '1707', '1708', '1709', '1025', '1032', '1028'])
@@ -24,7 +25,7 @@ export const routeMobileAdapter: NotifyAdapter = {
   id: 'route_mobile',
 
   async send(p: Payload, g: Gateway, fetcher: Fetcher = fetch): Promise<SendResult> {
-    if (!/^https?:\/\//.test(base(g))) return failure(0, 'Route Mobile needs its HTTP API URL as the endpoint, not an SMPP host.', 0, 'config', true)
+    if (!hostAllowed('route_mobile', base(g))) return failure(0, 'Route Mobile needs its https API URL on its own host as the endpoint.', 0, 'config', false)
     if (!p.address) return failure(0, 'No phone number on file', 0, 'no_address', true)
     const unicode = !isGsm7(p.body ?? '')
     const q = new URLSearchParams({
@@ -44,7 +45,7 @@ export const routeMobileAdapter: NotifyAdapter = {
   },
 
   async ping(g: Gateway, fetcher: Fetcher = fetch) {
-    if (!/^https?:\/\//.test(base(g))) return { ok: false, httpStatus: 0, error: 'The endpoint is not the HTTP API URL.' }
+    if (!hostAllowed('route_mobile', base(g))) return { ok: false, httpStatus: 0, error: 'The endpoint is not the https API URL on Route Mobile hosts.' }
     const q = new URLSearchParams({ username: g.auth_user ?? '', password: g.secret })
     const { res, ms, error } = await timed(fetcher, `${base(g)}/CreditCheck/checkcredits?${q}`, { method: 'GET' }, g.timeoutMs)
     if (!res) return { ok: false, httpStatus: 0, error: error ?? 'No answer', ms }

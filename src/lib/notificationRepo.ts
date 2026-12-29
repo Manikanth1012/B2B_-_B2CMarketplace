@@ -402,6 +402,12 @@ export async function saveIntegration(ci: Integration): Promise<Result> {
     failover_id: rest.failover_id || null,
     note: rest.note?.trim() || null,
   }
+  /* Spec 37: through save_channel_integration (audited, refuses secrets and
+     foreign hosts, and drops a verification the change invalidates). The
+     direct upsert is only for a database before migration 20261224100000. */
+  const rpc = await supabase.rpc('save_channel_integration', { p: { channel_id, ...payload } })
+  if (!rpc.error) return { ok: true, note: 'Saved. Test the connection to verify it.' }
+  if (!isMissing(rpc.error)) return { ok: false, reason: friendly(rpc.error.message) }
   const { error } = await supabase.from('channel_integration')
     .upsert({ channel_id, ...payload }, { onConflict: 'channel_id' })
   if (error) return { ok: false, reason: friendly(error.message) }

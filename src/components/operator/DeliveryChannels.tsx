@@ -14,10 +14,10 @@ import { StatusBadge } from '../ui/StatusBadge'
 import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Drawer } from '../ui/Drawer'
 import { Callout } from '../OnboardingJourney'
-import { supabase } from '../../lib/supabase'
 import { money } from '../../lib/notifications'
 import { keyStatus, liveBlockers, webhookUrl } from '../../lib/notify'
-import { saveMode, testConnection, saveIntegration, testSend, loadTestRecipients } from '../../lib/notifyRepo'
+import { saveMode, testConnection, saveIntegration, testSend, loadTestRecipients, setGatewayEnabled } from '../../lib/notifyRepo'
+import { PageLoading } from '../ui/PageLoading'
 import type { DeliveryBook, DeliveryGateway, DeliveryIntegration } from '../../lib/notifyRepo'
 
 const ACTOR = 'Marketplace comms desk'
@@ -32,6 +32,8 @@ export function DeliveryChannels({ book, reload, baseUrl = import.meta.env.VITE_
   book: DeliveryBook; reload: () => Promise<void>; baseUrl?: string
 }) {
   const [confirmLive, setConfirmLive] = useState(false)
+  const [confirmSandbox, setConfirmSandbox] = useState(false)
+  const [toggling, setToggling] = useState<DeliveryGateway | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [editing, setEditing] = useState<DeliveryGateway | null>(null)
   const [sending, setSending] = useState<DeliveryGateway | null>(null)
@@ -57,6 +59,7 @@ export function DeliveryChannels({ book, reload, baseUrl = import.meta.env.VITE_
   const spend = new Map<string, number>()
   for (const c of book.costs) if (c.estimate_currency) spend.set(c.estimate_currency, (spend.get(c.estimate_currency) ?? 0) + Number(c.estimate || 0))
   const spendRows = [...spend].sort((a, b) => b[1] - a[1])
+  const sandboxSpend = book.costs.some(c => c.sandbox_messages > 0)
 
   return (
     <div className="c-stack">
@@ -67,7 +70,7 @@ export function DeliveryChannels({ book, reload, baseUrl = import.meta.env.VITE_
             <StatusBadge tone={book.mode === 'live' ? 'success' : 'warning'}>{book.mode === 'live' ? 'Live' : 'Sandbox'}</StatusBadge>
             {book.mode === 'sandbox'
               ? <Btn variant="secondary" onClick={() => setConfirmLive(true)}>Switch to live</Btn>
-              : <Btn variant="secondary" loading={busy === 'mode'} onClick={() => void run('mode', () => saveMode('sandbox'))}>Back to sandbox</Btn>}
+              : <Btn variant="secondary" loading={busy === 'mode'} onClick={() => setConfirmSandbox(true)}>Back to sandbox</Btn>}
           </div>
         } />
 
@@ -88,7 +91,7 @@ export function DeliveryChannels({ book, reload, baseUrl = import.meta.env.VITE_
         <KpiCard variant="money" label="Cost this month" unit={spendRows[0]?.[0]}
           value={spendRows[0] ? money(spendRows[0][1], spendRows[0][0]) : '—'}
           breakdown={spendRows.slice(1).map(([c, n]) => ({ label: c, value: money(n, c) }))}
-          context="The rate-card estimate, per currency" />
+          context={sandboxSpend ? 'Rate-card estimate, per currency; includes sandbox estimates' : 'The rate-card estimate, per currency'} />
       </KpiRow>
 
       <SectionCard title="Gateways" subtitle="Keys are kept in Vault: the hint and the date are all that is shown, and there is no reveal.">
@@ -105,7 +108,8 @@ export function DeliveryChannels({ book, reload, baseUrl = import.meta.env.VITE_
                   <Td kind="text">{g.kind ?? '—'}</Td>
                   <Td kind="text">{g.transport}<div className="c-sub">{g.adapter ?? 'no adapter'}</div></Td>
                   <Td kind="status"><StatusBadge tone={sbx ? 'warning' : 'info'}>{sbx ? 'Sandbox' : 'Live'}</StatusBadge></Td>
-                  <Td kind="text">{i?.auth_mode === 'none' && !sbx ? 'None needed' : keyStatus(i?.secret_hint, i?.secret_set_on, sbx)}</Td>
+                  <Td kind="text">{i?.auth_mode === 'none' && !sbx ? 'None needed'
+                    : keyStatus(i?.secret_hint, i?.secret_set_on, sbx, book.keys.find(k => k.channel_id === g.id)?.api ?? null)}</Td>
                   <Td kind="text" clamp={2}>{sbx ? 'In the database' : webhookUrl(baseUrl, g.id)}
                     {!sbx && <div className="c-sub">{h?.last_receipt_at ? 'A receipt has arrived' : 'No receipt yet'}</div>}</Td>
                   <Td kind="text">
@@ -126,10 +130,7 @@ export function DeliveryChannels({ book, reload, baseUrl = import.meta.env.VITE_
                         disabled: busy === `t-${g.id}`, onClick: () => void run(`t-${g.id}`, () => testConnection(g.id, ACTOR)) },
                       { id: 'send', label: 'Test send', variant: 'secondary', srOnly: g.name, disabled: !g.enabled || !g.kind, onClick: () => setSending(g) },
                       { id: 'toggle', label: g.enabled ? 'Disable' : 'Enable', variant: 'secondary', srOnly: g.name,
-                        onClick: () => void run(`e-${g.id}`, async () => {
-                          const { error } = await supabase.from('operator_channels').update({ enabled: !g.enabled }).eq('id', g.id)
-                          return error ? { ok: false, reason: error.message } : { ok: true, note: `${g.name} ${g.enabled ? 'disabled' : 'enabled'}.` }
-                        }) },
+                        onClick: () => setToggling(g) },
                     ]} />
                   </Td>
                 </tr>
@@ -146,6 +147,20 @@ export function DeliveryChannels({ book, reload, baseUrl = import.meta.env.VITE_
           ? `Live mode will be refused: ${blockers.join(', ')} ${blockers.length === 1 ? 'is' : 'are'} used by an enabled rule and has no verified live gateway. Test those gateways first.`
           : 'Messages will go to the providers and cost money. Every kind in use has a verified live gateway.'}
         confirmLabel="Switch to live" danger />
+
+      <ConfirmDialog open={confirmSandbox} onClose={() => setConfirmSandbox(false)}
+        onConfirm={() => { setConfirmSandbox(false); void run('mode', () => saveMode('sandbox')) }}
+        title="Back to sandbox?"
+        message="New messages will go to the sandbox gateways and nothing will leave the platform. Messages already queued on a live gateway are still sent."
+        confirmLabel="Back to sandbox" />
+
+      <ConfirmDialog open={!!toggling} onClose={() => setToggling(null)}
+        onConfirm={() => { const g = toggling; setToggling(null); if (g) void run(`e-${g.id}`, () => setGatewayEnabled(g.id, !g.enabled)) }}
+        title={toggling?.enabled ? `Disable ${toggling?.name}?` : `Enable ${toggling?.name ?? ''}?`}
+        message={toggling?.enabled
+          ? 'Its queued messages move to its failover gateway, or wait until it is enabled again. The change is audited.'
+          : 'It will carry messages again once it is verified. The change is audited.'}
+        confirmLabel={toggling?.enabled ? 'Disable' : 'Enable'} danger={!!toggling?.enabled} />
 
       {editing && <EditDrawer gateway={editing} integration={ci(editing.id)} gateways={book.gateways}
         onClose={() => setEditing(null)} onSaved={async () => { setEditing(null); await reload() }} />}
@@ -231,11 +246,13 @@ function TestSendModal({ gateway, onClose, onSent }: { gateway: DeliveryGateway;
   return (
     <Modal open onClose={onClose} title={`Test send through ${gateway.name}`}
       footer={<Btn loading={busy} disabled={!who} onClick={() => void send()}>Send test</Btn>}>
-      <FormField label="Recipient" hint="Through this gateway only, with no fallback. Ten an hour per gateway.">
-        <Select aria-label="Recipient" value={who} onChange={e => setWho(e.target.value)}>
-          {(people ?? []).map(p => <option key={p.user_id} value={p.user_id}>{p.label}</option>)}
-        </Select>
-      </FormField>
+      {people === null ? <PageLoading label="Loading recipients…" /> : (
+        <FormField label="Recipient" hint="Through this gateway only, with no fallback. Ten an hour for each operator.">
+          <Select aria-label="Recipient" value={who} onChange={e => setWho(e.target.value)}>
+            {people.map(p => <option key={p.user_id} value={p.user_id}>{p.label}</option>)}
+          </Select>
+        </FormField>
+      )}
     </Modal>
   )
 }

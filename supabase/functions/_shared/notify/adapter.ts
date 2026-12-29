@@ -25,6 +25,8 @@ export interface Payload {
   subject?: string
   body?: string
   whatsapp?: { template: string; language: string; params: string[] }
+  /** Set when an earlier attempt was accepted: the dispatcher records it rather than sending again. */
+  provider_message_id?: string
   sandbox?: boolean
   /** Set when the payload cannot be sent (no address, no approved template). */
   error?: string
@@ -114,10 +116,17 @@ export async function readJson(res: Response): Promise<Record<string, unknown>> 
   try { return text ? JSON.parse(text) as Record<string, unknown> : {} } catch { return { raw: text.slice(0, 300) } }
 }
 
+/** Phone numbers and emails out of provider text (the same rule as notify_scrub). */
+export function scrub(text: string): string {
+  return text
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]')
+    .replace(/\+?[0-9](?:[ ().-]?[0-9]){6,}/g, '[number]')
+}
+
 /** A failure from a non-2xx answer, permanent unless the status is transient. */
 export function failure(httpStatus: number, error: string, ms?: number, providerStatus?: string, permanent?: boolean): SendResult {
   return {
-    ok: false, httpStatus, error: error.slice(0, 300), ms, providerStatus,
+    ok: false, httpStatus, error: scrub(error).slice(0, 300), ms, providerStatus,
     permanent: permanent ?? !isTransient(httpStatus),
   }
 }

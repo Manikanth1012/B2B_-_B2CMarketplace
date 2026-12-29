@@ -5,7 +5,7 @@ vi.mock('../../lib/supabase', () => ({
   supabase: { from: () => ({ select: () => ({ order: async () => ({ data: [], error: null }), is: () => ({ order: async () => ({ data: [], error: null }) }) }) }) },
 }))
 const repo = vi.hoisted(() => ({
-  saveMode: vi.fn(), testConnection: vi.fn(), saveIntegration: vi.fn(), testSend: vi.fn(), loadTestRecipients: vi.fn(),
+  saveMode: vi.fn(), testConnection: vi.fn(), saveIntegration: vi.fn(), testSend: vi.fn(), loadTestRecipients: vi.fn(), setGatewayEnabled: vi.fn(),
   loadDeliveryBook: vi.fn(),
 }))
 vi.mock('../../lib/notifyRepo', () => repo)
@@ -34,6 +34,7 @@ const book = (): DeliveryBook => ({
             estimate_currency: 'INR', estimate: 1.8, billed_currency: null, billed: null, messages: 10, sandbox_messages: 10 }],
   rates: [{ channel_id: 'ch-002', destination: 'IN', currency: 'USD', unit_rate: 0.0058 }],
   rules: [{ id: 'R1', enabled: true, kinds: ['inapp', 'sms', 'email'] }],
+  keys: [{ channel_id: 'ch-002', api: true, webhook: false }, { channel_id: 'ch-003', api: false, webhook: false }],
   today: [{ state: 'delivered', not_before: null, sandbox: true }, { state: 'queued', not_before: '2099-01-01T00:00:00Z', sandbox: true }],
 })
 
@@ -50,6 +51,21 @@ describe('Operator › Channels (spec 37)', () => {
     expect(within(row).getByText('https://p.supabase.co/functions/v1/notify-webhook/ch-002/receipt')).toBeTruthy()
     expect(document.querySelector('input[type="password"]')).toBeNull()
     expect(screen.getByText('Circuit open')).toBeTruthy()
+    const ses = screen.getAllByText('ch-003')[0].closest('tr')!
+    expect(within(ses).getByText('Not set')).toBeTruthy()
+    expect(screen.getByText(/includes sandbox estimates/)).toBeTruthy()
+  })
+
+  it('asks before disabling a gateway, and goes through the audited call', async () => {
+    repo.setGatewayEnabled.mockResolvedValue({ ok: true, note: 'Disabled' })
+    render(<DeliveryChannels book={book()} reload={async () => {}} />)
+    const row = screen.getAllByText('ch-002')[0].closest('tr')!
+    fireEvent.click(within(row).getByRole('button', { name: /More actions for ch-002/ }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Disable/ }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/move to its failover gateway, or wait/)).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Disable' }))
+    await waitFor(() => expect(repo.setGatewayEnabled).toHaveBeenCalledWith('ch-002', false))
   })
 
   it('lists what blocks live mode in the confirm dialog, and the server is asked', async () => {

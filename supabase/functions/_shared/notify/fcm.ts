@@ -5,6 +5,7 @@
    acceptance is all there is, and nothing is received. */
 import { base64Url } from '../crypto.ts'
 import { pemToDer } from './der.ts'
+import { hostAllowed } from './hosts.ts'
 import { failure, timed, readJson } from './adapter.ts'
 import type { NotifyAdapter, Payload, Gateway, Fetcher, SendResult } from './adapter.ts'
 
@@ -13,6 +14,7 @@ interface ServiceAccount { client_email: string; private_key: string; project_id
 export function parseServiceAccount(secret: string): ServiceAccount | null {
   try {
     const sa = JSON.parse(secret) as ServiceAccount
+    if (sa.token_uri && !hostAllowed('fcm', sa.token_uri)) return null
     return sa.client_email && sa.private_key && sa.project_id ? sa : null
   } catch { return null }
 }

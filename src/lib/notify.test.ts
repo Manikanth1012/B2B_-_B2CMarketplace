@@ -161,9 +161,11 @@ describe('templates, keywords and the mode', () => {
                                 { kind: 'sms', mode: 'sandbox', enabled: true, status: 'verified' }])).toEqual(['sms'])
   })
   it('shows a key as a hint and a date, never more', () => {
-    expect(keyStatus('4821', '2026-12-12', false)).toBe('Set in Vault · ends 4821 · 12 Dec 2026')
+    expect(keyStatus('4821', '2026-12-12', false, true)).toBe('Set in Vault · ends 4821 · 12 Dec 2026')
+    expect(keyStatus('4821', null, false, false)).toBe('Not set in Vault (hint ends 4821)')
+    expect(keyStatus('4821', '2026-12-12', false)).toBe('Hint ends 4821 · 12 Dec 2026')
     expect(keyStatus(null, null, false)).toBe('Not set')
-    expect(keyStatus('sk_live_abcdef4821', null, false)).toBe('Set in Vault · ends 4821')
+    expect(keyStatus('sk_live_abcdef4821', null, false, true)).toBe('Set in Vault · ends 4821')
     expect(keyStatus(null, null, true)).toBe('Sandbox: no key')
     expect(webhookUrl('https://p.supabase.co/', 'ch-002')).toBe('https://p.supabase.co/functions/v1/notify-webhook/ch-002/receipt')
   })

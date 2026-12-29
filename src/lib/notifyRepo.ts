@@ -48,6 +48,8 @@ export interface DeliveryBook {
   costs: CostRow[]
   rates: LiveRate[]
   rules: { id: string; enabled: boolean; kinds: string[] }[]
+  /** Whether each live gateway's keys are in Vault (booleans only). */
+  keys: { channel_id: string; api: boolean; webhook: boolean }[]
   /** Today's rows, for the KPIs: state, not_before, cost. */
   today: { state: string; not_before: string | null; sandbox: boolean }[]
   error?: string
@@ -58,7 +60,7 @@ const INTEGRATION_COLS = 'channel_id,endpoint,port,auth_mode,auth_user,secret_hi
   + 'last_test_note,note'
 
 export async function loadDeliveryBook(): Promise<DeliveryBook> {
-  const empty: DeliveryBook = { available: false, mode: 'sandbox', gateways: [], integrations: [], health: [], costs: [], rates: [], rules: [], today: [] }
+  const empty: DeliveryBook = { available: false, mode: 'sandbox', gateways: [], integrations: [], health: [], costs: [], rates: [], rules: [], keys: [], today: [] }
   let s: { data: unknown; error: WireError }
   try {
     s = await supabase.from('notify_settings').select('mode').maybeSingle()
@@ -69,7 +71,7 @@ export async function loadDeliveryBook(): Promise<DeliveryBook> {
   if (s.error) return isMissing(s.error) ? empty : { ...empty, error: msg(s.error) }
   const since = new Date(); since.setHours(0, 0, 0, 0)
   const month = new Date().toISOString().slice(0, 7) + '-01'
-  const [g, ci, h, c, r, ru, t] = await Promise.all([
+  const [g, ci, h, c, r, ru, t, k] = await Promise.all([
     supabase.from('operator_channels').select('id,name,kind,transport,protocol,sender,enabled,is_primary,has_receipt,mode,adapter,webhook_token_hint,sort_order,note').order('sort_order'),
     supabase.from('channel_integration').select(INTEGRATION_COLS),
     supabase.from('notify_channel_health').select('*'),
@@ -77,6 +79,7 @@ export async function loadDeliveryBook(): Promise<DeliveryBook> {
     supabase.from('channel_rate').select('channel_id,destination,currency,unit_rate').is('effective_to', null),
     supabase.from('notification_rules').select('id,enabled,kinds'),
     supabase.from('notification_log').select('state,not_before,sandbox').gte('sent_at', since.toISOString()).limit(5000),
+    supabase.rpc('notify_key_status'),
   ])
   const errors = [g, ci, h, c, r, ru, t].filter(x => x.error).map(x => msg(x.error))
   return {
@@ -89,6 +92,7 @@ export async function loadDeliveryBook(): Promise<DeliveryBook> {
     rates: (r.data ?? []) as LiveRate[],
     rules: (ru.data ?? []) as DeliveryBook['rules'],
     today: (t.data ?? []) as DeliveryBook['today'],
+    keys: (k.data ?? []) as DeliveryBook['keys'],
     ...(errors.length ? { error: `Some of this did not load (${errors.join('; ')}).` } : {}),
   }
 }
@@ -125,10 +129,20 @@ export async function testSend(channel: string, user: string): Promise<Done> {
   const r = await rpc<{ log_id: string; state: string; sandbox: boolean }>('notify_test_send', { p_channel: channel, p_user: user })
   if (!r.ok) return r
   if (r.data.sandbox) return { ok: true, note: `Sandbox: ${r.data.state}. The next minutes deliver it.` }
-  const { error } = await supabase.functions.invoke('notify-dispatch', { body: { log_id: r.data.log_id } })
-  return error
-    ? { ok: true, note: 'Queued. notify-dispatch did not answer, so it goes with the next scheduled run.' }
-    : { ok: true, note: 'Sent to the provider. The receipt shows on the delivery log.' }
+  const { data, error } = await supabase.functions.invoke('notify-dispatch', { body: { log_id: r.data.log_id } })
+  if (error) return { ok: true, note: 'Queued. notify-dispatch did not answer, so it goes with the next scheduled run.' }
+  const state = ((data as { results?: { id: string; state: string }[] } | null)?.results ?? [])
+    .find(x => x.id === r.data.log_id)?.state
+  if (state === 'sent' || state === 'delivered') return { ok: true, note: 'The provider accepted it. The receipt shows on the delivery log.' }
+  if (state === 'failed') return { ok: false, reason: 'The provider refused it. The reason is on the delivery log.' }
+  if (state === 'queued') return { ok: true, note: 'The provider did not take it yet; it is retried. See the delivery log.' }
+  return { ok: true, note: 'Queued: it was not ready to send yet (quiet hours, or the gateway is busy).' }
+}
+
+/** Enable or disable a gateway, audited (save_gateway_enabled). */
+export async function setGatewayEnabled(channel: string, enabled: boolean): Promise<Done> {
+  const r = await rpc('save_gateway_enabled', { p_channel: channel, p_enabled: enabled })
+  return r.ok ? { ok: true, note: enabled ? 'Enabled.' : 'Disabled: its queue moves to the failover gateway or waits.' } : r
 }
 
 export async function retryNotification(id: string): Promise<Done> {
