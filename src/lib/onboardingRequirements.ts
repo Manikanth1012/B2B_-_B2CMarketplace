@@ -9,12 +9,13 @@
  * these say the same thing earlier, in the screen, in words.
  */
 
-export type Audience = 'seller' | 'business' | 'shopper'
+export type Audience = 'seller' | 'business' | 'shopper' | 'reseller'
 export type VersionState = 'draft' | 'published' | 'retired'
 export type StepOwner = 'applicant' | 'marketplace'
 export type TaskOwner = 'Partner' | 'Marketplace'
 
-export const AUDIENCES: readonly Audience[] = ['seller', 'business', 'shopper']
+/* Spec 35: the reseller role on a live partner, with its own steps. */
+export const AUDIENCES: readonly Audience[] = ['seller', 'business', 'shopper', 'reseller']
 export const DEFAULT_MARKET = 'default'
 
 export interface RequirementSet {
@@ -301,7 +302,7 @@ export function applicantView(content: VersionContent, audience: Audience, marke
   }))
   const documents = steps.flatMap(s => s.documents)
   const count = (r: Requirement) => documents.filter(d => d.requirement === r).length
-  const who = audience === 'seller' ? 'a seller' : audience === 'business' ? 'a business' : 'a shopper'
+  const who = audience === 'seller' ? 'a seller' : audience === 'business' ? 'a business' : audience === 'reseller' ? 'a reseller' : 'a shopper'
   return {
     audience, market: marketName,
     title: `What ${who} in ${marketName} sees`,

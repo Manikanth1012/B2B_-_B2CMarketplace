@@ -9,6 +9,8 @@ import { BUNDLES_CHANGED } from './components/bundles/events'
 import { registerBundleSink } from './components/bundles/handoff'
 import { basketSink, requisitionSink } from './components/bundles/sinks'
 import { NotifyMeModal } from './components/NotifyMeModal'
+import { keepReferral, takeReferral } from './lib/resellerAttribution'
+import { recordReferral } from './lib/resellerRepo'
 import { StockWatchCard } from './components/StockWatchCard'
 import { isOpen as watchIsOpen, type Watch } from './lib/stockWatch'
 import type { ConsumerProfile } from './types'
@@ -180,6 +182,16 @@ function AppInner() {
   useEffect(() => {
     loadCart().then(() => setLoading(false))
   }, [loadCart])
+
+  /* Spec 35: a reseller's /?ref=CODE is kept in the browser until the visitor
+     signs in, then recorded against the signed-in shopper or business. An
+     anonymous visitor writes nothing; blocked storage only loses the referral. */
+  useEffect(() => { keepReferral(window.location.search) }, [])
+  useEffect(() => {
+    if (persona !== 'consumer' && persona !== 'enterprise') return
+    const code = takeReferral()
+    if (code) void recordReferral(code)
+  }, [persona])
 
   /* A stock flag is written by the database while the shopper is away (spec
      11, 2b), so the basket is read again whenever the window comes back. */

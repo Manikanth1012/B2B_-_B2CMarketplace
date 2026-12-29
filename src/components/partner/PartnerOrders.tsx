@@ -3,7 +3,7 @@ import { PartOfBundle } from '../bundles/BundleGroup'
 import { Download, Upload } from 'lucide-react'
 import {
   SectionCard, Table, Td, StatusPill, fmtInt, Btn, toast, Modal,
-  EmptyState, FormField, TextInput, TextArea, PageHeader, RowActions,
+  EmptyState, FormField, TextInput, TextArea, PageHeader, RowActions, FilterBar, Select,
 } from '../operator/shared'
 import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
 import { rankingIn } from '../../lib/money'
@@ -24,6 +24,8 @@ import { StatusBadge } from '../ui'
 import { byOrder, loadProtections } from '../../lib/protectionRepo'
 import { sellerChip } from '../../lib/protection'
 import type { Protection } from '../../lib/protection'
+import { loadOrderChannels } from '../../lib/resellerRepo'
+import type { OrderChannel } from '../../lib/resellerRepo'
 
 /* The screen ran on `PARTNER_ORDERS` in `data.ts`: six invented orders in
    dollars, whose stage buttons moved a number in React state and were gone on
@@ -44,6 +46,9 @@ export function PartnerOrders({ partnerId }: { partnerId: string }) {
   const file = useRef<HTMLInputElement>(null)
   /* Buyer protection on the seller's own scopes (spec 33): "the buyer has paid". */
   const [protections, setProtections] = useState<Record<string, Protection[]>>({})
+  /* Spec 35: which orders came through a reseller. Empty before the migration. */
+  const [channels, setChannels] = useState<Map<string, OrderChannel>>(new Map())
+  const [channel, setChannel] = useState<'' | 'direct' | 'reseller'>('')
 
   /* Amounts are frozen on the order in the buyer's own currency — a rupee order
      and a dirham one sit in this table together and neither is converted. */
@@ -55,10 +60,14 @@ export function PartnerOrders({ partnerId }: { partnerId: string }) {
     setLoading(false)
     const prot = await loadProtections(b.orders.map(o => o.id))
     setProtections(prot.ok ? byOrder(prot.value.filter(p => p.partner_id === partnerId)) : {})
+    setChannels((await loadOrderChannels(b.orders.map(o => o.order_ref))) ?? new Map())
   }, [partnerId])
   useEffect(() => { void reload() }, [reload])
 
-  const page = usePaging(book.orders)
+  const channelOf = (ref: string) => channels.get(ref)?.channel ?? 'direct'
+  const shown = channel === '' ? book.orders : book.orders.filter(o => channelOf(o.order_ref) === channel)
+  const page = usePaging(shown)
+  const viaReseller = book.orders.some(o => channelOf(o.order_ref) === 'reseller')
 
   const linesOf = (o: SellerOrder) => book.lines.filter(l => l.order_id === o.id)
 
@@ -162,12 +171,27 @@ export function PartnerOrders({ partnerId }: { partnerId: string }) {
                  context="Gross, in each buyer's own money" />
       </KpiRow>
 
+      {viaReseller && (
+        <Callout tone="info" title="Some sales came through a reseller">
+          Sales through a reseller cost you nothing; the marketplace pays the reseller.
+        </Callout>
+      )}
+
       <SectionCard title="Your orders" subtitle="Newest first. Click a row for the lines and where it has got to.">
+        {channels.size > 0 && (
+          <FilterBar ariaLabel="Order filters">
+            <Select aria-label="Channel" value={channel} onChange={e => setChannel(e.target.value as '' | 'direct' | 'reseller')}>
+              <option value="">Every channel</option>
+              <option value="direct">Direct</option>
+              <option value="reseller">Reseller</option>
+            </Select>
+          </FilterBar>
+        )}
         {book.orders.length === 0 ? (
           <EmptyState message="Nothing has been ordered from you yet. Orders appear here the moment a buyer places one." />
         ) : (
           <>
-            <Table headers={['Order', 'What', 'Buyer', 'Value', 'Where it is', 'Actions']}>
+            <Table headers={['Order', 'What', 'Buyer', 'Channel', 'Value', 'Where it is', 'Actions']}>
               {page.rows.map(o => {
                 const mine = linesOf(o)
                 const shared = mine.some(l => !book.mine.has(l.product_id))
@@ -194,6 +218,11 @@ export function PartnerOrders({ partnerId }: { partnerId: string }) {
                       <div className="c-sub">
                         {o.account_id ? `Business · ${o.cost_centre ?? 'no cost centre'}` : 'Retail'}
                       </div>
+                    </Td>
+                    <Td kind="status">
+                      {channelOf(o.order_ref) === 'reseller'
+                        ? <StatusBadge tone="info">Reseller · {channels.get(o.order_ref)?.reseller ?? 'a reseller'}</StatusBadge>
+                        : <StatusBadge tone="neutral">Direct</StatusBadge>}
                     </Td>
                     <Td kind="num">{fmtIn(o.total, o.currency)}</Td>
                     <Td kind="status">

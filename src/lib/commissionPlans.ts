@@ -10,7 +10,14 @@ export interface ManagedPlan extends CommissionPlan {
   supersedes?: string | null
   retired_at?: string | null
   retired_by?: string | null
+  /* Spec 35: take (what the marketplace takes from a seller) or payout (what it pays a reseller). */
+  kind?: PlanKind
+  recurring_months?: number | null
 }
+
+export type PlanKind = 'take' | 'payout'
+export const KIND_LABEL: Record<PlanKind, string> = { take: 'Take (seller pays)', payout: 'Payout (reseller earns)' }
+export const kindOf = (p: Pick<ManagedPlan, 'kind'>): PlanKind => (p.kind === 'payout' ? 'payout' : 'take')
 
 export type AgreementState = 'proposed' | 'accepted' | 'superseded' | 'withdrawn'
 
@@ -119,6 +126,8 @@ export interface PlanForm {
   payment_fee_flat: string
   cycle: string
   hold: string
+  kind?: PlanKind
+  recurring_months?: string
 }
 
 export interface PlanDraft {
@@ -133,6 +142,8 @@ export interface PlanDraft {
   payment_fee_flat: number
   cycle: string
   hold: string
+  kind?: PlanKind
+  recurring_months?: number
 }
 
 export function formFrom(plan: ManagedPlan | null): PlanForm {
@@ -149,6 +160,7 @@ export function formFrom(plan: ManagedPlan | null): PlanForm {
     tiers: tiers.map(t => ({ from: String(t.from), rate: String(t.rate) })),
     fees: plan.fees, payment_fee_pct: String(plan.payment_fee_pct ?? 0), payment_fee_flat: String(plan.payment_fee_flat ?? 0),
     cycle: plan.cycle, hold: plan.hold,
+    ...(kindOf(plan) === 'payout' ? { kind: 'payout' as const, recurring_months: String(plan.recurring_months ?? 12) } : {}),
   }
 }
 
@@ -182,6 +194,15 @@ export function readPlanForm(form: PlanForm): { ok: true; draft: PlanDraft } | {
   const flat = num(form.payment_fee_flat) ?? 0
   if (pct < 0 || pct > 20) return { ok: false, error: 'The payment fee is from 0 to 20 per cent.' }
   if (flat < 0 || flat > 100) return { ok: false, error: 'The flat payment fee is from 0 to 100.' }
+  /* Spec 35: a payout plan pays a reseller for up to 1 to 36 billed months of a subscription. */
+  let payout: { kind: 'payout'; recurring_months: number } | null = null
+  if (form.kind === 'payout') {
+    const months = num(form.recurring_months ?? '12')
+    if (months === null || !Number.isInteger(months) || months < 1 || months > 36) {
+      return { ok: false, error: 'Recurring months are a whole number from 1 to 36.' }
+    }
+    payout = { kind: 'payout', recurring_months: months }
+  }
   return {
     ok: true,
     draft: {
@@ -189,6 +210,7 @@ export function readPlanForm(form: PlanForm): { ok: true; draft: PlanDraft } | {
       name: form.name.trim(), category_id: form.category_id || null, model: form.model.trim(),
       base_rate: tiers[0].rate, tiers, fees: form.fees.trim(), payment_fee_pct: pct, payment_fee_flat: flat,
       cycle: form.cycle.trim(), hold: form.hold.trim(),
+      ...(payout ?? {}),
     },
   }
 }

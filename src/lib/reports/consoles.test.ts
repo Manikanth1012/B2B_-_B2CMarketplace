@@ -52,7 +52,7 @@ describe('the Operations reports', () => {
 describe('the seller\'s reports', () => {
   it('are the four the spec names, for the seller only, never filtering by seller, market or account', () => {
     expect(SELLER_REPORTS.map(r => r.title)).toEqual([
-      'Sales and commission by category', 'Settlements and payouts', 'Refunds and disputes', 'Fulfilment times', 'Usage billing',
+      'Sales and commission by category', 'Settlements and payouts', 'Refunds and disputes', 'Fulfilment times', 'Usage billing', 'Channel sales',
     ])
     expect(reportsForPersona('partner')).toEqual([...SELLER_REPORTS])
     for (const r of SELLER_REPORTS) {

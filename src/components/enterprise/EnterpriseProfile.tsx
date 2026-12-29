@@ -13,6 +13,7 @@ import { OnboardingFollowups } from '../OnboardingFollowups'
 import { useAnchor } from '../useAnchor'
 import { useAccountMoney } from './money'
 import { EvidenceLink } from '../EvidenceLink'
+import { YourReseller } from './YourReseller'
 import type { Viewer } from '../../lib/evidence'
 import {
   loadAdmin, saveProfile, setAway, setDelegate, setMfa, endSession, endOtherSessions,
@@ -411,6 +412,10 @@ export function EnterpriseProfile({ anchor }: { anchor?: string }) {
           <Fact icon={<Wallet size={15} />} label="Payment terms" value={org.terms} note={`Financial year starts ${day(org.fy_starts)}`} />
           <Fact icon={<ChartIcon size={15} />} label="Budget this year" value={money0(Number(org.budget_year))} note={`Currency ${org.currency}`} />
           <Fact icon={<CheckCircle size={15} />} label="Status" value={org.status === 'active' ? 'Active' : org.status} note="Set by the marketplace finance desk" />
+        </div>
+        {/* Spec 35: a reseller who brought the account, and the way out of it. */}
+        <div style={{ padding: '0 20px 20px' }}>
+          <YourReseller accountId={org.id} org={org.company} raisedBy={me.name} memberId={me.id} />
         </div>
       </SectionCard>
 

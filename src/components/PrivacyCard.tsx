@@ -146,6 +146,8 @@ export function PrivacyCard({ profile, showToast }: {
       <p className="av-lede">
         What sellers see, and what you can ask us for
       </p>
+      {/* Spec 35: the one thing a reseller sees. */}
+      <p className="av-hint">If a reseller referred you to the marketplace, it sees that you bought, but not who you are.</p>
 
       {/* Stated, not switched. A toggle that cannot really stop the sharing — a seller
           shipping a parcel must have the address — would be worse than the sentence. */}

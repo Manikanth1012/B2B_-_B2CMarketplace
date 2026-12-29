@@ -228,6 +228,38 @@ export const USAGE: ReportDef = {
   chart: { type: 'column', label: 'month', value: 'amount', title: 'Usage charged by month' },
 }
 
+/* Spec 35: commission the marketplace pays resellers, line by line
+   (report_channel_sales: the operator reads every reseller, a reseller its own). */
+export const CHANNEL_SALES: ReportDef = {
+  id: 'channel_sales',
+  title: 'Channel sales',
+  answers: 'Which sales resellers brought, their value without tax, the commission paid on each and what was clawed back.',
+  note: 'In USD. The marketplace pays the reseller out of its own commission; the seller’s figures are unchanged.',
+  section: 'finance',
+  personas: ['operator'],
+  filters: ['dateRange', 'seller', 'category'],
+  columns: [
+    { key: 'sale_on', label: 'Date', kind: 'date' },
+    { key: 'order_ref', label: 'Order', kind: 'id' },
+    { key: 'reseller', label: 'Reseller', kind: 'text' },
+    { key: 'customer', label: 'Customer', kind: 'text' },
+    { key: 'product', label: 'Product', kind: 'text' },
+    { key: 'category_id', label: 'Category', kind: 'id' },
+    { key: 'currency', label: 'Currency', kind: 'id' },
+    { key: 'sale_value', label: 'Sale value', kind: 'money' },
+    { key: 'rate', label: 'Rate', kind: 'percent' },
+    { key: 'commission', label: 'Commission', kind: 'money' },
+    { key: 'clawed_back', label: 'Clawed back', kind: 'money' },
+    { key: 'state', label: 'State', kind: 'status' },
+  ],
+  kpis: [
+    { id: 'commission', label: 'Commission', key: 'commission' },
+    { id: 'clawed_back', label: 'Clawed back', key: 'clawed_back' },
+    { id: 'sale_value', label: 'Attributed sales', key: 'sale_value' },
+  ],
+  chart: { type: 'column', label: 'sale_on', value: 'commission', title: 'Channel commission by day' },
+}
+
 export const FINANCE_REPORTS: readonly ReportDef[] = [
-  REVENUE_BY_MARKET, COMMISSION_BY_SELLER, SETTLEMENTS, RECEIVABLES_AGEING, REFUNDS_DISPUTES, EINVOICE_CLEARANCE, USAGE,
+  REVENUE_BY_MARKET, COMMISSION_BY_SELLER, SETTLEMENTS, RECEIVABLES_AGEING, REFUNDS_DISPUTES, EINVOICE_CLEARANCE, USAGE, CHANNEL_SALES,
 ]

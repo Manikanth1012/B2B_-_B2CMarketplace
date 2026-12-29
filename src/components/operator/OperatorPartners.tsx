@@ -31,6 +31,7 @@ import type { Viewer } from '../../lib/evidence'
 const OPERATOR: Viewer = { persona: 'operator' }
 import { PartnerSettlementTab } from './PartnerSettlementTab'
 import { CommissionPlansTab } from './CommissionPlansTab'
+import { ResellerProgrammeTab } from './ResellerProgrammeTab'
 import { CategoryPlansPanel } from '../CategoryPlansPanel'
 import { proposePlan, loadPlansBook, loadAgreements } from '../../lib/commissionRepo'
 import { plansFor, commissionBlock } from '../../lib/commissionPlans'
@@ -97,7 +98,7 @@ export function OperatorPartners({ focus = null }: { focus?: string | null } = {
   const [detail, setDetail] = useState<PartnerDetail | null>(null)
   const [tab, setTab] = useState<Tab>('overview')
   const [moveTo, setMoveTo] = useState<PartnerStatus | null>(null)
-  const [view, setView] = useState<'sellers' | 'plans'>('sellers')
+  const [view, setView] = useState<'sellers' | 'plans' | 'resellers'>('sellers')
 
   const refresh = useCallback(async () => {
     const d = await loadPartnerDirectory()
@@ -161,13 +162,19 @@ export function OperatorPartners({ focus = null }: { focus?: string | null } = {
         title="Sellers"
         description={`${rows.length} on record · ${rows.reduce((n, r) => n + r.liveListings, 0)} live listings between them`}>
         <Tabs ariaLabel="Sellers" panelIdPrefix="op-ptr-panel-" value={view}
-          onChange={id => setView(id as 'sellers' | 'plans')}
-          tabs={[{ id: 'sellers', label: 'Sellers' }, { id: 'plans', label: 'Commission plans' }]} />
+          onChange={id => setView(id as 'sellers' | 'plans' | 'resellers')}
+          tabs={[{ id: 'sellers', label: 'Sellers' }, { id: 'plans', label: 'Commission plans' }, { id: 'resellers', label: 'Reseller programme' }]} />
       </PageHeader>
 
       {view === 'plans' && (
         <div id="op-ptr-panel-plans" role="tabpanel" aria-labelledby="op-ptr-panel-plans-tab">
           <CommissionPlansTab />
+        </div>
+      )}
+
+      {view === 'resellers' && (
+        <div id="op-ptr-panel-resellers" role="tabpanel" aria-labelledby="op-ptr-panel-resellers-tab">
+          <ResellerProgrammeTab />
         </div>
       )}
 
