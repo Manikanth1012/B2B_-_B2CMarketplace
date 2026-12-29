@@ -336,6 +336,8 @@ create unique index if not exists reseller_commission_lines_invoice_line_uq
   on public.reseller_commission_lines (invoice_line_id) where invoice_line_id is not null and dispute_id is null;
 create index if not exists reseller_commission_lines_reseller_idx on public.reseller_commission_lines (reseller_id, sale_on);
 create index if not exists reseller_commission_lines_order_idx on public.reseller_commission_lines (order_ref, product_id);
+create index if not exists reseller_commission_lines_earned_idx
+  on public.reseller_commission_lines (earned_on_line) where earned_on_line is not null;
 
 comment on table public.reseller_commission_lines is
   'Beside each reseller settlement line (SL-RC-): what it was earned on, the sale value without tax, the rate and plan, whether it was capped at the marketplace''s commission, the month of a subscription, the basis and link, and what has been clawed back. Operator only; a reseller reads it through reseller_my_sales.';
@@ -431,14 +433,9 @@ select public.pii_build_view('orders');
 
 /* Review C2: who an order or a business subscription is attributed to is
    written only when it is inserted (stamp_order_channel), by a migration or
-   job (nobody signed in), by the service role, or by a definer function that
-   holds a token for its own transaction. A client (a business renewing its
-   subscription, say) can never redirect or cut off a reseller's commission. */
-create table if not exists public.reseller_attribution_tokens (
-  txid bigint primary key
-);
-alter table public.reseller_attribution_tokens enable row level security;
-revoke all on public.reseller_attribution_tokens from public, anon, authenticated;
+   job (nobody signed in), or by the service role. A client (a business
+   renewing its subscription, say) can never redirect or cut off a reseller's
+   commission. */
 
 create or replace function public.guard_reseller_attribution()
 returns trigger language plpgsql security definer set search_path = public as $$
@@ -452,8 +449,7 @@ begin
     return new;
   end if;
   if auth.uid() is null
-     or (v_claims is not null and (v_claims::jsonb ->> 'role') = 'service_role')
-     or exists (select 1 from public.reseller_attribution_tokens t where t.txid = txid_current()) then
+     or (v_claims is not null and (v_claims::jsonb ->> 'role') = 'service_role') then
     return new;
   end if;
   raise exception using errcode = '42501',
@@ -3050,6 +3046,11 @@ begin
   if v_l.commission_relief > 0 then
     v_cap := round(v_l.gross * v_l.commission_rate / 100, 2);
   end if;
+  /* Review N1: a retax of a settled seller line writes an SL-TB- correcting
+     line (refund_of the original) rather than changing it; its commission
+     counts in what the marketplace keeps. */
+  v_cap := v_cap + coalesce((select sum(t.commission) from public.settlement_lines t
+                              where t.refund_of = p_line and t.source = 'tax_basis'), 0);
   for v_c in
     select c.line_id, c.amount, c.clawed, c.cap from public.reseller_commission_lines c
      where c.earned_on_line = p_line and c.cap is not null
@@ -3454,6 +3455,14 @@ create or replace function public.reseller_on_seller_repriced()
 returns trigger language plpgsql security definer set search_path = public as $$
 <<rsr>>
 begin
+  /* Review N1: a correcting line for a settled seller line re-clamps the original. */
+  if tg_op = 'INSERT' then
+    if new.source = 'tax_basis' and new.refund_of is not null
+       and exists (select 1 from public.reseller_commission_lines c where c.earned_on_line = new.refund_of) then
+      perform public.reseller_try('cap', new.refund_of);
+    end if;
+    return null;
+  end if;
   if new.source in ('order', 'subscription')
      and (new.commission is distinct from old.commission or new.commission_relief is distinct from old.commission_relief
           or new.commission_rate is distinct from old.commission_rate or new.gross is distinct from old.gross)
@@ -3467,7 +3476,7 @@ revoke all on function public.reseller_on_seller_repriced() from public, anon, a
 
 drop trigger if exists zzz_reseller_reclamp on public.settlement_lines;
 create trigger zzz_reseller_reclamp
-  after update of commission, commission_relief, commission_rate, gross on public.settlement_lines
+  after insert or update of commission, commission_relief, commission_rate, gross on public.settlement_lines
   for each row execute function public.reseller_on_seller_repriced();
 
 /* The marketplace's own items: at delivery or activation, after spec 15. */
@@ -5146,6 +5155,23 @@ begin
       v_ok := true;
     end;
     if not v_ok then raise exception 'a take plan was proposed to a reseller'; end if;
+
+    /* ---- N1. a retax correcting line on the seller line re-clamps the cap ---- */
+    select l.* into v_l from public.settlement_lines l join public.order_items i on i.id = l.order_item_id
+      join public.orders o on o.id = i.order_id where o.order_ref = 'ORD-ZZS35-05';
+    select c.line_id, c.amount into v_rc from public.reseller_commission_lines c where c.earned_on_line = v_l.id;
+    insert into public.settlement_lines
+      (id, statement_id, partner_id, order_ref, product_id, product_name, category_id, quantity,
+       gross, tax, commission_rate, commission, fees, fee_flat, refunds, net, occurred_on, sort_order,
+       source, part_id, refund_of, orig_currency, orig_gross, fx_rate, fx_as_of, written_at, tax_basis)
+    values ('SL-TB-ZZ35-1', null, v_s, v_l.order_ref, v_l.product_id, v_l.product_name, v_l.category_id, 1,
+            -10, 0, v_l.commission_rate, -2, 0, 0, 0, -8, current_date, 0,
+            'tax_basis', v_l.part_id, v_l.id, v_l.orig_currency, 0, v_l.fx_rate, v_l.fx_as_of, now(), 'reverse_charge');
+    if (select coalesce(sum(b.amount), 0) from public.reseller_clawbacks b
+         where b.rc_line_id = v_rc.line_id and b.cap_line_id = v_l.id) <> least(2, v_rc.amount) then
+      raise exception 'a correcting line taking 2 off the seller''s commission re-clamped % from the reseller line',
+        (select coalesce(sum(b.amount), 0) from public.reseller_clawbacks b where b.rc_line_id = v_rc.line_id and b.cap_line_id = v_l.id);
+    end if;
 
     /* ---- 8. clawback: unsettled in proportion, once, the window ---- */
     select c.line_id, c.amount, c.item_orig into v_rc from public.reseller_commission_lines c

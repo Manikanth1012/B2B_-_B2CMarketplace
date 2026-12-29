@@ -109,6 +109,9 @@ Also worth considering:
   - M8: a refund claws back one line when an order has two items of the same product (refunds carry no order item).
   - M9: reseller faults show their raw kind on Not yet settled, and Channel sales is listed for sellers that are not resellers.
   - The re-clamp compares a dispute line with the seller line's full commission, not the claimant's share of it.
+  - N3 (deferred, re-review 1): after a settled SL-RC-CX- clawback line, a give-back when the seller's commission rises again raises and leaves a `reseller:cap:<line>` fault that every retry hits.
+  - N5 (accepted, re-review 1): the self-check's whole-row partner copy reads contact and email inside the migration only, overwrites them and is rolled back; nothing leaves the transaction.
+  Fix round 2 (2026-12-29): N1 a retax correcting line re-clamps the cap and counts in it; N2 index on `reseller_commission_lines(earned_on_line)`; N4 the unused attribution tokens table removed.
   - The spec's self-check rules conflict (section 283 raises, section 347 never aborts); the build follows 283 and the controller's note.
   Phase 2 (assisted orders through quotes, on-platform buy-resell, withholding by line source, notifications) still open. Asked 2026-12-22. Builds on what exists (Beacon Reseller Co on plan CP-RESELL-T2, wholesale purchases, renewals). Spec 35 committed, phase 1 referral sales only (docs/superpowers/specs/2026-12-22-channel-reseller-sales-design.md, phase-1 migration 20261225100000); queued after the TMF APIs.
 - [ ] Buyer-facing AI shopping assistant (M–L)

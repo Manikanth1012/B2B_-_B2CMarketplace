@@ -145,9 +145,13 @@ describe('the channel and reseller sales migration', () => {
       expect(sql).toMatch(new RegExp(String.raw`create trigger a_guard_reseller_attribution\s+before update on public\.${t}\s`))
     }
     expect(fn('guard_reseller_attribution')).toContain("errcode = '42501'")
-    expect(fn('guard_reseller_attribution')).toContain('reseller_attribution_tokens')
+    expect(sql).not.toContain('reseller_attribution_tokens')
+    /* N1: a retax correcting line re-clamps its original; N2: the earned-on index. */
+    expect(sql).toMatch(/create trigger zzz_reseller_reclamp\s+after insert or update of commission/)
+    expect(fn('reseller_reclamp')).toContain("t.refund_of = p_line and t.source = 'tax_basis'")
+    expect(sql).toContain('reseller_commission_lines_earned_idx')
     /* I1: a repriced seller line re-clamps its reseller lines. */
-    expect(sql).toMatch(/create trigger zzz_reseller_reclamp\s+after update of commission, commission_relief, commission_rate, gross on public\.settlement_lines/)
+    expect(sql).toMatch(/create trigger zzz_reseller_reclamp\s+after insert or update of commission, commission_relief, commission_rate, gross on public\.settlement_lines/)
     expect(fn('reseller_reclamp')).toContain('reseller_claw(v_c.line_id, v_want - v_has, null, null, current_date, p_line)')
     /* I3: conversion only once paid. */
     expect(sql).toMatch(/create trigger zzz_reseller_order_attributed\s+after insert or update of status on public\.orders/)
