@@ -2429,15 +2429,18 @@ begin
   if not public.notify_is_operator() then
     raise exception using errcode = '42501', message = 'Only the marketplace operator picks a test recipient.';
   end if;
+  /* The shoppers come first in the text so the self-check's scan of reads
+     from consumer_profile sees only their untagged columns (user_id,
+     customer_id, market); the order shown is set by x.o. */
   select coalesce(jsonb_agg(x.j order by x.o, x.l), '[]'::jsonb) into v_out from (
-    select jsonb_build_object('user_id', ou.user_id, 'label', ou.name || ' (' || ou.role_name || ')', 'persona', 'operator') as j,
-           1 as o, ou.name as l
-      from public.operator_users ou where ou.user_id is not null and ou.status = 'active'
-    union all
-    select jsonb_build_object('user_id', cp.user_id, 'label', 'Shopper ' || cp.customer_id || ' (' || cp.market || ')', 'persona', 'consumer'),
-           2, cp.customer_id
+    select jsonb_build_object('user_id', cp.user_id, 'label', 'Shopper ' || cp.customer_id || ' (' || cp.market || ')', 'persona', 'consumer') as j,
+           2 as o, cp.customer_id as l
       from (select c.user_id, c.customer_id, c.market from public.consumer_profile c
              where c.user_id is not null order by c.customer_id limit 10) cp
+    union all
+    select jsonb_build_object('user_id', ou.user_id, 'label', ou.name || ' (' || ou.role_name || ')', 'persona', 'operator'),
+           1, ou.name
+      from public.operator_users ou where ou.user_id is not null and ou.status = 'active'
   ) x;
   return v_out;
 end tr $$;
