@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   byArea, matching, levelOf, summarise, validateRole,
-  emptyCapabilities, fillGaps,
+  emptyCapabilities, fillGaps, holdsAtLeast, LEVEL_RANK,
 } from './operatorAccess'
 import type { CapabilityDef, AuditCategoryDef } from './operatorAccess'
 
@@ -202,5 +202,35 @@ describe('opening the form on the whole catalogue', () => {
   it('does not invent a grant while filling the gaps', () => {
     const filled = fillGaps({ catalogue: 'full', reports: 'scoped' }, CAPS)
     expect(Object.values(filled).filter(v => v !== 'none')).toHaveLength(2)
+  })
+})
+
+/* The same ladder as public.has_capability (spec 38): a screen can grey out
+   what the server would refuse. */
+describe('whether a role passes a capability gate', () => {
+  const caps = { integrations: 'full', billing: 'scoped', reports: 'read', audit: 'none' }
+
+  it('ranks none below read below scoped below full', () => {
+    expect(LEVEL_RANK.none).toBeLessThan(LEVEL_RANK.read)
+    expect(LEVEL_RANK.read).toBeLessThan(LEVEL_RANK.scoped)
+    expect(LEVEL_RANK.scoped).toBeLessThan(LEVEL_RANK.full)
+  })
+
+  it('passes at or below the level held, and asks for full when no level is named', () => {
+    expect(holdsAtLeast(caps, 'integrations')).toBe(true)
+    expect(holdsAtLeast(caps, 'integrations', 'read')).toBe(true)
+    expect(holdsAtLeast(caps, 'billing', 'scoped')).toBe(true)
+    expect(holdsAtLeast(caps, 'billing', 'read')).toBe(true)
+    expect(holdsAtLeast(caps, 'billing')).toBe(false)
+    expect(holdsAtLeast(caps, 'reports', 'read')).toBe(true)
+    expect(holdsAtLeast(caps, 'reports', 'scoped')).toBe(false)
+  })
+
+  it('treats an absent capability as none, and passes nothing at a level that does not exist', () => {
+    expect(holdsAtLeast(caps, 'inventory', 'read')).toBe(false)
+    expect(holdsAtLeast(caps, 'inventory', 'none')).toBe(true)
+    expect(holdsAtLeast(caps, 'audit', 'read')).toBe(false)
+    expect(holdsAtLeast(caps, 'integrations', 'everything')).toBe(false)
+    expect(holdsAtLeast({ integrations: 'admin' }, 'integrations', 'read')).toBe(false)
   })
 })
