@@ -4,7 +4,7 @@
    invoices and requisitions. Three reuse a task 1 function through `rpc`, with
    the filters a seller or a buyer has no use for (seller, account, market)
    left out. */
-import { RECEIVABLES_AGEING, REFUNDS_DISPUTES, SETTLEMENTS, USAGE } from './finance'
+import { CHANNEL_SALES, RECEIVABLES_AGEING, REFUNDS_DISPUTES, SETTLEMENTS, USAGE } from './finance'
 import type { ReportDef } from './types'
 
 const opts = (...values: string[]) => values.map(v => ({ value: v, label: v.replace(/[_-]/g, ' ') }))
@@ -95,7 +95,15 @@ export const SELLER_USAGE: ReportDef = {
   filters: notSeller(USAGE),
 }
 
-export const SELLER_REPORTS: readonly ReportDef[] = [SALES_BY_CATEGORY, SELLER_SETTLEMENTS, SELLER_REFUNDS_DISPUTES, FULFILMENT_TIMES, SELLER_USAGE]
+/* Spec 35: a reseller's own channel commission (the function reads only its own). */
+export const SELLER_CHANNEL_SALES: ReportDef = {
+  ...CHANNEL_SALES, id: 'seller_channel_sales', rpc: 'report_channel_sales', section: 'sales', personas: ['partner'],
+  answers: 'The sales you brought as a reseller, the commission on each and what was clawed back.',
+  filters: notSeller(CHANNEL_SALES),
+  columns: CHANNEL_SALES.columns.filter(c => c.key !== 'reseller'),
+}
+
+export const SELLER_REPORTS: readonly ReportDef[] = [SALES_BY_CATEGORY, SELLER_SETTLEMENTS, SELLER_REFUNDS_DISPUTES, FULFILMENT_TIMES, SELLER_USAGE, SELLER_CHANNEL_SALES]
 
 /* ------------------------------------------------------- the business -- */
 

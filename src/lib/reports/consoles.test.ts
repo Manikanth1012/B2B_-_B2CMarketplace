@@ -17,7 +17,7 @@ describe('the Operations reports', () => {
       expect(r.personas).toEqual(['operator'])
       expect(r.section).toBe('operations')
     }
-    expect(reportsForPersona('operator').map(r => r.section)).toEqual([...Array(7).fill('finance'), ...Array(4).fill('operations')])
+    expect(reportsForPersona('operator').map(r => r.section)).toEqual([...Array(8).fill('finance'), ...Array(4).fill('operations')])
   })
 
   it('7. orders: status, stage and time to fulfil', () => {
@@ -52,7 +52,7 @@ describe('the Operations reports', () => {
 describe('the seller\'s reports', () => {
   it('are the four the spec names, for the seller only, never filtering by seller, market or account', () => {
     expect(SELLER_REPORTS.map(r => r.title)).toEqual([
-      'Sales and commission by category', 'Settlements and payouts', 'Refunds and disputes', 'Fulfilment times', 'Usage billing',
+      'Sales and commission by category', 'Settlements and payouts', 'Refunds and disputes', 'Fulfilment times', 'Usage billing', 'Channel sales',
     ])
     expect(reportsForPersona('partner')).toEqual([...SELLER_REPORTS])
     for (const r of SELLER_REPORTS) {

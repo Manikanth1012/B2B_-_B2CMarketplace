@@ -30,7 +30,7 @@ import { loadMarkets } from '../../lib/partnerApplicationRepo'
    see it, and published with an audited note. Published versions never
    change; a market's own can be retired, and it falls back to Default. */
 
-const AUDIENCE_LABEL: Record<Audience, string> = { seller: 'Sellers', business: 'Businesses', shopper: 'Shoppers' }
+const AUDIENCE_LABEL: Record<Audience, string> = { seller: 'Sellers', business: 'Businesses', shopper: 'Shoppers', reseller: 'Resellers' }
 const MIGRATION = '20261201100000'
 
 type Sub = 'rules' | 'versions' | 'followups'
@@ -354,7 +354,7 @@ function DraftEditor({ draft, audience, marketLabel, isDefault, published, defau
   const view = useMemo(() => applicantView(content, audience, marketLabel), [content, audience, marketLabel])
   const problems = validateVersion(content, audience)
   const docLabel = (key: string) => content.flatMap(s => s.documents).find(d => d.key === key)?.label ?? key
-  const repaper = audience === 'shopper' ? [] : diffBase.repaperKeys.map(key => ({ key, label: docLabel(key) }))
+  const repaper = audience === 'shopper' || audience === 'reseller' ? [] : diffBase.repaperKeys.map(key => ({ key, label: docLabel(key) }))
 
   const after = async (r: { ok: true } | { ok: false; error: string }, done: string): Promise<string | null> => {
     if (!r.ok) return r.error
@@ -637,6 +637,9 @@ function FollowupsView({ audience }: { audience: Audience }) {
 
   if (audience === 'shopper') {
     return <EmptyState message="Shoppers are never asked for documents after they sign up, so they have no follow-ups." />
+  }
+  if (audience === 'reseller') {
+    return <EmptyState message="A reseller's steps are tracked on its role (Partners › Reseller programme), so there are no follow-ups here." />
   }
   if (rows === null) return <div className="op-req__pad"><div className="spinner op-req__spin" /></div>
 

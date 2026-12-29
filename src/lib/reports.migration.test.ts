@@ -3,8 +3,8 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { FINANCE_REPORTS as ALL_FINANCE } from './reports/finance'
-/* The reports this migration defines; the usage report is spec 32's (20261219100000). */
-const FINANCE_REPORTS = ALL_FINANCE.filter(r => r.id !== 'usage')
+/* The reports this migration defines; the usage report is spec 32's (20261219100000), channel sales spec 35's (20261225100000). */
+const FINANCE_REPORTS = ALL_FINANCE.filter(r => r.id !== 'usage' && r.id !== 'channel_sales')
 
 const dir = new URL('../../supabase/migrations/', import.meta.url)
 const raw = readFileSync(new URL('20261215200000_reports.sql', dir), 'utf8').replace(/\r\n/g, '\n')

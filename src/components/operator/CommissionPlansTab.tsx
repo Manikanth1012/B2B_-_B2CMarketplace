@@ -16,14 +16,16 @@ import { StatusBadge } from '../ui/StatusBadge'
 import { Callout } from '../OnboardingJourney'
 import { loadPlansBook, savePlan, retirePlan, planInUse } from '../../lib/commissionRepo'
 import type { PlansBook, Got } from '../../lib/commissionRepo'
-import { formFrom, readPlanForm, ladderText, sellersOnPlan, newerVersion, rateAffecting } from '../../lib/commissionPlans'
-import type { ManagedPlan, PlanForm } from '../../lib/commissionPlans'
+import { formFrom, readPlanForm, ladderText, sellersOnPlan, newerVersion, rateAffecting, kindOf, KIND_LABEL } from '../../lib/commissionPlans'
+import type { ManagedPlan, PlanForm, PlanKind } from '../../lib/commissionPlans'
 
 export function CommissionPlansTab() {
   const [book, setBook] = useState<Got<PlansBook> | null>(null)
   const [editing, setEditing] = useState<{ plan: ManagedPlan | null } | null>(null)
   const [retiring, setRetiring] = useState<ManagedPlan | null>(null)
   const [showOld, setShowOld] = useState(false)
+  /* Spec 35: take plans (sellers) and payout plans (resellers). */
+  const [kind, setKind] = useState<'' | PlanKind>('')
 
   const load = useCallback(async () => { setBook(await loadPlansBook()) }, [])
   useEffect(() => {
@@ -48,6 +50,7 @@ export function CommissionPlansTab() {
   const current = (p: ManagedPlan) => !p.retired_at && !newerVersion(p, b.plans)
   const shown = b.plans
     .filter(p => showOld || current(p))
+    .filter(p => kind === '' || kindOf(p) === kind)
     .sort((x, y) => rank(x.category_id) - rank(y.category_id) || x.sort_order - y.sort_order || x.id.localeCompare(y.id))
   const hidden = b.plans.length - b.plans.filter(current).length
 
@@ -58,10 +61,16 @@ export function CommissionPlansTab() {
         actions={<>
           {hidden > 0 && <Btn variant="tertiary" size="sm" onClick={() => setShowOld(v => !v)}>{showOld ? 'Hide retired and old versions' : 'Show retired and old versions'}</Btn>}
           <Btn onClick={() => setEditing({ plan: null })}>New plan</Btn>
-        </>} />
+        </>}>
+        <Select aria-label="Kind" value={kind} onChange={e => setKind(e.target.value as '' | PlanKind)}>
+          <option value="">Every kind</option>
+          <option value="take">{KIND_LABEL.take}</option>
+          <option value="payout">{KIND_LABEL.payout}</option>
+        </Select>
+      </FilterBar>
 
       {shown.length === 0 ? <EmptyState message="No commission plan yet" /> : (
-        <Table headers={['Plan', 'Category', 'Model', 'Rate ladder', 'Sellers', 'State', 'Actions']}>
+        <Table headers={['Plan', 'Kind', 'Category', 'Model', 'Rate ladder', 'Sellers', 'State', 'Actions']}>
           {shown.map(p => {
             const newer = newerVersion(p, b.plans)
             const n = sellersOnPlan(p.id, b.rows, b.partners)
@@ -71,6 +80,7 @@ export function CommissionPlansTab() {
                   <strong>{p.name}</strong>
                   <div className="c-sub">{p.id}{p.supersedes ? ` · replaces ${p.supersedes}` : ''}</div>
                 </Td>
+                <Td kind="text" nowrap>{kindOf(p) === 'payout' ? `Payout · ${p.recurring_months ?? 12} months` : 'Take'}</Td>
                 <Td kind="text" nowrap>{catName(p.category_id)}</Td>
                 <Td kind="text" clamp>{p.model}</Td>
                 <Td kind="text">{ladderText(p)}</Td>
@@ -157,6 +167,19 @@ function PlanDrawer({ plan, book, onClose, onSaved }: {
       <FormField label="Name" required>
         <TextInput value={form.name} maxLength={80} onChange={e => set({ name: e.target.value })} />
       </FormField>
+      <FormField label="Kind" required hint={plan ? 'A plan keeps its kind.' : 'Take: what the marketplace takes from a seller. Payout: what it pays a reseller, out of its own commission.'}>
+        <Select aria-label="Kind" value={form.kind ?? 'take'} disabled={plan !== null}
+          onChange={e => set(e.target.value === 'payout' ? { kind: 'payout', recurring_months: form.recurring_months ?? '12' } : { kind: 'take', recurring_months: undefined })}>
+          <option value="take">{KIND_LABEL.take}</option>
+          <option value="payout">{KIND_LABEL.payout}</option>
+        </Select>
+      </FormField>
+      {form.kind === 'payout' && (
+        <FormField label="Recurring months" required hint="How many billed months of an attributed subscription earn, from its first (1 to 36).">
+          <TextInput aria-label="Recurring months" type="number" inputMode="numeric" min={1} max={36} value={form.recurring_months ?? '12'}
+            onChange={e => set({ recurring_months: e.target.value })} />
+        </FormField>
+      )}
       <FormField label="Category" required
         hint={plan && inUse
           ? 'Fixed while the plan is in use: sellers agreed to it for this category. Add a new plan for another category.'

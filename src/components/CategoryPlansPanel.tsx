@@ -29,6 +29,8 @@ import {
 import type { CategoryPlansBook, Got } from '../lib/commissionRepo'
 import { categoryLines, stateLabel, missingAgreements, plansFor, ladderText, round2 } from '../lib/commissionPlans'
 import { rateAt } from '../lib/partnerCommerce'
+import { acceptResellerPlan, loadResellerPlans } from '../lib/resellerRepo'
+import type { ResellerPlanRow } from '../lib/resellerRepo'
 import type { CategoryLine, CategoryPlanRow } from '../lib/commissionPlans'
 
 export type PanelMode = 'operator' | 'desk' | 'seller'
@@ -103,6 +105,7 @@ export function CategoryPlansPanel({ partnerId, mode, onChanged }: {
   const showActions = operator || waiting > 0
 
   return (
+    <>
     <SectionCard
       title="Commission by category"
       subtitle={mode === 'seller'
@@ -242,6 +245,39 @@ export function CategoryPlansPanel({ partnerId, mode, onChanged }: {
           ? `${catName(accepting.category_id)} will settle on ${planName(accepting.plan_id)} (${ladderText(b.plans.find(p => p.id === accepting.plan_id) ?? { tiers: [], base_rate: 0 })}) ${accepting.effective_from ? `from ${fmtDate(accepting.effective_from)}, or today if that has passed` : 'from the day your Agreements gate clears'}. ${(() => { const l = lines.find(x => x.categoryId === accepting.category_id); return l ? `At your current volume: ${effect(l)}. ` : '' })()}Your acceptance is recorded with your name and the time.`
           : ''}
         confirmLabel="Accept plan" />
+    </SectionCard>
+    <ResellerCommissionTable partnerId={partnerId} operator={operator} />
+    </>
+  )
+}
+
+/* Spec 35: the payout plans agreed with a partner that holds the reseller
+   role, beside its take plans. Nothing shows for a partner without the role,
+   or before the migration. */
+function ResellerCommissionTable({ partnerId, operator }: { partnerId: string; operator: boolean }) {
+  const [rows, setRows] = useState<ResellerPlanRow[] | null>(null)
+  const load = useCallback(async () => { setRows(await loadResellerPlans(partnerId)) }, [partnerId])
+  useEffect(() => { void load() }, [load])
+  if (!rows || rows.length === 0) return null
+  return (
+    <SectionCard title="Reseller commission"
+      subtitle={operator ? 'What the marketplace pays this partner on sales it brings, out of its own commission.' : 'What you earn on sales you bring. Your seller plans above are unchanged.'}>
+      <Table headers={['Category', 'Plan', 'From', 'State', 'Actions']}>
+        {rows.map(r => (
+          <tr key={r.id}>
+            <Td kind="text">{r.category_id ?? 'All categories'}</Td>
+            <Td kind="id">{r.plan_id}</Td>
+            <Td kind="date">{r.effective_from ? fmtDate(r.effective_from) : '—'}</Td>
+            <Td kind="status"><StatusBadge tone={r.state === 'accepted' ? 'success' : r.state === 'proposed' ? 'warning' : 'neutral'}>{r.state}{r.accepted_on_behalf ? ' (on behalf)' : ''}</StatusBadge></Td>
+            <Td>{!operator && r.state === 'proposed'
+              ? <RowActions label={r.plan_id} actions={[{ id: 'accept', label: 'Accept', variant: 'primary', onClick: async () => {
+                  const res = await acceptResellerPlan(r.id)
+                  if (res.ok) { toast('Plan accepted'); await load() } else toast(res.reason, 'error')
+                } }]} />
+              : null}</Td>
+          </tr>
+        ))}
+      </Table>
     </SectionCard>
   )
 }
