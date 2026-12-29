@@ -86,24 +86,6 @@ export function matching(defs: readonly CapabilityDef[], query: string): Capabil
 export const levelOf = (caps: Capabilities, id: string): CapabilityLevel =>
   (LEVELS as string[]).includes(caps[id]) ? caps[id] as CapabilityLevel : 'none'
 
-/**
- * The order the server's gate reads the levels in (spec 38,
- * `has_capability`): none < read < scoped < full. As a gate this is a ladder
- * even though read and scoped limit different things: a role allowed to act
- * on part of an area (scoped) passes a check that only asks to read it.
- */
-export const LEVEL_RANK: Readonly<Record<CapabilityLevel, number>> = { none: 0, read: 1, scoped: 2, full: 3 }
-
-/**
- * Whether a role holds a capability at `at` or above: the same answer as
- * `public.has_capability(capability, at)` gives for an operator holding that
- * role. A level that is not one of the four passes nothing.
- */
-export function holdsAtLeast(caps: Capabilities, id: string, at: string = 'full'): boolean {
-  if (!(LEVELS as string[]).includes(at)) return false
-  return LEVEL_RANK[levelOf(caps, id)] >= LEVEL_RANK[at as CapabilityLevel]
-}
-
 /** "6 full · 3 scoped · 19 none", for the line that says what this role comes
     to without making anybody count the rows. */
 export function summarise(

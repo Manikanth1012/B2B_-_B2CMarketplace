@@ -28,9 +28,11 @@
  *      on tables anon may write; invoker functions followed to the definer
  *      functions they call). A row found that way says so in its reason and
  *      in a NOTICE.
+ *      Before that pass, anon loses its (default) grant on order_part and
+ *      account_credit_position, which no signed-out page reads.
  *   3. Guarded copies of the definer functions that had no caller check:
  *      set_channel_secret, test_channel, com_send, com_poll, push_to_com,
- *      com_state, com_context, com_payload (the MSISDN masked), assign_number,
+ *      com_state, com_context, com_payload (the customer's name, e-mail and MSISDN masked), assign_number,
  *      release_number, receive_units, despatch_units, publish_due_listings,
  *      expire_stale_payments (narrowed). Each names its source.
  *   4. The sweep: every definer function in public that is not on the
@@ -83,6 +85,9 @@ begin
   end if;
   if to_regclass('public.partner_roles') is null then
     raise exception 'Spec 38 part 1: apply 20261225100000 (spec 35, channel and reseller sales) first.';
+  end if;
+  if to_regclass('public.order_part') is null or to_regclass('public.account_credit_position') is null then
+    raise exception 'Spec 38 part 1: apply 20261217100000 (pay on account, account_credit_position) first.';
   end if;
   if to_regrole('anon') is null or to_regrole('authenticated') is null then
     raise exception 'Spec 38 part 1: the anon and authenticated roles are missing. This migration is for a Supabase project.';
@@ -148,6 +153,17 @@ comment on table public.anon_callable is
 alter table public.anon_callable enable row level security;
 revoke all on table public.anon_callable from public, anon, authenticated;
 
+/* Relations no signed-out page reads, taken from anon before anything is
+   worked out from them. Grepped in src/: order_part is read by the shopper's
+   orders, the seller's fulfilment and the operator (OrdersView, fulfilmentRepo),
+   account_credit_position by the business console and the credit desk
+   (enterpriseRepo, creditRepo); all signed in. Both were readable by anon only
+   through Supabase's default table grant, and both already failed for anon
+   (their policy and view call functions revoked from anon earlier), so this
+   loses nothing and keeps contract_in_force, order_is_held and the credit
+   helpers off the allow-list. */
+revoke all on table public.order_part, public.account_credit_position from anon;
+
 /* Written out. All the definer overloads of each name. */
 do $$
 <<listed>>
@@ -162,9 +178,6 @@ begin
     ('current_partner_id',          'Policy: read by the seller policies, which apply to every role.'),
     ('current_account_id',          'Policy: read by the business-account policies, which apply to every role.'),
     ('current_audience_ids',        'Policy: kb_articles_read and kb_faqs_read, the help centre the public pages show.'),
-    ('order_is_held',               'Policy: partner_read_order_part on order_part, which applies to every role.'),
-    ('order_fraud_cancelled',       'Policy: partner_read_order_part on order_part, which applies to every role.'),
-    ('partner_supplies_order',      'Policy: partner_read_order_part on order_part, which applies to every role.'),
     ('requirement_version_state',   'Policy: read_requirement_steps and read_requirement_documents, which an applicant reads signed out.'),
     ('application_upload_open',     'Policy: application_docs_anon_write and application_docs_anon_delete on storage.objects (an applicant''s uploads).'),
     /* called by the signed-out app */
@@ -213,13 +226,15 @@ begin
   create temp table if not exists s38_reached (fid oid primary key, why text not null) on commit drop;
   truncate s38_reached;
 
-  /* Policies for anon, or for every role (polroles holds 0 for PUBLIC). */
+  /* Policies for anon, or for every role (polroles holds 0 for PUBLIC), on a
+     relation anon holds a privilege on (anything else fails for anon first). */
   insert into s38_reached (fid, why)
   select distinct on (d.refobjid) d.refobjid, format('policy %s on %s', pol.polname, pol.polrelid::regclass)
     from pg_policy pol
     join pg_depend d on d.classid = 'pg_policy'::regclass and d.objid = pol.oid
                     and d.refclassid = 'pg_proc'::regclass
    where pol.polroles && array[0::oid, v_anon]
+     and has_table_privilege('anon', pol.polrelid, 'SELECT,INSERT,UPDATE,DELETE')
    order by d.refobjid, pol.polrelid::regclass::text, pol.polname
   on conflict (fid) do nothing;
 
@@ -286,7 +301,11 @@ begin
   on conflict (fid) do nothing;
 
   /* Invoker functions run as anon, so whatever public function they call
-     must be executable by anon too. Followed until nothing new turns up. */
+     must be executable by anon too. Followed until nothing new turns up, by
+     name in the body with its comments taken out (a name inside a string
+     literal still counts, which only keeps more).
+     Not followed (none is known to matter): domain CHECK constraints, trigger
+     WHEN clauses and rules. */
   loop
     v_round := v_round + 1;
     insert into s38_reached (fid, why)
@@ -296,7 +315,8 @@ begin
                      and p1.pronamespace not in ('pg_catalog'::regnamespace, 'information_schema'::regnamespace)
                      and p1.prolang in (select l.oid from pg_language l where l.lanname in ('sql', 'plpgsql'))
       join pg_proc p2 on p2.pronamespace = 'public'::regnamespace and p2.oid <> p1.oid
-     where p1.prosrc ~* ('\m' || p2.proname || '\s*\(')
+     where regexp_replace(regexp_replace(p1.prosrc, '/\*.*?\*/', ' ', 'g'), '--[^' || chr(10) || ']*', ' ', 'g')
+             ~* ('\m' || p2.proname || '\s*\(')
      order by p2.oid, s.why
     on conflict (fid) do nothing;
     get diagnostics v_new = row_count;
@@ -509,8 +529,8 @@ begin
     return jsonb_build_object('ok', false, 'state', 'rejected', 'missing', gaps);
   end if;
 
-  /* The order manager is sent the real number; com_context masks it for
-     everybody else without the personal-data capability. */
+  /* The order manager is sent the real name, e-mail and number;
+     com_context masks them for a reader without pii.view_pi. */
   perform set_config('aventa.com_send', 'on', true);
   body := public.com_payload(c.order_item_id);
   perform set_config('aventa.com_send', 'off', true);
@@ -760,7 +780,7 @@ end $$;
 revoke all on function public.com_state(text, text, text, timestamptz) from public, anon;
 grant execute on function public.com_state(text, text, text, timestamptz) to authenticated;
 
-/* Latest copy: 20260807480000_the_marketplace_sold_the_network_and_never_told_it.sql. Changed: the caller check first, and the MSISDN masked. */
+/* Latest copy: 20260807480000_the_marketplace_sold_the_network_and_never_told_it.sql. Changed: the caller check first; the name, e-mail and MSISDN masked unless the reader may see personal information. */
 create or replace function public.com_context(p_item uuid)
 returns jsonb language plpgsql stable security definer set search_path to 'public' as $$
 declare
@@ -769,10 +789,17 @@ declare
   p   public.products;
   cp  public.consumer_profile;
   ln  int;
+  v_pi boolean;
 begin
   if not public.is_scheduler() then
     perform public.require_capability('integrations', 'read');
   end if;
+  /* Spec 25: the customer's name, e-mail and number are personal information
+     (class pi), unmasked only for a reader holding pii.view_pi, for the
+     scheduler, and for com_send building what the order manager is sent. */
+  v_pi := public.is_scheduler()
+          or public.operator_can('pii.view_pi')
+          or coalesce(current_setting('aventa.com_send', true), '') = 'on';
   select * into it from public.order_items where id = p_item;
   if it.id is null then return null; end if;
   select * into o from public.orders where id = it.order_id;
@@ -794,8 +821,10 @@ begin
     'currency',      o.currency,
     'requested_start', coalesce(o.created_at, now()),
     'customer_ref',  coalesce(o.account_id, cp.customer_id),
-    'customer_name', coalesce(o.buyer_name, cp.name),
-    'customer_email', coalesce(o.buyer_email, cp.email),
+    'customer_name', case when v_pi then coalesce(o.buyer_name, cp.name)
+                          else public.pii_mask('name', 'initials', coalesce(o.buyer_name, cp.name)) end,
+    'customer_email', case when v_pi then coalesce(o.buyer_email, cp.email)
+                           else public.pii_mask('email', 'partial_email', coalesce(o.buyer_email, cp.email)) end,
     'quantity',      it.quantity,
     'price',         it.price,
     'product_id',    it.product_id,
@@ -811,12 +840,7 @@ begin
                           join public.telco_catalogue t on t.id = c.telco_id
                          where c.product_id = it.product_id order by c.telco_id limit 1),
                        coalesce(p.name, it.product_name)),
-    /* Through the spec 25 mask, unless the reader may see personal data or
-       com_send is building what the order manager is sent. */
-    'msisdn',        case when public.is_scheduler()
-                            or public.operator_can('pii.view_pii')
-                            or coalesce(current_setting('aventa.com_send', true), '') = 'on'
-                          then cp.msisdn
+    'msisdn',        case when v_pi then cp.msisdn
                           else public.pii_mask('phone', 'partial_phone', cp.msisdn) end,
     /* Not ours to supply. COM allocates the ICCID from its own pool and returns
        it; the EID belongs to a device the marketplace has never seen. Both are
@@ -836,7 +860,7 @@ end $$;
 revoke all on function public.com_context(uuid) from public, anon;
 grant execute on function public.com_context(uuid) to authenticated;
 
-/* Latest copy: 20260807480000_the_marketplace_sold_the_network_and_never_told_it.sql. Changed: the caller check first (the MSISDN arrives masked from com_context). */
+/* Latest copy: 20260807480000_the_marketplace_sold_the_network_and_never_told_it.sql. Changed: the caller check first (the personal data arrives masked from com_context). */
 create or replace function public.com_payload(p_item uuid)
 returns jsonb language plpgsql stable security definer set search_path to 'public' as $$
 declare
@@ -900,13 +924,14 @@ declare
   who text;
   rule public.channel_rule;
 begin
-  /* The operator; a shopper for themselves; a business user for a user in
-     their own account. */
-  if not ((p_user is not null and p_user = auth.uid())
-          or (p_user is not null and exists (select 1 from public.enterprise_users eu
-                                              where eu.user_id = p_user
-                                                and eu.account_id = public.current_account_id()))) then
-    perform public.require_capability('inventory', 'full');
+  /* The operator allocates anything. Anybody else only a retail number for
+     themselves, stamped with no account or their own. */
+  if not public.has_capability('inventory', 'full') then
+    if p_user is null or p_user is distinct from auth.uid()
+       or p_purpose is distinct from 'retail'
+       or (p_account is not null and p_account is distinct from public.current_account_id()) then
+      perform public.require_capability('inventory', 'full');
+    end if;
   end if;
   /* Before anything else: is allocating this kind of number something this
      channel does at all? Read from `channel_rule` rather than written here, so
@@ -1234,7 +1259,84 @@ end esp $$;
 revoke all on function public.expire_stale_payments() from public, anon;
 grant execute on function public.expire_stale_payments() to authenticated;
 
-/* ========================================================== 4. the sweep === */
+/* ================================================= 4. before the sweep === */
+
+/* What anon reads, as anon: one row from every relation it may select, each
+   in its own block. Returns each refusal, kind 'function' when a function
+   inside a policy or view was refused. Run before the sweep, to know what
+   already failed, and by the self-check, to find what the sweep broke. */
+create or replace function pg_temp.s38_anon_denials()
+returns table (rel text, kind text, msg text)
+language plpgsql as $$
+<<probe>>
+declare
+  v_rels text[];
+  v_rel  text;
+begin
+  select array_agg(c.oid::regclass::text order by c.oid::regclass::text) into v_rels
+    from pg_class c
+   where c.relkind in ('r', 'v', 'm', 'p', 'f')
+     and (c.relnamespace = 'public'::regnamespace or c.oid = to_regclass('storage.objects'))
+     and has_table_privilege('anon', c.oid, 'SELECT');
+  perform set_config('request.jwt.claims', '{"role":"anon"}', true);
+  set local role anon;
+  foreach v_rel in array coalesce(v_rels, '{}'::text[]) loop
+    begin
+      execute format('select 1 from %s limit 1', v_rel);
+    exception
+      when insufficient_privilege then
+        rel  := v_rel;
+        kind := case when sqlerrm like 'permission denied for function%' then 'function' else 'other' end;
+        msg  := sqlerrm;
+        return next;
+      when others then
+        rel  := v_rel;
+        kind := 'other';
+        msg  := sqlerrm;
+        return next;
+    end;
+  end loop;
+  reset role;
+  perform set_config('request.jwt.claims', null, true);
+  return;
+end probe $$;
+
+/* Snapshots before the sweep: who could execute each definer function, and
+   what anon already could not read. The self-check compares against them,
+   so it raises only on what this part changed. */
+do $$
+<<snap>>
+declare
+  v_svc boolean := to_regrole('service_role') is not null;
+  v_txt text;
+begin
+  create temp table if not exists s38_exec_before (
+    fid         oid primary key,
+    for_anon    boolean,
+    for_auth    boolean,
+    for_service boolean
+  ) on commit drop;
+  truncate s38_exec_before;
+  insert into s38_exec_before (fid, for_anon, for_auth, for_service)
+  select p.oid,
+         has_function_privilege('anon', p.oid, 'execute'),
+         has_function_privilege('authenticated', p.oid, 'execute'),
+         case when v_svc then has_function_privilege('service_role', p.oid, 'execute') end
+    from pg_proc p
+   where p.pronamespace = 'public'::regnamespace and p.prosecdef;
+
+  create temp table if not exists s38_denied_before (rel text, kind text, msg text) on commit drop;
+  truncate s38_denied_before;
+  insert into s38_denied_before (rel, kind, msg)
+  select d.rel, d.kind, d.msg from pg_temp.s38_anon_denials() d;
+
+  select string_agg(b.rel || ' (' || b.msg || ')', '; ' order by b.rel) into v_txt from s38_denied_before b;
+  if v_txt is not null then
+    raise notice 'SPEC 38 PART 1: before the sweep anon already could not read (not this part): %', v_txt;
+  end if;
+end snap $$;
+
+/* ========================================================== 5. the sweep === */
 
 /* Every definer function in public that is not on the allow-list stops being
    executable through PUBLIC or by anon. A role that could run it before is
@@ -1295,7 +1397,7 @@ begin
     v_n, (select count(*) from public.anon_callable);
 end sweep $$;
 
-/* ================================================ 5. internal only === */
+/* ================================================ 6. internal only === */
 
 /* No client calls these: src/ and the integration tests were grepped for
    .rpc('<name>'. Their definer callers (dispute_from_*, the settlement run's
@@ -1328,7 +1430,7 @@ begin
   end if;
 end internal $$;
 
-/* ============================================ 6. default privileges === */
+/* ============================================ 7. default privileges === */
 
 /* From here on a function postgres creates is executable only by the roles
    its own migration grants. The schema form removes Supabase's own grants to
@@ -1340,7 +1442,7 @@ alter default privileges for role postgres in schema public
 alter default privileges for role postgres
   revoke execute on functions from public;
 
-/* ======================================================= 7. self-check === */
+/* ======================================================= 8. self-check === */
 
 do $$
 <<chk>>
@@ -1349,7 +1451,9 @@ declare
                             'com_context', 'com_payload', 'assign_number', 'release_number', 'claim_number', 'hold_number',
                             'receive_units', 'despatch_units', 'open_dispute', 'raise_partner_charges', 'roll_renewals',
                             'publish_due_listings', 'expire_stale_payments', 'sweep_test_shoppers',
-                            'has_capability', 'require_capability'];
+                            'has_capability', 'require_capability',
+                            'contract_in_force', 'account_exposure', 'account_credit_limit', 'account_exposure_unconverted',
+                            'order_is_held', 'order_fraud_cancelled'];
   v_copies  text[] := array['public.set_channel_secret(text,text)', 'public.test_channel(text,text)',
                             'public.com_send(text,timestamptz)', 'public.com_poll(text,timestamptz)',
                             'public.push_to_com(text)', 'public.com_state(text,text,text,timestamptz)',
@@ -1383,13 +1487,24 @@ declare
     'select public.publish_due_listings()',
     'select public.sweep_test_shoppers()',
     'select public.require_capability(''integrations'', ''read'')'];
+  /* Asked of a live shopper and a live business user: the wrong persona. */
+  v_persona_calls text[] := array[
+    'select public.set_channel_secret(''ZZ999'', ''zz'')',
+    'select public.com_send(''ZZ999'')',
+    'select public.com_context(''00000000-0000-0000-0000-000000000000''::uuid)',
+    'select public.receive_units(''ZZ999'', ''ZZ999'', 1)',
+    'select public.publish_due_listings()',
+    'select public.release_number(''ZZ999'', ''Spec 38 self-check'')'];
   v_call    text;
+  v_who     uuid;
+  v_acct    text;
+  v_other_acct text;
+  v_partner text;
+  v_prod    text;
   v_open    text[];
   v_bad     text[] := '{}';
-  v_rels    text[];
-  v_rel     text;
-  v_broken  text[] := '{}';
-  v_other   text[] := '{}';
+  v_broken  text[];
+  v_other   text[];
   v_txt     text;
   v_uid     uuid := gen_random_uuid();
   v_op      uuid;
@@ -1415,13 +1530,25 @@ begin
       array_to_string(v_open, ', ');
   end if;
 
-  /* ---- 2. the allow-list holds none of the functions this part closes ---- */
+  /* ---- 2. the allow-list holds none of the functions this part closes, and
+          the account helpers SEC-03 named are closed to anon ---- */
   select string_agg(a.fn, ', ' order by a.fn) into v_txt
     from public.anon_callable a
     join pg_proc p on p.oid = to_regprocedure(a.fn)
    where p.proname = any (v_never);
   if v_txt is not null then
     raise exception 'SPEC 38 PART 1 SELF-CHECK: the allow-list keeps a function this part closes: %', v_txt;
+  end if;
+  select string_agg(p.oid::regprocedure::text, ', ' order by p.oid::regprocedure::text) into v_txt
+    from pg_proc p
+   where p.pronamespace = 'public'::regnamespace and p.proname = any (v_never)
+     and has_function_privilege('anon', p.oid, 'execute');
+  if v_txt is not null then
+    raise exception 'SPEC 38 PART 1 SELF-CHECK: anon can still execute %', v_txt;
+  end if;
+  if has_table_privilege('anon', 'public.order_part', 'SELECT,INSERT,UPDATE,DELETE')
+     or has_table_privilege('anon', 'public.account_credit_position', 'SELECT,INSERT,UPDATE,DELETE') then
+    raise exception 'SPEC 38 PART 1 SELF-CHECK: anon still holds a privilege on order_part or account_credit_position';
   end if;
 
   /* Rows that name nothing, or that anon could not run before this part
@@ -1439,7 +1566,7 @@ begin
     raise notice 'SPEC 38 PART 1 SELF-CHECK: on the allow-list but anon could not execute them before this part either: %', v_txt;
   end if;
 
-  /* ---- 3. the grants this part sets ---- */
+  /* ---- 3. the grants this part sets, and nobody else lost a grant ---- */
   select string_agg(s, ', ' order by s) into v_txt
     from unnest(v_copies) s
    where to_regprocedure(s) is null
@@ -1455,6 +1582,18 @@ begin
           or has_function_privilege('anon', p.oid, 'execute'));
   if v_txt is not null then
     raise exception 'SPEC 38 PART 1 SELF-CHECK: an internal-only function is still executable by a client: %', v_txt;
+  end if;
+  /* What authenticated and the service role could run before the sweep, they
+     still can (the internal-only functions aside), specs 34, 35 and 37's
+     functions among them. */
+  select string_agg(p.oid::regprocedure::text, ', ' order by p.oid::regprocedure::text) into v_txt
+    from s38_exec_before b
+    join pg_proc p on p.oid = b.fid
+   where not (p.proname = any (v_internal))
+     and ((b.for_auth and not has_function_privilege('authenticated', p.oid, 'execute'))
+          or (b.for_service and not has_function_privilege('service_role', p.oid, 'execute')));
+  if v_txt is not null then
+    raise exception 'SPEC 38 PART 1 SELF-CHECK: the sweep took a grant from authenticated or the service role: %', v_txt;
   end if;
   if has_table_privilege('anon', 'public.anon_callable', 'SELECT,INSERT,UPDATE,DELETE')
      or has_table_privilege('authenticated', 'public.anon_callable', 'SELECT,INSERT,UPDATE,DELETE') then
@@ -1472,40 +1611,40 @@ begin
     drop function public.zz999_spec38_default_acl_probe();
 
     /* ---- 5. the signed-out app still reads what it read: every relation anon
-            may select, selected as anon, one row ---- */
-    select array_agg(c.oid::regclass::text order by c.oid::regclass::text) into v_rels
-      from pg_class c
-     where c.relkind in ('r', 'v', 'm', 'p', 'f')
-       and (c.relnamespace = 'public'::regnamespace or c.oid = to_regclass('storage.objects'))
-       and has_table_privilege('anon', c.oid, 'SELECT');
-    perform set_config('request.jwt.claims', '{"role":"anon"}', true);
-    set local role anon;
-    foreach v_rel in array coalesce(v_rels, '{}'::text[]) loop
-      begin
-        execute format('select 1 from %s limit 1', v_rel);
-      exception
-        when insufficient_privilege then
-          if sqlerrm like 'permission denied for function%' then
-            v_broken := v_broken || (v_rel || ' (' || sqlerrm || ')');
-          else
-            v_other := v_other || (v_rel || ' (' || sqlerrm || ')');
-          end if;
-        when others then
-          v_other := v_other || (v_rel || ' (' || sqlerrm || ')');
-      end;
-    end loop;
-    reset role;
+            may select, selected as anon, one row; a function refused now that
+            was not refused before the sweep is this part's fault ---- */
+    select coalesce(array_agg(d.rel || ' (' || d.msg || ')' order by d.rel)
+                      filter (where d.kind = 'function'
+                                and not exists (select 1 from s38_denied_before b
+                                                 where b.rel = d.rel and b.kind = 'function')), '{}'),
+           coalesce(array_agg(d.rel || ' (' || d.msg || ')' order by d.rel)
+                      filter (where d.kind <> 'function'
+                                 or exists (select 1 from s38_denied_before b
+                                             where b.rel = d.rel and b.kind = 'function')), '{}')
+      into v_broken, v_other
+      from pg_temp.s38_anon_denials() d;
     if array_length(v_broken, 1) > 0 then
       raise exception 'SPEC 38 PART 1 SELF-CHECK: the sweep broke what anon reads (add the function to anon_callable): %',
         array_to_string(v_broken, '; ');
     end if;
     if array_length(v_other, 1) > 0 then
-      raise notice 'SPEC 38 PART 1 SELF-CHECK: anon could not read these for a reason other than a function (live data, not this part): %',
+      raise notice 'SPEC 38 PART 1 SELF-CHECK: anon already could not read these before this part (live data): %',
         array_to_string(v_other, '; ');
     end if;
-    raise notice 'SPEC 38 PART 1 SELF-CHECK: anon read % relations with no function refused.', coalesce(array_length(v_rels, 1), 0);
+    raise notice 'SPEC 38 PART 1 SELF-CHECK: anon reads % relations; the sweep refused none of them a function.',
+      (select count(*) from pg_class c
+        where c.relkind in ('r', 'v', 'm', 'p', 'f')
+          and (c.relnamespace = 'public'::regnamespace or c.oid = to_regclass('storage.objects'))
+          and has_table_privilege('anon', c.oid, 'SELECT'));
 
     /* ---- 6. the guards fire for a signed-in user with no persona ---- */
+    v_calls := v_calls || array[
+      /* a number on a range that is not retail */
+      format('select public.assign_number(''msisdn'', ''IN'', ''iot'', %L::uuid)', v_uid),
+      /* a retail number stamped with somebody else's account */
+      format('select public.assign_number(''msisdn'', ''IN'', ''retail'', %L::uuid, ''ENT-ZZ999'')', v_uid),
+      /* a retail number for somebody else */
+      format('select public.assign_number(''msisdn'', ''IN'', ''retail'', %L::uuid)', gen_random_uuid())];
     perform set_config('request.jwt.claims',
       json_build_object('sub', v_uid, 'role', 'authenticated', 'aud', 'authenticated')::text, true);
     set local role authenticated;
@@ -1521,7 +1660,7 @@ begin
       end;
     end loop;
 
-    /* A shopper may ask for a number for themselves: the guard lets it
+    /* A shopper may ask for a retail number for themselves: the guard lets it
        through (the fresh user has no telco identity, so nothing is issued). */
     begin
       v_res := public.assign_number('msisdn', 'IN', 'retail', v_uid);
@@ -1537,6 +1676,95 @@ begin
     if v_ok then
       v_bad := v_bad || 'has_capability was true for a user with no persona'::text;
     end if;
+
+    /* ---- 6b. the wrong persona: a live shopper, and a live business user who
+            names another business's account ---- */
+    select pr.id into v_who from public.profiles pr where pr.persona = 'consumer' order by pr.id limit 1;
+    if v_who is null then
+      raise notice 'SPEC 38 PART 1 SELF-CHECK: no live shopper, so the shopper cases were skipped.';
+      v_skipped := v_skipped + 1;
+    else
+      perform set_config('request.jwt.claims',
+        json_build_object('sub', v_who, 'role', 'authenticated', 'aud', 'authenticated')::text, true);
+      set local role authenticated;
+      foreach v_call in array v_persona_calls || array[
+          format('select public.assign_number(''msisdn'', ''IN'', ''iot'', %L::uuid)', v_who)] loop
+        begin
+          execute v_call;
+          v_bad := v_bad || ('shopper: ' || v_call || ': it ran');
+        exception
+          when sqlstate '42501' then
+            null;
+          when others then
+            v_bad := v_bad || ('shopper: ' || v_call || ': ' || sqlerrm);
+        end;
+      end loop;
+      reset role;
+    end if;
+
+    select pr.id, pr.account_id into v_who, v_acct
+      from public.profiles pr
+     where pr.persona = 'enterprise' and pr.account_id is not null
+     order by pr.id limit 1;
+    select ea.id into v_other_acct from public.enterprise_accounts ea
+     where ea.id is distinct from v_acct order by ea.id limit 1;
+    if v_who is null or v_other_acct is null then
+      raise notice 'SPEC 38 PART 1 SELF-CHECK: no live business user with another account beside theirs, so the tenant case for numbers was skipped.';
+      v_skipped := v_skipped + 1;
+    else
+      perform set_config('request.jwt.claims',
+        json_build_object('sub', v_who, 'role', 'authenticated', 'aud', 'authenticated')::text, true);
+      set local role authenticated;
+      foreach v_call in array v_persona_calls || array[
+          format('select public.assign_number(''msisdn'', ''IN'', ''retail'', %L::uuid, %L)', v_who, v_other_acct)] loop
+        begin
+          execute v_call;
+          v_bad := v_bad || ('business user: ' || v_call || ': it ran');
+        exception
+          when sqlstate '42501' then
+            null;
+          when others then
+            v_bad := v_bad || ('business user: ' || v_call || ': ' || sqlerrm);
+        end;
+      end loop;
+      reset role;
+    end if;
+
+    /* ---- 6c. another tenant: a live seller receiving stock for another
+            seller's product ---- */
+    select pr.id, pr.partner_id into v_who, v_partner
+      from public.profiles pr
+     where pr.persona = 'partner' and pr.partner_id is not null
+     order by pr.id limit 1;
+    select p.id into v_prod from public.products p
+     where p.partner_id is not null and p.partner_id is distinct from v_partner
+     order by p.id limit 1;
+    if v_who is null or v_prod is null then
+      raise notice 'SPEC 38 PART 1 SELF-CHECK: no live seller with another seller''s product beside theirs, so the tenant case for stock was skipped.';
+      v_skipped := v_skipped + 1;
+    else
+      perform set_config('request.jwt.claims',
+        json_build_object('sub', v_who, 'role', 'authenticated', 'aud', 'authenticated')::text, true);
+      set local role authenticated;
+      begin
+        v_res := public.receive_units(v_prod, 'ZZ999', 1);
+        v_bad := v_bad || ('seller received stock for ' || v_prod || ', another seller''s product');
+      exception
+        when sqlstate '42501' then
+          null;
+        when others then
+          v_bad := v_bad || ('seller receiving another seller''s stock: ' || sqlerrm);
+      end;
+      begin
+        v_res := public.com_context('00000000-0000-0000-0000-000000000000'::uuid);
+        v_bad := v_bad || 'a seller read com_context'::text;
+      exception
+        when sqlstate '42501' then
+          null;
+      end;
+      reset role;
+    end if;
+
     if array_length(v_bad, 1) > 0 then
       raise exception 'SPEC 38 PART 1 SELF-CHECK: a guard did not refuse with 42501: %', array_to_string(v_bad, '; ');
     end if;
@@ -1588,8 +1816,8 @@ begin
     /* ---- 9. expire_stale_payments, by somebody with nothing of their own, expires nothing ---- */
     perform set_config('request.jwt.claims', null, true);
     select count(*)::integer into v_before
-      from public.payment_attempts a
-     where a.state = 'initiated' and a.started_at < now() - interval '15 minutes';
+      from public.payment_attempts pa
+     where pa.state = 'initiated' and pa.started_at < now() - interval '15 minutes';
     if v_before = 0 then
       raise notice 'SPEC 38 PART 1 SELF-CHECK: no stale payment on live data, so the narrowing was checked only for not refusing.';
       v_skipped := v_skipped + 1;
@@ -1601,8 +1829,8 @@ begin
     reset role;
     perform set_config('request.jwt.claims', null, true);
     select count(*)::integer into v_after
-      from public.payment_attempts a
-     where a.state = 'initiated' and a.started_at < now() - interval '15 minutes';
+      from public.payment_attempts pa
+     where pa.state = 'initiated' and pa.started_at < now() - interval '15 minutes';
     if v_n <> 0 or v_after <> v_before then
       raise exception 'SPEC 38 PART 1 SELF-CHECK: a user with no payments expired % of everybody''s (% stale before, % after)',
         v_n, v_before, v_after;
@@ -1618,6 +1846,8 @@ begin
   raise notice 'SPEC 38 PART 1 SELF-CHECK: passed. % functions on the allow-list; anon executes no other definer function.',
     (select count(*) from public.anon_callable);
 end chk $$;
+
+drop function if exists pg_temp.s38_anon_denials();
 
 notify pgrst, 'reload schema';
 
