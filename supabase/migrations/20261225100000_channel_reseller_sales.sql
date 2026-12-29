@@ -4816,7 +4816,7 @@ begin
   end if;
   select count(*) into v_n from (values
     ('public.write_reseller_commission(text)'), ('public.reseller_write_line(text,text,text,text,text,text,text,text,text,integer,text,uuid,text,text,date,date,numeric,numeric,integer,text,numeric,text,text,date,numeric)'),
-    ('public.apply_refund_to_reseller(text)'), ('public.reseller_claw(text,numeric,text,text,date)'),
+    ('public.apply_refund_to_reseller(text)'), ('public.reseller_claw(text,numeric,text,text,date,text)'),
     ('public.order_reseller_for(text,uuid,date)'), ('public.reseller_try(text,text)'),
     ('public.reseller_sales_rows(text)'), ('public.write_reseller_item(uuid)')) as f(sig)
    where has_function_privilege('authenticated', f.sig, 'execute') or has_function_privilege('anon', f.sig, 'execute');
