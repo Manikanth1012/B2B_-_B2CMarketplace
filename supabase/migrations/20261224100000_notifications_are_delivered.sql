@@ -2,9 +2,10 @@
  * Notifications are delivered.
  *
  * Spec 37, phase 1 (docs/superpowers/specs/2026-12-24-omnichannel-notifications-design.md).
- * Applies after 20261220200000 (device financing, the latest migration on
- * main when this was built). Phases 2 (new kinds) and 3 (inbound to tickets)
- * are not here.
+ * Applies after 20261221100000 (escrow, the latest migration on main when
+ * this was rebased; it replaces nothing this file copies, and its protection
+ * reminders write the same legacy detail, so they are routed too). Phases 2
+ * (new kinds) and 3 (inbound to tickets) are not here.
  *
  * Until now nothing was delivered. `enquiry_send` and `run_reminders` wrote
  * every external message as `suppressed` with "No gateway is connected for
