@@ -671,6 +671,18 @@ drop trigger if exists z_tmf_guard_identity on public.api_applications;
 create trigger z_tmf_guard_identity before insert or update on public.api_applications
   for each row execute function public.tmf_guard_application_identity();
 
+/* A procurement lead of the caller's account: a live member whose role
+   manages people and sets policy. */
+create or replace function public.tmf_is_procurement_lead()
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce(current_persona() = 'enterprise', false) and exists (
+    select 1 from public.enterprise_users u join public.enterprise_roles r on r.id = u.role
+     where u.user_id = auth.uid() and u.account_id = current_account_id() and u.status = 'active'
+       and r.can_manage_users and r.can_set_policy)
+$$;
+revoke all on function public.tmf_is_procurement_lead() from public, anon;
+grant execute on function public.tmf_is_procurement_lead() to authenticated;
+
 /* Who may manage an application's keys (review C3): its seller, its
    account's procurement lead, or the desk. */
 create or replace function public.tmf_may_manage_application(p_application_id text)
@@ -845,17 +857,6 @@ $$;
 revoke all on function public.tmf_my_application() from public, anon;
 grant execute on function public.tmf_my_application() to authenticated;
 
-/* A procurement lead of the caller's account: a live member whose role
-   manages people and sets policy. */
-create or replace function public.tmf_is_procurement_lead()
-returns boolean language sql stable security definer set search_path = public as $$
-  select coalesce(current_persona() = 'enterprise', false) and exists (
-    select 1 from public.enterprise_users u join public.enterprise_roles r on r.id = u.role
-     where u.user_id = auth.uid() and u.account_id = current_account_id() and u.status = 'active'
-       and r.can_manage_users and r.can_set_policy)
-$$;
-revoke all on function public.tmf_is_procurement_lead() from public, anon;
-grant execute on function public.tmf_is_procurement_lead() to authenticated;
 
 /* The account role an integration user holds: the account's buyer role when
    it may raise, its viewer role when it may not. The guard on enterprise_users
