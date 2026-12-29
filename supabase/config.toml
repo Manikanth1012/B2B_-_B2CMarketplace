@@ -7,7 +7,10 @@
 [functions.tmf-api]
 verify_jwt = false
 
-# tmf-hub-dispatch keeps JWT verification on (the cron job sends the
-# service-role key) and also requires the x-dispatch-secret header.
+# tmf-hub-dispatch authenticates its caller itself: the x-dispatch-secret
+# header, compared in constant time with TMF_DISPATCH_SECRET (16+ chars). The
+# platform JWT check is off so the cron job carries no service-role or secret
+# API key (new sb_secret_ keys are not JWTs, and a full-access key does not
+# belong in a cron header). Deploy with --no-verify-jwt.
 [functions.tmf-hub-dispatch]
-verify_jwt = true
+verify_jwt = false
