@@ -17,7 +17,7 @@ describe('the Operations reports', () => {
       expect(r.personas).toEqual(['operator'])
       expect(r.section).toBe('operations')
     }
-    expect(reportsForPersona('operator').map(r => r.section)).toEqual([...Array(7).fill('finance'), ...Array(4).fill('operations')])
+    expect(reportsForPersona('operator').map(r => r.section)).toEqual([...Array(8).fill('finance'), ...Array(4).fill('operations')])
   })
 
   it('7. orders: status, stage and time to fulfil', () => {

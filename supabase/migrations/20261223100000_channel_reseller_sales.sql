@@ -3989,7 +3989,7 @@ grant execute on function public.order_channels(text[]) to authenticated;
    own. The Sales tab's columns, in USD. */
 drop function if exists public.report_channel_sales(jsonb);
 create function public.report_channel_sales(filters jsonb default '{}'::jsonb)
-returns table (order_ref text, sale_on date, reseller_id text, reseller text, customer text, product text,
+returns table (order_ref text, sale_on date, reseller_id text, reseller text, client text, product text,
                category_id text, currency text, sale_value numeric, rate numeric, commission numeric,
                clawed_back numeric, state text)
 language plpgsql stable security definer set search_path = public as $$

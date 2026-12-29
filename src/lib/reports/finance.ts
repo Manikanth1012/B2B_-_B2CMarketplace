@@ -242,7 +242,7 @@ export const CHANNEL_SALES: ReportDef = {
     { key: 'sale_on', label: 'Date', kind: 'date' },
     { key: 'order_ref', label: 'Order', kind: 'id' },
     { key: 'reseller', label: 'Reseller', kind: 'text' },
-    { key: 'customer', label: 'Customer', kind: 'text' },
+    { key: 'client', label: 'Customer', kind: 'text' },
     { key: 'product', label: 'Product', kind: 'text' },
     { key: 'category_id', label: 'Category', kind: 'id' },
     { key: 'currency', label: 'Currency', kind: 'id' },
