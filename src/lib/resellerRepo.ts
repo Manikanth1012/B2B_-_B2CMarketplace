@@ -1,5 +1,5 @@
 /* The only module that reads or writes the reseller programme (spec 35).
-   Every write is one of the calls in 20261223100000_channel_reseller_sales.sql;
+   Every write is one of the calls in 20261225100000_channel_reseller_sales.sql;
    the reseller reads its customers, sales and disputes through definer
    functions that return labels, never ids. Before that migration every read
    answers null ("Couldn't load"), never demo figures. */
@@ -145,6 +145,15 @@ export const suspendRole = (roleId: string, reason: string) => call('suspend_par
 export const endRole = (roleId: string, reason: string) => call('end_partner_role', { p_role: roleId, p_reason: reason })
 export const decideDispute = (id: string, outcome: 'upheld' | 'rejected', note: string) =>
   call('decide_attribution_dispute', { p_id: id, p_outcome: outcome, p_note: note })
+export interface PayoutPlan { id: string; name: string; category_id: string | null; retired_at: string | null; supersedes: string | null; recurring_months: number | null }
+/** The payout plans the operator can offer: not retired, and the latest version of themselves. */
+export async function loadPayoutPlans(): Promise<PayoutPlan[] | null> {
+  const r = await tableRows<PayoutPlan>('commission_plans', 'id, name, category_id, retired_at, supersedes, recurring_months',
+    q => q.eq('kind', 'payout').order('sort_order'))
+  if (!r) return null
+  const superseded = new Set(r.map(p => p.supersedes).filter(Boolean))
+  return r.filter(p => !p.retired_at && !superseded.has(p.id))
+}
 export const proposeResellerPlan = (reseller: string, category: string | null, plan: string, note: string) =>
   call('propose_reseller_plan', { p_reseller: reseller, p_category: category, p_plan: plan, p_effective: null, p_note: note || null })
 

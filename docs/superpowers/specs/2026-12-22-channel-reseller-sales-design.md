@@ -2,7 +2,7 @@
 
 On 2026-12-22 the user asked for "Channel and reseller sales with reseller commissions (L)" and left the decisions to Claude. They are recorded below, each with a one-line reason.
 
-The work comes in two phases. Phase 1 is buildable on its own and is what migration `20261223100000` covers. Phase 2 is listed at the end of Decisions so that nothing in phase 1 blocks it.
+The work comes in two phases. Phase 1 is buildable on its own and is what migration `20261225100000` covers. Phase 2 is listed at the end of Decisions so that nothing in phase 1 blocks it.
 
 ## Today
 
@@ -296,7 +296,7 @@ All screens are built from `PageHeader`, `Tabs`, `SectionCard`, `Table`/`Td`, `R
 
 ## Migration (for the user to apply)
 
-`20261223100000_channel_reseller_sales.sql` applies after spec 34 (`20261222100000`), and after persona-fixes (`20261217200000`) and spec 33 (`20261221100000`) are applied. It is one transaction, idempotent, with the self-check last.
+`20261225100000_channel_reseller_sales.sql` applies after spec 34 (`20261222100000`), and after persona-fixes (`20261217200000`) and spec 33 (`20261221100000`) are applied. It is one transaction, idempotent, with the self-check last.
 
 - **Structure:**
   - `partner_roles`, `partner_role_steps`, `partner_role_documents`;
@@ -419,4 +419,4 @@ Where live data cannot supply a fixture (no live partner with terms, no rate for
   1. The data model, functions and migration with the self-check.
   2. The reseller and operator screens.
   3. The seller and business touches, the report and the help articles.
-- **After merge:** the user applies `20261223100000`. Phase 2 gets its own spec revision and migration once phase 1 is applied and verified.
+- **After merge:** the user applies `20261225100000`. Phase 2 gets its own spec revision and migration once phase 1 is applied and verified.

@@ -15,9 +15,15 @@ vi.mock('../../lib/resellerRepo', () => ({
   decideDispute: async (...a: unknown[]) => { repo.calls.push(['decide', ...a]); return { ok: true } },
   decideStep: async (...a: unknown[]) => { repo.calls.push(['step', ...a]); return { ok: true } },
   activateRole: async () => ({ ok: true }), suspendRole: async () => ({ ok: true }), endRole: async () => ({ ok: true }),
+  loadPayoutPlans: async () => [
+    { id: 'CP-CHAN-STD', name: 'Channel — standard', category_id: null, retired_at: null, supersedes: null, recurring_months: 12 },
+    { id: 'CP-CHAN-DEVICE', name: 'Channel — devices', category_id: 'device', retired_at: null, supersedes: null, recurring_months: 12 },
+  ],
+  proposeResellerPlan: async (...a: unknown[]) => { repo.calls.push(['propose', ...a]); return { ok: true } },
 }))
 
 import { ResellerProgrammeTab } from './ResellerProgrammeTab'
+import { chooseOption } from '../ui/Dropdown.testing'
 
 afterEach(() => { cleanup(); repo.calls = [] })
 const ROWS = [{ role_id: 'ROLE-1', partner_id: 'PTR-1009', partner: 'Beacon Reseller Co', state: 'active', plan_id: 'CP-CHAN-STD', customers: 1, value_12m: 1000, payable: 40, applied_at: '2026-12-23', approved_at: '2026-12-23', steps_open: 0 }]
@@ -28,6 +34,23 @@ describe('the operator reseller programme', () => {
     render(<ResellerProgrammeTab />)
     expect(await screen.findByText('CP-CHAN-STD')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Suspend' })).toBeTruthy()
+  })
+
+  it('proposes a payout plan to a reseller, all categories first, then a category plan', async () => {
+    repo.programme = ROWS
+    render(<ResellerProgrammeTab />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Propose plan' }))
+    let drawer = await screen.findByRole('dialog')
+    expect(await within(drawer).findByText(/For all categories · 12 recurring months/)).toBeTruthy()
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Propose' }))
+    await vi.waitFor(() => expect(repo.calls[0]).toEqual(['propose', 'PTR-1009', null, 'CP-CHAN-STD', '']))
+    fireEvent.click(await screen.findByRole('button', { name: 'Propose plan' }))
+    drawer = await screen.findByRole('dialog')
+    await within(drawer).findByText(/For all categories/)
+    chooseOption(within(drawer).getByRole('combobox', { name: 'Payout plan' }), 'CP-CHAN-DEVICE')
+    fireEvent.change(within(drawer).getByLabelText('Note (optional)'), { target: { value: 'Devices too' } })
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Propose' }))
+    await vi.waitFor(() => expect(repo.calls[1]).toEqual(['propose', 'PTR-1009', 'device', 'CP-CHAN-DEVICE', 'Devices too']))
   })
 
   it('assigns a business and ends an assignment, each with a note', async () => {

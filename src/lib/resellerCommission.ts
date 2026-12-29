@@ -1,4 +1,4 @@
-/* Reseller commission arithmetic (spec 35), as 20261223100000 computes it.
+/* Reseller commission arithmetic (spec 35), as 20261225100000 computes it.
    Pure: the database writes the lines; the screens explain them with this. */
 
 export interface LadderStep { from: number; rate: number }

@@ -414,7 +414,7 @@ export function EnterpriseProfile({ anchor }: { anchor?: string }) {
           <Fact icon={<CheckCircle size={15} />} label="Status" value={org.status === 'active' ? 'Active' : org.status} note="Set by the marketplace finance desk" />
         </div>
         {/* Spec 35: a reseller who brought the account, and the way out of it. */}
-        <div style={{ padding: '0 20px 20px' }}>
+        <div className="c-section-pad">
           <YourReseller accountId={org.id} org={org.company} raisedBy={me.name} memberId={me.id} />
         </div>
       </SectionCard>

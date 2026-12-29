@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { REPORTS as ALL_REPORTS } from './reports'
-/* Up to this migration; the usage reports are spec 32's (20261219100000), channel sales spec 35's (20261223100000). */
+/* Up to this migration; the usage reports are spec 32's (20261219100000), channel sales spec 35's (20261225100000). */
 const REPORTS = ALL_REPORTS.filter(r => !['report_usage', 'report_channel_sales'].includes(r.rpc ?? `report_${r.id}`))
 import { rpcOf, totalsReportOf } from './reports/framework'
 

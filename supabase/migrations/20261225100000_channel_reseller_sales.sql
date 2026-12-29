@@ -4,8 +4,9 @@
  * marketplace pays the reseller a commission out of its own commission.
  *
  * Spec 35 (docs/superpowers/specs/2026-12-22-channel-reseller-sales-design.md).
- * 20261223100000: applies after 20261222100000 (spec 34, TMF, which replaces
- * none of the functions copied here) and 20261221100000 (spec 33, escrow), and so
+ * 20261225100000: applies after 20261224100000 (spec 37 phase 1, notifications,
+ * which replaces none of the functions copied here), 20261222100000 (spec 34,
+ * TMF, which replaces none either) and 20261221100000 (spec 33, escrow), and so
  * after 20261220200000 (device financing), 20261220100000 (the ledger gap),
  * 20261219200000 (the holdback) and 20261217200000 (the run never stops).
  *
@@ -651,7 +652,7 @@ declare
   v_set  uuid;
   v_ver  uuid;
   v_step uuid;
-  v_by   text := 'Seeded by 20261223100000 (spec 35)';
+  v_by   text := 'Seeded by 20261225100000 (spec 35)';
 begin
   insert into public.onboarding_requirement_sets (audience, market, created_by)
   select 'reseller', 'default', rq.v_by
@@ -4410,7 +4411,7 @@ grant execute on function public.report_sales_by_category(jsonb) to authenticate
 do $$
 <<bcn>>
 declare
-  v_by   text := 'Seeded by 20261223100000 (spec 35)';
+  v_by   text := 'Seeded by 20261225100000 (spec 35)';
   v_note text := 'Carried over from the reseller agreement on file (demo)';
   v_role text := 'ROLE-PTR-1009-RESELLER';
   v_mkt  text;

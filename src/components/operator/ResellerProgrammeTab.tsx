@@ -14,9 +14,9 @@ import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { Callout } from '../OnboardingJourney'
 import {
   activateRole, assignCustomer, decideDispute, decideStep, endCustomer, endRole, loadOperatorCustomers,
-  loadOperatorDisputes, loadProgramme, loadRoleSteps, suspendRole,
+  loadOperatorDisputes, loadPayoutPlans, loadProgramme, loadRoleSteps, proposeResellerPlan, suspendRole,
 } from '../../lib/resellerRepo'
-import type { OperatorCustomer, OperatorDispute, OperatorStep, ProgrammeRow } from '../../lib/resellerRepo'
+import type { OperatorCustomer, OperatorDispute, OperatorStep, PayoutPlan, ProgrammeRow } from '../../lib/resellerRepo'
 
 type Sub = 'resellers' | 'applications' | 'customers' | 'disputes'
 const TONE: Record<string, 'success' | 'warning' | 'danger' | 'info' | 'neutral'> = {
@@ -36,6 +36,8 @@ export function ResellerProgrammeTab() {
   const [assigning, setAssigning] = useState(false)
   const [deciding, setDeciding] = useState<OperatorDispute | null>(null)
   const [activating, setActivating] = useState<ProgrammeRow | null>(null)
+  /* Review I2: the operator proposes the payout plan (spec 35 section 4); the reseller accepts it. */
+  const [proposing, setProposing] = useState<ProgrammeRow | null>(null)
 
   const reload = useCallback(async () => {
     const [p, s, c, d] = await Promise.all([loadProgramme(), loadRoleSteps(), loadOperatorCustomers(), loadOperatorDisputes()])
@@ -74,6 +76,7 @@ export function ResellerProgrammeTab() {
                   <Td kind="num">{fmtUsd(r.value_12m)}</Td>
                   <Td kind="num">{fmtUsd(r.payable)}</Td>
                   <Td><RowActions label={r.partner} actions={[
+                    ...(r.state !== 'ended' ? [{ id: 'propose', label: 'Propose plan', variant: 'secondary' as const, onClick: () => setProposing(r) }] : []),
                     ...(r.state === 'applied' || r.state === 'suspended'
                       ? [{ id: 'activate', label: r.state === 'suspended' ? 'Reinstate' : 'Activate', variant: 'primary' as const, onClick: () => setActivating(r) }] : []),
                     ...(r.state === 'active' ? [{ id: 'suspend', label: 'Suspend', variant: 'secondary' as const, onClick: () => setAsk({
@@ -165,6 +168,8 @@ export function ResellerProgrammeTab() {
       {ask && <NoteDrawer ask={ask} onClose={() => setAsk(null)} onDone={async () => { setAsk(null); await reload() }} />}
       {assigning && <AssignDrawer resellers={rows.filter(r => r.state === 'active')} onClose={() => setAssigning(false)}
         onDone={async () => { setAssigning(false); await reload() }} />}
+      {proposing && <ProposeDrawer reseller={proposing} onClose={() => setProposing(null)}
+        onDone={async () => { setProposing(null); await reload() }} />}
       {deciding && <DecideDrawer dispute={deciding} onClose={() => setDeciding(null)} onDone={async () => { setDeciding(null); await reload() }} />}
       <ConfirmDialog open={activating !== null} onClose={() => setActivating(null)}
         title={`Activate ${activating?.partner ?? ''}?`} confirmLabel="Activate"
@@ -186,6 +191,50 @@ function NoteDrawer({ ask, onClose, onDone }: { ask: NoteAsk; onClose: () => voi
       <div className="c-stack">
         {err && <Callout tone="danger" title="Not done">{err}</Callout>}
         <FormField label={ask.label} required><TextArea aria-label={ask.label} value={note} onChange={e => setNote(e.target.value)} /></FormField>
+      </div>
+    </Drawer>
+  )
+}
+
+function ProposeDrawer({ reseller, onClose, onDone }: { reseller: ProgrammeRow; onClose: () => void; onDone: () => void }) {
+  const [plans, setPlans] = useState<PayoutPlan[] | null | undefined>(undefined)
+  const [plan, setPlan] = useState('')
+  const [note, setNote] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    void loadPayoutPlans().then(p => {
+      if (!live) return
+      setPlans(p)
+      setPlan(p?.find(x => x.category_id === null)?.id ?? p?.[0]?.id ?? '')
+    })
+    return () => { live = false }
+  }, [])
+  const chosen = plans?.find(p => p.id === plan)
+  return (
+    <Drawer open onClose={onClose} title={`Propose a plan to ${reseller.partner}`}
+      description="The reseller accepts it on its Reseller programme screen. An all-categories plan is needed before the role can be activated."
+      footer={<Btn variant="primary" disabled={!chosen} onClick={async () => {
+        if (!chosen) return
+        const r = await proposeResellerPlan(reseller.partner_id, chosen.category_id, chosen.id, note.trim())
+        if (r.ok) { toast('Plan proposed'); onDone() } else setErr(r.reason)
+      }}>Propose</Btn>}>
+      <div className="c-stack">
+        {err && <Callout tone="danger" title="Not proposed">{err}</Callout>}
+        {plans === undefined ? <PageLoading /> : plans === null || plans.length === 0
+          ? <Callout tone="warning" title="No payout plan to offer">Add one on Commission plans (kind Payout) first.</Callout>
+          : (
+            <>
+              <FormField label="Payout plan" required hint={chosen ? `For ${chosen.category_id ?? 'all categories'} · ${chosen.recurring_months ?? 12} recurring months` : undefined}>
+                <Select aria-label="Payout plan" value={plan} onChange={e => setPlan(e.target.value)}>
+                  {plans.map(p => <option key={p.id} value={p.id}>{p.name} ({p.category_id ?? 'all categories'})</option>)}
+                </Select>
+              </FormField>
+              <FormField label="Note (optional)">
+                <TextArea aria-label="Note (optional)" value={note} onChange={e => setNote(e.target.value)} />
+              </FormField>
+            </>
+          )}
       </div>
     </Drawer>
   )

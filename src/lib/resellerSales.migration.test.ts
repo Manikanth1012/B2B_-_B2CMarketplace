@@ -1,9 +1,9 @@
-// 20261223100000, checked without a database: channel and reseller sales (spec 35).
+// 20261225100000, checked without a database: channel and reseller sales (spec 35).
 import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 
 const dir = new URL('../../supabase/migrations/', import.meta.url)
-const FILE = '20261223100000_channel_reseller_sales.sql'
+const FILE = '20261225100000_channel_reseller_sales.sql'
 const read = (name: string) => readFileSync(new URL(name, dir), 'utf8').replace(/\r\n/g, '\n')
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/--[^\n]*/g, '').toLowerCase()
 const raw = read(FILE)
@@ -137,6 +137,33 @@ describe('the channel and reseller sales migration', () => {
       const ifs = selfCheck.match(/\bif\b[^;]*?\bthen\b/g) ?? []
       for (const cond of ifs) expect(cond, `${w} inside an if`).not.toContain(w)
     }
+  })
+
+  it('fix round 1: guards, the re-clamp, paid-only conversion and dispute eligibility', () => {
+    /* C2: who brought a sale is not rewritten by a client, on either table. */
+    for (const t of ['orders', 'enterprise_subscriptions']) {
+      expect(sql).toMatch(new RegExp(String.raw`create trigger a_guard_reseller_attribution\s+before update on public\.${t}\s`))
+    }
+    expect(fn('guard_reseller_attribution')).toContain("errcode = '42501'")
+    expect(fn('guard_reseller_attribution')).toContain('reseller_attribution_tokens')
+    /* I1: a repriced seller line re-clamps its reseller lines. */
+    expect(sql).toMatch(/create trigger zzz_reseller_reclamp\s+after update of commission, commission_relief, commission_rate, gross on public\.settlement_lines/)
+    expect(fn('reseller_reclamp')).toContain('reseller_claw(v_c.line_id, v_want - v_has, null, null, current_date, p_line)')
+    /* I3: conversion only once paid. */
+    expect(sql).toMatch(/create trigger zzz_reseller_order_attributed\s+after insert or update of status on public\.orders/)
+    expect(fn('reseller_order_attributed')).toContain("not in ('awaiting_payment', 'cancelled', 'failed')")
+    expect(sql).toMatch(/create trigger zzz_reseller_invoice_paid\s+after update of status on public\.enterprise_invoices/)
+    expect(sql).not.toMatch(/after insert on public\.enterprise_subscriptions\s+for each row execute function public\.reseller_order_attributed/)
+    /* I4: only an active reseller with terms disputes; upheld needs a payable claimant. */
+    expect(fn('raise_attribution_dispute')).toContain('public.reseller_is_active(v_me)')
+    expect(fn('decide_attribution_dispute')).toContain('has no settlement terms, so nothing could pay it')
+    /* I5: the dispute line holds its share. */
+    expect(fn('reseller_write_line')).toContain('v_value := round(p_sale_value * coalesce(p_scale, 1), 2)')
+    /* C1: the self-check proposes no plan its reseller already holds, and builds its own ZZ partners. */
+    expect(selfCheck).not.toMatch(/propose_reseller_plan\(v_r, null, 'cp-chan-std'/)
+    expect(selfCheck).not.toContain("'ptr-1009'")
+    expect(selfCheck).toContain("'ptr-zz35r'")
+    expect(selfCheck).toContain("'ptr-zz35s'")
   })
 
   it('seeds the plans, Beacon and its links, and marks the channel signal available', () => {
