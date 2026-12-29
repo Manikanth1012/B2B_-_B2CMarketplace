@@ -181,6 +181,8 @@ begin
   return new;
 end grc $$;
 
+revoke all on function public.guard_rule_class() from public, anon, authenticated;
+
 drop trigger if exists notification_rules_class_guard on public.notification_rules;
 create trigger notification_rules_class_guard before insert or update on public.notification_rules
   for each row execute function public.guard_rule_class();
@@ -1306,6 +1308,8 @@ begin
   end if;
   return new;
 end $$;
+
+revoke all on function public.z_price_notification() from public, anon, authenticated;
 
 /* Which template a row was written from, for WhatsApp's approved name: the
    rule's, or the reminder step's. */
@@ -3282,17 +3286,48 @@ begin
 
     /* 7. Leases: two claims never return the same row; a lapsed lease is queued again. */
     v_s := pg_temp.zz37_log('NL-ZZ37-L', null, 'sms', v_u77, false, 'ch-zz37-b');
-    v_res := public.notify_due_core(200, null);
-    v_res2 := public.notify_due_core(200, null);
+    v_res := public.notify_due_core(25, 'NL-ZZ37-L');
+    v_res2 := public.notify_due_core(25, 'NL-ZZ37-L');
+    v_t := (public.notify_due_core(25, 'NL-ZZ37-A') -> 'messages')::text;
     if not (v_res -> 'messages') @> '[{"id": "NL-ZZ37-L"}]'::jsonb or (v_res2 -> 'messages') @> '[{"id": "NL-ZZ37-L"}]'::jsonb
-       or (v_res -> 'messages') @> '[{"id": "NL-ZZ37-A"}]'::jsonb then
+       or v_t <> '[]' then
       raise exception 'the claims were wrong: a live row was not claimed, was claimed twice, or a sandbox row was claimed';
+    end if;
+    if (select x.lease_until from public.notification_log x where x.id = 'NL-ZZ37-L') < now() + interval '110 seconds' then
+      raise exception 'a claim''s lease is shorter than the dispatcher''s budget';
     end if;
     update public.notification_log x set lease_until = now() - interval '1 minute' where x.id = 'NL-ZZ37-L';
     v_res := pg_temp.zz37_tick();
-    if (select x.state from public.notification_log x where x.id = 'NL-ZZ37-L') <> 'queued' then
-      raise exception 'a lapsed lease was not put back to queued by the tick';
+    select x.state, x.attempts into v_r from public.notification_log x where x.id = 'NL-ZZ37-L';
+    if v_r.state <> 'queued' or v_r.attempts <> 1 then
+      raise exception 'a lapsed lease was not put back as a counted attempt: %', row_to_json(v_r);
     end if;
+    /* A disabled gateway's queue is not claimed. */
+    update public.notification_log x set next_attempt_at = now() where x.id = 'NL-ZZ37-L';
+    update public.operator_channels oc set enabled = false where oc.id = 'ch-zz37-b';
+    v_res := public.notify_due_core(25, 'NL-ZZ37-L');
+    if (v_res -> 'messages') @> '[{"id": "NL-ZZ37-L"}]'::jsonb then
+      raise exception 'a row on a disabled gateway was claimed';
+    end if;
+    update public.operator_channels oc set enabled = true where oc.id = 'ch-zz37-b';
+
+    /* Scrubbing, endpoints and the push topic. */
+    if public.notify_scrub('The To number +91 98000 00042 is invalid; mail priya@example.com') <> 'The To number [number] is invalid; mail [email]'
+       or public.notify_scrub('Error 21610') <> 'Error 21610' then
+      raise exception 'provider text is not scrubbed of numbers and emails: %', public.notify_scrub('The To number +91 98000 00042 is invalid; mail priya@example.com');
+    end if;
+    if public.notify_endpoint_ok('meta_whatsapp', 'https://graph.facebook.com.attacker.net/v19.0')
+       or not public.notify_endpoint_ok('meta_whatsapp', 'https://graph.facebook.com/v19.0')
+       or public.notify_endpoint_ok('route_mobile', 'http://api.rmlconnect.net')
+       or not public.notify_endpoint_ok('route_mobile', 'https://api.rmlconnect.net/bulksms')
+       or public.notify_endpoint_ok('twilio', 'https://api.twilio.com@evil.example') then
+      raise exception 'the endpoint allowlist lets a look-alike host through, or refuses a real one';
+    end if;
+    v_s := public.notify_push_topic(v_u1);
+    if v_s !~ '^user_[0-9a-f]{32}$' or position(replace(v_u1::text, '-', '') in v_s) > 0 then
+      raise exception 'the push topic is not an HMAC of the user id: %', v_s;
+    end if;
+    update public.channel_integration ci set status = 'configured' where ci.channel_id = 'ch-zz37-a';
 
     /* 9, 10. As an operator whose role does not see personal information. */
     v_op := gen_random_uuid();
@@ -3318,6 +3353,19 @@ begin
     begin
       v_s := public.notify_secret('notify_ch-001_api');
       raise exception 'notify_secret gave a secret to a signed-in operator';
+    exception when sqlstate '42501' then
+      null;
+    end;
+    begin
+      update public.channel_integration ci set status = 'verified' where ci.channel_id = 'ch-zz37-a';
+      raise exception 'an operator verified a gateway by a direct update';
+    exception when sqlstate '42501' then
+      null;
+    end;
+    begin
+      insert into public.notification_preferences (id, rule_id, scope, user_id, enabled, kinds, consented_at)
+      values ('NP-ZZ37-forged', 'NR-ZZ37-M', 'user', v_u1, true, array['sms'], now());
+      raise exception 'an operator gave marketing consent for somebody else';
     exception when sqlstate '42501' then
       null;
     end;
