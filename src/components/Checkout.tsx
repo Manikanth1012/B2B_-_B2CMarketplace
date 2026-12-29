@@ -237,9 +237,14 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
    *
    * The orders are written first, in `awaiting_payment`, because an order that
    * does not exist until the money arrives cannot be reconciled against a
-   * payment that arrived without one. They carry the payment's reference, and
-   * `settle_payment_attempt` is what moves them to `placed`. Nothing here
-   * declares the purchase done.
+   * payment that arrived without one. They carry the payment's reference.
+   *
+   * Spec 38: the database prices them (each line from the catalogue, each
+   * order's figures from its lines, by the same rule as `basketMoney`), and
+   * then `start_payment` starts the payment at the orders' own total. The
+   * total shown here goes with it: if the server's differs, nothing is
+   * charged and the shopper is told the price changed. The provider's answer,
+   * not this page, is what moves the orders to `placed`.
    */
   const handleSubmit = async () => {
     if (!method || !provider || !marketCode) return
@@ -250,23 +255,6 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
 
     const stamp = Date.now().toString().slice(-8)
     const reference = newReference()
-    const { data: auth } = await supabase.auth.getUser()
-
-    /* The attempt first. An attempt with no orders behind it settles to
-       "nothing left to pay for" and expires harmlessly; orders with no attempt
-       would sit in `awaiting_payment` with nothing to ever clear them. */
-    const started = await startPayment({
-      orderRef: `ORD-${stamp}`,
-      userId: auth.user?.id,
-      amount: total,
-      currency: shopCurrency,
-      method, marketCode, provider, reference,
-    })
-    if (!started.ok) {
-      setProcessing(false)
-      setFailure(`${started.reason} Nothing has been charged.`)
-      return
-    }
 
     const made: { id: string; ref: string }[] = []
     /* The day the purchase is made, from which a bundle part's 12 months run. */
@@ -281,7 +269,9 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
         order_ref: ref,
         seller: group.seller || null,
         /* Not an order yet — a basket waiting on a provider. It becomes
-           `placed` inside `settle_payment_attempt`, and nowhere else. */
+           `placed` when the provider's answer settles it, and nowhere else.
+           The figures below are what the basket showed; the database writes
+           its own from the lines (20261229200000). */
         status: 'awaiting_payment',
         payment_ref: reference,
         total: groupTotal,
@@ -372,6 +362,15 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
           return
         }
       }
+    }
+
+    /* The orders are written and priced: now the payment, at their total. */
+    const started = await startPayment({ reference, amount: total, method })
+    if (!started.ok) {
+      await undoAll()
+      setProcessing(false)
+      setFailure(`${started.reason} Nothing has been charged.`)
+      return
     }
 
     setPlaced(made)

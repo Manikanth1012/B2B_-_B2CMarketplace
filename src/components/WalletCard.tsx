@@ -326,10 +326,9 @@ function TopUpDialog({ my, money, methods: saved, onClose, onDone }: {
           if (!my.wallet || !method || !provider || !marketCode) return
           setBusy(true)
           try {
-            const res = await startPayment({
-              walletId: my.wallet.id, amount: value, currency: my.wallet.currency,
-              method, marketCode, provider,
-            })
+            /* The server starts it (spec 38): the amount within the wallet's
+               limits, the market and the provider are its own. */
+            const res = await startPayment({ walletId: my.wallet.id, amount: value, method })
             if (!res.ok) { toast(res.reason, 'error'); return }
             setAway({ attempt: res.attempt, method })
           } finally { setBusy(false) }

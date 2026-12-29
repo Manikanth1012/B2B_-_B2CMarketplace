@@ -14,3 +14,11 @@ verify_jwt = false
 # belong in a cron header). Deploy with --no-verify-jwt.
 [functions.tmf-hub-dispatch]
 verify_jwt = false
+
+# payment-webhook (spec 38 part 2) is called by the payment provider, which
+# signs each event (HMAC over the raw body, checked in constant time with a
+# replay window, secret in Vault as payment_webhook_<psp>). The platform JWT
+# check is off because a provider carries no Supabase JWT. Deploy with
+# `supabase functions deploy payment-webhook --no-verify-jwt`.
+[functions.payment-webhook]
+verify_jwt = false

@@ -8,6 +8,8 @@ import { securityOptions } from '../lib/sso'
 import { WalletCard } from './WalletCard'
 import { checkNewPassword, strengthOf, isDemoAccount, MIN_LENGTH } from '../lib/password'
 import { paymentSummary } from '../lib/payments'
+import { loadPaymentMode, setPrimaryPaymentMethod, removePaymentMethod, tokeniseSandboxCard } from '../lib/payments/paymentsRepo'
+import type { PaymentMode } from '../lib/payments/paymentsRepo'
 import { LANGUAGES, TIME_ZONES, effectivePreferences, isAuditable } from '../lib/preferences'
 import { PrivacyCard } from './PrivacyCard'
 import { NotificationPreferencesView } from './NotificationPreferencesView'
@@ -666,15 +668,25 @@ function MfaModal({ profile, onClose, showToast }: { profile: ConsumerProfile; o
   )
 }
 
+/* The expiry a saved card shows: from the provider's month and year when it
+   has them, else the text saved before spec 38. */
+const cardExpiry = (p: ConsumerPaymentMethod): string | null =>
+  p.exp_month && p.exp_year ? `${String(p.exp_month).padStart(2, '0')}/${p.exp_year}` : p.expires
+
 export function PaymentsModal({ onClose, showToast }: { onClose: () => void; showToast: (m: string) => void }) {
   const [payments, setPayments] = useState<ConsumerPaymentMethod[]>([])
   const [removingId, setRemovingId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [adding, setAdding] = useState(false)
-  const [newKind, setNewKind] = useState('Visa')
-  const [newDetail, setNewDetail] = useState('')
-  const [newHolder, setNewHolder] = useState('')
-  const [newExp, setNewExp] = useState('')
+  const [mode, setMode] = useState<PaymentMode | null | undefined>(undefined)
+  /* Spec 38 (SEC-13): a card is described, never entered. The brand, the last
+     four and the expiry; there is no card number field to type into. */
+  const [newBrand, setNewBrand] = useState('Visa')
+  const [newLast4, setNewLast4] = useState('')
+  const [newMonth, setNewMonth] = useState('')
+  const [newYear, setNewYear] = useState('')
+  const [saving, setSaving] = useState(false)
+  const thisYear = new Date().getFullYear()
 
   const load = useCallback(async () => {
     const { data } = await supabase.from(await piiSource('consumer_payment_methods')).select('*').order('added')
@@ -683,10 +695,11 @@ export function PaymentsModal({ onClose, showToast }: { onClose: () => void; sho
   }, [])
 
   useEffect(() => { load() }, [load])
+  useEffect(() => { void loadPaymentMode().then(setMode) }, [])
 
   const setPrimary = async (id: string) => {
-    await supabase.from('consumer_payment_methods').update({ is_primary: false }).neq('id', '')
-    await supabase.from('consumer_payment_methods').update({ is_primary: true }).eq('id', id)
+    const r = await setPrimaryPaymentMethod(id)
+    if (!r.ok) { showToast(r.reason); return }
     load()
     showToast('Primary payment method updated')
   }
@@ -694,20 +707,24 @@ export function PaymentsModal({ onClose, showToast }: { onClose: () => void; sho
   const removing = payments.find(p => p.id === removingId) ?? null
 
   const remove = async (id: string) => {
-    await supabase.from('consumer_payment_methods').delete().eq('id', id)
+    const r = await removePaymentMethod(id)
+    if (!r.ok) { showToast(r.reason); return }
     load()
     showToast('Payment method removed')
   }
 
   const add = async () => {
-    if (!newDetail || !newHolder) { showToast('Card number and cardholder name are required'); return }
-    const id = 'PM-' + Date.now()
-    const today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
-    await supabase.from('consumer_payment_methods').insert({
-      id, kind: newKind, detail: '•••• ' + newDetail.slice(-4), holder: newHolder,
-      expires: newExp || null, is_primary: false, status: 'active', added: today,
-    })
-    setNewDetail(''); setNewHolder(''); setNewExp('')
+    if (!/^[0-9]{4}$/.test(newLast4)) { showToast('Give the last four digits of the card'); return }
+    const month = Number(newMonth)
+    const year = Number(newYear)
+    if (!Number.isInteger(month) || month < 1 || month > 12 || !Number.isInteger(year) || year < thisYear) {
+      showToast('Give the expiry month and year'); return
+    }
+    setSaving(true)
+    const r = await tokeniseSandboxCard({ brand: newBrand, last4: newLast4, expMonth: month, expYear: year })
+    setSaving(false)
+    if (!r.ok) { showToast(r.reason); return }
+    setNewLast4(''); setNewMonth(''); setNewYear('')
     setAdding(false)
     load()
     showToast('Payment method added')
@@ -724,11 +741,11 @@ export function PaymentsModal({ onClose, showToast }: { onClose: () => void; sho
               <span className="av-item__lead"><CreditCard size={20} aria-hidden="true" /></span>
               <div className="av-item__main">
                 <div className="av-item__title">
-                  {p.kind} {p.detail}
+                  {p.brand ?? p.kind} {p.last4 ? `•••• ${p.last4}` : p.detail}
                   {p.is_primary && <span className="av-item__tag">Primary</span>}
                 </div>
                 <div className="av-item__sub av-item__sub--tertiary">
-                  {p.holder}{p.expires ? ` · expires ${p.expires}` : ''} · added {p.added}
+                  {[p.holder || null, cardExpiry(p) ? `expires ${cardExpiry(p)}` : null, `added ${p.added}`].filter(Boolean).join(' · ')}
                 </div>
                 {p.status === 'expired' && <StatusBadge tone="danger">Expired</StatusBadge>}
               </div>
@@ -742,18 +759,41 @@ export function PaymentsModal({ onClose, showToast }: { onClose: () => void; sho
             </div>
           ))}
 
-          {adding ? (
+          {adding && mode === 'sandbox' ? (
             <div className="av-form av-item">
               <div className="av-item__title">Add a payment method</div>
-              <select className="c-input" aria-label="Kind of card" value={newKind} onChange={(e) => setNewKind(e.target.value)}>
-                <option>Visa</option><option>Mastercard</option><option>Amex</option><option>Bill to mobile</option>
+              <div className="av-callout av-callout--neutral" role="note">
+                Sandbox: describe a test card by its brand, last four digits and expiry. There is no card number to type, and nothing is charged.
+              </div>
+              <select className="c-input" aria-label="Kind of card" value={newBrand} onChange={(e) => setNewBrand(e.target.value)}>
+                <option>Visa</option><option>Mastercard</option><option>Amex</option><option>RuPay</option>
               </select>
-              <input className="c-input" value={newDetail} onChange={(e) => setNewDetail(e.target.value)} placeholder="Card number" aria-label="Card number" />
-              <input className="c-input" value={newHolder} onChange={(e) => setNewHolder(e.target.value)} placeholder="Cardholder name" aria-label="Cardholder name" />
-              <input className="c-input" value={newExp} onChange={(e) => setNewExp(e.target.value)} placeholder="MM/YYYY" aria-label="Expiry, MM/YYYY" />
+              <input className="c-input" value={newLast4} inputMode="numeric" maxLength={4} autoComplete="off"
+                onChange={(e) => setNewLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                placeholder="Last four digits" aria-label="Last four digits" />
+              <select className="c-input" aria-label="Expiry month" value={newMonth} onChange={(e) => setNewMonth(e.target.value)}>
+                <option value="">Expiry month</option>
+                {Array.from({ length: 12 }, (_, i) => i + 1).map(m => <option key={m} value={m}>{String(m).padStart(2, '0')}</option>)}
+              </select>
+              <select className="c-input" aria-label="Expiry year" value={newYear} onChange={(e) => setNewYear(e.target.value)}>
+                <option value="">Expiry year</option>
+                {Array.from({ length: 16 }, (_, i) => thisYear + i).map(y => <option key={y} value={y}>{y}</option>)}
+              </select>
               <div className="av-actions-end">
                 <Btn variant="secondary" onClick={() => setAdding(false)}>Cancel</Btn>
-                <Btn onClick={add}>Add</Btn>
+                <Btn onClick={add} disabled={saving}>{saving ? 'Saving…' : 'Add'}</Btn>
+              </div>
+            </div>
+          ) : adding ? (
+            <div className="av-form av-item">
+              <div className="av-item__title">Add a payment method</div>
+              <div className="av-callout av-callout--neutral" role="note">
+                {mode === undefined
+                  ? 'Checking how cards are saved…'
+                  : 'Cards are saved on the payment provider’s own page, which keeps the card and gives Aventa only its brand, last four digits and expiry. No payment provider is connected yet.'}
+              </div>
+              <div className="av-actions-end">
+                <Btn variant="secondary" onClick={() => setAdding(false)}>Close</Btn>
               </div>
             </div>
           ) : (
@@ -771,7 +811,7 @@ export function PaymentsModal({ onClose, showToast }: { onClose: () => void; sho
         open={removing !== null} onClose={() => setRemovingId(null)} danger
         onConfirm={() => { if (removing) void remove(removing.id) }}
         title="Remove this payment method?"
-        message={removing ? `Remove ${removing.kind} ${removing.detail} (${removing.holder}) from your payment methods?` : ''}
+        message={removing ? `Remove ${removing.kind} ${removing.detail}${removing.holder ? ` (${removing.holder})` : ''} from your payment methods?` : ''}
         confirmLabel="Remove"
       />
     </Dialog>

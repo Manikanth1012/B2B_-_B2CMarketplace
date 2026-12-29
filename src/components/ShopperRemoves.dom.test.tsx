@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event'
 const hoisted = vi.hoisted(() => ({
   rows: {} as Record<string, unknown[]>,
   deletes: [] as { table: string; id: string }[],
+  rpcs: [] as { fn: string; args: Record<string, unknown> }[],
 }))
 vi.mock('../lib/supabase', () => ({
   supabase: {
@@ -19,6 +20,8 @@ vi.mock('../lib/supabase', () => ({
       update: () => ({ eq: () => Promise.resolve({ error: null }), neq: () => Promise.resolve({ error: null }) }),
       insert: () => Promise.resolve({ error: null }),
     }),
+    /* Spec 38: saved cards change through functions, not table writes. */
+    rpc: (fn: string, args: Record<string, unknown>) => { hoisted.rpcs.push({ fn, args }); return Promise.resolve({ data: { removed: true }, error: null }) },
   },
 }))
 
@@ -29,7 +32,7 @@ import { PaymentsModal } from './AccountView'
 const realGetClientRects = HTMLElement.prototype.getClientRects
 beforeAll(() => { HTMLElement.prototype.getClientRects = function () { return [{ width: 1, height: 1 }] as unknown as DOMRectList } })
 afterAll(() => { HTMLElement.prototype.getClientRects = realGetClientRects })
-afterEach(() => { cleanup(); hoisted.deletes.length = 0 })
+afterEach(() => { cleanup(); hoisted.deletes.length = 0; hoisted.rpcs.length = 0 })
 
 describe('AddressBookCard remove', () => {
   const setup = async () => {
@@ -103,6 +106,7 @@ describe('AccountView payment method remove', () => {
     const user = await setup()
     const dialogs = await screen.findAllByRole('dialog')
     await user.click(within(dialogs[dialogs.length - 1]).getByRole('button', { name: 'Remove' }))
-    await waitFor(() => expect(hoisted.deletes).toEqual([{ table: 'consumer_payment_methods', id: 'PM1' }]))
+    await waitFor(() => expect(hoisted.rpcs).toEqual([{ fn: 'remove_payment_method', args: { p_id: 'PM1' } }]))
+    expect(hoisted.deletes).toEqual([])
   })
 })
