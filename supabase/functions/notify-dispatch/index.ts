@@ -6,8 +6,10 @@
 // notify_is_operator() through the caller's own client.
 // At most 25 rows a call, inside a 50-second budget: what is not reached is
 // handed back (notify_release). The lease outlasts the budget plus twice the
-// gateway's timeout, so a row in flight is never sent twice; a row an
-// earlier attempt got accepted is recorded, not resent. Payloads are built at
+// gateway's timeout, so a row in flight is not handed to a second run. Each
+// send carries the key <log id>:<attempt> (a send lost to a lapsed lease
+// reuses it); only Twilio honours one, so elsewhere a send accepted but not
+// recorded can arrive twice. Payloads are built at
 // send time and never logged; keys come from Vault. The logic is in
 // _shared/notify/handlers.ts, where it is tested.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4'

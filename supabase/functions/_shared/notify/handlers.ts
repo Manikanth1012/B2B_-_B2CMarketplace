@@ -111,6 +111,8 @@ export interface DispatchDeps {
 }
 
 export const DISPATCH_BUDGET_MS = 50_000
+/** Adapters that send to the saved endpoint, so the key follows it. */
+export const CONFIGURABLE_HOST = new Set(['route_mobile', 'meta_whatsapp'])
 export const DISPATCH_LIMIT = 25
 
 /** Sends what was claimed until the budget runs out, then hands the rest back. */
@@ -131,13 +133,11 @@ export async function runDispatch(messages: DueMessage[], pings: DuePing[], d: D
     const g = adapter ? await gatewayOf(m.channel_id) : null
     if (!adapter) answer = { ok: false, httpStatus: 0, permanent: true, error: `No adapter for ${m.adapter ?? 'this gateway'}` }
     else if (!p) answer = { ok: false, httpStatus: 0, permanent: false, error: 'The payload could not be built' }
-    else if (p.provider_message_id) {
-      /* An earlier attempt was accepted but not recorded: never send twice. */
-      answer = { ok: true, httpStatus: 200, permanent: false, providerMessageId: p.provider_message_id, providerStatus: 'accepted' }
-    }
     else if (p.error) answer = { ok: false, httpStatus: 0, permanent: true, error: p.error, providerStatus: 'payload' }
     else if (!g) answer = { ok: false, httpStatus: 0, permanent: false, error: `No key in Vault (${secretNames(m.channel_id).api})` }
-    else if (m.adapter !== 'ses' && m.adapter !== 'fcm' && !hostAllowed(m.adapter!, g.endpoint)) {
+    /* Twilio, SendGrid, SES and FCM call fixed hosts whatever is saved; only
+       the adapters that call the saved endpoint need it on the provider host. */
+    else if (CONFIGURABLE_HOST.has(m.adapter!) && !hostAllowed(m.adapter!, g.endpoint)) {
       answer = { ok: false, httpStatus: 0, permanent: false, error: 'The endpoint is not an https address on the provider\'s own host' }
     }
     else answer = await adapter.send(p, g)

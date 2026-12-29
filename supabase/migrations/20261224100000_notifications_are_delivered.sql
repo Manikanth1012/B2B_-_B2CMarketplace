@@ -1061,7 +1061,9 @@ begin
 
   if ch.adapter is null then
     problems := problems || array['no adapter is named, so the dispatcher cannot call this provider'];
-  elsif not public.notify_endpoint_ok(ch.adapter, ci.endpoint) then
+  elsif ch.adapter in ('route_mobile', 'meta_whatsapp') and not public.notify_endpoint_ok(ch.adapter, ci.endpoint) then
+    /* Twilio, SendGrid, SES and FCM call fixed hosts whatever is saved; the
+       others call the saved endpoint, so it must be the provider's own. */
     problems := problems || array['the endpoint is not an https address on ' || ch.adapter || '''s own host'];
   end if;
 
@@ -1218,7 +1220,10 @@ language plpgsql set search_path = public as $$
 <<gv>>
 begin
   if new.status = 'verified' and (tg_op = 'INSERT' or old.status is distinct from 'verified')
-     and coalesce(current_setting('aventa.notify_verify', true), '') <> 'on' and not public.is_scheduler() then
+     and coalesce(current_setting('aventa.notify_verify', true), '') <> 'on'
+     /* is_scheduler(), inline: a signed-in caller cannot execute it, and the
+        refusal below should be the one they see. */
+     and not (auth.uid() is null and session_user::text in ('postgres', 'supabase_admin')) then
     raise exception using errcode = '42501', message = 'Only a passing connection test verifies a gateway.';
   end if;
   return new;
@@ -1243,7 +1248,8 @@ declare
                     and auth.uid() is not null and auth.uid() = new.user_id;
   v_old  timestamptz := case when tg_op = 'UPDATE' then old.consented_at end;
 begin
-  if new.consented_at is distinct from v_old and not v_mine and not public.is_scheduler() then
+  if new.consented_at is distinct from v_old and not v_mine
+     and not (auth.uid() is null and session_user::text in ('postgres', 'supabase_admin')) then
     if new.consented_at is null then
       return new;
     end if;
@@ -1634,9 +1640,10 @@ declare
   v_addr text;
   v_wa   jsonb;
   v_err  text;
+  v_try  integer;
 begin
   select x.id, x.kind_id, x.channel_id, x.user_id, x.partner_id, x.rule_id, x.subject, x.body, x.sandbox, x.class,
-         x.provider_message_id
+         x.requeued_at
     into l from public.notification_log x where x.id = p_log;
   if not found then
     raise exception 'There is no message %.', p_log;
@@ -1649,6 +1656,12 @@ begin
   if v_addr is null then
     v_err := 'The address is no longer on file';
   end if;
+  /* The send this payload is for. An attempt lost to a lapsed lease did not
+     report back, so the next send reuses its key: a provider that honours
+     idempotency keys (Twilio) then refuses the duplicate. */
+  select count(*) + 1 into v_try from public.notification_attempts a
+   where a.log_id = l.id and coalesce(a.provider_code, '') <> 'lease_lapsed'
+     and a.at > coalesce(l.requeued_at, '-infinity'::timestamptz);
   if l.kind_id = 'whatsapp' then
     select tt.wa_template, tt.wa_language, tt.wa_params, tt.body into v_wat, v_wal, v_wap, v_wab
       from public.notify_template_of(l.id, l.rule_id, 'whatsapp') tt;
@@ -1666,7 +1679,7 @@ begin
     end if;
   end if;
   return jsonb_strip_nulls(jsonb_build_object(
-    'log_id', l.id, 'idempotency_key', l.id, 'kind', l.kind_id, 'class', l.class,
+    'log_id', l.id, 'idempotency_key', l.id || ':' || v_try, 'attempt', v_try, 'kind', l.kind_id, 'class', l.class,
     'channel_id', l.channel_id, 'adapter', g.adapter, 'endpoint', g.endpoint, 'port', g.port,
     'auth_user', g.auth_user, 'sender', coalesce(g.sender_ref, g.sender), 'timeout_ms', g.timeout_ms,
     'address', v_addr,
@@ -1674,7 +1687,7 @@ begin
        there is something to read, never what (defence in depth). */
     'subject', case when l.kind_id = 'push' then 'Aventa' else l.subject end,
     'body', case when l.kind_id = 'push' then 'You have an update in Aventa. Open the app to read it.' else l.body end,
-    'whatsapp', v_wa, 'provider_message_id', l.provider_message_id,
+    'whatsapp', v_wa,
     'sandbox', l.sandbox, 'error', v_err));
 end pl $$;
 
@@ -2469,7 +2482,10 @@ begin
   update public.notification_log x
      set state = 'queued', attempts = 0, next_attempt_at = now(), lease_until = null, failed_at = null,
          expires_at = now() + case when l.class = 'marketing' then interval '12 hours' else interval '24 hours' end,
-         requeued_at = now(), detail = 'Re-queued by ' || public.requirement_actor()
+         requeued_at = now(), detail = 'Re-queued by ' || public.requirement_actor(),
+         /* A fresh send: the old provider id belongs to the failed one. */
+         provider_message_id = null, provider_status = null, dispatched_at = null,
+         delivered_at = null, read_at = null, last_http_status = null, last_error = null
    where x.id = p_log;
   perform public.notify_audit('Message re-queued', p_log, 'failed', 'queued');
   return 'queued';
@@ -3329,6 +3345,15 @@ begin
     end if;
     update public.channel_integration ci set status = 'configured' where ci.channel_id = 'ch-zz37-a';
 
+    /* N1: a message the carrier failed after `sent` is resent by Retry now,
+       with no provider id left over from the failed send. */
+    v_s := pg_temp.zz37_log('NL-ZZ37-R', 'NR-ZZ37-X', 'email', v_u77, false);
+    v_s := public.notify_sandbox_run('NL-ZZ37-R');
+    v_s := public.notify_ingest_receipt_core('ch-sbx-email', '{"event_id":"zz37-r1","provider_message_id":"sbx-NL-ZZ37-R","status":"failed"}');
+    if v_s <> 'applied' or (select x.state from public.notification_log x where x.id = 'NL-ZZ37-R') <> 'failed' then
+      raise exception 'a carrier failure after sent was %, not applied', v_s;
+    end if;
+
     /* 9, 10. As an operator whose role does not see personal information. */
     v_op := gen_random_uuid();
     insert into public.operator_roles (id, name, description, is_builtin, assigned_count, audit_categories, capabilities, sort_order)
@@ -3356,6 +3381,15 @@ begin
     exception when sqlstate '42501' then
       null;
     end;
+    v_s := public.retry_notification('NL-ZZ37-R');
+    select x.state, x.provider_message_id, x.dispatched_at, x.attempts into v_r from public.notification_log x where x.id = 'NL-ZZ37-R';
+    if v_r.state <> 'queued' or v_r.provider_message_id is not null or v_r.dispatched_at is not null or v_r.attempts <> 0 then
+      raise exception 'Retry now kept the failed send''s provider id, so it would not resend: %', row_to_json(v_r);
+    end if;
+    v_res := public.notify_payload_core('NL-ZZ37-R');
+    if v_res ->> 'idempotency_key' <> 'NL-ZZ37-R:1' or v_res ? 'provider_message_id' then
+      raise exception 'the retried payload carries %, not a fresh key and no old provider id', v_res ->> 'idempotency_key';
+    end if;
     begin
       update public.channel_integration ci set status = 'verified' where ci.channel_id = 'ch-zz37-a';
       raise exception 'an operator verified a gateway by a direct update';

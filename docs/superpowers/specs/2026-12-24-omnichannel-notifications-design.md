@@ -465,6 +465,7 @@ Every screen uses PageHeader, KpiRow/KpiCard, Tabs, Table/Td kinds, StatusBadge/
 - **Consent.** Marketing needs explicit, dated opt-in. STOP stops every non-mandatory message on that kind. A mandatory message is moved, never silenced. Quiet hours are per market and hold service and marketing (and all voice), not transactional.
 - **Fallback is between kinds; failover is between gateways.** RCS, Viber, WhatsApp and voice fall back to SMS, Telegram to email and push to in-app, at most two hops, never duplicating a kind already sent.
 - **USSD is inbound only.** It is a session menu with a 180-second state machine, not an outbound kind.
+- **Test sends are capped per operator, not per gateway** (controller decision, 2026-12-29, fix round 2): 10 an hour for each operator, counted under a lock on their own profile row, and only to the listed operator and demo recipients. The operator is the abuse unit; a per-gateway cap let one operator send 10 through every gateway.
 - **Inbound opens or appends to tickets** through the unchanged `guard_ticket`, so spec 24's clocks apply as they are. Unknown or ambiguous senders go to triage. A message from a number on file is not authentication.
 - **No live provider is seeded for the new kinds.**
 

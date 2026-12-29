@@ -100,6 +100,20 @@ describe('notifications are delivered, as a migration', () => {
     expect(fnIn(sql, 'notify_mark_sent_core')).toContain('p_error := public.notify_scrub(p_error);')
   })
 
+  it('resends on Retry now, keys each send, and lets a signed-in caller see the guards own refusal (fix round 2)', () => {
+    const retry = fnIn(sql, 'retry_notification')!
+    expect(retry).toContain('provider_message_id = null, provider_status = null, dispatched_at = null')
+    const payload = fnIn(sql, 'notify_payload_core')!
+    expect(payload).toContain("'idempotency_key', l.id || ':' || v_try")
+    expect(payload).not.toContain("'provider_message_id'")
+    for (const g of ['guard_channel_verified', 'guard_preference_consent']) {
+      const body = fnIn(sql, g)!
+      expect(body).not.toContain('is_scheduler()')
+      expect(body).toContain("session_user::text in ('postgres', 'supabase_admin')")
+    }
+    expect(fnIn(sql, 'test_channel')).toContain("ch.adapter in ('route_mobile', 'meta_whatsapp') and not public.notify_endpoint_ok")
+  })
+
   it('routes in a BEFORE INSERT trigger that sorts before the pricing trigger and never raises', () => {
     expect(sql).toMatch(/create trigger notification_route\s+before insert on public\.notification_log/)
     expect('notification_route' < 'z_price_notification').toBe(true)

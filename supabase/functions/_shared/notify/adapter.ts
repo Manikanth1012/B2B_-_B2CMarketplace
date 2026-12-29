@@ -25,8 +25,10 @@ export interface Payload {
   subject?: string
   body?: string
   whatsapp?: { template: string; language: string; params: string[] }
-  /** Set when an earlier attempt was accepted: the dispatcher records it rather than sending again. */
-  provider_message_id?: string
+  /** Which send this is, after the retry. The idempotency key is `<log id>:<attempt>`, and a send lost to a lapsed
+      lease reuses its key. Twilio honours it (I-Twilio-Idempotency-Token); Route Mobile, SES, SendGrid, FCM and
+      Meta have no idempotency key, so a send they accepted but whose answer was lost can arrive twice. */
+  attempt?: number
   sandbox?: boolean
   /** Set when the payload cannot be sent (no address, no approved template). */
   error?: string

@@ -139,8 +139,9 @@ The demo delivers in sandbox mode with none of this. For real delivery, after ap
    Endpoints must be https on the provider's own host (`api.twilio.com`, `graph.facebook.com`,
    `api.sendgrid.com`, `email.<region>.amazonaws.com`, `*.rmlconnect.net` or `*.routemobile.com`); changing
    the endpoint, account or authentication drops verification until the next passing test.
-5. Point each gateway at its https API (Route Mobile needs its HTTP API URL, not the SMPP host; SES's
-   endpoint is `https://email.<region>.amazonaws.com`) and set the account field (Twilio Account SID, Meta phone number id,
+5. Point each gateway at its https API. Route Mobile and Meta send to the saved endpoint, so it must be on
+   their own host (Route Mobile's HTTP API URL, not the SMPP host); Twilio, SendGrid and FCM always call their
+   fixed hosts, and SES calls `email.<region>.amazonaws.com` for the region its endpoint names and set the account field (Twilio Account SID, Meta phone number id,
    Route Mobile username).
 6. Register `https://<project>.supabase.co/functions/v1/notify-webhook/<gateway>/receipt` with each
    provider (Route Mobile with `?t=<token>`; SES through an SNS HTTPS subscription).
