@@ -1611,16 +1611,17 @@ begin
     drop function public.zz999_spec38_default_acl_probe();
 
     /* ---- 5. the signed-out app still reads what it read: every relation anon
-            may select, selected as anon, one row; a function refused now that
-            was not refused before the sweep is this part's fault ---- */
+            may select, selected as anon, one row; a function refusal that was not
+            there before the sweep (same relation, same message) is this
+            part's fault ---- */
     select coalesce(array_agg(d.rel || ' (' || d.msg || ')' order by d.rel)
                       filter (where d.kind = 'function'
                                 and not exists (select 1 from s38_denied_before b
-                                                 where b.rel = d.rel and b.kind = 'function')), '{}'),
+                                                 where b.rel = d.rel and b.msg = d.msg)), '{}'),
            coalesce(array_agg(d.rel || ' (' || d.msg || ')' order by d.rel)
                       filter (where d.kind <> 'function'
                                  or exists (select 1 from s38_denied_before b
-                                             where b.rel = d.rel and b.kind = 'function')), '{}')
+                                             where b.rel = d.rel and b.msg = d.msg)), '{}')
       into v_broken, v_other
       from pg_temp.s38_anon_denials() d;
     if array_length(v_broken, 1) > 0 then

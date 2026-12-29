@@ -47,7 +47,50 @@ function undo(body: string, added: string[], replaced: [string, string][] = []):
   return t.replace(/\s+/g, ' ').trim()
 }
 
-const SCHED_FULL = `  if not public.is_scheduler() then
+/** Split at commas outside parentheses. */
+function topLevel(list: string): string[] {
+  const out: string[] = []
+  let depth = 0, cur = ''
+  for (const ch of list) {
+    if (ch === '(') depth++
+    else if (ch === ')') depth--
+    if (ch === ',' && depth === 0) { out.push(cur); cur = '' } else cur += ch
+  }
+  if (cur.trim()) out.push(cur)
+  return out
+}
+const SYNONYMS: Record<string, string> = { int: 'integer', int4: 'integer', int8: 'bigint', bool: 'boolean', varchar: 'charactervarying', timestamptz: 'timestamptz' }
+/** The identity argument types of a parameter list (named=true) or of a grant's type list (named=false). */
+function argTypes(list: string, named: boolean): string[] {
+  return topLevel(list).map(p => p.trim()).filter(Boolean).flatMap(p => {
+    let t = p.replace(/\s+default\s+[\s\S]*$/, '').replace(/\s*=\s*[\s\S]*$/, '').trim()
+    let mode = 'in'
+    const m = /^(in|out|inout|variadic)\s+/.exec(t)
+    if (m) { mode = m[1]; t = t.slice(m[0].length) }
+    if (mode === 'out') return []
+    if (named) t = t.replace(/^[a-z_][a-z0-9_]*\s+/, '')
+    const norm = t.replace(/public\./g, '').replace(/\s+/g, '')
+    return [SYNONYMS[norm] ?? norm]
+  })
+}
+/** Every function a (stripped) migration creates in public, with its identity argument types. */
+function createdFunctions(text: string): { name: string; args: string[] }[] {
+  const out: { name: string; args: string[] }[] = []
+  /* pg_temp helpers, and the zz999_ probe the self-check creates and drops inside its rolled-back block, are not kept. */
+  for (const m of text.matchAll(/create (?:or replace )?function (?!pg_temp\.)(?:public\.)?([a-z0-9_]+)\s*\(/g)) {
+    if (m[1].startsWith('zz999_')) continue
+    let depth = 1, i = m.index! + m[0].length
+    const start = i
+    for (; i < text.length && depth > 0; i++) {
+      if (text[i] === '(') depth++
+      else if (text[i] === ')') depth--
+    }
+    out.push({ name: m[1], args: argTypes(text.slice(start, i - 1), true) })
+  }
+  return out
+}
+
+const SCHED_FULL =`  if not public.is_scheduler() then
     perform public.require_capability('integrations', 'full');
   end if;`
 const SCHED_READ = SCHED_FULL.replace("'full'", "'read'")
@@ -192,7 +235,9 @@ describe('signed out runs nothing it should not, as a migration', () => {
     expect(probe).toContain("when sqlerrm like 'permission denied for function%' then 'function'")
     const last = sql.slice(sql.lastIndexOf('<<chk>>'))
     expect(last).toContain('from pg_temp.s38_anon_denials() d;')
-    expect(last).toContain("and not exists (select 1 from s38_denied_before b\n                                                 where b.rel = d.rel and b.kind = 'function')")
+    /* Old and new refusals are matched by relation and message (N3). */
+    expect(last).toContain("and not exists (select 1 from s38_denied_before b\n                                                 where b.rel = d.rel and b.msg = d.msg)")
+    expect(last).not.toContain('b.kind')
     expect(last).toContain('the sweep took a grant from authenticated or the service role')
     expect(sql).toContain('drop function if exists pg_temp.s38_anon_denials();')
   })
@@ -206,21 +251,33 @@ describe('signed out runs nothing it should not, as a migration', () => {
     expect(last).toContain("v_res := public.receive_units(v_prod, 'zz999', 1);")
   })
 
-  it('every function a migration from 20261229100000 on creates is granted or revoked in that migration (I4)', () => {
+  it('every function a migration from 20261229100000 on creates is granted to a client role by its own signature, or marked internal (I4)', () => {
     const later = readdirSync(dir).filter(f => f.endsWith('.sql') && f >= FILE).sort()
     expect(later).toContain(FILE)
     for (const f of later) {
+      const rawText = read(f).toLowerCase()
       const text = strip(read(f))
-      /* The self-check's default-privilege probe is created and dropped inside the rolled-back block. */
-      const names = [...text.matchAll(/create (?:or replace )?function (?!pg_temp\.)(?:public\.)?([a-z0-9_]+)\s*\(/g)]
-        .map(m => m[1]).filter(n => !n.startsWith('zz999_'))
-      expect(names.length, f).toBeGreaterThan(0)
-      for (const n of new Set(names)) {
-        const granted = new RegExp(`grant execute on function (public\\.)?${n}\\(`).test(text)
-        const revoked = new RegExp(`revoke (all|execute) on function (public\\.)?${n}\\([^;]*from public`).test(text)
-        expect(granted || revoked, `${f}: ${n} is neither granted nor revoked from public`).toBe(true)
+      const created = createdFunctions(text)
+      /* This migration creates functions; a later one may create none. */
+      if (f === FILE) expect(created.length, f).toBeGreaterThan(14)
+      const grants = [...text.matchAll(/grant execute on function (?:public\.)?([a-z0-9_]+)\s*\(([^)]*)\)\s+to\s+([^;]+);/g)]
+        .filter(m => /\b(authenticated|anon|service_role)\b/.test(m[3]))
+        .map(m => `${m[1]}(${argTypes(m[2], false).join(',')})`)
+      for (const fn of created) {
+        const sig = `${fn.name}(${fn.args.join(',')})`
+        const granted = grants.includes(sig)
+        /* Or a revoke of that function with the marker on its line. */
+        const internal = new RegExp(`revoke [^;\\n]*on function (public\\.)?${fn.name}\\([^\\n]*-- internal: no client role`).test(rawText)
+        expect(granted || internal, `${f}: ${sig} has no grant to a client role and no "-- internal: no client role" marker`).toBe(true)
       }
     }
+  })
+
+  it('the I4 rule matches grants by the argument list, not only the name', () => {
+    const fns = createdFunctions(strip(`create or replace function public.f(p_a text, p_b integer default 1, out o_c numeric)
+returns numeric language sql as $$ select 1 $$;`))
+    expect(fns).toEqual([{ name: 'f', args: ['text', 'integer'] }])
+    expect(argTypes('text, int', false)).toEqual(['text', 'integer'])
   })
 
   it('sweeps every definer function off the allow-list, keeping what other roles could run', () => {

@@ -89,7 +89,7 @@ Supabase SQL editor in timestamp order. Each runs in one transaction and checks 
 at the end, so a failure leaves nothing half-applied. Each has a structural test
 (`*.migration.test.ts`) that runs without a database.
 
-Since `20261229100000` (spec 38 part 1) a new function is executable by nobody until its migration says so: grant it to `authenticated` (and to `service_role` for Edge Functions) explicitly. A SECURITY DEFINER function in `public` that a signed-out visitor must run needs a row in `public.anon_callable` with its reason (and `20261229100000` re-applied, which is idempotent, or the grant made by its own migration with that row); never an unexplained grant to `anon`.
+Since `20261229100000` (spec 38 part 1) a new function is executable by nobody until its migration says so: grant it to `authenticated` (and to `service_role` for Edge Functions) explicitly, by its own signature, or put `-- internal: no client role` on the line that revokes it (`signedOut.migration.test.ts` checks every migration from `20261229100000` on). A SECURITY DEFINER function in `public` that a signed-out visitor must run needs a row in `public.anon_callable` with its reason (and `20261229100000` re-applied, which is idempotent, or the grant made by its own migration with that row); never an unexplained grant to `anon`.
 
 Since `20261112600000` the database looks after itself every night. pg_cron runs
 `public.run_nightly()` at 00:30 UTC, with fifteen jobs (since `20261221100000`, which adds `protection` after `risk`; `20261220200000` added `financing` before `settlements`, `20261219100000` `usage`, `20261214300000` `tax-rules`), each
