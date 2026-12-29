@@ -4569,7 +4569,7 @@ end say $$;
    seller and kind unless a line says `"part": false`. Nobody is signed in,
    so the order guards let a fixture through; rolled back with the rest. */
 create or replace function pg_temp.s35_order(
-  p_ref text, p_market text, p_currency text, p_user uuid, p_account text, p_lines jsonb)
+  p_ref text, p_market text, p_currency text, p_user uuid, p_account text, p_lines jsonb, p_status text default 'placed')
 returns uuid language plpgsql set search_path = public as $$
 <<mk>>
 declare
@@ -4587,7 +4587,7 @@ begin
     (id, order_ref, status, total, subtotal, tax, discount, payment_method, created_at, placed_date,
      seller, vertical, failed, stage, user_id, account_id, currency, market, tax_rate)
   values
-    (v_id, p_ref, 'placed', v_tot, v_tot, 0, 0, 'card', now(), to_char(current_date, 'DD Mon YYYY'),
+    (v_id, p_ref, p_status, v_tot, v_tot, 0, 0, 'card', now(), to_char(current_date, 'DD Mon YYYY'),
      null, 'device', false, 0, p_user, p_account, p_currency, p_market, 0);
   for v_l in select x.value from jsonb_array_elements(p_lines) as x(value) loop
     select p.id, p.name, coalesce(p.seller, 'Aventa Telecom') as seller, p.partner_id, p.fulfil
@@ -4640,9 +4640,15 @@ declare
   v_txt    text;
   v_res    jsonb;
   v_ok     boolean;
-  v_r      text := 'PTR-1009';
-  v_r2     text;
-  v_s      text;
+  v_r      text := 'PTR-ZZ35R';
+  v_r2     text := 'PTR-ZZ35Q';
+  v_s      text := 'PTR-ZZ35S';
+  v_tplp   text;
+  v_tplprod text;
+  v_tplacc text;
+  v_cat    text;
+  v_terms  jsonb;
+  v_eu     uuid;
   v_sp     record;
   v_rp     text;
   v_fp     record;
@@ -4747,7 +4753,11 @@ begin
      or not exists (select 1 from pg_trigger t where t.tgname = 'zzz_reseller_clawback')
      or not exists (select 1 from pg_trigger t where t.tgname = 'zzz_reseller_on_invoice_line')
      or not exists (select 1 from pg_trigger t where t.tgname = 'z_guard_take_plan_kind')
-     or not exists (select 1 from pg_trigger t where t.tgname = 'z_guard_payout_plan_kind') then
+     or not exists (select 1 from pg_trigger t where t.tgname = 'z_guard_payout_plan_kind')
+     or not exists (select 1 from pg_trigger t where t.tgname = 'a_guard_reseller_attribution' and t.tgrelid = 'public.orders'::regclass)
+     or not exists (select 1 from pg_trigger t where t.tgname = 'a_guard_reseller_attribution' and t.tgrelid = 'public.enterprise_subscriptions'::regclass)
+     or not exists (select 1 from pg_trigger t where t.tgname = 'zzz_reseller_reclamp')
+     or not exists (select 1 from pg_trigger t where t.tgname = 'zzz_reseller_invoice_paid') then
     raise exception 'a spec 35 trigger is missing';
   end if;
   if 'zzz_reseller_on_delivery' collate "C" <= 'zz_settle_delivered_part' collate "C" then
@@ -4823,48 +4833,32 @@ begin
     raise exception '% new functions read a tagged column or table', v_n;
   end if;
 
-  /* ---- the cases, on ZZ fixtures, rolled back ---- */
+  /* ---- the cases, on the self-check's own ZZ fixtures, rolled back ----
+     Review C1: two ZZ resellers, a ZZ seller, ZZ listings, a ZZ business, ZZ
+     people. What live data shapes (a template row to copy, a market with a
+     USD rate) is said and skipped; a failure of this migration's own objects
+     raises. */
   begin
-    if not exists (select 1 from public.partner_roles r where r.partner_id = v_r and r.role = 'reseller' and r.state = 'active')
-       or not exists (select 1 from public.partner_settlement_terms t where t.partner_id = v_r) then
-      raise notice 'SPEC 35 SELF-CHECK: Beacon Reseller Co is not an active reseller with settlement terms here, so the behaviour checks were skipped.';
-      raise exception using errcode = 'ZZ999', message = 'nothing to check';
-    end if;
-    select p.partner_id into v_s
-      from public.products p join public.partners pr on pr.id = p.partner_id
-     where pr.status = 'live' and p.fulfil = 'shipped' and coalesce(p.fulfilment_route, 'seller') <> 'telco-com'
-       and p.partner_id <> v_r
-       and exists (select 1 from public.partner_settlement_terms t where t.partner_id = p.partner_id)
-       and public.commission_rate_on(public.commission_plan_on(p.partner_id, p.category_id, current_date), 0) > 0
-       and not exists (select 1 from public.settlement_lines l where l.held_for = p.partner_id)
-     order by p.partner_id limit 1;
-    if v_s is null then
-      raise notice 'SPEC 35 SELF-CHECK: no live seller with terms, a commission plan above 0 and no holds, so the behaviour checks were skipped.';
-      raise exception using errcode = 'ZZ999', message = 'nothing to check';
-    end if;
-    select p.id, p.category_id into v_sp from public.products p
-     where p.partner_id = v_s and p.fulfil = 'shipped' and coalesce(p.fulfilment_route, 'seller') <> 'telco-com'
-       and public.commission_rate_on(public.commission_plan_on(v_s, p.category_id, current_date), 0) > 0
-     order by p.id limit 1;
-    select p.id, p.category_id, p.fulfil into v_fp from public.products p
-     where p.partner_id is null and coalesce(p.fulfilment_route, 'seller') <> 'telco-com'
-     order by (p.fulfil = 'shipped') desc, p.id limit 1;
-    select p.id into v_rp from public.products p
-     where p.partner_id = v_r and p.fulfil = 'shipped' and coalesce(p.fulfilment_route, 'seller') <> 'telco-com'
-       and public.commission_rate_on(public.commission_plan_on(v_r, p.category_id, current_date), 0) is not null
-     order by p.id limit 1;
-    select pt.id into v_r2 from public.partners pt
-     where pt.status = 'live' and pt.id not in (v_r, v_s)
-       and exists (select 1 from public.partner_settlement_terms t where t.partner_id = pt.id)
-       and not exists (select 1 from public.partner_roles r where r.partner_id = pt.id)
-     order by pt.id limit 1;
     select m.code, m.currency into v_mkt, v_cur from public.markets m
-     where m.currency = 'USD'
-        or exists (select 1 from public.fx_rates f where f.base = 'USD' and f.quote = m.currency and f.as_of <= current_date)
+     where (m.currency = 'USD'
+            or exists (select 1 from public.fx_rates f where f.base = 'USD' and f.quote = m.currency and f.as_of <= current_date))
+       and (to_regclass('public.order_protection_terms') is null
+            or not exists (select 1 from public.order_protection_terms t
+                            where t.market = m.code and t.enabled and (t.shipped_days > 0 or t.activated_days > 0)))
      order by m.is_default desc, m.code limit 1;
-    if v_mkt is null then
-      raise notice 'SPEC 35 SELF-CHECK: no market with a USD rate, so the behaviour checks were skipped.';
-      raise exception using errcode = 'ZZ999', message = 'nothing to check';
+    select p.id into v_tplp from public.partners p
+     where exists (select 1 from public.partner_settlement_terms t where t.partner_id = p.id)
+     order by p.id limit 1;
+    select p.id into v_tplprod from public.products p
+     where p.fulfil = 'shipped' and coalesce(p.fulfilment_route, 'seller') <> 'telco-com' order by p.id limit 1;
+    select c.id into v_cat from public.categories c order by c.sort_order nulls last, c.id limit 1;
+    select ea.id into v_tplacc from public.enterprise_accounts ea join public.markets mk on mk.code = ea.market
+     where mk.currency = 'USD'
+        or exists (select 1 from public.fx_rates f where f.base = 'USD' and f.quote = mk.currency and f.as_of <= current_date)
+     order by ea.id limit 1;
+    if v_mkt is null or v_tplp is null or v_tplprod is null or v_cat is null then
+      raise notice 'SPEC 35 SELF-CHECK: no market with a USD rate and protection off, or no partner, listing or category to copy, so the behaviour checks were skipped.';
+      raise exception using errcode = 'ZZ999', message = 'nothing to copy';
     end if;
     v_fx := 1;
     if v_cur <> 'USD' then
@@ -4872,26 +4866,83 @@ begin
        where f.base = 'USD' and f.quote = v_cur and f.as_of <= current_date order by f.as_of desc limit 1;
     end if;
     v_price := round(100 * v_fx, 2);
-    select pr.id into v_u from public.profiles pr where pr.persona = 'consumer' order by pr.id limit 1;
-    select pr.id into v_u2 from public.profiles pr where pr.persona = 'consumer' and pr.id <> v_u order by pr.id limit 1;
-    select pr.id into v_op from public.profiles pr where pr.persona = 'operator' order by pr.id limit 1;
-    select pr.id into v_rprof from public.profiles pr where pr.persona = 'partner' and pr.partner_id = v_r order by pr.id limit 1;
-    select pr.id into v_r2prof from public.profiles pr where pr.persona = 'partner' and pr.partner_id = v_r2 order by pr.id limit 1;
-    select ea.id into v_acc from public.enterprise_accounts ea join public.markets mk on mk.code = ea.market
-     where mk.currency = 'USD'
-        or exists (select 1 from public.fx_rates f where f.base = 'USD' and f.quote = mk.currency and f.as_of <= current_date)
-     order by ea.id limit 1;
-    if v_u is null or v_u2 is null or v_op is null then
-      raise notice 'SPEC 35 SELF-CHECK: fewer than two shoppers or no operator profile, so the behaviour checks were skipped.';
-      raise exception using errcode = 'ZZ999', message = 'nothing to check';
-    end if;
-    /* Fixtures that make dates work: Beacon's all-categories plan from long
-       ago, and no buyer protection in the market until case 19. */
-    update public.reseller_category_plans q set effective_from = current_date - 400
-     where q.reseller_id = v_r and q.category_id is null and q.state = 'accepted';
-    if to_regclass('public.order_protection_terms') is not null then
-      update public.order_protection_terms t set enabled = false where t.market = v_mkt;
-    end if;
+    select to_jsonb(t) into v_terms from public.partner_settlement_terms t where t.partner_id = v_tplp;
+
+    /* Copies of live rows: what live data allows, said and skipped. */
+    <<setup>>
+    begin
+      insert into public.commission_plans
+        (id, name, category_id, model, base_rate, tiers, fees, cycle, hold, sort_order, payment_fee_pct, payment_fee_flat, kind, recurring_months)
+      values ('CP-ZZ35-TAKE', 'ZZ35 take', null, 'Commission on sale', 20, '[{"from": 0, "rate": 20}]'::jsonb, 'None',
+              'Monthly', 'None', 99351, 0, 0, 'take', null),
+             ('CP-ZZ35-ALL', 'ZZ35 payout', null, 'Reseller commission', 4, '[{"from": 0, "rate": 4}]'::jsonb, 'None',
+              'With your settlement', 'Refunds within 180 days are clawed back', 99352, 0, 0, 'payout', 12);
+      insert into public.partners
+      select (jsonb_populate_record(null::public.partners,
+                to_jsonb(p) || jsonb_build_object('id', x.id, 'name', x.name, 'status', 'live', 'type', x.kind,
+                                                  'email', lower(x.id) || '@selfcheck.invalid', 'contact', 'ZZ Contact Person',
+                                                  'plan_id', x.plan))).*
+        from public.partners p
+       cross join (values ('PTR-ZZ35R', 'ZZ35 Reseller', 'Reseller', null::text),
+                          ('PTR-ZZ35Q', 'ZZ35 Second reseller', 'Reseller', null::text),
+                          ('PTR-ZZ35S', 'ZZ35 Seller', 'Device maker', 'CP-ZZ35-TAKE')) as x(id, name, kind, plan)
+       where p.id = v_tplp;
+      insert into public.partner_settlement_terms
+      select (jsonb_populate_record(null::public.partner_settlement_terms, v_terms || jsonb_build_object('partner_id', x.id))).*
+        from (values ('PTR-ZZ35R'), ('PTR-ZZ35Q'), ('PTR-ZZ35S')) as x(id);
+      insert into public.products
+      select (jsonb_populate_record(null::public.products,
+                to_jsonb(p) || jsonb_build_object('id', x.id, 'name', x.name, 'partner_id', x.partner, 'seller', x.seller,
+                                                  'category_id', v_cat, 'status', 'retired', 'retired_on', current_date,
+                                                  'retired_reason', 'Spec 35 self-check', 'price_includes_tax', true,
+                                                  'fulfil', 'shipped', 'fulfilment_route', null))).*
+        from public.products p
+       cross join (values ('ZZ35-SP', 'ZZ35 sensor', 'PTR-ZZ35S', 'ZZ35 Seller'),
+                          ('ZZ35-RP', 'ZZ35 reseller pack', 'PTR-ZZ35R', 'ZZ35 Reseller'),
+                          ('ZZ35-FP', 'ZZ35 marketplace router', null::text, 'Aventa Telecom')) as x(id, name, partner, seller)
+       where p.id = v_tplprod;
+      if v_tplacc is not null then
+        insert into public.enterprise_accounts
+        select (jsonb_populate_record(null::public.enterprise_accounts,
+                  to_jsonb(a) || jsonb_build_object('id', 'ENT-ZZ35A', 'company', 'ZZ35 Business'))).*
+          from public.enterprise_accounts a where a.id = v_tplacc;
+        v_acc := 'ENT-ZZ35A';
+      end if;
+    exception when others then
+      raise notice 'SPEC 35 SELF-CHECK: a template partner, listing or account could not be copied on live data (% SQLSTATE %), so the behaviour checks were skipped.',
+        sqlerrm, sqlstate;
+      raise exception using errcode = 'ZZ999', message = 'setup fault';
+    end setup;
+
+    /* The self-check's own fixtures: a failure here is this migration's defect. */
+    v_u := gen_random_uuid(); v_u2 := gen_random_uuid(); v_op := gen_random_uuid();
+    v_rprof := gen_random_uuid(); v_r2prof := gen_random_uuid(); v_eu := gen_random_uuid();
+    insert into auth.users (instance_id, id, aud, role, email, encrypted_password,
+                            email_confirmed_at, created_at, updated_at, raw_app_meta_data, raw_user_meta_data,
+                            confirmation_token, recovery_token, email_change, email_change_token_new)
+    select '00000000-0000-0000-0000-000000000000', x.uid, 'authenticated', 'authenticated', x.mail, '',
+           now(), now(), now(), jsonb_build_object('persona', x.persona, 'provider', 'email', 'providers', array['email']),
+           '{}'::jsonb, '', '', '', ''
+      from (values (v_u, 'zz35-u@selfcheck.invalid', 'consumer'), (v_u2, 'zz35-u2@selfcheck.invalid', 'consumer'),
+                   (v_op, 'zz35-op@selfcheck.invalid', 'operator'), (v_rprof, 'zz35-r@selfcheck.invalid', 'partner'),
+                   (v_r2prof, 'zz35-q@selfcheck.invalid', 'partner'), (v_eu, 'zz35-eu@selfcheck.invalid', 'enterprise')) as x(uid, mail, persona);
+    insert into public.profiles (id, persona, partner_id, account_id)
+    values (v_u, 'consumer', null, null), (v_u2, 'consumer', null, null), (v_op, 'operator', null, null),
+           (v_rprof, 'partner', v_r, null), (v_r2prof, 'partner', v_r2, null), (v_eu, 'enterprise', null, v_acc)
+    on conflict (id) do update set persona = excluded.persona, partner_id = excluded.partner_id, account_id = excluded.account_id;
+    insert into public.partner_roles (id, partner_id, role, state, requirement_version_id, applied_at, applied_by, approved_at, approved_by)
+    values ('ROLE-PTR-ZZ35R-RESELLER', v_r, 'reseller', 'active', public.resolve_requirement_version('reseller', 'default'),
+            now(), 'Spec 35 self-check', now(), 'Spec 35 self-check');
+    insert into public.reseller_category_plans
+      (id, reseller_id, category_id, plan_id, state, proposed_by, proposed_at, accepted_by, accepted_at, accepted_on_behalf,
+       accept_note, effective_from)
+    values ('RCP-ZZ35-R-ALL', v_r, null, 'CP-ZZ35-ALL', 'accepted', 'Spec 35 self-check', now(), 'Spec 35 self-check', now(),
+            true, 'Self-check', current_date - 400);
+    insert into public.reseller_links (id, reseller_id, code, label, target, created_by)
+    values ('RL-ZZ35-R', v_r, 'ZZ35-R', 'Self-check', 'home', 'Spec 35 self-check');
+    select p.id, p.category_id into v_sp from public.products p where p.id = 'ZZ35-SP';
+    select p.id, p.category_id, p.fulfil into v_fp from public.products p where p.id = 'ZZ35-FP';
+    v_rp := 'ZZ35-RP';
 
     /* ---- 17. a direct order is stamped direct ---- */
     v_o := pg_temp.s35_order('ORD-ZZS35-00', v_mkt, v_cur, v_u2, null,
@@ -4901,22 +4952,16 @@ begin
       raise exception 'an order with no reseller was stamped %', to_jsonb(v_a);
     end if;
     update public.order_part pt set state = 'delivered', delivered_on = current_date where pt.order_id = v_o;
-    if exists (select 1 from public.settlement_line_faults f join public.order_part pt on f.id = 'part:' || pt.id
-                where pt.order_id = v_o and f.resolved_at is null) then
-      raise notice 'SPEC 35 SELF-CHECK: the seller''s line recorded a fault on live data, so the line checks were skipped.';
-      raise exception using errcode = 'ZZ999', message = 'writer fault';
-    end if;
     select l.* into v_l0 from public.settlement_lines l join public.order_items i on i.id = l.order_item_id
      where i.order_id = v_o;
-    if v_l0.id is null or v_l0.held_reason is not null then
-      raise notice 'SPEC 35 SELF-CHECK: the direct line is held on live data (%), so the line checks were skipped.', v_l0.held_reason;
-      raise exception using errcode = 'ZZ999', message = 'held';
+    if v_l0.id is null or v_l0.held_reason is not null or v_l0.commission <= 0 then
+      raise exception 'the ZZ seller''s direct line was not written payable with commission (%)', to_jsonb(v_l0);
     end if;
 
-    /* ---- 3, 4. a referral, its first order, the assignment ---- */
+    /* ---- 3, 4, I3. a referral; an unpaid order converts nothing; paid, it does ---- */
     perform set_config('request.jwt.claims', json_build_object('sub', v_u, 'role', 'authenticated')::text, true);
-    v_res := public.record_referral('BEACON-KE');
-    v_res := public.record_referral('beacon-ke');
+    v_res := public.record_referral('ZZ35-R');
+    v_res := public.record_referral('zz35-r');
     perform set_config('request.jwt.claims', null, true);
     select count(*) into v_n from public.reseller_referrals r
      where r.customer_kind = 'shopper' and r.customer_ref = v_u::text and r.reseller_id = v_r and r.state = 'open';
@@ -4925,30 +4970,43 @@ begin
     end if;
     v_trail := public.reseller_trailing_value(v_r, current_date);
     v_o := pg_temp.s35_order(v_ord1, v_mkt, v_cur, v_u, null,
-             jsonb_build_array(jsonb_build_object('product', v_sp.id, 'qty', 1, 'price', v_price)));
+             jsonb_build_array(jsonb_build_object('product', v_sp.id, 'qty', 1, 'price', v_price)), 'awaiting_payment');
     select o.channel, o.reseller_id, o.reseller_basis, o.reseller_link_id into v_a from public.orders o where o.id = v_o;
-    if v_a.channel <> 'reseller' or v_a.reseller_id <> v_r or v_a.reseller_basis <> 'link' or v_a.reseller_link_id <> 'RL-BEACON-KE' then
+    if v_a.channel <> 'reseller' or v_a.reseller_id <> v_r or v_a.reseller_basis <> 'link' or v_a.reseller_link_id <> 'RL-ZZ35-R' then
       raise exception 'a referred shopper''s order was stamped %', to_jsonb(v_a);
     end if;
+    if exists (select 1 from public.reseller_customers c where c.customer_ref = v_u::text)
+       or not exists (select 1 from public.reseller_referrals r where r.customer_ref = v_u::text and r.state = 'open') then
+      raise exception 'an unpaid order converted the referral';
+    end if;
+    update public.orders o set status = 'placed' where o.id = v_o;
     select c.* into v_c from public.reseller_customers c
      where c.customer_kind = 'shopper' and c.customer_ref = v_u::text and c.ended_reason is null;
     if v_c.reseller_id is distinct from v_r or v_c.basis <> 'link' or v_c.ends_on <> (current_date + interval '12 months')::date
        or not exists (select 1 from public.reseller_referrals r where r.customer_ref = v_u::text and r.state = 'converted'
                         and r.converted_order = v_ord1) then
-      raise exception 'the first order did not convert the referral into a 12-month assignment (%)', to_jsonb(v_c);
+      raise exception 'paying the first order did not convert the referral into a 12-month assignment (%)', to_jsonb(v_c);
     end if;
+
+    /* ---- C2. a client cannot rewrite who brought an order ---- */
+    perform set_config('request.jwt.claims', json_build_object('sub', v_u, 'role', 'authenticated')::text, true);
+    v_ok := false;
+    begin
+      update public.orders o set channel = 'direct', reseller_id = null, reseller_basis = null, reseller_link_id = null
+       where o.id = v_o;
+    exception when insufficient_privilege then v_ok := true;
+    end;
+    perform set_config('request.jwt.claims', null, true);
+    if not v_ok then raise exception 'a shopper changed the reseller on an order'; end if;
 
     /* ---- 2, 5, 6, 7. delivered: the seller's line unchanged, the reseller's line ---- */
     select i.id, i.part_id into v_item, v_part from public.order_items i where i.order_id = v_o;
     update public.order_part pt set state = 'delivered', delivered_on = current_date where pt.id = v_part;
     select l.* into v_l from public.settlement_lines l where l.order_item_id = v_item;
     if v_l.gross <> v_l0.gross or v_l.tax <> v_l0.tax or v_l.held_reason is not null
-       or (v_l.commission_rate = v_l0.commission_rate
-           and (v_l.commission <> v_l0.commission or v_l.fees <> v_l0.fees or v_l.net <> v_l0.net)) then
+       or v_l.commission_rate <> v_l0.commission_rate or v_l.commission <> v_l0.commission
+       or v_l.fees <> v_l0.fees or v_l.net <> v_l0.net then
       raise exception 'the seller''s line with a reseller (%) differs from the same sale without one (%)', to_jsonb(v_l), to_jsonb(v_l0);
-    end if;
-    if v_l.commission_rate <> v_l0.commission_rate then
-      raise notice 'SPEC 35 SELF-CHECK: the seller moved up its own ladder between the two ZZ lines (live volume), so only gross and tax were compared.';
     end if;
     if exists (select 1 from public.settlement_line_faults f where f.id = 'reseller:line:' || v_l.id and f.resolved_at is null) then
       raise exception 'writing the reseller line faulted: %', (select f.fault from public.settlement_line_faults f where f.id = 'reseller:line:' || v_l.id);
@@ -4960,8 +5018,8 @@ begin
     v_plan := public.reseller_plan_on(v_r, v_sp.category_id, current_date);
     v_rate := public.commission_rate_on(v_plan, v_trail);
     v_num := round((v_l.gross - v_l.tax) * v_rate / 100, 2);
-    if v_rc.line_id is distinct from 'SL-RC-' || replace(v_item::text, '-', '') or v_rc.lpartner <> v_r
-       or v_rc.sale_value <> v_l.gross - v_l.tax or v_rc.rate <> v_rate or v_rc.plan_id is distinct from v_plan
+    if v_plan is distinct from 'CP-ZZ35-ALL' or v_rc.line_id is distinct from 'SL-RC-' || replace(v_item::text, '-', '')
+       or v_rc.lpartner <> v_r or v_rc.sale_value <> v_l.gross - v_l.tax or v_rc.rate <> v_rate
        or v_rc.amount <> least(v_num, v_l.commission) or v_rc.capped <> (v_num > v_l.commission)
        or v_rc.lcomm <> 0 or v_rc.lfees <> 0 or v_rc.lnet <> v_rc.amount or v_rc.earned_on_line <> v_l.id then
       raise exception 'the reseller line is % against sale value %, rate %, amount %, cap %',
@@ -4979,26 +5037,22 @@ begin
     if v_n <> 1 or v_m <> 0 then
       raise exception 'the reseller line posted % Dr 5040 Cr 2010 entries and % others', v_n, v_m;
     end if;
-    /* the seller's line posted as ever, nothing to 5040 */
     if exists (select 1 from public.gl_postings g where g.settlement_line_id = v_l.id and ('5040' in (g.dr, g.cr))) then
       raise exception 'the seller''s line touched 5040';
     end if;
 
-    /* ---- 12. seller volume: Beacon's seller volume does not count its commission ---- */
-    select coalesce(sum(l.gross), 0) into v_num from public.settlement_lines l
-     where l.partner_id = v_r and l.source is distinct from 'reseller_commission'
-       and l.occurred_on > (current_date - interval '12 months')::date and l.occurred_on <= current_date;
-    select coalesce(sum(l.gross), 0) into v_num2 from public.settlement_lines l
-     where l.partner_id = v_r and l.occurred_on > (current_date - interval '12 months')::date and l.occurred_on <= current_date;
-    if v_num2 - v_num < v_rc.amount then
-      raise exception 'the reseller line is not among Beacon''s lines to be left out';
-    end if;
+    /* ---- 12. seller volume leaves the reseller's commission out ---- */
     v_n := public.apply_category_plan_rates(v_r, current_date - 31, current_date);
     if (select l.commission from public.settlement_lines l where l.id = v_rc.line_id) <> 0 then
-      raise exception 'repricing Beacon''s period charged commission on its reseller line';
+      raise exception 'repricing the reseller''s period charged commission on its reseller line';
+    end if;
+    select coalesce(sum(l.gross), 0) into v_num from public.settlement_lines l
+     where l.partner_id = v_r and l.source is distinct from 'reseller_commission';
+    if v_num <> 0 then
+      raise exception 'the ZZ reseller has seller volume % before selling anything', v_num;
     end if;
 
-    /* ---- 4. a later order moves the assignment on ---- */
+    /* ---- 4. a later paid order moves the assignment on ---- */
     update public.reseller_customers c set ends_on = current_date + 30 where c.id = v_c.id;
     v_o := pg_temp.s35_order('ORD-ZZS35-02', v_mkt, v_cur, v_u, null,
              jsonb_build_array(jsonb_build_object('product', v_sp.id, 'qty', 1, 'price', v_price)));
@@ -5007,46 +5061,49 @@ begin
       raise exception 'a later order did not move the assignment to 12 months from it';
     end if;
 
+    /* ---- I1. the cap holds after the seller line is priced again ---- */
+    update public.order_part pt set state = 'delivered', delivered_on = current_date where pt.order_id = v_o;
+    select l.id, l.gross, l.fees, l.refunds into v_l from public.settlement_lines l
+      join public.order_items i on i.id = l.order_item_id where i.order_id = v_o;
+    select c.line_id, c.amount into v_rc from public.reseller_commission_lines c where c.earned_on_line = v_l.id;
+    if v_rc.line_id is null then
+      raise exception 'the second order wrote no reseller line';
+    end if;
+    update public.settlement_lines l set commission = 1, net = l.gross - 1 - l.fees - l.refunds where l.id = v_l.id;
+    select l.net into v_num from public.settlement_lines l where l.id = v_rc.line_id;
+    if v_num > 1 or not exists (select 1 from public.reseller_clawbacks b where b.rc_line_id = v_rc.line_id and b.cap_line_id = v_l.id) then
+      raise exception 'a seller line repriced to commission 1 left its reseller line at %', v_num;
+    end if;
+    v_txt := public.settlement_line_unbalanced(v_rc.line_id);
+    if v_txt is not null then
+      raise exception 'the re-clamped reseller line does not balance: %', v_txt;
+    end if;
+
     /* ---- 3. the reseller's own item earns nothing ---- */
-    if v_rp is null then
-      raise notice 'SPEC 35 SELF-CHECK: Beacon has no shipped listing with a plan, so "the reseller''s own item" was skipped.';
-      v_skipped := v_skipped + 1;
-    else
-      v_o := pg_temp.s35_order('ORD-ZZS35-03', v_mkt, v_cur, v_u, null,
-               jsonb_build_array(jsonb_build_object('product', v_rp, 'qty', 1, 'price', v_price)));
-      update public.order_part pt set state = 'delivered', delivered_on = current_date where pt.order_id = v_o;
-      if exists (select 1 from public.reseller_commission_lines c join public.order_items i on i.id = c.order_item_id
-                  where i.order_id = v_o) then
-        raise exception 'the reseller earned commission on its own item';
-      end if;
+    v_o := pg_temp.s35_order('ORD-ZZS35-03', v_mkt, v_cur, v_u, null,
+             jsonb_build_array(jsonb_build_object('product', v_rp, 'qty', 1, 'price', v_price)));
+    update public.order_part pt set state = 'delivered', delivered_on = current_date where pt.order_id = v_o;
+    if exists (select 1 from public.reseller_commission_lines c join public.order_items i on i.id = c.order_item_id
+                where i.order_id = v_o) then
+      raise exception 'the reseller earned commission on its own item';
     end if;
 
     /* ---- 6. the marketplace's own item: written at delivery, not capped ---- */
-    if v_fp.id is null then
-      raise notice 'SPEC 35 SELF-CHECK: no marketplace listing, so the own-item cases were skipped.';
-      v_skipped := v_skipped + 1;
-    else
-      v_trail := public.reseller_trailing_value(v_r, current_date);
-      v_o := pg_temp.s35_order('ORD-ZZS35-04', v_mkt, v_cur, v_u, null,
-               jsonb_build_array(jsonb_build_object('product', v_fp.id, 'qty', 1, 'price', v_price)));
-      update public.order_part pt set state = case when v_fp.fulfil = 'shipped' then 'delivered' else 'active' end,
-                                       delivered_on = current_date
-       where pt.order_id = v_o;
-      select c.* into v_rc from public.reseller_commission_lines c join public.order_items i on i.id = c.order_item_id
-       where i.order_id = v_o;
-      v_rate := public.commission_rate_on(public.reseller_plan_on(v_r, v_fp.category_id, current_date), v_trail);
-      v_num := round(round(v_price / v_fx, 2) * v_rate / 100, 2);
-      if v_rc.line_id is null then
-        if exists (select 1 from public.settlement_line_faults f where f.id like 'reseller:item:%' and f.resolved_at is null
-                     and f.last_at >= now() - interval '1 minute') then
-          raise exception 'the marketplace''s own item faulted: %',
-            (select f.fault from public.settlement_line_faults f where f.id like 'reseller:item:%' order by f.last_at desc limit 1);
-        end if;
-        raise exception 'the marketplace''s own item wrote no reseller line';
-      end if;
-      if v_rc.capped or v_rc.cap is not null or v_rc.amount <> v_num or v_rc.earned_on_line is not null then
-        raise exception 'the own-item line is % against %', to_jsonb(v_rc), v_num;
-      end if;
+    v_trail := public.reseller_trailing_value(v_r, current_date);
+    v_o := pg_temp.s35_order('ORD-ZZS35-04', v_mkt, v_cur, v_u, null,
+             jsonb_build_array(jsonb_build_object('product', v_fp.id, 'qty', 1, 'price', v_price)));
+    update public.order_part pt set state = 'delivered', delivered_on = current_date where pt.order_id = v_o;
+    select c.* into v_rc from public.reseller_commission_lines c join public.order_items i on i.id = c.order_item_id
+     where i.order_id = v_o;
+    v_rate := public.commission_rate_on(public.reseller_plan_on(v_r, v_fp.category_id, current_date), v_trail);
+    v_num := round(round(v_price / v_fx, 2) * v_rate / 100, 2);
+    if v_rc.line_id is null then
+      raise exception 'the marketplace''s own item wrote no reseller line (%)',
+        (select f.fault from public.settlement_line_faults f where f.id like 'reseller:item:%' and f.resolved_at is null
+          order by f.last_at desc limit 1);
+    end if;
+    if v_rc.capped or v_rc.cap is not null or v_rc.amount <> v_num or v_rc.earned_on_line is not null then
+      raise exception 'the own-item line is % against %', to_jsonb(v_rc), v_num;
     end if;
 
     /* ---- 5, 6. a category plan before the all-categories plan, capped at the seller line ---- */
@@ -5060,8 +5117,7 @@ begin
     v_res := public.accept_reseller_plan(v_prop, 'Self-check: agreed on paper');
     perform set_config('request.jwt.claims', null, true);
     if public.reseller_plan_on(v_r, v_sp.category_id, current_date) is distinct from v_plan2
-       or public.reseller_plan_on(v_r, 'zz-no-such-category', current_date) is distinct from
-          public.reseller_plan_on(v_r, null, current_date) then
+       or public.reseller_plan_on(v_r, 'zz-no-such-category', current_date) is distinct from 'CP-ZZ35-ALL' then
       raise exception 'the category plan does not come before the all-categories plan';
     end if;
     v_o := pg_temp.s35_order('ORD-ZZS35-05', v_mkt, v_cur, v_u, null,
@@ -5084,7 +5140,7 @@ begin
     v_ok := false;
     begin
       insert into public.reseller_category_plans (id, reseller_id, category_id, plan_id, state, proposed_at)
-      values ('RCP-ZZ35', v_r, null, 'CP-RESELL-T2', 'proposed', now());
+      values ('RCP-ZZ35', v_r, null, 'CP-ZZ35-TAKE', 'proposed', now());
     exception when invalid_parameter_value then
       v_ok := true;
     end;
@@ -5092,8 +5148,7 @@ begin
 
     /* ---- 8. clawback: unsettled in proportion, once, the window ---- */
     select c.line_id, c.amount, c.item_orig into v_rc from public.reseller_commission_lines c
-     where c.order_item_id = (select i.id from public.order_items i join public.orders o on o.id = i.order_id
-                               where o.order_ref = v_ord1 limit 1);
+     where c.order_ref = v_ord1 and c.dispute_id is null;
     v_txt := pg_temp.s35_refund('RF-ZZ35-1', v_ord1, v_sp.id, v_s, v_cur, round(v_price / 2, 2), current_date);
     v_num := least(round(v_rc.amount * round(v_price / 2, 2) / v_rc.item_orig, 2), v_rc.amount);
     select l.refunds, l.net, l.gross into v_a from public.settlement_lines l where l.id = v_rc.line_id;
@@ -5108,19 +5163,34 @@ begin
     if v_n <> 0 or (select l.refunds from public.settlement_lines l where l.id = v_rc.line_id) <> v_num then
       raise exception 'applying the same refund again moved the clawback';
     end if;
-    select c.line_id into v_txt from public.reseller_commission_lines c join public.orders o on o.order_ref = c.order_ref
-     where o.order_ref = 'ORD-ZZS35-05';
-    v_n := 0;
     perform pg_temp.s35_refund('RF-ZZ35-3', 'ORD-ZZS35-05', v_sp.id, v_s, v_cur, round(v_price / 2, 2), current_date + 181);
     if exists (select 1 from public.reseller_clawbacks b where b.refund_id = 'RF-ZZ35-3') then
       raise exception 'a refund 181 days after the sale clawed back commission';
     end if;
-    /* settled: a clawback line in the open period */
-    select s.id into v_stmt from public.settlement_statements s where s.partner_id = v_r order by s.period_end desc nulls last limit 1;
-    if v_stmt is null or v_fp.id is null then
-      raise notice 'SPEC 35 SELF-CHECK: Beacon has no statement (or there is no marketplace listing), so the settled clawback was skipped.';
-      v_skipped := v_skipped + 1;
-    else
+
+    /* ---- 8, 10. settled and late: on a ZZ statement copied from live data ---- */
+    <<stm>>
+    begin
+      insert into public.settlement_statements
+      select (jsonb_populate_record(null::public.settlement_statements,
+                to_jsonb(s) || jsonb_build_object('id', 'SS-ZZ35', 'partner_id', v_r, 'partner_name', 'ZZ35 Reseller',
+                                                  'period_start', current_date - 65, 'period_end', current_date - 35))).*
+        from public.settlement_statements s
+       where s.partner_id is not null and s.period_end is not null
+       order by s.id limit 1;
+      v_stmt := 'SS-ZZ35';
+    exception when others then
+      raise notice 'SPEC 35 SELF-CHECK: a statement could not be copied on live data (% SQLSTATE %), so the settled clawback and the late line were skipped.',
+        sqlerrm, sqlstate;
+      v_stmt := null;
+      v_skipped := v_skipped + 2;
+    end stm;
+    if v_stmt is not null and not exists (select 1 from public.settlement_statements s where s.id = v_stmt) then
+      raise notice 'SPEC 35 SELF-CHECK: no statement on live data to copy, so the settled clawback and the late line were skipped.';
+      v_stmt := null;
+      v_skipped := v_skipped + 2;
+    end if;
+    if v_stmt is not null then
       select c.line_id, c.amount into v_rc from public.reseller_commission_lines c where c.order_ref = 'ORD-ZZS35-04';
       update public.settlement_lines l set statement_id = v_stmt where l.id = v_rc.line_id;
       v_txt := pg_temp.s35_refund('RF-ZZ35-2', 'ORD-ZZS35-04', v_fp.id, null, v_cur, v_price, current_date);
@@ -5136,292 +5206,311 @@ begin
       if (select l.refunds from public.settlement_lines l where l.id = v_rc.line_id) <> 0 then
         raise exception 'a settled reseller line was changed by a refund';
       end if;
-    end if;
-
-    /* ---- 10. late lines: a sale in a settled period lands in the open one ---- */
-    select max(s.period_end) into v_last from public.settlement_statements s where s.partner_id = v_r;
-    if v_last is null or v_last >= current_date then
-      raise notice 'SPEC 35 SELF-CHECK: Beacon has no settled period in the past, so the late-line case was skipped.';
-      v_skipped := v_skipped + 1;
-    else
+      v_last := current_date - 35;
       v_o := pg_temp.s35_order('ORD-ZZS35-06', v_mkt, v_cur, v_u, null,
                jsonb_build_array(jsonb_build_object('product', v_sp.id, 'qty', 1, 'price', v_price)));
       update public.order_part pt set state = 'delivered', delivered_on = v_last where pt.order_id = v_o;
       select l.occurred_on, l.late_from into v_a from public.settlement_lines l
         join public.reseller_commission_lines c on c.line_id = l.id
        where c.order_ref = 'ORD-ZZS35-06';
-      if v_a.occurred_on is null then
-        raise notice 'SPEC 35 SELF-CHECK: the seller''s line for the late sale was not written unheld on live data, so the late-line case was skipped.';
-        v_skipped := v_skipped + 1;
-      elsif v_a.late_from <> v_last or v_a.occurred_on <> v_last + 1 then
-        raise exception 'a late reseller line is dated % (late from %), not % from %', v_a.occurred_on, v_a.late_from, v_last + 1, v_last;
+      if v_a.occurred_on is null or v_a.late_from <> v_last or v_a.occurred_on <> v_last + 1 then
+        raise exception 'a late reseller line is %, not % from %', to_jsonb(v_a), v_last + 1, v_last;
       end if;
     end if;
 
-    /* ---- 15, 3. a second reseller: activation refused until ready ---- */
-    if v_r2 is null then
-      raise notice 'SPEC 35 SELF-CHECK: no second live partner with terms, so activation, conflicts, assignment and disputes were skipped.';
-      v_skipped := v_skipped + 4;
+    /* ---- 15, I4. the second reseller: refused until ready; inactive, it cannot dispute ---- */
+    v_role2 := 'ROLE-' || v_r2 || '-RESELLER';
+    insert into public.partner_roles (id, partner_id, role, state, requirement_version_id, applied_at, applied_by)
+    values (v_role2, v_r2, 'reseller', 'applied', public.resolve_requirement_version('reseller', 'default'), now(), 'Spec 35 self-check');
+    v_n := public.partner_role_copy_steps(v_role2);
+    if v_n <> 3 then
+      raise exception 'the role copied % steps from its version, not 3', v_n;
+    end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', v_r2prof, 'role', 'authenticated')::text, true);
+    v_ok := false;
+    begin
+      v_txt := public.raise_attribution_dispute(public.reseller_customer_key(v_r2, 'shopper', v_u::text), array[v_ord1], 'early', null);
+    exception when insufficient_privilege then v_ok := true;
+    end;
+    perform set_config('request.jwt.claims', null, true);
+    if not v_ok then raise exception 'a reseller that is not active raised a dispute'; end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+    v_ok := false;
+    begin
+      v_res := public.activate_partner_role(v_role2);
+    exception when invalid_parameter_value then v_ok := true;
+    end;
+    if not v_ok then raise exception 'a role with open steps was activated'; end if;
+    update public.partner_role_documents d
+       set file_name = 'zz35.pdf', path = 'roles/' || v_r2 || '/zz35.pdf', uploaded_at = now(), uploaded_by = 'Spec 35 self-check'
+     where d.role_id = v_role2;
+    select s.id into v_step from public.partner_role_steps s where s.role_id = v_role2 and s.step_key = 'reseller-agreement';
+    v_ok := false;
+    begin
+      v_res := public.decide_partner_role_step(v_step.id, 'clear', null);
+    exception when invalid_parameter_value then v_ok := true;
+    end;
+    if not v_ok then raise exception 'the agreement step cleared without an all-categories plan'; end if;
+    v_prop := public.propose_reseller_plan(v_r2, null, 'CP-ZZ35-ALL', current_date, 'Self-check');
+    v_res := public.accept_reseller_plan(v_prop, 'Self-check: agreed on paper');
+    update public.reseller_category_plans q set effective_from = current_date - 400 where q.id = v_prop;
+    for v_step in select s.id from public.partner_role_steps s where s.role_id = v_role2 order by s.sort_order loop
+      v_res := public.decide_partner_role_step(v_step.id, 'clear', 'Self-check');
+    end loop;
+    v_res := public.activate_partner_role(v_role2);
+    perform set_config('request.jwt.claims', null, true);
+    if not public.reseller_is_active(v_r2) then
+      raise exception 'a ready role was not activated';
+    end if;
+    insert into public.reseller_links (id, reseller_id, code, label, target, created_by)
+    values ('RL-ZZ35-Q', v_r2, 'ZZ35-Q', 'Self-check', 'home', 'Spec 35 self-check');
+
+    /* ---- 3. a second code on a held customer is a conflict ---- */
+    perform set_config('request.jwt.claims', json_build_object('sub', v_u, 'role', 'authenticated')::text, true);
+    v_res := public.record_referral('ZZ35-Q');
+    perform set_config('request.jwt.claims', null, true);
+    if (v_res ->> 'state') is distinct from 'conflict'
+       or not exists (select 1 from public.reseller_referrals r where r.reseller_id = v_r2 and r.customer_ref = v_u::text
+                        and r.state = 'conflict' and r.holder_id = v_r) then
+      raise exception 'a second reseller''s code on a held customer was %', v_res;
+    end if;
+    /* the first open link beats a later one; 31 days on, nothing */
+    perform set_config('request.jwt.claims', json_build_object('sub', v_u2, 'role', 'authenticated')::text, true);
+    v_res := public.record_referral('ZZ35-R');
+    v_res := public.record_referral('ZZ35-Q');
+    perform set_config('request.jwt.claims', null, true);
+    select * into v_a from public.order_reseller_for(null, v_u2, current_date);
+    if v_a.o_reseller is distinct from v_r or v_a.o_basis <> 'link' or (v_res ->> 'state') is distinct from 'conflict' then
+      raise exception 'the first open referral did not win (%, %)', to_jsonb(v_a), v_res;
+    end if;
+    select * into v_a from public.order_reseller_for(null, v_u2, current_date + 31);
+    if v_a.o_reseller is not null then
+      raise exception 'a referral 31 days old still attributes';
+    end if;
+
+    /* ---- 3. an assignment beats a link; a suspended reseller attributes nothing ---- */
+    if v_acc is null then
+      raise notice 'SPEC 35 SELF-CHECK: no business account to copy, so the business cases (assignment, recurring, C2 on subscriptions) were skipped.';
+      v_skipped := v_skipped + 3;
     else
-      v_role2 := 'ROLE-' || v_r2 || '-RESELLER';
-      insert into public.partner_roles (id, partner_id, role, state, requirement_version_id, applied_at, applied_by)
-      values (v_role2, v_r2, 'reseller', 'applied', public.resolve_requirement_version('reseller', 'default'), now(), 'Spec 35 self-check');
-      v_n := public.partner_role_copy_steps(v_role2);
-      if v_n <> 3 then
-        raise exception 'the role copied % steps from its version, not 3', v_n;
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+      v_txt := public.assign_reseller_customer(v_r2, v_acc, 'Self-check: brought offline');
+      perform set_config('request.jwt.claims', null, true);
+      insert into public.reseller_referrals (id, link_id, reseller_id, customer_kind, customer_ref, first_seen_at, expires_at, state)
+      values ('RR-ZZ35-A', 'RL-ZZ35-R', v_r, 'business', v_acc, now() - interval '1 day', now() + interval '29 days', 'open');
+      select * into v_a from public.order_reseller_for(v_acc, null, current_date);
+      if v_a.o_reseller is distinct from v_r2 or v_a.o_basis <> 'assigned' then
+        raise exception 'an assignment did not beat an open link (%)', to_jsonb(v_a);
       end if;
       perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
-      v_ok := false;
-      begin
-        v_res := public.activate_partner_role(v_role2);
-      exception when invalid_parameter_value then
-        v_ok := true;
-      end;
-      if not v_ok then raise exception 'a role with open steps was activated'; end if;
-      update public.partner_role_documents d
-         set file_name = 'zz35.pdf', path = 'roles/' || v_r2 || '/zz35.pdf', uploaded_at = now(), uploaded_by = 'Spec 35 self-check'
-       where d.role_id = v_role2;
-      select s.id into v_step from public.partner_role_steps s where s.role_id = v_role2 and s.step_key = 'reseller-agreement';
-      v_ok := false;
-      begin
-        v_res := public.decide_partner_role_step(v_step.id, 'clear', null);
-      exception when invalid_parameter_value then
-        v_ok := true;
-      end;
-      if not v_ok then raise exception 'the agreement step cleared without an all-categories plan'; end if;
-      v_prop := public.propose_reseller_plan(v_r2, null, 'CP-CHAN-STD', current_date, 'Self-check');
-      v_res := public.accept_reseller_plan(v_prop, 'Self-check: agreed on paper');
-      update public.reseller_category_plans q set effective_from = current_date - 400 where q.id = v_prop;
-      for v_step in select s.id from public.partner_role_steps s where s.role_id = v_role2 order by s.sort_order loop
-        v_res := public.decide_partner_role_step(v_step.id, 'clear', 'Self-check');
-      end loop;
+      v_res := public.suspend_partner_role(v_role2, 'Self-check');
+      perform set_config('request.jwt.claims', null, true);
+      select * into v_a from public.order_reseller_for(v_acc, null, current_date);
+      if v_a.o_reseller is not distinct from v_r2 then
+        raise exception 'a suspended reseller still attributes';
+      end if;
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
       v_res := public.activate_partner_role(v_role2);
       perform set_config('request.jwt.claims', null, true);
-      if not public.reseller_is_active(v_r2) then
-        raise exception 'a ready role was not activated';
-      end if;
-      insert into public.reseller_links (id, reseller_id, code, label, target, created_by)
-      values ('RL-ZZ35-R2', v_r2, 'ZZ35-R2', 'Self-check', 'home', 'Spec 35 self-check');
+      delete from public.reseller_referrals r where r.id = 'RR-ZZ35-A';
 
-      /* 3. a second code on a held customer is a conflict and attributes nothing */
-      perform set_config('request.jwt.claims', json_build_object('sub', v_u, 'role', 'authenticated')::text, true);
-      v_res := public.record_referral('ZZ35-R2');
+      /* ---- 9. recurring: months 1 to recurring_months earn, the next does not ---- */
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+      v_res := public.save_commission_plan(jsonb_build_object('name', 'ZZ35 two months',
+                 'model', 'Reseller commission', 'base_rate', 5, 'tiers', '[]'::jsonb, 'fees', 'None',
+                 'cycle', 'With your settlement', 'hold', 'Refunds within 180 days are clawed back',
+                 'kind', 'payout', 'recurring_months', 2));
+      v_plan := v_res ->> 'id';
+      v_prop := public.propose_reseller_plan(v_r2, null, v_plan, current_date, 'Self-check');
+      v_res := public.accept_reseller_plan(v_prop, 'Self-check: agreed on paper');
       perform set_config('request.jwt.claims', null, true);
-      if (v_res ->> 'state') is distinct from 'conflict'
-         or not exists (select 1 from public.reseller_referrals r where r.reseller_id = v_r2 and r.customer_ref = v_u::text
-                          and r.state = 'conflict' and r.holder_id = v_r) then
-        raise exception 'a second reseller''s code on a held customer was %', v_res;
+      if (select cp.kind from public.commission_plans cp where cp.id = v_plan) <> 'payout'
+         or (select cp.recurring_months from public.commission_plans cp where cp.id = v_plan) <> 2 then
+        raise exception 'save_commission_plan did not keep the kind and recurring months';
       end if;
-      /* the first open link beats a later one; 31 days on, nothing */
-      perform set_config('request.jwt.claims', json_build_object('sub', v_u2, 'role', 'authenticated')::text, true);
-      v_res := public.record_referral('BEACON-IOT');
-      v_res := public.record_referral('ZZ35-R2');
-      perform set_config('request.jwt.claims', null, true);
-      select * into v_a from public.order_reseller_for(null, v_u2, current_date);
-      if v_a.o_reseller is distinct from v_r or v_a.o_basis <> 'link' or (v_res ->> 'state') is distinct from 'conflict' then
-        raise exception 'the first open referral did not win (%, %)', to_jsonb(v_a), v_res;
-      end if;
-      select * into v_a from public.order_reseller_for(null, v_u2, current_date + 31);
-      if v_a.o_reseller is not null then
-        raise exception 'a referral 31 days old still attributes';
-      end if;
-      /* an assignment beats a link; a suspended reseller attributes nothing */
-      if v_acc is null then
-        raise notice 'SPEC 35 SELF-CHECK: no business account, so "an assignment beats a link" was skipped.';
+      update public.reseller_category_plans q set effective_from = current_date - 120 where q.id = v_prop;
+      update public.reseller_customers c set starts_on = current_date - 100
+       where c.customer_kind = 'business' and c.customer_ref = v_acc and c.ended_reason is null;
+      v_m1 := (date_trunc('month', current_date) - interval '2 months')::date;
+      select a.currency into v_acur from (select mc.currency from public.enterprise_accounts ea
+                                           join public.market_currencies mc on mc.market_code = ea.market
+                                          where ea.id = v_acc
+                                            and (mc.currency = 'USD' or exists (select 1 from public.fx_rates f
+                                                  where f.base = 'USD' and f.quote = mc.currency and f.as_of <= current_date))
+                                          order by mc.sort_order limit 1) a;
+      if v_acur is null then
+        raise notice 'SPEC 35 SELF-CHECK: the business''s market takes no currency with a USD rate, so the recurring case was skipped.';
         v_skipped := v_skipped + 1;
       else
-        perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
-        v_txt := public.assign_reseller_customer(v_r2, v_acc, 'Self-check: brought offline');
-        perform set_config('request.jwt.claims', null, true);
-        insert into public.reseller_referrals (id, link_id, reseller_id, customer_kind, customer_ref, first_seen_at, expires_at, state)
-        values ('RR-ZZ35-A', 'RL-BEACON-KE', v_r, 'business', v_acc, now() - interval '1 day', now() + interval '29 days', 'open');
-        select * into v_a from public.order_reseller_for(v_acc, null, current_date);
-        if v_a.o_reseller is distinct from v_r2 or v_a.o_basis <> 'assigned' then
-          raise exception 'an assignment did not beat an open link (%)', to_jsonb(v_a);
+        insert into public.enterprise_subscriptions (id, account_id, product_id, name, seller, partner_id, vertical,
+                                                     quantity, seats_used, unit_price, unit, monthly, cost_centre,
+                                                     started, renews, status, auto_renew, contract_ref, why_suspended,
+                                                     sort_order, currency)
+        values ('ZZ35-SUB', v_acc, v_fp.id, 'ZZ35 subscription', 'Aventa Telecom', null, 'security',
+                1, 0, 100000, 'per seat/mo', 100000, null, v_m1, (v_m1 + interval '1 year')::date, 'active', true, null, null,
+                9935, v_acur);
+        if (select s.reseller_id from public.enterprise_subscriptions s where s.id = 'ZZ35-SUB') is distinct from v_r2 then
+          raise exception 'a business subscription was not stamped with the assigned reseller';
         end if;
-        perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
-        v_res := public.suspend_partner_role(v_role2, 'Self-check');
+        /* C2: a business cannot rewrite its subscription's reseller. */
+        perform set_config('request.jwt.claims', json_build_object('sub', v_eu, 'role', 'authenticated')::text, true);
+        v_ok := false;
+        begin
+          update public.enterprise_subscriptions s set reseller_id = v_r where s.id = 'ZZ35-SUB';
+        exception when insufficient_privilege then v_ok := true;
+        end;
         perform set_config('request.jwt.claims', null, true);
-        select * into v_a from public.order_reseller_for(v_acc, null, current_date);
-        if v_a.o_reseller is not distinct from v_r2 then
-          raise exception 'a suspended reseller still attributes';
-        end if;
-        perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
-        v_res := public.activate_partner_role(v_role2);
-        perform set_config('request.jwt.claims', null, true);
-        delete from public.reseller_referrals r where r.id = 'RR-ZZ35-A';
-
-        /* ---- 9. recurring: months 1 to recurring_months earn, the next does not ---- */
-        perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
-        v_res := public.save_commission_plan(jsonb_build_object('name', 'ZZ35 two months',
-                   'model', 'Reseller commission', 'base_rate', 5, 'tiers', '[]'::jsonb, 'fees', 'None',
-                   'cycle', 'With your settlement', 'hold', 'Refunds within 180 days are clawed back',
-                   'kind', 'payout', 'recurring_months', 2));
-        v_plan := v_res ->> 'id';
-        v_prop := public.propose_reseller_plan(v_r2, null, v_plan, current_date, 'Self-check');
-        v_res := public.accept_reseller_plan(v_prop, 'Self-check: agreed on paper');
-        perform set_config('request.jwt.claims', null, true);
-        if (select cp.kind from public.commission_plans cp where cp.id = v_plan) <> 'payout'
-           or (select cp.recurring_months from public.commission_plans cp where cp.id = v_plan) <> 2 then
-          raise exception 'save_commission_plan did not keep the kind and recurring months';
-        end if;
-        update public.reseller_category_plans q set effective_from = current_date - 120 where q.id = v_prop;
-        update public.reseller_customers c set starts_on = current_date - 100
-         where c.customer_kind = 'business' and c.customer_ref = v_acc and c.ended_reason is null;
-        v_m1 := (date_trunc('month', current_date) - interval '2 months')::date;
-        if v_fp.id is null then
-          raise notice 'SPEC 35 SELF-CHECK: no marketplace listing, so the recurring case was skipped.';
-          v_skipped := v_skipped + 1;
-        else
-          select a.currency into v_acur from (select mc.currency from public.enterprise_accounts ea
-                                               join public.market_currencies mc on mc.market_code = ea.market
-                                              where ea.id = v_acc
-                                                and (mc.currency = 'USD' or exists (select 1 from public.fx_rates f
-                                                      where f.base = 'USD' and f.quote = mc.currency and f.as_of <= current_date))
-                                              order by mc.sort_order limit 1) a;
-          if v_acur is null then
-            raise notice 'SPEC 35 SELF-CHECK: the business''s market takes no currency with a USD rate, so the recurring case was skipped.';
+        if not v_ok then raise exception 'a business changed the reseller on its subscription'; end if;
+        v_ok := true;
+        for v_k in 1..3 loop
+          v_res := public.open_subscription_invoice(v_acc, v_acur, (v_m1 + make_interval(months => v_k - 1))::date,
+                     current_date, 'INV-ZZ35-' || v_k || '-S');
+          if v_res ? 'skip' then
+            raise notice 'SPEC 35 SELF-CHECK: no invoice could be opened on live data (%), so the recurring case was skipped.', v_res ->> 'skip';
             v_skipped := v_skipped + 1;
-          else
-          begin
-            insert into public.enterprise_subscriptions (id, account_id, product_id, name, seller, partner_id, vertical,
-                                                         quantity, seats_used, unit_price, unit, monthly, cost_centre,
-                                                         started, renews, status, auto_renew, contract_ref, why_suspended,
-                                                         sort_order, currency)
-            values ('ZZ35-SUB', v_acc, v_fp.id, 'ZZ35 subscription', 'Aventa Telecom', null, 'security',
-                    1, 0, 10, 'per seat/mo', 10, null, v_m1, (v_m1 + interval '1 year')::date, 'active', true, null, null,
-                    9935, v_acur);
-          exception when others then
-            raise exception 'SPEC 35 SELF-CHECK: the self-check''s own subscription could not be inserted: % (SQLSTATE %)', sqlerrm, sqlstate;
-          end;
-          if (select s.reseller_id from public.enterprise_subscriptions s where s.id = 'ZZ35-SUB') is distinct from v_r2 then
-            raise exception 'a business subscription was not stamped with the assigned reseller';
+            v_ok := false;
+            exit;
           end if;
-          v_ok := true;
-          for v_k in 1..3 loop
-            v_res := public.open_subscription_invoice(v_acc, v_acur, (v_m1 + make_interval(months => v_k - 1))::date,
-                       current_date, 'INV-ZZ35-' || v_k || '-S');
-            if v_res ? 'skip' then
-              raise notice 'SPEC 35 SELF-CHECK: no invoice could be opened on live data (%), so the recurring case was skipped.', v_res ->> 'skip';
-              v_skipped := v_skipped + 1;
-              v_ok := false;
-              exit;
-            end if;
-            insert into public.enterprise_invoice_lines
-              (id, invoice_id, kind, description, seller, partner_id, subscription_id, quantity, unit_price, amount,
-               sort_order, covers_month)
-            values ('IL-ZZ35-' || v_k, 'INV-ZZ35-' || v_k || '-S', 'subscription', 'ZZ35 month ' || v_k, 'Aventa Telecom',
-                    null, 'ZZ35-SUB', 1, 100000, 100000, v_k, (v_m1 + make_interval(months => v_k - 1))::date);
-          end loop;
-          if v_ok then
-            select count(*) into v_n from public.reseller_commission_lines c
-             where c.invoice_line_id in ('IL-ZZ35-1', 'IL-ZZ35-2') and c.reseller_id = v_r2 and c.month_no in (1, 2);
-            select count(*) into v_m from public.reseller_commission_lines c where c.invoice_line_id = 'IL-ZZ35-3';
-            if v_n <> 2 or v_m <> 0 then
-              raise exception 'billed months 1 and 2 of a two-month plan wrote % lines, and month 3 wrote %', v_n, v_m;
-            end if;
-          end if;
+          insert into public.enterprise_invoice_lines
+            (id, invoice_id, kind, description, seller, partner_id, subscription_id, quantity, unit_price, amount,
+             sort_order, covers_month)
+          values ('IL-ZZ35-' || v_k, 'INV-ZZ35-' || v_k || '-S', 'subscription', 'ZZ35 month ' || v_k, 'Aventa Telecom',
+                  null, 'ZZ35-SUB', 1, 100000, 100000, v_k, (v_m1 + make_interval(months => v_k - 1))::date);
+        end loop;
+        if v_ok then
+          select count(*) into v_n from public.reseller_commission_lines c
+           where c.invoice_line_id in ('IL-ZZ35-1', 'IL-ZZ35-2') and c.reseller_id = v_r2 and c.month_no in (1, 2);
+          select count(*) into v_m from public.reseller_commission_lines c where c.invoice_line_id = 'IL-ZZ35-3';
+          if v_n <> 2 or v_m <> 0 then
+            raise exception 'billed months 1 and 2 of a two-month plan wrote % lines, and month 3 wrote %', v_n, v_m;
           end if;
         end if;
-      end if;
-
-      /* ---- 13. disputes: upheld moves the money and the customer; rejected moves nothing ---- */
-      if v_r2prof is null or v_rprof is null then
-        raise notice 'SPEC 35 SELF-CHECK: a reseller has no partner sign-in, so the dispute and reseller-permission cases were skipped.';
-        v_skipped := v_skipped + 2;
-      else
-        perform set_config('request.jwt.claims', json_build_object('sub', v_r2prof, 'role', 'authenticated')::text, true);
-        v_dsp := public.raise_attribution_dispute(public.reseller_customer_key(v_r2, 'shopper', v_u::text),
-                   array[v_ord1], 'Self-check: we brought them first', null);
-        /* 14. a reseller does not decide, assign or activate */
-        v_ok := false;
-        begin
-          v_res := public.decide_attribution_dispute(v_dsp, 'upheld', 'mine');
-        exception when insufficient_privilege then v_ok := true;
-        end;
-        if not v_ok then raise exception 'a reseller decided a dispute'; end if;
-        v_ok := false;
-        begin
-          v_txt := public.assign_reseller_customer(v_r2, v_acc, 'mine');
-        exception when insufficient_privilege then v_ok := true;
-        end;
-        if not v_ok then raise exception 'a reseller assigned a customer'; end if;
-        v_ok := false;
-        begin
-          v_res := public.activate_partner_role(v_role2);
-        exception when insufficient_privilege then v_ok := true;
-        end;
-        if not v_ok then raise exception 'a reseller activated a role'; end if;
-        v_ok := false;
-        begin
-          v_txt := public.propose_reseller_plan(v_r2, null, 'CP-CHAN-STD', current_date, 'mine');
-        exception when insufficient_privilege then v_ok := true;
-        end;
-        if not v_ok then raise exception 'a reseller proposed its own plan'; end if;
-        select count(*) into v_n from public.reseller_my_sales();
-        perform set_config('request.jwt.claims', null, true);
-        if v_n <> (select count(*) from public.reseller_commission_lines c where c.reseller_id = v_r2) then
-          raise exception 'a reseller read % sales, not its own %', v_n,
-            (select count(*) from public.reseller_commission_lines c where c.reseller_id = v_r2);
-        end if;
-
-        select c.line_id, c.amount, c.clawed into v_rc from public.reseller_commission_lines c
-         where c.order_ref = v_ord1 and c.reseller_id = v_r and c.dispute_id is null;
-        perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
-        v_res := public.decide_attribution_dispute(v_dsp, 'upheld', 'Self-check: the claimant''s referral came first');
-        perform set_config('request.jwt.claims', null, true);
-        select c.amount, c.clawed into v_a from public.reseller_commission_lines c where c.line_id = v_rc.line_id;
-        if v_a.clawed <> v_a.amount then
-          raise exception 'an upheld dispute left % of the holder''s % standing', v_a.amount - v_a.clawed, v_a.amount;
-        end if;
-        if not exists (select 1 from public.reseller_commission_lines c join public.settlement_lines l on l.id = c.line_id
-                        where c.dispute_id = v_dsp and c.reseller_id = v_r2 and l.partner_id = v_r2
-                          and c.line_id like 'SL-RC-D-' || v_dsp || '-%') then
-        raise exception 'an upheld dispute wrote no line for the claimant';
-        end if;
-        if exists (select 1 from public.reseller_customers c where c.customer_ref = v_u::text and c.ended_reason is null
-                     and c.reseller_id = v_r)
-           or not exists (select 1 from public.reseller_customers c where c.customer_ref = v_u::text and c.ended_reason is null
-                            and c.reseller_id = v_r2) then
-          raise exception 'an upheld dispute did not move the assignment';
-        end if;
-        v_txt := public.settlement_line_unbalanced(v_rc.line_id);
-        if v_txt is not null then
-          raise exception 'the clawed holder line does not balance: %', v_txt;
-        end if;
-        /* rejected: nothing moves */
-        select count(*) into v_n from public.settlement_lines l where l.source = 'reseller_commission';
-        perform set_config('request.jwt.claims', json_build_object('sub', v_rprof, 'role', 'authenticated')::text, true);
-        v_dsp := public.raise_attribution_dispute(public.reseller_customer_key(v_r, 'shopper', v_u::text),
-                   array[v_ord1], 'Self-check: no, ours', null);
-        perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
-        v_res := public.decide_attribution_dispute(v_dsp, 'rejected', 'Self-check: the decision stands');
-        perform set_config('request.jwt.claims', null, true);
-        select count(*) into v_m from public.settlement_lines l where l.source = 'reseller_commission';
-        if v_m <> v_n or not exists (select 1 from public.reseller_customers c where c.customer_ref = v_u::text
-                                       and c.ended_reason is null and c.reseller_id = v_r2) then
-          raise exception 'a rejected dispute moved something';
-        end if;
-
-        /* 14. only the reseller accepts its plan; the operator needs a note */
-        perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
-        v_prop := public.propose_reseller_plan(v_r, null, 'CP-CHAN-STD', current_date, 'Self-check');
-        v_ok := false;
-        begin
-          v_res := public.accept_reseller_plan(v_prop, null);
-        exception when insufficient_privilege then v_ok := true;
-        end;
-        if not v_ok then raise exception 'the operator accepted for a reseller with no note'; end if;
-        perform set_config('request.jwt.claims', json_build_object('sub', v_r2prof, 'role', 'authenticated')::text, true);
-        v_ok := false;
-        begin
-          v_res := public.accept_reseller_plan(v_prop, null);
-        exception when insufficient_privilege then v_ok := true;
-        end;
-        if not v_ok then raise exception 'one reseller accepted another''s plan'; end if;
-        perform set_config('request.jwt.claims', null, true);
       end if;
     end if;
+
+    /* ---- 13, I4, I5. disputes ---- */
+    perform set_config('request.jwt.claims', json_build_object('sub', v_r2prof, 'role', 'authenticated')::text, true);
+    v_dsp := public.raise_attribution_dispute(public.reseller_customer_key(v_r2, 'shopper', v_u::text),
+               array[v_ord1], 'Self-check: we brought them first', null);
+    /* 14. a reseller does not decide, assign, activate or propose */
+    v_ok := false;
+    begin
+      v_res := public.decide_attribution_dispute(v_dsp, 'upheld', 'mine');
+    exception when insufficient_privilege then v_ok := true;
+    end;
+    if not v_ok then raise exception 'a reseller decided a dispute'; end if;
+    v_ok := false;
+    begin
+      v_txt := public.assign_reseller_customer(v_r2, coalesce(v_acc, 'none'), 'mine');
+    exception when insufficient_privilege then v_ok := true;
+    end;
+    if not v_ok then raise exception 'a reseller assigned a customer'; end if;
+    v_ok := false;
+    begin
+      v_res := public.activate_partner_role(v_role2);
+    exception when insufficient_privilege then v_ok := true;
+    end;
+    if not v_ok then raise exception 'a reseller activated a role'; end if;
+    v_ok := false;
+    begin
+      v_txt := public.propose_reseller_plan(v_r2, null, 'CP-ZZ35-ALL', current_date, 'mine');
+    exception when insufficient_privilege then v_ok := true;
+    end;
+    if not v_ok then raise exception 'a reseller proposed its own plan'; end if;
+    select count(*) into v_n from public.reseller_my_sales();
+    perform set_config('request.jwt.claims', null, true);
+    if v_n <> (select count(*) from public.reseller_commission_lines c where c.reseller_id = v_r2) then
+      raise exception 'a reseller read % sales, not its own %', v_n,
+        (select count(*) from public.reseller_commission_lines c where c.reseller_id = v_r2);
+    end if;
+
+    /* I4: a claimant with no settlement terms is refused clearly, not failed. */
+    delete from public.partner_settlement_terms t where t.partner_id = v_r2;
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+    v_ok := false;
+    begin
+      v_res := public.decide_attribution_dispute(v_dsp, 'upheld', 'Self-check');
+    exception when invalid_parameter_value then v_ok := true;
+    end;
+    perform set_config('request.jwt.claims', null, true);
+    if not v_ok then raise exception 'a dispute was upheld for a claimant that cannot be paid'; end if;
+    insert into public.partner_settlement_terms
+    select (jsonb_populate_record(null::public.partner_settlement_terms, v_terms || jsonb_build_object('partner_id', v_r2))).*;
+
+    select c.line_id, c.amount, c.clawed, c.item_orig, c.sale_value into v_rc from public.reseller_commission_lines c
+     where c.order_ref = v_ord1 and c.reseller_id = v_r and c.dispute_id is null;
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+    v_res := public.decide_attribution_dispute(v_dsp, 'upheld', 'Self-check: the claimant''s referral came first');
+    perform set_config('request.jwt.claims', null, true);
+    select c.amount, c.clawed into v_a from public.reseller_commission_lines c where c.line_id = v_rc.line_id;
+    if v_a.clawed <> v_a.amount then
+      raise exception 'an upheld dispute left % of the holder''s % standing', v_a.amount - v_a.clawed, v_a.amount;
+    end if;
+    select c.line_id, c.amount, c.item_orig, c.sale_value into v_c from public.reseller_commission_lines c
+      join public.settlement_lines l on l.id = c.line_id
+     where c.dispute_id = v_dsp and c.reseller_id = v_r2 and l.partner_id = v_r2 and c.line_id like 'SL-RC-D-' || v_dsp || '-%';
+    if v_c.line_id is null then
+      raise exception 'an upheld dispute wrote no line for the claimant';
+    end if;
+    /* I5: the claimant's line is its share of the sale. */
+    if v_c.item_orig <> round(v_rc.item_orig * ((v_rc.amount - v_rc.clawed) / v_rc.amount), 2)
+       or v_c.sale_value <> round(v_rc.sale_value * ((v_rc.amount - v_rc.clawed) / v_rc.amount), 2) then
+      raise exception 'the claimant''s line holds the whole sale (% of %), not its share', to_jsonb(v_c), to_jsonb(v_rc);
+    end if;
+    if exists (select 1 from public.reseller_customers c where c.customer_ref = v_u::text and c.ended_reason is null
+                 and c.reseller_id = v_r)
+       or not exists (select 1 from public.reseller_customers c where c.customer_ref = v_u::text and c.ended_reason is null
+                        and c.reseller_id = v_r2) then
+      raise exception 'an upheld dispute did not move the assignment';
+    end if;
+    v_txt := public.settlement_line_unbalanced(v_rc.line_id);
+    if v_txt is not null then
+      raise exception 'the clawed holder line does not balance: %', v_txt;
+    end if;
+    /* I5: a later refund claws the claimant's share in proportion to it. */
+    v_txt := pg_temp.s35_refund('RF-ZZ35-4', v_ord1, v_sp.id, v_s, v_cur, round(v_price / 5, 2), current_date);
+    v_num := least(round(v_c.amount * round(v_price / 5, 2) / v_c.item_orig, 2), v_c.amount);
+    if (select coalesce(sum(b.amount), 0) from public.reseller_clawbacks b where b.refund_id = 'RF-ZZ35-4' and b.rc_line_id = v_c.line_id)
+       <> v_num then
+      raise exception 'a refund after the dispute clawed % from the claimant, not %',
+        (select coalesce(sum(b.amount), 0) from public.reseller_clawbacks b where b.refund_id = 'RF-ZZ35-4'), v_num;
+    end if;
+    /* rejected: nothing moves */
+    select count(*) into v_n from public.settlement_lines l where l.source = 'reseller_commission';
+    perform set_config('request.jwt.claims', json_build_object('sub', v_rprof, 'role', 'authenticated')::text, true);
+    v_dsp := public.raise_attribution_dispute(public.reseller_customer_key(v_r, 'shopper', v_u::text),
+               array[v_ord1], 'Self-check: no, ours', null);
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+    v_res := public.decide_attribution_dispute(v_dsp, 'rejected', 'Self-check: the decision stands');
+    perform set_config('request.jwt.claims', null, true);
+    select count(*) into v_m from public.settlement_lines l where l.source = 'reseller_commission';
+    if v_m <> v_n or not exists (select 1 from public.reseller_customers c where c.customer_ref = v_u::text
+                                   and c.ended_reason is null and c.reseller_id = v_r2) then
+      raise exception 'a rejected dispute moved something';
+    end if;
+
+    /* 14. only the reseller accepts its plan; the operator needs a note (a
+       throwaway plan the reseller does not hold, review C1) */
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+    v_res := public.save_commission_plan(jsonb_build_object('name', 'ZZ35 throwaway',
+               'model', 'Reseller commission', 'base_rate', 3, 'tiers', '[]'::jsonb, 'fees', 'None',
+               'cycle', 'With your settlement', 'hold', 'Refunds within 180 days are clawed back',
+               'kind', 'payout', 'recurring_months', 12));
+    v_prop := public.propose_reseller_plan(v_r, null, v_res ->> 'id', current_date, 'Self-check');
+    v_ok := false;
+    begin
+      v_res := public.accept_reseller_plan(v_prop, null);
+    exception when insufficient_privilege then v_ok := true;
+    end;
+    if not v_ok then raise exception 'the operator accepted for a reseller with no note'; end if;
+    perform set_config('request.jwt.claims', json_build_object('sub', v_r2prof, 'role', 'authenticated')::text, true);
+    v_ok := false;
+    begin
+      v_res := public.accept_reseller_plan(v_prop, null);
+    exception when insufficient_privilege then v_ok := true;
+    end;
+    if not v_ok then raise exception 'one reseller accepted another''s plan'; end if;
+    perform set_config('request.jwt.claims', null, true);
 
     /* ---- 14. a shopper is refused the reseller's and the operator's calls ---- */
     perform set_config('request.jwt.claims', json_build_object('sub', v_u, 'role', 'authenticated')::text, true);
@@ -5447,30 +5536,46 @@ begin
     if not v_ok or v_n <> 3 then
       raise exception 'a shopper reached a reseller or operator call (% of 3 refused, assign refused: %)', v_n, v_ok;
     end if;
+    /* a business reads only its own reseller */
+    if v_acc is not null then
+      perform set_config('request.jwt.claims', json_build_object('sub', v_eu, 'role', 'authenticated')::text, true);
+      select r.reseller into v_txt from public.account_reseller() r;
+      perform set_config('request.jwt.claims', null, true);
+      if v_txt is distinct from 'ZZ35 Second reseller' then
+        raise exception 'the business read % as its reseller', v_txt;
+      end if;
+    end if;
 
     /* ---- 19 (spec 33). a protected sale earns at release; a full refund under protection earns nothing ---- */
     if to_regclass('public.order_protection') is null then
       raise notice 'SPEC 35 SELF-CHECK: spec 33 is not applied, so the protection cases were skipped.';
       v_skipped := v_skipped + 1;
     else
-      update public.order_protection_terms t set enabled = true, shipped_days = 7, activated_days = 2 where t.market = v_mkt;
-      v_o := pg_temp.s35_order('ORD-ZZS35-07', v_mkt, v_cur, v_u, null,
-               jsonb_build_array(jsonb_build_object('product', v_sp.id, 'qty', 1, 'price', v_price)));
-      update public.order_part pt set state = 'delivered', delivered_on = current_date where pt.order_id = v_o;
-      select pr.id into v_prt from public.order_protection pr where pr.order_id = v_o;
-      if v_prt is null then
-        raise notice 'SPEC 35 SELF-CHECK: no protection opened on live data, so the protection cases were skipped.';
+      <<prot>>
+      begin
+        update public.order_protection_terms t set enabled = true, shipped_days = 7, activated_days = 2 where t.market = v_mkt;
+        if not found then
+          insert into public.order_protection_terms (market, enabled, shipped_days, activated_days, decide_days, updated_by)
+          values (v_mkt, true, 7, 2, 5, 'Spec 35 self-check');
+        end if;
+      exception when others then
+        raise notice 'SPEC 35 SELF-CHECK: protection could not be switched on for % on live data (%), so the protection cases were skipped.', v_mkt, sqlerrm;
         v_skipped := v_skipped + 1;
-      else
+        exit prot;
+      end prot;
+      if exists (select 1 from public.order_protection_terms t where t.market = v_mkt and t.enabled) then
+        v_o := pg_temp.s35_order('ORD-ZZS35-07', v_mkt, v_cur, v_u, null,
+                 jsonb_build_array(jsonb_build_object('product', v_sp.id, 'qty', 1, 'price', v_price)));
+        update public.order_part pt set state = 'delivered', delivered_on = current_date where pt.order_id = v_o;
+        select pr.id into v_prt from public.order_protection pr where pr.order_id = v_o;
+        if v_prt is null then
+          raise exception 'no protection opened on a ZZ delivery in a market with protection on';
+        end if;
         if exists (select 1 from public.reseller_commission_lines c where c.order_ref = 'ORD-ZZS35-07') then
           raise exception 'commission was written on a protected sale before release';
         end if;
         v_res := public.release_order_protection(v_prt, 'confirmed', 'Spec 35 self-check');
-        if (select l.held_reason from public.settlement_lines l join public.order_items i on i.id = l.order_item_id
-             where i.order_id = v_o) is not null then
-          raise notice 'SPEC 35 SELF-CHECK: the released line stayed held on live data, so "earns at release" was skipped.';
-          v_skipped := v_skipped + 1;
-        elsif not exists (select 1 from public.reseller_commission_lines c where c.order_ref = 'ORD-ZZS35-07') then
+        if not exists (select 1 from public.reseller_commission_lines c where c.order_ref = 'ORD-ZZS35-07') then
           raise exception 'releasing a protected sale wrote no commission';
         end if;
         v_o := pg_temp.s35_order('ORD-ZZS35-08', v_mkt, v_cur, v_u, null,
@@ -5483,17 +5588,16 @@ begin
           raise exception 'a sale refunded in full under protection earned commission';
         end if;
       end if;
-      update public.order_protection_terms t set enabled = false where t.market = v_mkt;
     end if;
 
-    /* ---- 11. the run pays Beacon's lines; a clawback-only period carries ---- */
+    /* ---- 11. the run pays the ZZ reseller's lines ---- */
     begin
       v_res := public.run_settlements_core(current_date, 'Spec 35 self-check', 'manual', v_r);
     exception when others then
-      raise notice 'SPEC 35 SELF-CHECK: the run refused Beacon on live data (%), so the run case was only that nothing broke.', sqlerrm;
+      raise notice 'SPEC 35 SELF-CHECK: the run refused the ZZ reseller on live data (%), so the run case was only that nothing broke.', sqlerrm;
       v_skipped := v_skipped + 1;
     end;
-    select max(s.period_end) into v_last from public.settlement_statements s where s.partner_id = v_r;
+    select max(s.period_end) into v_last from public.settlement_statements s where s.partner_id = v_r and s.id <> 'SS-ZZ35';
     select count(*) into v_n from public.settlement_lines l
      where l.partner_id = v_r and l.source = 'reseller_commission' and l.statement_id is null
        and v_last is not null and l.occurred_on <= v_last;
@@ -5552,7 +5656,7 @@ begin
     (select count(*) from public.partner_roles r where r.role = 'reseller' and r.state = 'active');
 end chk $$;
 
-drop function if exists pg_temp.s35_order(text, text, text, uuid, text, jsonb);
+drop function if exists pg_temp.s35_order(text, text, text, uuid, text, jsonb, text);
 drop function if exists pg_temp.s35_refund(text, text, text, text, text, numeric, date);
 
 notify pgrst, 'reload schema';
