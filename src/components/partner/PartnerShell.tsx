@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Route, Package, MessageSquareQuote, ShoppingCart, ShoppingBag, Wallet, FileText,
   BarChart3, Plug, LifeBuoy, Users, History, User,
   Search, Bell as BellIcon, LogOut, Menu, X, Store, BookOpen, RotateCcw, Gift,
-  KeyRound, Monitor, Code2, CalendarClock, FileBarChart, Gauge,
+  KeyRound, Monitor, Code2, CalendarClock, FileBarChart, Gauge, Handshake,
 } from 'lucide-react'
 import type { PartnerView } from '../../types/view'
 import { ContextualHelp } from '../ContextualHelp'
@@ -41,6 +41,8 @@ const NAV_SECTIONS: { label: string; items: { id: PartnerView; label: string; ic
       { id: 'pt-orders', label: 'Orders', icon: <ShoppingCart size={18} /> },
       { id: 'pt-enquiries', label: 'Enquiries', icon: <MessageSquareQuote size={18} /> },
       { id: 'pt-wholesale', label: 'Wholesale', icon: <ShoppingBag size={18} /> },
+      /* Spec 35: bring customers, earn commission; beside wholesale, its money picture. */
+      { id: 'pt-reseller', label: 'Reseller programme', icon: <Handshake size={18} /> },
       /* Yours to maintain: the marketplace bills its own lines and reports
          nothing on your behalf. */
       { id: 'pt-renewals', label: 'Renewals', icon: <CalendarClock size={18} /> },

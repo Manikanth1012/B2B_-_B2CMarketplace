@@ -58,6 +58,7 @@ export type PartnerView =
   | 'pt-wholesale'
   | 'pt-renewals'
   | 'pt-usage'
+  | 'pt-reseller'
   | 'pt-settlement'
   | 'pt-plan'
   | 'pt-performance'

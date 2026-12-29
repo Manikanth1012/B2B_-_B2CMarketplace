@@ -8,6 +8,7 @@ import { PartnerEnquiries } from './PartnerEnquiries'
 import { PartnerWholesale } from './PartnerWholesale'
 import { PartnerRenewals } from './PartnerRenewals'
 import { PartnerUsage } from './PartnerUsage'
+import { PartnerReseller } from './PartnerReseller'
 import { PartnerSettlement } from './PartnerSettlement'
 import { PartnerSettlementPlan } from './PartnerSettlementPlan'
 import { PartnerPerformance } from './PartnerPerformance'
@@ -45,6 +46,7 @@ export function PartnerScreens({ view, partnerId, anchor, onSetView }: {
       {view === 'pt-wholesale' && <PartnerWholesale partnerId={id} />}
       {view === 'pt-renewals' && <PartnerRenewals partnerId={id} />}
       {view === 'pt-usage' && <PartnerUsage partnerId={id} />}
+      {view === 'pt-reseller' && <PartnerReseller partnerId={id} onOpenWholesale={() => onSetView('pt-wholesale')} />}
       {view === 'pt-settlement' && <PartnerSettlement partnerId={id} />}
       {view === 'pt-plan' && <PartnerSettlementPlan partnerId={id} />}
       {view === 'pt-performance' && <PartnerPerformance partnerId={id} />}
