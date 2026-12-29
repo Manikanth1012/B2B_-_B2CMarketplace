@@ -94,14 +94,14 @@ Shoppers can also register, and a customer the telco already knows can open an a
 what the telco holds (the `sso` surface). Sellers and businesses apply through *Apply to sell* or
 the business application (the `apply` surface).
 
-## Operator console (45 screens, seven groups)
+## Operator console (46 screens, seven groups)
 
 | Group | Screens |
 |---|---|
 | Overview | Dashboard (KPIs from real data, Needs attention, per-currency money) |
 | Partners & accounts | Onboarding (gates, applications desk, Requirements by audience and market), Accounts (business accounts, units drawer), Sellers (commission plans, markets, settlement tab), Catalogue Review (listings, bundle templates, compose a bundle) |
 | Commerce | Orders (incl. Refund at the provider), Baskets (incl. Basket rules per market), Renewals, Inventory & WMS, Numbers & SIMs, Refunds, Rewards |
-| Finance | Settlement Runs (incl. Not yet settled), Revenue Share, Credit & Exposure (Held, Who owes us), Collections, Usage, Wallets, Financing, Credit & Debit Notes, General Ledger, Reports, Bill Templates (Sections, Bill adverts, Statutory clearance), Markets & Currencies |
+| Finance | Settlement Runs (incl. Not yet settled), Revenue Share, Credit & Exposure (Held, Who owes us), Collections, Usage, Wallets, Financing, Payments (sandbox or live, providers), Credit & Debit Notes, General Ledger, Reports, Bill Templates (Sections, Bill adverts, Statutory clearance), Markets & Currencies |
 | Service | Tickets & SLA, Enquiries, Disputes, Buyer protection, Agreements, Price books |
 | Platform | Developer Portal, Promotions, Storefront Banners, Notifications (rules, schedules, placeholders, log), Channels, Scheduled jobs, Ticketing connection |
 | Governance | Shelves & Rules, Reviews, Content Feedback, Roles & Users, Audit Trail, Risk (rules, held, flagged, not scored), Data protection, Knowledge base |
@@ -182,6 +182,16 @@ record: shoppers cannot update it, and can delete only their own unpaid, unscore
 A payment whose amount differs from its orders fails with `refund_due` (Orders › Refund at the
 provider). Baskets are kept in the database, and a line whose stock or listing has gone is
 flagged and capped (spec 11). Basket windows are set per market (spec 19).
+
+**Payments** (spec 38 part 2). The server decides every payment: a provider's signed webhook
+(`payment-webhook` → `ingest_payment_event`, deduplicated, stale events refused, amount mismatches
+failed and alerted) or, in sandbox mode only, `payment_sandbox_simulate`. The browser may only
+cancel. Attempts start through `start_payment`, at the server's amount: a basket order's lines are
+repriced from the price book and its totals worked out by the basket's own rule, and a total
+different from what the shopper saw is refused. `payment_settings` is sandbox on the demo project
+and can never go live while sandbox payments exist. Saved cards are provider tokens (brand, last
+four, expiry); the payment page shows a labelled `SandboxCardForm` in sandbox mode and the
+provider's hosted fields in live mode, never card inputs of its own.
 
 **Risk** (specs 13, 17, 22). Each shopper order is scored when its payment settles. Every account
 is scored nightly. A score at or above Hold holds the order until the operator releases it or
@@ -440,6 +450,10 @@ otherwise. `README.md` "What changed recently" has one paragraph per item.
     Definer functions are no longer executable by anon except the `anon_callable` allow-list;
     new functions get no default EXECUTE, so each migration grants its own; `has_capability` and
     `require_capability` gate operator functions by role capability;
+  - spec 38 part 2 (SEC-01, 06, 13, 30): built on `security-hardening-2`, not merged; migration
+    `20261229200000` to apply after 20261229100000, Edge Function `payment-webhook` to deploy.
+    Payments are decided by the server, attempts start at the server's amount, basket orders are
+    repriced in the database, saved cards are tokens, Operator › Payments;
   - spec 34, TM Forum Open APIs: built on `tmf-open-apis`, not merged; migration `20261222100000`
     and Edge Functions to deploy;
   - spec 35, reseller sales, phase 1 referral: built on `reseller-sales` (2026-12-29), not merged;
