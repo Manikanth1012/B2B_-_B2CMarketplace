@@ -2866,9 +2866,9 @@ begin
              ('SUB-ZZ34-BQ', 'AP-QUO', 'APP-ZZ34-B', 'AP-QUO@4.0.0', 'ZZ34', null, '4.0.0', 'sandbox', array['quote:read', 'quote:write'], 0, 'active', 'active', now(), now(), 60, 10000, 99346),
              ('SUB-ZZ34-OC', 'AP-CAT', 'APP-ZZ34-O', 'AP-CAT@5.0.0', 'ZZ34', null, '5.0.0', 'sandbox', array['catalogue:read'], 0, 'active', 'active', now(), now(), 60, 10000, 99347),
              ('SUB-ZZ34-OP', 'AP-PSH', 'APP-ZZ34-O', 'AP-PSH@4.0.0', 'ZZ34', null, '4.0.0', 'sandbox', array['partnership:read'], 0, 'active', 'active', now(), now(), 60, 10000, 99348);
-      insert into public.onboarding_gates (id, partner_id, partner_name, gate_name, gate_order, status, owner,
+      insert into public.onboarding_gates (id, partner_id, gate_name, gate_order, status, owner,
                                            submitted_by, submitted_at, reviewed_by, reviewed_at, sort_order)
-      values ('GATE-ZZ34-1', 'PTR-ZZ34', 'ZZ34 Seller', 'ZZ34 KYC', 1, 'pending', 'Risk and compliance',
+      values ('GATE-ZZ34-1', 'PTR-ZZ34', 'ZZ34 KYC', 1, 'pending', 'Risk and compliance',
               'ZZ Submitter Person', now(), 'ZZ Reviewer Person', now(), 99341);
       insert into public.applications (id, access_code, email, phone, company, contact_name, country, kind, state, kind_of)
       values ('APL-ZZ34-D', 'zz34-code', 'zz34-applicant@selfcheck.invalid', '+910000000000', 'ZZ34 Draft Co',
