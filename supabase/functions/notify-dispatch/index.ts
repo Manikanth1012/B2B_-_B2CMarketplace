@@ -8,7 +8,7 @@
 // handed back (notify_release). The lease outlasts the budget plus twice the
 // gateway's timeout, so a row in flight is not handed to a second run. Each
 // send carries the key <log id>:<attempt> (a send lost to a lapsed lease
-// reuses it); only Twilio honours one, so elsewhere a send accepted but not
+// reuses it). No provider documents dedup on it, so a send accepted but not
 // recorded can arrive twice. Payloads are built at
 // send time and never logged; keys come from Vault. The logic is in
 // _shared/notify/handlers.ts, where it is tested.
