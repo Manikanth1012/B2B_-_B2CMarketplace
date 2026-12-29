@@ -260,8 +260,23 @@ knowledge base with guided walkthroughs complete the service tools.
 **Notifications.** Operators write rules per persona and event, with templates per channel.
 Dated events get n−x / n+x reminder steps, sent by the `reminders` job (spec 19). A placeholder
 catalogue lists every `{key}` a template may use (spec 26). The channel integration records and
-per-destination rate cards exist, but **nothing is delivered yet**: external kinds are written
-`suppressed` with "No gateway is connected". Spec 37 phase 1 (in progress) adds real delivery.
+per-destination rate cards exist.
+
+**Notification delivery** (spec 37 phase 1, `20261224100000`, on `omnichannel-delivery`).
+`notification_log` is the queue. A BEFORE INSERT trigger, `notification_route`, routes every
+external row, including the legacy `suppressed` "No gateway is connected for <kind>" rows that
+`enquiry_send`, `run_reminders` and the escrow reminders still write (a transitional bridge, so
+none of them is copied). It sets the class, applies consent (dated marketing opt-in, preferences,
+opt-outs by salted address hash; a mandatory message is moved, never silenced), picks the gateway
+(`notify_pick_channel`: the sandbox gateway per kind in sandbox mode, a verified live one in live
+mode), checks the address (read through the `_protected` views), holds service and marketing
+messages in each market's quiet hours, and sets the time to live, hash and hint. A routing fault
+leaves the row `suppressed` with the reason; it never fails the sender. Sandbox gateways are
+answered in the database by the one-minute `notify-tick` pg_cron job; live ones by the
+`notify-dispatch` Edge Function (claims under a lease, retries 1/5/30/120 minutes, failover,
+a circuit), with receipts through `notify-webhook` (signatures checked in constant time). Keys
+are in Vault only; a live gateway is verified by a provider ping. `notification_log.recipient`
+is tagged and read through `notification_log_protected`.
 
 **Reports** (spec 28). The operator has finance and operations reports; sellers and business buyers
 have their own sets. Totals are per currency, computed in the database; tables go up to 5,000 rows
@@ -420,8 +435,9 @@ otherwise. `README.md` "What changed recently" has one paragraph per item.
     and Edge Functions to deploy;
   - spec 35, reseller sales, phase 1 referral: building on `reseller-sales`, migration
     `20261223100000`;
-  - spec 37, omnichannel notifications, phase 1 delivery: building on `omnichannel-delivery`,
-    migration `20261224100000`; phases 2 (new kinds) and 3 (inbound to tickets) designed.
+  - spec 37, omnichannel notifications, phase 1 delivery: built on `omnichannel-delivery`, for
+    review; migration `20261224100000` and Edge Functions `notify-dispatch` and `notify-webhook`
+    to deploy; phases 2 (new kinds) and 3 (inbound to tickets) designed.
 
 Open follow-ups for each spec are in `docs/superpowers/backlog.md`. Among them:
 - show controls on a few masked screens;
