@@ -274,8 +274,12 @@ messages in each market's quiet hours, and sets the time to live, hash and hint.
 leaves the row `suppressed` with the reason; it never fails the sender. Sandbox gateways are
 answered in the database by the one-minute `notify-tick` pg_cron job; live ones by the
 `notify-dispatch` Edge Function (claims under a lease, retries 1/5/30/120 minutes, failover,
-a circuit), with receipts through `notify-webhook` (signatures checked in constant time). Keys
-are in Vault only; a live gateway is verified by a provider ping. `notification_log.recipient`
+a circuit; at most 25 claims a call inside a 50-second budget, a lapsed lease counted as an
+attempt), with receipts through `notify-webhook` (signatures checked in constant time). Keys
+are in Vault only and are sent only to https endpoints on each provider's own host; a live gateway
+is verified only by a provider ping, and guards stop anyone else setting `verified` or a recipient's
+marketing consent. Provider text is scrubbed of numbers and emails before it is stored, and the push
+topic is an HMAC of the user id. `notification_log.recipient`
 is tagged and read through `notification_log_protected`.
 
 **Reports** (spec 28). The operator has finance and operations reports; sellers and business buyers

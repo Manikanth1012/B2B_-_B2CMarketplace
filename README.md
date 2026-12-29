@@ -125,22 +125,30 @@ The demo delivers in sandbox mode with none of this. For real delivery, after ap
 1. `supabase functions deploy notify-dispatch` (JWT verification kept) and
    `supabase functions deploy notify-webhook --no-verify-jwt`.
 2. `supabase secrets set NOTIFY_DISPATCH_SECRET=<32+ random characters>`.
-3. Dashboard › Integrations › Cron: every minute, `POST /functions/v1/notify-dispatch` with header
-   `x-dispatch-secret: <that secret>`. (`notify-tick` is already scheduled by the migration.)
+3. Dashboard › Integrations › Cron: every minute, `POST /functions/v1/notify-dispatch` with headers
+   `x-dispatch-secret: <that secret>` and `Authorization: Bearer <anon key>` (the function keeps JWT
+   verification, so the gateway answers 401 without it). (`notify-tick` is already scheduled by the migration.)
 4. Put each provider's key in Vault: `select vault.create_secret('<secret>', 'notify_<gateway>_api');`
    Route Mobile: the API password; Twilio: the auth token; SES: `<access key id>:<secret>`;
    SendGrid: the API key; FCM: the service-account JSON; Meta: the system-user token. Where the
    provider signs callbacks, `notify_<gateway>_webhook`: the Twilio auth token, the Meta app secret
    (and `notify_<gateway>_verify` for Meta's verify token), the SendGrid event webhook public key,
-   the SES SNS topic ARN, a Route Mobile path token. `notify_address_salt` is created by the
-   migration. Enter only the last four characters as hints on Operator › Channels › Edit.
-5. Point each gateway at its HTTP API (Route Mobile needs its HTTP URL, not the SMPP host; SES's
-   endpoint names its region) and set the account field (Twilio Account SID, Meta phone number id,
+   the SES SNS topic ARN, a Route Mobile path token. `notify_address_salt` and `notify_push_topic_salt`
+   are created by the migration. Enter only the last four characters as hints on Operator › Channels › Edit;
+   the Key column says "Set in Vault" only when Vault has the key.
+   Endpoints must be https on the provider's own host (`api.twilio.com`, `graph.facebook.com`,
+   `api.sendgrid.com`, `email.<region>.amazonaws.com`, `*.rmlconnect.net` or `*.routemobile.com`); changing
+   the endpoint, account or authentication drops verification until the next passing test.
+5. Point each gateway at its https API (Route Mobile needs its HTTP API URL, not the SMPP host; SES's
+   endpoint is `https://email.<region>.amazonaws.com`) and set the account field (Twilio Account SID, Meta phone number id,
    Route Mobile username).
 6. Register `https://<project>.supabase.co/functions/v1/notify-webhook/<gateway>/receipt` with each
    provider (Route Mobile with `?t=<token>`; SES through an SNS HTTPS subscription).
 7. Register senders and templates where required (DLT in India, a sender ID in Kenya, WhatsApp
    template approval), then set `wa_template`, `wa_language` and `wa_params` on each WhatsApp template.
+   The app subscribes to its push topic from `my_push_topic()` (an HMAC of the user id, never the id itself);
+   push texts say only "You have an update in Aventa". Meta's status webhook carries no amount, so WhatsApp's
+   billed figure stays empty; Twilio's is recorded when its callback carries a price.
 8. Operator › Channels: Test connection on each live gateway (a provider ping), Test send, then Switch to live.
 
 Each outcome is written to `scheduled_job_log`, which the operator reads on the
