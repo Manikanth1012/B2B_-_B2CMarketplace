@@ -9,6 +9,7 @@
  * written for it.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { createClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 import { piiSource } from './piiRepo'
 import { signIn, signOut } from './authRepo'
@@ -56,11 +57,20 @@ describe('a shopper registers', () => {
      * ever wrote the sweep.
      *
      * `sweep_test_shoppers` is fixed to this domain and takes no pattern, so it
-     * cannot be talked into deleting anything else. Signed in as the operator
-     * because it removes rows a signed-out client cannot see. */
-    await signIn(OPERATOR.email, OPERATOR.password)
-    const { data, error } = await supabase.rpc('sweep_test_shoppers')
-    await signOut()
+     * cannot be talked into deleting anything else. It deletes auth users, so
+     * since spec 38 only the service role may run it: the key is read from
+     * SUPABASE_SERVICE_ROLE_KEY in the environment of the test run, never
+     * from a VITE_ variable (those are built into the app). */
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY ?? ''
+    if (!serviceKey) {
+      /* In CI a missing key fails the run: a cleanup that is skipped quietly
+         is how the pile grew. On a laptop it warns. */
+      if (process.env.CI) throw new Error('register.integration: set SUPABASE_SERVICE_ROLE_KEY so the test shoppers are swept.')
+      console.warn(`register.integration: SUPABASE_SERVICE_ROLE_KEY is not set, so ${made.length} test shoppers were left for the next sweep.`)
+      return
+    }
+    const service = createClient(import.meta.env.VITE_SUPABASE_URL, serviceKey, { auth: { persistSession: false } })
+    const { data, error } = await service.rpc('sweep_test_shoppers')
 
     /* Loud. A cleanup that fails quietly is what produced the pile. */
     expect(error, `the sweep failed: ${error?.message}`).toBeNull()
