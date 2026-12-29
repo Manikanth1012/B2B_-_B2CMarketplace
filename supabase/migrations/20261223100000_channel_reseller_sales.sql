@@ -347,8 +347,13 @@ create table if not exists public.reseller_clawbacks (
   applied_line_id text not null references public.settlement_lines(id) on delete cascade,
   amount          numeric(14,2) not null check (amount <> 0),
   applied_at      timestamptz not null default now(),
-  constraint reseller_clawbacks_cause_ck check ((refund_id is null) <> (dispute_id is null))
+  /* Review I1: the cap re-clamped when the seller line's commission falls. */
+  cap_line_id     text references public.settlement_lines(id) on delete cascade
 );
+alter table public.reseller_clawbacks add column if not exists cap_line_id text references public.settlement_lines(id) on delete cascade;
+alter table public.reseller_clawbacks drop constraint if exists reseller_clawbacks_cause_ck;
+alter table public.reseller_clawbacks add constraint reseller_clawbacks_cause_ck
+  check (num_nonnulls(refund_id, dispute_id, cap_line_id) = 1);
 create index if not exists reseller_clawbacks_line_idx on public.reseller_clawbacks (rc_line_id);
 create index if not exists reseller_clawbacks_refund_idx on public.reseller_clawbacks (refund_id) where refund_id is not null;
 
@@ -422,6 +427,50 @@ comment on column public.orders.reseller_link_id is 'The referral link that brou
 
 /* None of the new columns is personal data; the protected view takes them in. */
 select public.pii_build_view('orders');
+
+/* Review C2: who an order or a business subscription is attributed to is
+   written only when it is inserted (stamp_order_channel), by a migration or
+   job (nobody signed in), by the service role, or by a definer function that
+   holds a token for its own transaction. A client (a business renewing its
+   subscription, say) can never redirect or cut off a reseller's commission. */
+create table if not exists public.reseller_attribution_tokens (
+  txid bigint primary key
+);
+alter table public.reseller_attribution_tokens enable row level security;
+revoke all on public.reseller_attribution_tokens from public, anon, authenticated;
+
+create or replace function public.guard_reseller_attribution()
+returns trigger language plpgsql security definer set search_path = public as $$
+<<gra>>
+declare
+  v_claims text := nullif(current_setting('request.jwt.claims', true), '');
+begin
+  if new.channel is not distinct from old.channel and new.reseller_id is not distinct from old.reseller_id
+     and new.reseller_basis is not distinct from old.reseller_basis
+     and new.reseller_link_id is not distinct from old.reseller_link_id then
+    return new;
+  end if;
+  if auth.uid() is null
+     or (v_claims is not null and (v_claims::jsonb ->> 'role') = 'service_role')
+     or exists (select 1 from public.reseller_attribution_tokens t where t.txid = txid_current()) then
+    return new;
+  end if;
+  raise exception using errcode = '42501',
+    message = 'Who brought this sale is recorded when it is placed and is not changed afterwards.';
+end gra $$;
+
+revoke all on function public.guard_reseller_attribution() from public, anon, authenticated;
+
+drop trigger if exists a_guard_reseller_attribution on public.orders;
+create trigger a_guard_reseller_attribution
+  before update on public.orders
+  for each row execute function public.guard_reseller_attribution();
+drop trigger if exists a_guard_reseller_attribution on public.enterprise_subscriptions;
+create trigger a_guard_reseller_attribution
+  before update on public.enterprise_subscriptions
+  for each row execute function public.guard_reseller_attribution();
+revoke update (channel, reseller_id, reseller_basis, reseller_link_id) on public.orders from anon, authenticated;
+revoke update (channel, reseller_id, reseller_basis, reseller_link_id) on public.enterprise_subscriptions from anon, authenticated;
 
 /* ============================= 7. the line source, faults and ledger === */
 
@@ -891,66 +940,69 @@ create trigger stamp_order_channel
   before insert on public.enterprise_subscriptions
   for each row execute function public.stamp_order_channel();
 
-/* After an attributed order: a link's first order converts the referral into
-   a 12-month assignment; every attributed order moves the assignment's end
-   to the order's date plus 12 months. Never fails the order. */
+/* Review I3: a referral becomes a 12-month assignment only once the sale is
+   paid: an order when it leaves awaiting payment (or is inserted already
+   paid), a business subscription when its first invoice is paid. Until then
+   it stays an open referral, so a deleted unpaid basket changes nothing.
+   Every paid attributed sale moves the assignment's end to its date plus 12
+   months. Never fails the sale. */
+create or replace function public.reseller_convert(
+  p_reseller text, p_basis text, p_link text, p_kind text, p_ref text, p_on date, p_conv text)
+returns void language plpgsql security definer set search_path = public as $$
+<<rcv>>
+declare
+  v_ref_id text;
+begin
+  if p_reseller is null or p_ref is null then
+    return;
+  end if;
+  if p_basis = 'link' then
+    select r.id into v_ref_id from public.reseller_referrals r
+     where r.customer_kind = p_kind and r.customer_ref = p_ref and r.state = 'open' and r.reseller_id = p_reseller
+     order by r.first_seen_at, r.id limit 1;
+    update public.reseller_referrals r set state = 'converted', converted_order = p_conv where r.id = rcv.v_ref_id;
+    /* A lapsed assignment is closed first: one active per customer. */
+    update public.reseller_customers c
+       set ended_reason = 'Lapsed: no attributed order for 12 months.', ended_at = now()
+     where c.customer_kind = p_kind and c.customer_ref = p_ref and c.ended_reason is null and c.ends_on < p_on;
+    insert into public.reseller_customers
+      (id, reseller_id, customer_kind, customer_ref, basis, link_id, starts_on, ends_on, created_by)
+    select 'RC-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12)), p_reseller,
+           p_kind, p_ref, 'link', p_link, p_on, (p_on + interval '12 months')::date, 'First paid attributed sale'
+     where not exists (select 1 from public.reseller_customers c
+                        where c.customer_kind = p_kind and c.customer_ref = p_ref and c.ended_reason is null);
+  end if;
+  update public.reseller_customers c
+     set ends_on = greatest(c.ends_on, (p_on + interval '12 months')::date)
+   where c.customer_kind = p_kind and c.customer_ref = p_ref and c.ended_reason is null
+     and c.reseller_id = p_reseller;
+end rcv $$;
+
+revoke all on function public.reseller_convert(text, text, text, text, text, date, text) from public, anon, authenticated;
+
+/* Orders: inserted paid, or leaving awaiting payment. */
 create or replace function public.reseller_order_attributed()
 returns trigger language plpgsql security definer set search_path = public as $$
 <<roa>>
 declare
-  v_kind text;
-  v_ref  text;
-  v_on   date;
-  v_ref_id text;
-  v_conv text;
+  v_paid boolean;
 begin
   if new.channel is distinct from 'reseller' or new.reseller_id is null then
     return null;
   end if;
+  v_paid := new.status not in ('awaiting_payment', 'cancelled', 'failed');
+  if tg_op = 'UPDATE' then
+    v_paid := v_paid and old.status = 'awaiting_payment';
+  end if;
+  if not v_paid then
+    return null;
+  end if;
   begin
-    /* Each table's own columns, read only in its own branch. */
-    if tg_table_name = 'orders' then
-      if new.account_id is not null then
-        v_kind := 'business'; v_ref := new.account_id;
-      else
-        v_kind := 'shopper'; v_ref := new.user_id::text;
-      end if;
-      v_on := coalesce(new.created_at, now())::date;
-      v_conv := new.order_ref;
-    else
-      v_kind := 'business'; v_ref := new.account_id;
-      v_on := least(coalesce(new.started, current_date), current_date);
-      v_conv := new.id;
-    end if;
-
-    if new.reseller_basis = 'link' then
-      select r.id into v_ref_id from public.reseller_referrals r
-       where r.customer_kind = roa.v_kind and r.customer_ref = roa.v_ref and r.state = 'open'
-         and r.reseller_id = new.reseller_id
-       order by r.first_seen_at, r.id limit 1;
-      update public.reseller_referrals r
-         set state = 'converted', converted_order = roa.v_conv
-       where r.id = roa.v_ref_id;
-      /* A lapsed assignment is closed first: one active per customer. */
-      update public.reseller_customers c
-         set ended_reason = 'Lapsed: no attributed order for 12 months.', ended_at = now()
-       where c.customer_kind = roa.v_kind and c.customer_ref = roa.v_ref and c.ended_reason is null
-         and c.ends_on < roa.v_on;
-      insert into public.reseller_customers
-        (id, reseller_id, customer_kind, customer_ref, basis, link_id, starts_on, ends_on, created_by)
-      select 'RC-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 12)), new.reseller_id,
-             roa.v_kind, roa.v_ref, 'link', new.reseller_link_id, roa.v_on,
-             (roa.v_on + interval '12 months')::date, 'First attributed order'
-       where not exists (select 1 from public.reseller_customers c
-                          where c.customer_kind = roa.v_kind and c.customer_ref = roa.v_ref and c.ended_reason is null);
-    else
-      update public.reseller_customers c
-         set ends_on = greatest(c.ends_on, (roa.v_on + interval '12 months')::date)
-       where c.customer_kind = roa.v_kind and c.customer_ref = roa.v_ref and c.ended_reason is null
-         and c.reseller_id = new.reseller_id;
-    end if;
+    perform public.reseller_convert(new.reseller_id, new.reseller_basis, new.reseller_link_id,
+      case when new.account_id is not null then 'business' else 'shopper' end,
+      coalesce(new.account_id, new.user_id::text), coalesce(new.created_at, now())::date, new.order_ref);
   exception when others then
-    raise warning 'The reseller assignment for % could not be moved on: %', tg_table_name, sqlerrm;
+    raise warning 'The reseller assignment for % could not be moved on: %', new.order_ref, sqlerrm;
   end;
   return null;
 end roa $$;
@@ -959,13 +1011,44 @@ revoke all on function public.reseller_order_attributed() from public, anon, aut
 
 drop trigger if exists zzz_reseller_order_attributed on public.orders;
 create trigger zzz_reseller_order_attributed
-  after insert on public.orders
+  after insert or update of status on public.orders
   for each row execute function public.reseller_order_attributed();
 
+/* Business subscriptions: when an invoice billing an attributed subscription
+   is paid (its first, for a referral; the move of the end date otherwise). */
+create or replace function public.reseller_invoice_paid()
+returns trigger language plpgsql security definer set search_path = public as $$
+<<rip>>
+declare
+  v_s record;
+begin
+  if new.status is distinct from 'paid' or old.status is not distinct from 'paid' then
+    return null;
+  end if;
+  begin
+    for v_s in
+      select distinct s.id, s.reseller_id, s.reseller_basis, s.reseller_link_id, s.account_id
+        from public.enterprise_invoice_lines x
+        join public.enterprise_subscriptions s on s.id = x.subscription_id
+       where x.invoice_id = new.id and s.reseller_id is not null
+       order by s.id
+    loop
+      perform public.reseller_convert(v_s.reseller_id, v_s.reseller_basis, v_s.reseller_link_id,
+        'business', v_s.account_id, coalesce(new.paid_on, current_date), v_s.id);
+    end loop;
+  exception when others then
+    raise warning 'The reseller assignment for invoice % could not be moved on: %', new.id, sqlerrm;
+  end;
+  return null;
+end rip $$;
+
+revoke all on function public.reseller_invoice_paid() from public, anon, authenticated;
+
 drop trigger if exists zzz_reseller_order_attributed on public.enterprise_subscriptions;
-create trigger zzz_reseller_order_attributed
-  after insert on public.enterprise_subscriptions
-  for each row execute function public.reseller_order_attributed();
+drop trigger if exists zzz_reseller_invoice_paid on public.enterprise_invoices;
+create trigger zzz_reseller_invoice_paid
+  after update of status on public.enterprise_invoices
+  for each row execute function public.reseller_invoice_paid();
 
 /* On sign-in, with the code the storefront kept. A shopper is recorded as
    themselves, a business user as their account. A second reseller's code,
@@ -1214,6 +1297,10 @@ begin
   end if;
   if v_doc.status in ('cleared', 'waived') then
     raise exception using errcode = '22023', message = 'That step is already decided.';
+  end if;
+  /* Review M6: the file must be in the store, not only named. */
+  if not exists (select 1 from storage.objects o where o.bucket_id = 'evidence' and o.name = p_path) then
+    raise exception using errcode = '22023', message = 'That file is not in the evidence store yet. Upload it, then file it.';
   end if;
   update public.partner_role_documents d
      set file_name = btrim(p_file_name), path = p_path, size_bytes = p_size,
@@ -2786,6 +2873,8 @@ declare
   v_amount numeric;
   v_capped boolean := false;
   v_date   record;
+  v_value  numeric;
+  v_orig   numeric;
 begin
   if exists (select 1 from public.settlement_lines l where l.id = p_id) then
     return 0;
@@ -2811,7 +2900,12 @@ begin
   if v_rate is null or coalesce(p_sale_value, 0) <= 0 then
     return 0;
   end if;
-  v_amount := round(round(p_sale_value * v_rate / 100, 2) * coalesce(p_scale, 1), 2);
+  /* Review I5: a dispute line is the claimant's share of the sale, so its
+     sale value and item gross are that share (its later clawbacks and its
+     12-month value read them). */
+  v_value := round(p_sale_value * coalesce(p_scale, 1), 2);
+  v_orig := case when p_item_orig is null then null else round(p_item_orig * coalesce(p_scale, 1), 2) end;
+  v_amount := round(v_value * v_rate / 100, 2);
   if p_cap is not null and v_amount > p_cap then
     v_amount := greatest(p_cap, 0);
     v_capped := true;
@@ -2836,9 +2930,9 @@ begin
      item_currency, item_orig, dispute_id)
   values
     (p_id, p_reseller, p_item, p_invoice_line, p_earned_on, p_order_ref, p_product, p_category,
-     p_customer_kind, p_customer_ref, p_sale_on, p_sale_value, v_rate, v_plan, v_amount,
+     p_customer_kind, p_customer_ref, p_sale_on, v_value, v_rate, v_plan, v_amount,
      case when v_capped then v_amount else p_cap end, v_capped, p_month_no, p_basis, p_link,
-     p_item_currency, p_item_orig, p_dispute);
+     p_item_currency, v_orig, p_dispute);
   perform public.post_settlement_line(p_id);
   return 1;
 end rwl $$;
@@ -2852,7 +2946,9 @@ revoke all on function public.reseller_write_line(text, text, text, text, text, 
    carries it in `refunds`; a settled one gets a clawback line in the
    reseller's open period (gross 0, refunds the amount, refund_of the
    original). A reduction is taken back only from an unsettled application. */
-create or replace function public.reseller_claw(p_line text, p_delta numeric, p_refund text, p_dispute text, p_on date)
+drop function if exists public.reseller_claw(text, numeric, text, text, date);
+create or replace function public.reseller_claw(p_line text, p_delta numeric, p_refund text, p_dispute text, p_on date,
+  p_cap text default null)
 returns text language plpgsql security definer set search_path = public as $$
 <<rcl>>
 declare
@@ -2873,7 +2969,8 @@ begin
     raise exception 'There is no reseller line %.', p_line;
   end if;
   select count(*) into v_seq from public.reseller_clawbacks b
-   where (p_refund is not null and b.refund_id = p_refund) or (p_dispute is not null and b.dispute_id = p_dispute);
+   where (p_refund is not null and b.refund_id = p_refund) or (p_dispute is not null and b.dispute_id = p_dispute)
+      or (p_cap is not null and b.cap_line_id = p_cap and b.rc_line_id = p_line);
 
   if p_delta > 0 then
     if v_l.statement_id is null then
@@ -2883,8 +2980,10 @@ begin
     else
       if p_refund is not null then
         v_id := 'SL-RC-RF-' || p_refund || '-' || (v_seq + 1);
-      else
+      elsif p_dispute is not null then
         v_id := 'SL-RC-DX-' || p_dispute || '-' || (v_seq + 1);
+      else
+        v_id := 'SL-RC-CX-' || p_line || '-' || (v_seq + 1);
       end if;
       select * into v_date from public.settlement_line_date(v_l.partner_id, least(coalesce(p_on, current_date), current_date));
       insert into public.settlement_lines
@@ -2901,7 +3000,8 @@ begin
   else
     select b.applied_line_id into v_last from public.reseller_clawbacks b
      where b.rc_line_id = p_line
-       and ((p_refund is not null and b.refund_id = p_refund) or (p_dispute is not null and b.dispute_id = p_dispute))
+       and ((p_refund is not null and b.refund_id = p_refund) or (p_dispute is not null and b.dispute_id = p_dispute)
+            or (p_cap is not null and b.cap_line_id = p_cap))
      order by b.applied_at desc, b.id desc limit 1;
     if v_last.applied_line_id is null
        or not exists (select 1 from public.settlement_lines l
@@ -2914,13 +3014,59 @@ begin
     v_target := v_last.applied_line_id;
   end if;
 
-  insert into public.reseller_clawbacks (id, rc_line_id, refund_id, dispute_id, applied_line_id, amount)
-  values ('RCB-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 16)), p_line, p_refund, p_dispute, v_target, p_delta);
+  insert into public.reseller_clawbacks (id, rc_line_id, refund_id, dispute_id, cap_line_id, applied_line_id, amount)
+  values ('RCB-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 16)), p_line, p_refund, p_dispute, p_cap,
+          v_target, p_delta);
   update public.reseller_commission_lines c set clawed = c.clawed + rcl.p_delta where c.line_id = p_line;
   return v_target;
 end rcl $$;
 
-revoke all on function public.reseller_claw(text, numeric, text, text, date) from public, anon, authenticated;
+revoke all on function public.reseller_claw(text, numeric, text, text, date, text) from public, anon, authenticated;
+
+/* Review I1: the cap holds after settlement prices the seller line again.
+   When the run's repricing (apply_category_plan_rates) or a retax moves the
+   seller line's commission, each reseller line earned on it keeps at most
+   that commission (before spec 33 relief, as when it was written): the
+   excess is clawed back under the cause `cap`, by difference, so a later
+   rise gives it back while the reseller line is unsettled. */
+create or replace function public.reseller_reclamp(p_line text)
+returns integer language plpgsql security definer set search_path = public as $$
+<<rrc>>
+declare
+  v_l    record;
+  v_cap  numeric;
+  v_c    record;
+  v_has  numeric;
+  v_want numeric;
+  v_n    integer := 0;
+begin
+  select l.id, l.source, l.gross, l.commission, l.commission_rate, l.commission_relief into v_l
+    from public.settlement_lines l where l.id = p_line;
+  if v_l.id is null or v_l.source not in ('order', 'subscription') then
+    return 0;
+  end if;
+  v_cap := v_l.commission;
+  if v_l.commission_relief > 0 then
+    v_cap := round(v_l.gross * v_l.commission_rate / 100, 2);
+  end if;
+  for v_c in
+    select c.line_id, c.amount, c.clawed, c.cap from public.reseller_commission_lines c
+     where c.earned_on_line = p_line and c.cap is not null
+     order by c.line_id
+  loop
+    select coalesce(sum(b.amount), 0) into v_has from public.reseller_clawbacks b
+     where b.rc_line_id = v_c.line_id and b.cap_line_id = p_line;
+    v_want := greatest(v_c.amount - greatest(v_cap, 0), 0);
+    v_want := least(v_want, v_c.amount - (v_c.clawed - v_has));
+    if v_want <> v_has then
+      perform public.reseller_claw(v_c.line_id, v_want - v_has, null, null, current_date, p_line);
+      v_n := v_n + 1;
+    end if;
+  end loop;
+  return v_n;
+end rrc $$;
+
+revoke all on function public.reseller_reclamp(text) from public, anon, authenticated;
 
 /* A refund on an attributed item claws back the same proportion of its
    commission, round(amount x refunded / item gross, 2), never more than is
@@ -3048,7 +3194,7 @@ begin
            and r.state in ('approved', 'partial', 'refunded')
          order by r.id
       loop
-        perform public.apply_refund_to_reseller(v_rf.id);
+        perform public.reseller_try('refund', v_rf.id);
       end loop;
     end if;
     return v_n;
@@ -3179,7 +3325,7 @@ begin
          and r.state in ('approved', 'partial', 'refunded')
        order by r.id
     loop
-      perform public.apply_refund_to_reseller(v_rf.id);
+      perform public.reseller_try('refund', v_rf.id);
     end loop;
   end if;
   return v_n;
@@ -3254,6 +3400,8 @@ begin
       v_n := public.write_reseller_invoice_line(p_ref);
     elsif p_kind = 'refund' then
       v_n := public.apply_refund_to_reseller(p_ref);
+    elsif p_kind = 'cap' then
+      v_n := public.reseller_reclamp(p_ref);
     else
       raise exception 'Unknown reseller source %.', p_kind;
     end if;
@@ -3298,6 +3446,28 @@ drop trigger if exists zzz_reseller_on_seller_line on public.settlement_lines;
 create trigger zzz_reseller_on_seller_line
   after insert or update of held_reason, partner_id on public.settlement_lines
   for each row execute function public.reseller_on_seller_line();
+
+/* Review I1: a seller line priced again (the run's repricing, a retax)
+   re-clamps the reseller lines earned on it. */
+create or replace function public.reseller_on_seller_repriced()
+returns trigger language plpgsql security definer set search_path = public as $$
+<<rsr>>
+begin
+  if new.source in ('order', 'subscription')
+     and (new.commission is distinct from old.commission or new.commission_relief is distinct from old.commission_relief
+          or new.commission_rate is distinct from old.commission_rate or new.gross is distinct from old.gross)
+     and exists (select 1 from public.reseller_commission_lines c where c.earned_on_line = new.id) then
+    perform public.reseller_try('cap', new.id);
+  end if;
+  return null;
+end rsr $$;
+
+revoke all on function public.reseller_on_seller_repriced() from public, anon, authenticated;
+
+drop trigger if exists zzz_reseller_reclamp on public.settlement_lines;
+create trigger zzz_reseller_reclamp
+  after update of commission, commission_relief, commission_rate, gross on public.settlement_lines
+  for each row execute function public.reseller_on_seller_repriced();
 
 /* The marketplace's own items: at delivery or activation, after spec 15. */
 create or replace function public.reseller_on_delivered_part()
@@ -3553,9 +3723,12 @@ declare
   v_recent boolean;
   v_id     text;
 begin
-  if public.current_persona() is distinct from 'partner' or v_me is null
-     or not exists (select 1 from public.partner_roles r where r.partner_id = rad.v_me and r.role = 'reseller') then
-    raise exception using errcode = '42501', message = 'Only a reseller raises an attribution dispute.';
+  /* Review I4: only an active reseller that can be paid raises one. */
+  if public.current_persona() is distinct from 'partner' or v_me is null or not public.reseller_is_active(v_me) then
+    raise exception using errcode = '42501', message = 'Only an active reseller raises an attribution dispute.';
+  end if;
+  if not exists (select 1 from public.partner_settlement_terms t where t.partner_id = rad.v_me) then
+    raise exception using errcode = '22023', message = 'Agree settlement terms with the marketplace before raising a dispute: nothing could pay you.';
   end if;
   if coalesce(btrim(p_reason), '') = '' then
     raise exception using errcode = '22023', message = 'Say why the customer is yours.';
@@ -3633,6 +3806,18 @@ begin
     from public.reseller_attribution_disputes d where d.id = p_id for update;
   if v_d.id is null or v_d.state <> 'open' then
     raise exception using errcode = '22023', message = 'There is no open dispute to decide.';
+  end if;
+  /* Review I4: upheld moves the customer and the money to the claimant, so
+     it must be an active reseller that can be paid. */
+  if p_outcome = 'upheld' and not public.reseller_is_active(v_d.claimant_id) then
+    raise exception using errcode = '22023',
+      message = format('%s is not an active reseller, so the dispute cannot be upheld. Reject it, or reinstate the reseller first.',
+                       public.reseller_name(v_d.claimant_id));
+  end if;
+  if p_outcome = 'upheld' and not exists (select 1 from public.partner_settlement_terms t where t.partner_id = v_d.claimant_id) then
+    raise exception using errcode = '22023',
+      message = format('%s has no settlement terms, so nothing could pay it. Agree terms first, or reject the dispute.',
+                       public.reseller_name(v_d.claimant_id));
   end if;
 
   if p_outcome = 'upheld' then
@@ -4168,7 +4353,6 @@ begin
           left join public.categories c on c.id = l.category_id
          where l.occurred_on between v_from and v_to
            and l.source is distinct from 'reseller_commission'
-       and l.source is distinct from 'reseller_commission'
            and l.partner_id is not null
            and (v_currency is null or s.currency = v_currency)
            and (v_seller is null or l.partner_id = v_seller)
