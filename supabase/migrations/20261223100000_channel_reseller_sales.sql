@@ -4,7 +4,8 @@
  * marketplace pays the reseller a commission out of its own commission.
  *
  * Spec 35 (docs/superpowers/specs/2026-12-22-channel-reseller-sales-design.md).
- * 20261223100000: applies after 20261221100000 (spec 33, escrow), and so
+ * 20261223100000: applies after 20261222100000 (spec 34, TMF, which replaces
+ * none of the functions copied here) and 20261221100000 (spec 33, escrow), and so
  * after 20261220200000 (device financing), 20261220100000 (the ledger gap),
  * 20261219200000 (the holdback) and 20261217200000 (the run never stops).
  *
