@@ -566,7 +566,13 @@ end a1c $$;
    behalf where the seller has no sign-in), one cycle at a time to today.
    SUB-KE-450121 stays in dollars on purpose: it belongs to Otieno, who is
    billed in dollars (his December basket ORD-D2612-S06 is in USD too), so
-   re-pricing it to shillings would break guard_subscription_currency. */
+   re-pricing it to shillings would break guard_subscription_currency.
+   SUB-KE-771744 (PlayForge Cloud Gaming, Wanjiru) is in USD too: it was
+   sold in dollars, although the Kenyan shelf now prices the plan in
+   shillings. Changing a customer's agreed price is the seller's decision,
+   not a data fix, so it is reported as it stands; if
+   guard_subscription_currency refuses its renewal, the item is NOTICEd and
+   skipped. */
 do $$
 <<a1d>>
 declare
