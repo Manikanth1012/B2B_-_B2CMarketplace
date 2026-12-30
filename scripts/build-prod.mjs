@@ -3,7 +3,7 @@
 //
 // Builds with VITE_DEMO_LOGINS forced off, whatever .env says (a variable in the
 // process environment wins over Vite's .env files), then checks dist/ for the
-// demo logins. Fails if either step fails.
+// demo logins and the header files for placeholders. Fails if any step fails.
 //
 //   npm run build:prod
 
@@ -17,3 +17,4 @@ const run = (cmd, args) => {
 
 run('npx', ['vite', 'build', '--mode', 'production'])
 run('node', ['scripts/check-no-demo.mjs'])
+run('node', ['scripts/check-headers.mjs'])

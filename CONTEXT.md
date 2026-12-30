@@ -42,8 +42,9 @@ are not the app; `README.md` covers both.
   spec 37 (`notify-dispatch`, `notify-webhook`) add more on their branches. Since spec 38 part 9
   every function imports through the pinned `supabase/functions/deno.json` and is declared in
   `supabase/config.toml` with an explicit `verify_jwt`.
-- **Hosting**: `public/_headers` and `vercel.json` carry the CSP and security headers (placeholders
-  `<ref>` and `<psp-origin>` to fill in); `src/lib/url.ts` `safeExternalUrl` guards every dynamic link.
+- **Hosting**: the build writes `dist/_headers` (CSP and security headers from
+  `src/lib/securityHeaders.ts`, with the Supabase origin from `VITE_SUPABASE_URL`); `vercel.json`
+  sends the CSP report-only. `src/lib/url.ts` `safeExternalUrl` guards every dynamic link.
 - **Design system**: tokens in `src/styles/*.css` (6D palette, 40px controls, 48px rows, 4px
   radii), shared components in `src/components/ui/` and `src/components/operator/shared.tsx`,
   charts in `src/components/ui/charts/`, a `/design-system` reference page and a guardrail test

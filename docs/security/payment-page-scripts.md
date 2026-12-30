@@ -12,14 +12,15 @@ payment step loads after `npm run build:prod`.
 
 ## How scripts are controlled
 
-- **CSP** (`public/_headers`, `vercel.json`): `script-src 'self' <psp-origin>`.
-  No inline script, no `eval`, no third-party script except the PSP's.
+- **CSP** (`src/lib/securityHeaders.ts`, written to `dist/_headers` at build
+  time; report-only in `vercel.json`): `script-src 'self'`. No inline script,
+  no `eval`, no third-party script. The PSP's origin is added when one is chosen.
 - **Integrity:** every first-party file is content-hashed by Vite
   (`/assets/<name>-<hash>.js`) and served from our own origin; a changed file
   has a new name. `npm ci` installs from `package-lock.json` with integrity
   hashes, and CI gates on `npm audit --omit=dev` and publishes an SBOM.
 - **No card data in first-party code.** The live card form is the PSP's
-  hosted fields (an iframe on `<psp-origin>`) or its hosted page
+  hosted fields (an iframe on the PSP's origin) or its hosted page
   (`src/lib/payments/cardEntry.ts`); `SandboxCardForm` renders only in sandbox
   mode and sends nothing typed (spec 38 part 2).
 - **The demo logins are not in a production bundle** (`npm run build:prod`
@@ -37,7 +38,7 @@ payment step loads after `npm run build:prod`.
 | `assets/PaymentGateway-<hash>.js` | self | dynamic import from Checkout or WalletCard | The payment step: the method list, the PSP container (live) or `SandboxCardForm` (sandbox), and the wait for the server's outcome. |
 | `assets/gateway-<hash>.js`, `gatewayRepo-<hash>.js`, `payments-<hash>.js`, `paymentsRepo-<hash>.js` | self | dynamic imports from PaymentGateway | The payment rules (pure) and the calls to `start_payment`, `payment_sandbox_simulate` and the attempt read. |
 | Other shared chunks Vite splits out of the above | self | dynamic imports | Shared UI pieces (buttons, callouts, status badges). Same origin, hashed. |
-| PSP hosted fields | `<psp-origin>` | the PSP adapter, live mode only | Takes the card number in the PSP's own iframe so it never reaches our scripts. **Not added yet**: no PSP is chosen. Record its URL, version and integrity method here when it is. |
+| PSP hosted fields | the PSP's origin | the PSP adapter, live mode only | Takes the card number in the PSP's own iframe so it never reaches our scripts. **Not added yet**: no PSP is chosen. Record its URL, version and integrity method here when it is. |
 
 No analytics, tag manager, chat widget, A/B tool or font loader script runs
 on these pages. Google Fonts is a stylesheet, not a script, and goes when the
