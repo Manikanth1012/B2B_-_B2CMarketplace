@@ -1042,6 +1042,10 @@ declare
 begin
   select * into v_r from public.refunds r where r.id = p_refund;
   if not found or v_r.first_party or v_r.partner_id is null then return 0; end if;
+  /* The same line lock request_refund takes (re-review N1): two decisions on
+     one line applied at once must not both read the other's applied amount
+     as nothing and both apply up to the cap. */
+  perform pg_advisory_xact_lock(hashtextextended('refund_line:' || v_r.order_ref || ':' || v_r.product_id, 0));
 
   select l.* into v_line
     from public.settlement_lines l
