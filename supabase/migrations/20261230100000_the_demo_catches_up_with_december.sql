@@ -167,7 +167,9 @@ begin
       perform public.save_protection_terms(t.market, true, t.shipped, t.activated, t.decide);
       perform set_config('request.jwt.claims', null, true);
       v_n := v_n + 1;
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       perform set_config('request.jwt.claims', null, true);
       raise notice 'DEMO DEC 7a: protection in % was not switched on: %', t.market, sqlerrm;
     end;
@@ -277,7 +279,9 @@ begin
       perform public.payment_sandbox_tokenise(c.brand, c.last4, c.m, c.y);
       perform set_config('request.jwt.claims', null, true);
       v_n := v_n + 1;
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       perform set_config('request.jwt.claims', null, true);
       raise notice 'DEMO DEC 2: the % card was not saved: %', c.brand, sqlerrm;
     end;
@@ -319,7 +323,9 @@ begin
     perform set_config('request.jwt.claims', null, true);
     raise notice 'DEMO DEC 3 (pay on account): % paid on the payment page (%).', v_inv.id, v_res ->> 'state';
     insert into dd_log values ('3', 'invoices paid through start_payment', 1);
-  exception when others then
+  exception
+    when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+    when others then
     perform set_config('request.jwt.claims', null, true);
     raise notice 'DEMO DEC 3: % was not paid: %', v_inv.id, sqlerrm;
   end;
@@ -451,7 +457,9 @@ begin
        where r.id = d.id and r.decided_on is null;
       perform set_config('request.jwt.claims', null, true);
       v_rn := v_rn + 1;
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       perform set_config('request.jwt.claims', null, true);
       raise notice 'DEMO DEC 1b: refund % was not decided: %', d.id, sqlerrm;
     end;
@@ -474,7 +482,9 @@ begin
        where x2.id = d.id;
       perform set_config('request.jwt.claims', null, true);
       v_dn := v_dn + 1;
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       perform set_config('request.jwt.claims', null, true);
       raise notice 'DEMO DEC 1b: dispute % was not closed: %', d.id, sqlerrm;
     end;
@@ -537,7 +547,9 @@ begin
               'Re-quoted at the same prices for the new year.');
     perform set_config('request.jwt.claims', null, true);
     insert into dd_log values ('1', 'quotes re-quoted', 1);
-  exception when others then
+  exception
+    when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+    when others then
     perform set_config('request.jwt.claims', null, true);
     raise notice 'DEMO DEC 1c: ENQ-SEED-1 was not re-quoted: %', sqlerrm;
   end;
@@ -588,7 +600,9 @@ begin
         v_n := v_n + 1;
       end loop;
       perform set_config('request.jwt.claims', null, true);
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       perform set_config('request.jwt.claims', null, true);
       raise notice 'DEMO DEC 1d: % was not reported: %', s.ref, sqlerrm;
     end;
@@ -763,7 +777,9 @@ begin
           v_del := v_del + 1;
         end if;
       end if;
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       perform set_config('request.jwt.claims', null, true);
       raise notice 'DEMO DEC 1e: basket % was not written: % (%)', s.ref, sqlerrm, sqlstate;
     end;
@@ -796,7 +812,9 @@ begin
     v_n := v_n + v_k;
     update public.orders o set stage = 3
      where o.order_ref = 'ORD-D2612-S03' and o.status = 'in transit' and coalesce(o.stage, 0) < 3;
-  exception when others then
+  exception
+    when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+    when others then
     raise notice 'DEMO DEC 1f: ORD-D2612-S03 was not despatched: %', sqlerrm;
   end;
 
@@ -811,7 +829,9 @@ begin
      where pt.id = 'ORD-D2612-S05-1' and i.part_id = pt.id and pt.state = 'delivered' and i.status <> 'delivered';
     update public.orders o set stage = 4
      where o.order_ref = 'ORD-D2612-S05' and o.status = 'delivered' and coalesce(o.stage, 0) < 4;
-  exception when others then
+  exception
+    when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+    when others then
     raise notice 'DEMO DEC 1f: ORD-D2612-S05 was not delivered: %', sqlerrm;
   end;
 
@@ -822,7 +842,9 @@ begin
         'Called the customer on the number on file: he confirmed the order and the office address. Released.');
       perform set_config('request.jwt.claims', null, true);
       v_n := v_n + 1;
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       perform set_config('request.jwt.claims', null, true);
       raise notice 'DEMO DEC 1f: ORD-D2612-S06 was not released: %', sqlerrm;
     end;
@@ -862,7 +884,9 @@ begin
       'Harbourpoint buys its SIM estate and voice lines through Beacon; assigned at Beacon''s request, agreed with the account.');
     perform set_config('request.jwt.claims', null, true);
     insert into dd_log values ('9', 'reseller customers assigned', 1);
-  exception when others then
+  exception
+    when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+    when others then
     perform set_config('request.jwt.claims', null, true);
     raise notice 'DEMO DEC 9a: Harbourpoint was not assigned to Beacon: %', sqlerrm;
   end;
@@ -1070,7 +1094,9 @@ begin
        where b.id = v_id and b.status = 'open';
       get diagnostics v_k = row_count;
       v_n := v_n + v_k;
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       raise notice 'DEMO DEC 1h: bill % was not paid: %', v_id, sqlerrm;
     end;
   end loop;
@@ -1108,7 +1134,9 @@ begin
       perform public.payment_sandbox_simulate(v_pa ->> 'id', 'succeeded', null);
       perform set_config('request.jwt.claims', null, true);
       v_n := v_n + 1;
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       perform set_config('request.jwt.claims', null, true);
       raise notice 'DEMO DEC 1i: % was not topped up: %', t.wallet, sqlerrm;
     end;
@@ -1181,7 +1209,9 @@ begin
         v_rn := v_rn + 1;
       end if;
       perform set_config('request.jwt.claims', null, true);
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       perform set_config('request.jwt.claims', null, true);
       raise notice 'DEMO DEC 4: unit % of % was not saved: %', u.name, u.account_id, sqlerrm;
     end;
@@ -1239,7 +1269,9 @@ begin
       perform public.save_reorder_list(null, l.name, v_lines, null);
       perform set_config('request.jwt.claims', null, true);
       v_n := v_n + 1;
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       perform set_config('request.jwt.claims', null, true);
       raise notice 'DEMO DEC 5: "%" was not saved: %', l.name, sqlerrm;
     end;
@@ -1292,7 +1324,9 @@ begin
       v_res := public.record_usage(v_recs);
       perform set_config('request.jwt.claims', null, true);
       v_n1 := coalesce((v_res ->> 'accepted')::integer, 0);
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       perform set_config('request.jwt.claims', null, true);
       raise notice 'DEMO DEC 6: SmartBuild data records were not sent: %', sqlerrm;
     end;
@@ -1313,7 +1347,9 @@ begin
       v_res := public.record_usage(v_recs);
       perform set_config('request.jwt.claims', null, true);
       v_n2 := coalesce((v_res ->> 'accepted')::integer, 0);
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       perform set_config('request.jwt.claims', null, true);
       raise notice 'DEMO DEC 6: SmartBuild archive records were not sent: %', sqlerrm;
     end;
@@ -1332,7 +1368,9 @@ begin
       perform public.attach_subscription_meter('ESUB-2014-01', 'data', jsonb_build_object('effective_from', '2026-12-01'));
       perform set_config('request.jwt.claims', null, true);
       v_m := v_m + 1;
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       perform set_config('request.jwt.claims', null, true);
       raise notice 'DEMO DEC 6: the Harbourpoint data meter was not set up: %', sqlerrm;
     end;
@@ -1352,7 +1390,9 @@ begin
       v_res := public.record_usage(v_recs);
       perform set_config('request.jwt.claims', null, true);
       v_n3 := coalesce((v_res ->> 'accepted')::integer, 0);
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       perform set_config('request.jwt.claims', null, true);
       raise notice 'DEMO DEC 6: Harbourpoint records were not sent: %', sqlerrm;
     end;
@@ -1368,7 +1408,9 @@ begin
                                    jsonb_build_object('up_to', null, 'unit_price', 2.5))));
       perform set_config('request.jwt.claims', null, true);
       v_m := v_m + 1;
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       perform set_config('request.jwt.claims', null, true);
       raise notice 'DEMO DEC 6: the Nimbus meter was not saved: %', sqlerrm;
     end;
@@ -1403,7 +1445,9 @@ begin
       'The charger stops after ten minutes and gets very hot to the touch.');
     perform set_config('request.jwt.claims', null, true);
     insert into dd_log values ('7', 'protection problems reported', 1);
-  exception when others then
+  exception
+    when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+    when others then
     perform set_config('request.jwt.claims', null, true);
     raise notice 'DEMO DEC 7b: the problem was not reported: %', sqlerrm;
   end;
@@ -1463,7 +1507,9 @@ begin
     v_app := null;
     insert into dd_log values ('8', 'TMF applications', 1), ('8', 'TMF subscriptions', v_sub), ('8', 'TMF token attempts', v_tok);
     raise notice 'DEMO DEC 8 (TMF): 1 sandbox application, % subscriptions, % token attempts; no listener (needs Vault and the integration).', v_sub, v_tok;
-  exception when others then
+  exception
+    when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+    when others then
     perform set_config('request.jwt.claims', null, true);
     v_app := null;
     raise notice 'DEMO DEC 8: the TMF application was not set up: %', sqlerrm;
@@ -1528,7 +1574,9 @@ begin
       v_ref, coalesce(v_ap ->> 'state', '?'), coalesce(v_ac ->> 'state', 'not accepted'),
       (select o.status from public.orders o where o.id = v_oid);
     insert into dd_log values ('10', 'device plan applications', 1);
-  exception when others then
+  exception
+    when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+    when others then
     perform set_config('request.jwt.claims', null, true);
     raise notice 'DEMO DEC 10: the device plan was not set up: % (%)', sqlerrm, sqlstate;
   end;
@@ -1574,7 +1622,9 @@ begin
       perform public.save_my_marketing_consent(c.rule, array['inapp']);
       perform set_config('request.jwt.claims', null, true);
       v_con := v_con + 1;
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       perform set_config('request.jwt.claims', null, true);
       raise notice 'DEMO DEC 11: consent for % was not saved: %', c.rule, sqlerrm;
     end;
@@ -1586,7 +1636,9 @@ begin
       perform public.save_my_optout('sms', true);
       perform set_config('request.jwt.claims', null, true);
       v_opt := 1;
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       perform set_config('request.jwt.claims', null, true);
       raise notice 'DEMO DEC 11: Wanjiru''s SMS STOP was not saved: %', sqlerrm;
     end;
@@ -1599,7 +1651,9 @@ begin
       perform set_config('request.jwt.claims', null, true);
       v_run := 1;
       raise notice 'DEMO DEC 11: the reminders ran: %', left(v_res::text, 300);
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       perform set_config('request.jwt.claims', null, true);
       raise notice 'DEMO DEC 11: the reminders did not run: %', sqlerrm;
     end;
@@ -1615,7 +1669,9 @@ begin
         begin
           perform public.notify_sandbox_run(l.id);
           v_play := v_play + 1;
-        exception when others then
+        exception
+          when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+          when others then
           raise notice 'DEMO DEC 11: sandbox message % was not played: %', l.id, sqlerrm;
         end;
       end loop;
@@ -1674,7 +1730,9 @@ begin
         update public.settlement_statements x set status = 'paid' where x.id = s.id and x.status = 'approved';
         v_pd := v_pd + 1;
       end if;
-    exception when others then
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
       raise notice 'DEMO DEC 12: statement % was not moved: %', s.id, sqlerrm;
     end;
   end loop;

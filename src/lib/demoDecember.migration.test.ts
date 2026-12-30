@@ -120,6 +120,37 @@ describe('the demo catches up with December, as a migration', () => {
     expect(code).toContain("where not exists (select 1 from public.support_tickets t where t.id = v.id)")
   })
 
+  it('re-raises a real SQL mistake in every handler instead of turning it into a NOTICE', () => {
+    const reraise = "when sqlstate '42703' or sqlstate '42883' or sqlstate '42p01' or sqlstate '42804' or sqlstate '42702' then raise;"
+    let at = code.indexOf('when others')
+    let n = 0
+    while (at >= 0) {
+      const handler = code.lastIndexOf('exception', at)
+      const between = code.slice(handler, at).replace(/\s+/g, ' ')
+      expect(between, `the handler at ${at} does not re-raise schema errors first`).toContain(reraise)
+      n++
+      at = code.indexOf('when others', at + 1)
+    }
+    expect(n).toBeGreaterThan(20)
+  })
+
+  it('keeps the rows the integration tests rely on', () => {
+    for (const id of ['rfn-3222', 'rfn-3241']) expect(code).not.toMatch(new RegExp(`\\('${id}', '(approve|decline|partial)'`))
+    for (const id of ['dsp-2213', 'dsp-2214']) expect(code).not.toMatch(new RegExp(`\\('${id}', '`))
+    expect(code).not.toMatch(/'req-55(12|14|21)'/)
+    expect(code).not.toMatch(/raised_on = date '2026-12-28'/)
+  })
+
+  it('never decides a requisition as postgres', () => {
+    const at = code.indexOf('<<a1g>>')
+    const block = code.slice(at, code.indexOf('end a1g $$;', at))
+    const approve = block.indexOf("set state = 'approved'")
+    const signIn = block.lastIndexOf("json_build_object('sub', v_auid", approve)
+    expect(signIn).toBeGreaterThan(0)
+    expect(block.slice(signIn, approve)).not.toContain('null, true)')
+    expect(block).not.toMatch(/decided_by = /)
+  })
+
   it('never writes ANY over a subquery', () => {
     expect(code).not.toMatch(/=\s*any\s*\(\s*\(\s*select/)
   })
