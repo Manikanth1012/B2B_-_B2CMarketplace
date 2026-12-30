@@ -340,6 +340,8 @@ declare
   v_o    record;
   v_line record;
   v_p    record;
+  v_lines integer;
+  v_have  integer;
 begin
   if v_uid is null or coalesce(public.current_persona(), '') <> 'consumer' then
     return new;
@@ -349,7 +351,8 @@ begin
    where o.order_ref = new.ref and o.user_id = v_uid
      and o.account_id is null and o.status = 'awaiting_payment'
    order by o.created_at desc nulls last
-   limit 1;
+   limit 1
+   for update;
   if v_o.id is null then
     raise exception using errcode = '42501',
       message = 'A subscription starts with the order it was bought in. Check out again.';
@@ -362,6 +365,15 @@ begin
   if not found then
     raise exception using errcode = '42501',
       message = 'That subscription is not on its order. Check out again.';
+  end if;
+  /* One subscription per line of the product: a second one would renew a
+     purchase nobody made. */
+  select count(*)::integer into v_lines from public.order_items i
+   where i.order_id = v_o.id and i.product_id = new.product_id;
+  select count(*)::integer into v_have from public.subscriptions s
+   where s.ref = new.ref and s.user_id = v_uid and s.product_id = new.product_id;
+  if v_have >= v_lines then
+    raise exception using errcode = '42501', message = 'That subscription is already on its order.';
   end if;
   select p.name, p.seller, p.model into v_p from public.products p where p.id = new.product_id;
   if v_p.model is distinct from 'monthly' then
@@ -485,7 +497,10 @@ revoke all on function public.resume_my_subscription(uuid) from public, anon;
 grant execute on function public.resume_my_subscription(uuid) to authenticated;
 
 /* Checkout's clean-up: the subscriptions written with orders that were never
-   paid. Never one that has been charged, and never one whose order is placed. */
+   paid. Only while the shopper's own basket order with that reference is
+   still awaiting payment (checkout removes the subscriptions first, then the
+   orders), and never one that has been charged. A subscription with no order
+   at all (the older seeded ones) is not checkout's to remove. */
 create or replace function public.discard_unpaid_subscriptions(p_refs text[])
 returns integer language plpgsql security definer set search_path = public as $$
 <<dus>>
@@ -499,6 +514,9 @@ begin
    where sb.user_id = auth.uid()
      and sb.ref = any (coalesce(p_refs, '{}'::text[]))
      and not exists (select 1 from public.subscription_charge sc where sc.subscription_id = sb.id)
+     and exists (select 1 from public.orders o
+                  where o.order_ref = sb.ref and o.user_id = auth.uid()
+                    and o.account_id is null and o.status = 'awaiting_payment')
      and not exists (select 1 from public.orders o
                       where o.order_ref = sb.ref and o.status is distinct from 'awaiting_payment');
   get diagnostics v_n = row_count;
@@ -1277,6 +1295,14 @@ begin
         if v_state is distinct from ((current_date + interval '1 month')::date)::text then
           v_bad := v_bad || format('checkout''s subscription renews on %s, not a month from today', v_state);
         end if;
+        begin
+          set local role authenticated;
+          insert into public.subscriptions (product_id, product_name, status, auto_renew, next_renewal, price, currency, ref, cycle)
+          values (v_prod, 'ZZ999 twice', 'active', true, current_date + 30, 0.01, v_cur, v_ref, 'Monthly');
+          reset role;
+          v_bad := v_bad || 'a shopper wrote two subscriptions for one order line'::text;
+        exception when insufficient_privilege then reset role;
+        end;
         begin
           set local role authenticated;
           insert into public.subscriptions (product_id, product_name, status, auto_renew, next_renewal, price, currency, ref, cycle)

@@ -167,6 +167,7 @@ describe('owners edit only their own fields, as a migration', () => {
     }
     expect(fnIn(sql, 'discard_unpaid_subscriptions')!).toContain('sb.user_id = auth.uid()')
     expect(fnIn(sql, 'discard_unpaid_subscriptions')!).toContain('not exists (select 1 from public.subscription_charge sc')
+    expect(fnIn(sql, 'discard_unpaid_subscriptions')!).toMatch(/and exists \(select 1 from public\.orders o\s+where o\.order_ref = sb\.ref and o\.user_id = auth\.uid\(\)\s+and o\.account_id is null and o\.status = 'awaiting_payment'\)/)
     expect(sql.indexOf('function public.my_subscription_for_update(')).toBeLessThan(sql.indexOf('function public.cancel_my_subscription('))
   })
 
@@ -179,6 +180,7 @@ describe('owners edit only their own fields, as a migration', () => {
     expect(f).toContain("new.status := 'active';")
     expect(f).toContain("new.bundle_price_until := case when v_line.bundle_selection_id is not null")
     expect(f).toContain("errcode = '42501'")
+    expect(f).toContain('if v_have >= v_lines then')
     /* First of the BEFORE INSERT triggers, so the guards check the server's values. */
     expect(sql).toContain('create trigger a_checkout_subscription_terms\n  before insert on public.subscriptions')
   })
@@ -242,7 +244,7 @@ describe('owners edit only their own fields, as a migration', () => {
       "an operator cancelled a shopper''s subscription", 'a seller changed partners.plan_id directly',
       "guard_partner_commercials let a seller''s path change its plan", 'a seller set an application status',
       'an operator changed partners.status around set_partner_status', "checkout''s subscription carried",
-      'a shopper wrote a subscription with no order', "a shopper wrote a subscription on another shopper''s order",
+      'a shopper wrote a subscription with no order', 'a shopper wrote two subscriptions for one order line', "a shopper wrote a subscription on another shopper''s order",
       "a seller edited another seller''s row", 'the owner marked a bill paid directly']) {
       expect(chk, s).toContain(s)
     }
