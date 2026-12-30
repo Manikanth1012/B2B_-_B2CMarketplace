@@ -196,7 +196,8 @@ provider's hosted fields in live mode, never card inputs of its own.
 **Wallets, refunds and invoices** (spec 38 part 3). No client writes a wallet, its ledger or a
 return: money moves through `spend_from_wallet`, `pay_with_wallet`, `credit_wallet_from_redemption`
 and the wallet-return functions, each locking the wallet first. Refunds are raised only by
-`request_refund`, capped at what the line was paid. A business invoice is paid by its payment
+`request_refund`, capped at what the line was paid (a business claims against its paid invoice
+line only). A business invoice is paid by its payment
 (`start_payment('invoice', …)`) or by billing (`mark_enterprise_invoice_paid`), never edited to paid.
 
 **Risk** (specs 13, 17, 22). Each shopper order is scored when its payment settles. Every account
