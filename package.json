@@ -30,7 +30,7 @@
     "@vitejs/plugin-react": "^4.3.1",
     "jsdom": "25.0.1",
     "sharp": "^0.33.5",
-    "supabase": "^2.110.0",
+    "supabase": "^3.8.0",
     "typescript": "^5.5.3",
     "vite": "^5.4.0",
     "vitest": "^2.1.9"
