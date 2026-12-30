@@ -9,8 +9,10 @@
  * What it does, by part (each part is one or more sub-blocks):
  *
  *    1. The calendar. Open refunds, disputes and tickets re-dated around
- *       30 Dec 2026; six refunds decided (five by the marketplace, one by its
- *       seller) and four disputes resolved; the expired quote re-quoted by its
+ *       30 Dec 2026; four refunds decided (three by the marketplace, one by
+ *       its seller) and two order disputes resolved, leaving an escalated
+ *       refund, a note dispute and a statement dispute open for the
+ *       integration tests; the expired quote re-quoted by its
  *       seller (send_quote); two new tickets; the Kenyan renewals the sellers
  *       own reported through report_renewal, each signed in as the vendor's
  *       seller (B-1); five new shopper baskets paid the spec 38 way (order
@@ -342,7 +344,7 @@ begin
            row_number() over (order by r.id) as rn
       from public.refunds r
      where r.decided_on is null and r.requested < date '2026-12-24'
-       and r.id not in ('RFN-3229', 'RFN-3204', 'RFN-3222', 'RFN-3227', 'RFN-3241', 'RFN-3221'))
+       and r.id not in ('RFN-3229', 'RFN-3204', 'RFN-3227', 'RFN-3221'))
   update public.refunds r
      set requested    = x.req,
          sla_due      = x.req + x.gap,
@@ -362,7 +364,7 @@ begin
       from public.disputes d
      where d.status not in ('resolved', 'rejected')
        and d.due_on < date '2026-12-29'
-       and d.id not in ('DSP-2201', 'DSP-2205', 'DSP-2213', 'DSP-2214'))
+       and d.id not in ('DSP-2201', 'DSP-2205'))
   update public.disputes d
      set due_on = x.due,
          raised = least(greatest(x.due - x.gap, d.raised), date '2026-12-30')
@@ -395,12 +397,16 @@ begin
   insert into dd_log values ('1', 'refunds re-dated', v_rf), ('1', 'disputes re-dated', v_ds), ('1', 'tickets re-dated', v_tk);
 end a1a $$;
 
-/* 1b. Decisions. Five escalated refunds are the marketplace's to decide (the
-   operator, as Refunds does: an UPDATE of the decision, which guard_refund
-   and the settlement, financing and reseller triggers act on); one waiting
-   on Nimbus is decided by Nimbus. Four disputes are closed with an outcome
-   and an answer (guard_dispute; the statement and note triggers release
-   their subjects). Two new tickets. */
+/* 1b. Decisions. Three of the five escalated refunds are the marketplace's
+   to decide (the operator, as Refunds does: an UPDATE of the decision, which
+   guard_refund and the settlement, financing and reseller triggers act on);
+   Nimbus's two escalated ones (RFN-3222, RFN-3241) stay escalated and
+   re-dated, because refunds.integration reads an escalated refund in the
+   book and one for PTR-1004. One waiting on Nimbus is decided by Nimbus
+   (RFN-3220 and RFN-3240 stay requested). Two order disputes are closed with
+   an outcome and an answer (guard_dispute); the only open note dispute
+   (DSP-2213) and statement dispute (DSP-2214) stay open and are re-dated,
+   because disputes.integration needs one of each. Two new tickets. */
 do $$
 <<a1b>>
 declare
@@ -415,9 +421,7 @@ begin
     select * from (values
       ('RFN-3229', 'approve', null::numeric, 'marketplace', 'Charged for a month the service was down; refunded in full.'),
       ('RFN-3204', 'decline', null, 'marketplace', 'The handset was used for three weeks and has no fault on test. Declined under the published policy.'),
-      ('RFN-3222', 'partial', 45000, 'marketplace', 'Half the starter kits came back unopened; those are refunded, the installed ones are not.'),
       ('RFN-3227', 'approve', null, 'marketplace', 'Licences never activated on the account; refunded in full.'),
-      ('RFN-3241', 'approve', null, 'marketplace', 'The sensors arrived damaged in transit; refunded in full.'),
       ('RFN-3221', 'approve', null, 'seller', 'Returned unopened within the window. Refunded in full.')
     ) as x(id, decision, refunded, who, note)
   loop
@@ -455,9 +459,7 @@ begin
   for d in
     select * from (values
       ('DSP-2201', 'refunded', 'The sensors were short-shipped; the seller refunded the missing units.'),
-      ('DSP-2205', 'redelivered', 'The seller re-sent the subscription activation and the customer confirmed it works.'),
-      ('DSP-2213', 'upheld_seller', 'The note was raised on the wrong period; it is withdrawn and the seller is not charged.'),
-      ('DSP-2214', 'withdrawn', 'The seller withdrew the query once the July adjustments were explained line by line.')
+      ('DSP-2205', 'redelivered', 'The seller re-sent the subscription activation and the customer confirmed it works.')
     ) as x(id, outcome, resolution)
   loop
     continue when not exists (select 1 from public.disputes x2 where x2.id = d.id and x2.status not in ('resolved', 'rejected'));
