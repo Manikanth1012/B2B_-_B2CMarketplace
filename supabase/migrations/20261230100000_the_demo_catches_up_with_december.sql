@@ -1504,5 +1504,310 @@ begin
   end;
 end a10 $$;
 
+/* ============================================== 11b. notifications === */
+
+/* Consent through the recipient's own function (Priya for the shopper's
+   basket nudge, SmartBuild's lead for the business one), and one SMS STOP
+   for Wanjiru (save_my_optout, which hashes her number with the Vault salt
+   that is already there; refused and skipped if it is not). Then the night's
+   reminders are run once as the marketplace (run_reminders keeps its own log,
+   so a re-run sends nothing twice), and this pass's own sandbox messages
+   (sandbox channels only, created in this transaction) are played twice
+   through notify_sandbox_run: queued to sent, sent to delivered, with their
+   attempts, receipts and costs. Nothing on a live channel is touched. */
+do $$
+<<a11>>
+declare
+  v_op   uuid := (select v::uuid from dd_flag where k = 'op');
+  v_sb   uuid;
+  c      record;
+  l      record;
+  v_res  jsonb;
+  v_k    integer;
+  v_con  integer := 0;
+  v_opt  integer := 0;
+  v_run  integer := 0;
+  v_play integer := 0;
+begin
+  select u.user_id into v_sb from public.enterprise_users u where u.id = 'EU-2007-01' and u.user_id is not null;
+  for c in
+    select * from (values
+      ('d5a4012b-56dc-4ade-ab33-a00b55a5f32e'::uuid, 'NR-C-BSK-ABANDONED'),
+      (v_sb, 'NR-B-BSK-ABANDONED')
+    ) as x(uid, rule)
+  loop
+    continue when c.uid is null;
+    continue when exists (select 1 from public.notification_preferences p
+                           where p.rule_id = c.rule and p.user_id = c.uid and p.consented_at is not null);
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', c.uid, 'role', 'authenticated')::text, true);
+      perform public.save_my_marketing_consent(c.rule, array['inapp']);
+      perform set_config('request.jwt.claims', null, true);
+      v_con := v_con + 1;
+    exception when others then
+      perform set_config('request.jwt.claims', null, true);
+      raise notice 'DEMO DEC 11: consent for % was not saved: %', c.rule, sqlerrm;
+    end;
+  end loop;
+
+  if not exists (select 1 from public.notification_optouts o where o.kind_id = 'sms' and o.created_at >= timestamptz '2026-12-29 00:00:00+00') then
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', '7c9e1f42-3b8a-4d61-9e05-2a7f6b4c8d13', 'role', 'authenticated')::text, true);
+      perform public.save_my_optout('sms', true);
+      perform set_config('request.jwt.claims', null, true);
+      v_opt := 1;
+    exception when others then
+      perform set_config('request.jwt.claims', null, true);
+      raise notice 'DEMO DEC 11: Wanjiru''s SMS STOP was not saved: %', sqlerrm;
+    end;
+  end if;
+
+  if (select v from dd_flag where k = 'notify_mode') = 'sandbox' then
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+      v_res := public.run_reminders(current_date);
+      perform set_config('request.jwt.claims', null, true);
+      v_run := 1;
+      raise notice 'DEMO DEC 11: the reminders ran: %', left(v_res::text, 300);
+    exception when others then
+      perform set_config('request.jwt.claims', null, true);
+      raise notice 'DEMO DEC 11: the reminders did not run: %', sqlerrm;
+    end;
+
+    for v_k in 1 .. 2 loop
+      for l in
+        select x.id from public.notification_log x
+          join public.operator_channels oc on oc.id = x.channel_id
+         where x.sandbox and oc.mode = 'sandbox' and x.state in ('queued', 'sent')
+           and x.sent_at >= now()
+         order by x.id
+      loop
+        begin
+          perform public.notify_sandbox_run(l.id);
+          v_play := v_play + 1;
+        exception when others then
+          raise notice 'DEMO DEC 11: sandbox message % was not played: %', l.id, sqlerrm;
+        end;
+      end loop;
+    end loop;
+  end if;
+
+  raise notice 'DEMO DEC 11 (notifications): % consents, % opt-outs, reminders run %, % sandbox plays.', v_con, v_opt, v_run, v_play;
+  insert into dd_log values ('11', 'marketing consents', v_con), ('11', 'SMS opt-outs', v_opt),
+                            ('11', 'reminder runs', v_run), ('11', 'sandbox plays', v_play);
+end a11 $$;
+
+/* ================================================= 12. settlements === */
+
+/* Statements move the way the desk moves them (an UPDATE of the status from
+   the Settlement screen), so guard_statement_period, the exposure and
+   holdback guard (guard_statement_not_negative: a statement signed off with
+   its net unchanged) and dispute_from_statement all run. Each statement is
+   approved first and then paid, never straight to paid. June: paid (those
+   without an approver get one). July to September and October: approved,
+   then paid. November: approved on 20 Dec and left to pay. A statement still
+   disputed, still open or closed after 20 Dec is left as it is. */
+do $$
+<<a12>>
+declare
+  s      record;
+  v_ap   integer := 0;
+  v_pd   integer := 0;
+  v_left integer := 0;
+begin
+  for s in
+    select st.id, st.status, st.period_end, st.closed_on, st.approved_by
+      from public.settlement_statements st
+     where st.status in ('pending', 'approved')
+       and not coalesce(st.disputed, false)
+       and st.closed_on is not null and st.closed_on <= date '2026-12-20'
+       and st.period_end < date '2026-12-01'
+     order by st.period_end, st.id
+  loop
+    begin
+      if s.status = 'pending' then
+        update public.settlement_statements x
+           set status = 'approved',
+               approved_by = 'Ruben Oyelaran',
+               approved_at = case when s.period_end >= date '2026-11-01'
+                                  then timestamptz '2026-12-20 10:30:00+00'
+                                  else ((least(s.closed_on + 5, date '2026-12-20')) + time '10:30') at time zone 'UTC' end
+         where x.id = s.id and x.status = 'pending';
+        v_ap := v_ap + 1;
+      elsif s.approved_by is null then
+        update public.settlement_statements x
+           set approved_by = 'Ruben Oyelaran',
+               approved_at = coalesce(x.approved_at, ((s.closed_on + 5) + time '10:30') at time zone 'UTC')
+         where x.id = s.id;
+      end if;
+      if s.period_end < date '2026-11-01' then
+        update public.settlement_statements x set status = 'paid' where x.id = s.id and x.status = 'approved';
+        v_pd := v_pd + 1;
+      end if;
+    exception when others then
+      raise notice 'DEMO DEC 12: statement % was not moved: %', s.id, sqlerrm;
+    end;
+  end loop;
+  select count(*) into v_left from public.settlement_statements st
+   where st.status in ('pending', 'approved') and st.due_on < current_date;
+  raise notice 'DEMO DEC 12 (statements): % approved, % paid; % still unpaid past their due date.', v_ap, v_pd, v_left;
+  insert into dd_log values ('12', 'statements approved', v_ap), ('12', 'statements paid', v_pd);
+end a12 $$;
+
+/* GL July to November closed (the Ledger screen's UPDATE, with the
+   closed-on and closed-by its check needs); December stays open. The Q3
+   withholding certificates, now that every seller has a statement closed
+   after the quarter, are numbered and filed (issued 46 days after the
+   quarter) by the same rule the first pass used. */
+do $$
+<<a12b>>
+declare
+  v_gl  integer := 0;
+  v_wht integer := 0;
+begin
+  update public.gl_periods g
+     set status = 'closed', closed_on = (g.ends + 5), closed_by = 'Ruben Oyelaran'
+   where g.id in ('2026-07', '2026-08', '2026-09', '2026-10', '2026-11') and g.status = 'open';
+  get diagnostics v_gl = row_count;
+
+  with c0 as (
+    select c.id
+      from public.withholding_certificate c
+     where c.status = 'pending' and c.certificate_no is null
+       and c.period_end = date '2026-09-30'
+       and exists (select 1 from public.settlement_statements s
+                    where s.partner_id = c.partner_id and s.closed_on > c.period_end))
+  update public.withholding_certificate c
+     set status = case when c.period_end + 46 <= current_date then 'issued' else 'filed' end,
+         certificate_no = case c.form
+             when 'Form 16A' then upper(substr(md5(c.id), 1, 7))
+             when 'GSTR-8 statement' then 'AA29' || to_char(c.period_end + 31, 'MMYY')
+                                          || lpad((abs(hashtext(c.id)) % 10000000)::text, 7, '0')
+             when 'KRA WHT certificate' then 'KRAWHT' || to_char(c.period_end, 'YYYY')
+                                             || lpad((abs(hashtext(c.id)) % 1000000)::text, 6, '0')
+             else 'WHT-' || upper(substr(md5(c.id), 1, 8)) end,
+         filed_on  = coalesce(c.filed_on, least(c.period_end + 31, current_date)),
+         issued_on = case when c.period_end + 46 <= current_date then coalesce(c.issued_on, c.period_end + 46) else c.issued_on end
+    from c0
+   where c.id = c0.id;
+  get diagnostics v_wht = row_count;
+
+  raise notice 'DEMO DEC 12b (ledger): % GL periods closed; % Q3 withholding certificates numbered and filed.', v_gl, v_wht;
+  insert into dd_log values ('12', 'GL periods closed', v_gl), ('12', 'Q3 certificates filed', v_wht);
+end a12b $$;
+
+/* ======================================== ZZ. the self-check (reads) === */
+
+/* Read only: it writes nothing, so nothing is rolled back. It NOTICEs what
+   each feature now holds, and raises only if a row this pass writes itself
+   (the reminder rules, steps and templates) is missing or wrong, if a
+   message this pass created sits on a live channel, if a sign-in was left
+   set, if anon is no longer refused, or if a test row is left. */
+do $$
+<<zz>>
+declare
+  v_rules  integer;
+  v_steps  integer;
+  v_tpl    integer;
+  v_live   integer;
+  v_claims text;
+  v_test   integer;
+  v_anon1  boolean;
+  v_anon2  boolean;
+  v_anon3  boolean;
+  v_hubs   integer;
+  lg       record;
+begin
+  select count(*) into v_rules from public.notification_rules x
+   where x.id in ('NR-B-INV-DUE', 'NR-C-SUB-RENEW', 'NR-B-SUB-RENEW', 'NR-B-QUOTE-EXPIRY', 'NR-B-AGREEMENT-NOTICE')
+     and x.enabled and x.kinds = array['inapp'];
+  select count(*) into v_steps from public.notification_rule_steps s
+   where s.rule_id in ('NR-B-INV-DUE', 'NR-C-SUB-RENEW', 'NR-B-SUB-RENEW', 'NR-B-QUOTE-EXPIRY', 'NR-B-AGREEMENT-NOTICE')
+     and s.enabled;
+  select count(*) into v_tpl from public.notification_step_templates tt
+   where tt.step_id like 'NRS-B-INV-DUE-%' or tt.step_id in ('NRS-C-SUB-RENEW-M7', 'NRS-B-SUB-RENEW-M7',
+                                                          'NRS-B-QUOTE-EXPIRY-M2', 'NRS-B-AGREEMENT-NOTICE-M14');
+  if v_rules <> 5 or v_steps <> 7 or v_tpl <> 7 then
+    raise exception 'DEMO DEC ZZ: the reminder rules, steps or templates are not all on file (rules %, steps %, templates %; expected 5, 7, 7).',
+      v_rules, v_steps, v_tpl;
+  end if;
+
+  select count(*) into v_live from public.notification_log x
+   where x.sent_at >= now() and x.channel_id in ('ch-001', 'ch-002', 'ch-003', 'ch-004', 'ch-005', 'ch-006');
+  if v_live > 0 then
+    raise exception 'DEMO DEC ZZ: % messages written by this pass sit on a live channel.', v_live;
+  end if;
+
+  select count(*) into v_hubs from public.tmf_hubs h
+    join public.api_applications a on a.id = h.application_id
+   where a.account_id = 'ENT-2007';
+  if v_hubs > 0 then
+    raise exception 'DEMO DEC ZZ: SmartBuild has % TMF listeners; this pass registers none.', v_hubs;
+  end if;
+
+  v_claims := nullif(current_setting('request.jwt.claims', true), '');
+  if v_claims is not null then
+    raise exception 'DEMO DEC ZZ: a sign-in was left set (%).', v_claims;
+  end if;
+
+  v_anon1 := has_table_privilege('anon', 'public.payment_events', 'select');
+  v_anon2 := has_function_privilege('anon', 'public.start_payment(text,text,text,numeric,numeric)', 'execute');
+  v_anon3 := has_table_privilege('anon', 'public.notification_log', 'select');
+  if v_anon1 or v_anon2 or v_anon3 then
+    raise exception 'DEMO DEC ZZ: anon is not refused (payment_events %, start_payment %, notification_log %).', v_anon1, v_anon2, v_anon3;
+  end if;
+
+  select (select count(*) from public.orders o where o.order_ref ilike 'ORD-ZZ%' or o.order_ref ilike '%test%')
+       + (select count(*) from public.payment_attempts pa where pa.id like 'PA-ZZ%' or pa.reference like 'PAY-ZZ%')
+       + (select count(*) from public.api_applications a where a.name ilike 'zz%' or a.name ilike '%self-check%')
+       + (select count(*) from public.notification_rules x where x.id like 'NR-SELFCHECK%' or x.id like 'NR-ZZ%')
+    into v_test;
+  if v_test > 0 then
+    raise exception 'DEMO DEC ZZ: % ZZ or test rows are on file.', v_test;
+  end if;
+
+  raise notice 'DEMO DEC ZZ: orders 20-31 Dec %; payments started through start_payment % (sandbox succeeded %, failed %, cancelled %); payment events %.',
+    (select count(*) from public.orders o where o.created_at >= timestamptz '2026-12-20 00:00:00+00'),
+    (select count(*) from public.payment_attempts pa where pa.psp = 'sandbox'),
+    (select count(*) from public.payment_attempts pa where pa.psp = 'sandbox' and pa.state = 'succeeded'),
+    (select count(*) from public.payment_attempts pa where pa.psp = 'sandbox' and pa.state = 'failed'),
+    (select count(*) from public.payment_attempts pa where pa.psp = 'sandbox' and pa.state = 'cancelled'),
+    (select count(*) from public.payment_events e);
+  raise notice 'DEMO DEC ZZ: sandbox saved cards %; protections % (disputed %); financing applications %, plans %.',
+    (select count(*) from public.consumer_payment_methods m where m.psp = 'sandbox'),
+    (select count(*) from public.order_protection p),
+    (select count(*) from public.order_protection p where p.state = 'disputed'),
+    (select count(*) from public.financing_applications a),
+    (select count(*) from public.financing_plans p);
+  raise notice 'DEMO DEC ZZ: reseller customers %, referrals %, attributed orders %, commission lines %; usage records in December %, meters %; units %, unit rules %; reorder lists %.',
+    (select count(*) from public.reseller_customers c where c.ended_reason is null),
+    (select count(*) from public.reseller_referrals r),
+    (select count(*) from public.orders o where o.reseller_id is not null),
+    (select count(*) from public.reseller_commission_lines l),
+    (select count(*) from public.usage_records u where u.occurred_on >= date '2026-12-01'),
+    (select count(*) from public.subscription_meters m),
+    (select count(*) from public.enterprise_units u where u.parent_id is not null),
+    (select count(*) from public.enterprise_unit_rules r),
+    (select count(*) from public.reorder_lists l where l.account_id = 'ENT-2014');
+  raise notice 'DEMO DEC ZZ: TMF applications on accounts %, subscriptions on them %, token attempts %; reminder steps on %; sandbox messages %; consents %; opt-outs %.',
+    (select count(*) from public.api_applications a where a.owner_kind = 'account'),
+    (select count(*) from public.operator_api_subscriptions s
+       join public.api_applications a on a.id = s.application_id where a.owner_kind = 'account'),
+    (select count(*) from public.tmf_token_attempts tk),
+    (select count(*) from public.notification_rule_steps s where s.enabled),
+    (select count(*) from public.notification_log x where x.sandbox),
+    (select count(*) from public.notification_preferences p where p.consented_at is not null),
+    (select count(*) from public.notification_optouts o);
+  raise notice 'DEMO DEC ZZ: statements paid %, approved and unpaid %, pending %; GL periods open %; withholding pending %; bills open %.',
+    (select count(*) from public.settlement_statements s where s.status = 'paid'),
+    (select count(*) from public.settlement_statements s where s.status = 'approved'),
+    (select count(*) from public.settlement_statements s where s.status = 'pending'),
+    (select count(*) from public.gl_periods g where g.status = 'open'),
+    (select count(*) from public.withholding_certificate c where c.status = 'pending'),
+    (select count(*) from public.consumer_bills b where b.status = 'open');
+  for lg in select l.area, l.what, l.n from dd_log l order by l.at loop
+    raise notice 'DEMO DEC log: part % — %: %', lg.area, lg.what, lg.n;
+  end loop;
+end zz $$;
 
 commit;
