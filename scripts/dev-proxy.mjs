@@ -74,8 +74,13 @@ http.createServer(async (req, res) => {
   }
 
   /* Single-page app: anything that is not a real file is the app's own route. */
-  let file = path.join(DIST, decodeURIComponent(req.url.split('?')[0]))
-  const missing = !file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()
+  /* Contained in dist/ (spec 38 part 9, SEC-32): with the separator, so a
+     sibling such as dist-old/ does not pass, and a malformed escape is a
+     miss rather than a crash. */
+  let decoded
+  try { decoded = decodeURIComponent(req.url.split('?')[0]) } catch { decoded = '/' }
+  let file = path.join(DIST, decoded)
+  const missing = !file.startsWith(DIST + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()
 
   if (missing) {
     /* ...unless it is asking for a file. A request with an extension we know
