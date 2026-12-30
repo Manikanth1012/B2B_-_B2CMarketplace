@@ -322,5 +322,456 @@ begin
   end;
 end a3 $$;
 
+/* ==================================== 1a. open work, re-dated to 30 Dec === */
+
+/* Refunds still waiting from before 24 Dec: one in three on track (asked
+   today), one at risk (due today), one breached two days ago; an escalated
+   one is breached and escalated the day after its deadline. Disputes on the
+   desk due before 29 Dec move to 2 to 6 January. Tickets opened before 24 Dec
+   are opened again against now, so their clocks read on track, at risk or
+   breached in turn. The day is fixed (30 Dec), so a re-run moves nothing. */
+do $$
+<<a1a>>
+declare
+  v_rf integer := 0;
+  v_ds integer := 0;
+  v_tk integer := 0;
+begin
+  with o as (
+    select r.id, r.state, greatest(coalesce(r.sla_due - r.requested, 2), 1) as gap,
+           row_number() over (order by r.id) as rn
+      from public.refunds r
+     where r.decided_on is null and r.requested < date '2026-12-24'
+       and r.id not in ('RFN-3229', 'RFN-3204', 'RFN-3222', 'RFN-3227', 'RFN-3241', 'RFN-3221'))
+  update public.refunds r
+     set requested    = x.req,
+         sla_due      = x.req + x.gap,
+         escalated_on = case when r.state = 'escalated' then x.req + x.gap + 1 else r.escalated_on end
+    from (select o.id, o.gap,
+                 case when o.state = 'escalated' then date '2026-12-30' - o.gap - 3
+                      when o.rn % 3 = 1 then date '2026-12-30'
+                      when o.rn % 3 = 2 then date '2026-12-30' - o.gap
+                      else date '2026-12-30' - o.gap - 2 end as req
+            from o) x
+   where r.id = x.id;
+  get diagnostics v_rf = row_count;
+
+  with o as (
+    select d.id, greatest(coalesce(d.due_on - d.raised, 7), 2) as gap,
+           row_number() over (order by d.id) as rn
+      from public.disputes d
+     where d.status not in ('resolved', 'rejected')
+       and d.due_on < date '2026-12-29'
+       and d.id not in ('DSP-2201', 'DSP-2205', 'DSP-2213', 'DSP-2214'))
+  update public.disputes d
+     set due_on = x.due,
+         raised = least(greatest(x.due - x.gap, d.raised), date '2026-12-30')
+    from (select o.id, o.gap, date '2027-01-01' + 1 + ((o.rn - 1) % 5)::integer as due from o) x
+   where d.id = x.id;
+  get diagnostics v_ds = row_count;
+
+  with o as (
+    select t.id, s.resolve_mins, s.respond_mins, t.status,
+           (t.waiting_on_customer and t.waiting_since is not null) as waiting,
+           row_number() over (order by t.id) as rn
+      from public.support_tickets t
+      join public.support_sla s on s.priority = t.priority
+     where t.status in ('new', 'open', 'waiting', 'escalated')
+       and t.opened_at < timestamptz '2026-12-24 00:00:00+00'),
+  x as (
+    select o.*, timestamptz '2026-12-30 09:00:00+00' - make_interval(mins => (o.resolve_mins *
+             case o.rn % 3 when 1 then 0.20 when 2 then 0.85 else 1.60 end)::integer) as opened
+      from o)
+  update public.support_tickets t
+     set opened_at = x.opened,
+         waiting_since = case when x.waiting
+                              then x.opened + make_interval(mins => (x.resolve_mins * 0.15)::integer)
+                              else t.waiting_since end
+    from x
+   where t.id = x.id;
+  get diagnostics v_tk = row_count;
+
+  raise notice 'DEMO DEC 1a (open work): % refunds, % disputes and % tickets re-dated around 30 Dec.', v_rf, v_ds, v_tk;
+  insert into dd_log values ('1', 'refunds re-dated', v_rf), ('1', 'disputes re-dated', v_ds), ('1', 'tickets re-dated', v_tk);
+end a1a $$;
+
+/* 1b. Decisions. Five escalated refunds are the marketplace's to decide (the
+   operator, as Refunds does: an UPDATE of the decision, which guard_refund
+   and the settlement, financing and reseller triggers act on); one waiting
+   on Nimbus is decided by Nimbus. Four disputes are closed with an outcome
+   and an answer (guard_dispute; the statement and note triggers release
+   their subjects). Two new tickets. */
+do $$
+<<a1b>>
+declare
+  v_op   uuid := (select v::uuid from dd_flag where k = 'op');
+  v_pt   uuid;
+  d      record;
+  v_rn   integer := 0;
+  v_dn   integer := 0;
+  v_tn   integer := 0;
+begin
+  for d in
+    select * from (values
+      ('RFN-3229', 'approve', null::numeric, 'marketplace', 'Charged for a month the service was down; refunded in full.'),
+      ('RFN-3204', 'decline', null, 'marketplace', 'The handset was used for three weeks and has no fault on test. Declined under the published policy.'),
+      ('RFN-3222', 'partial', 45000, 'marketplace', 'Half the starter kits came back unopened; those are refunded, the installed ones are not.'),
+      ('RFN-3227', 'approve', null, 'marketplace', 'Licences never activated on the account; refunded in full.'),
+      ('RFN-3241', 'approve', null, 'marketplace', 'The sensors arrived damaged in transit; refunded in full.'),
+      ('RFN-3221', 'approve', null, 'seller', 'Returned unopened within the window. Refunded in full.')
+    ) as x(id, decision, refunded, who, note)
+  loop
+    continue when not exists (select 1 from public.refunds r
+                               where r.id = d.id and r.decided_on is null
+                                 and r.state = case d.who when 'seller' then 'requested' else 'escalated' end);
+    begin
+      if d.who = 'seller' then
+        select pr.id into v_pt from public.profiles pr
+          join public.refunds r on r.partner_id = pr.partner_id
+         where r.id = d.id and pr.persona = 'partner' order by pr.id limit 1;
+        if v_pt is null then
+          raise notice 'DEMO DEC 1b: % has no seller sign-in; left for the seller.', d.id;
+          continue;
+        end if;
+        perform set_config('request.jwt.claims', json_build_object('sub', v_pt, 'role', 'authenticated')::text, true);
+      else
+        perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+      end if;
+      update public.refunds r
+         set state = case d.decision when 'approve' then 'approved' when 'decline' then 'declined' else 'partial' end,
+             refunded = case when d.decision = 'partial' then least(d.refunded, r.amount) end,
+             decided_on = least(date '2026-12-29', current_date),
+             decided_by = case d.who when 'seller' then coalesce(r.seller, 'Seller') else 'Anika Sharma' end,
+             decision_note = d.note
+       where r.id = d.id and r.decided_on is null;
+      perform set_config('request.jwt.claims', null, true);
+      v_rn := v_rn + 1;
+    exception when others then
+      perform set_config('request.jwt.claims', null, true);
+      raise notice 'DEMO DEC 1b: refund % was not decided: %', d.id, sqlerrm;
+    end;
+  end loop;
+
+  for d in
+    select * from (values
+      ('DSP-2201', 'refunded', 'The sensors were short-shipped; the seller refunded the missing units.'),
+      ('DSP-2205', 'redelivered', 'The seller re-sent the subscription activation and the customer confirmed it works.'),
+      ('DSP-2213', 'upheld_seller', 'The note was raised on the wrong period; it is withdrawn and the seller is not charged.'),
+      ('DSP-2214', 'withdrawn', 'The seller withdrew the query once the July adjustments were explained line by line.')
+    ) as x(id, outcome, resolution)
+  loop
+    continue when not exists (select 1 from public.disputes x2 where x2.id = d.id and x2.status not in ('resolved', 'rejected'));
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+      update public.disputes x2
+         set status = case when d.outcome in ('upheld_seller', 'withdrawn') then 'rejected' else 'resolved' end,
+             outcome = d.outcome,
+             resolution = d.resolution,
+             resolved_on = greatest(x2.raised, least(date '2026-12-29', current_date))
+       where x2.id = d.id;
+      perform set_config('request.jwt.claims', null, true);
+      v_dn := v_dn + 1;
+    exception when others then
+      perform set_config('request.jwt.claims', null, true);
+      raise notice 'DEMO DEC 1b: dispute % was not closed: %', d.id, sqlerrm;
+    end;
+  end loop;
+
+  insert into public.support_tickets
+    (id, subject, category, priority, status, opened_by, org, owner, opened_at, sla_mins,
+     breached, escalated, waiting_on_customer, messages, sort_order,
+     persona, account_id, partner_id, user_id, raised_by_member, ref, channel, first_response_mins)
+  select v.id, v.subject, v.category, v.priority, v.status, v.opened_by, v.org, v.owner,
+         timestamptz '2026-12-30 08:00:00+00' - make_interval(mins => v.ago), s.resolve_mins,
+         false, false, false, '[]'::jsonb, 0,
+         v.persona, v.account_id, v.partner_id, v.user_id, v.member, v.ref, v.channel, v.fr
+    from (values
+      ('SUP-DD-C-IN', 'My card payment failed but the bank shows a pending charge', 'billing', 'P3', 'open',
+       'Priya Raman', 'Consumer · India', 'Support desk', 'consumer', null, null,
+       'd5a4012b-56dc-4ade-ab33-a00b55a5f32e'::uuid, null, 'PAY-D3012-P02', 'Self-care portal', 90, 30),
+      ('SUP-DD-B-IN', 'Our sandbox integration token says it needs binding', 'technical', 'P3', 'new',
+       'SmartBuild Ltd', 'Enterprise · SmartBuild Ltd', null, 'enterprise', 'ENT-2007', null,
+       null::uuid, 'EU-2007-01', null, 'Enterprise portal', 40, null)
+    ) as v(id, subject, category, priority, status, opened_by, org, owner, persona, account_id, partner_id,
+           user_id, member, ref, channel, ago, fr)
+    join public.support_sla s on s.priority = v.priority
+   where not exists (select 1 from public.support_tickets t where t.id = v.id)
+  on conflict (id) do nothing;
+  get diagnostics v_tn = row_count;
+
+  raise notice 'DEMO DEC 1b (decisions): % refunds decided, % disputes closed, % new tickets.', v_rn, v_dn, v_tn;
+  insert into dd_log values ('1', 'refunds decided', v_rn), ('1', 'disputes closed', v_dn), ('1', 'new tickets', v_tn);
+end a1b $$;
+
+/* 1c. The expired quote, quoted again by its seller (send_quote on a quoted
+   quote is a re-quote), at the same prices, valid to 1 January, so the
+   quote-expiry reminder has something to say. */
+do $$
+<<a1c>>
+declare
+  v_e     record;
+  v_pt    uuid;
+  v_p     jsonb;
+  v_miss  integer;
+begin
+  select q.id, q.partner_id, q.status, q.valid_until into v_e from public.enquiries q where q.id = 'ENQ-SEED-1';
+  if v_e.id is null or v_e.status <> 'quoted' or v_e.valid_until >= date '2026-12-30' then
+    raise notice 'DEMO DEC 1c: ENQ-SEED-1 needs no re-quote (%, valid until %).', coalesce(v_e.status, 'missing'), v_e.valid_until;
+    return;
+  end if;
+  select jsonb_object_agg(l.id, l.quoted_unit_price), count(*) filter (where l.quoted_unit_price is null)
+    into v_p, v_miss
+    from public.enquiry_lines l where l.enquiry_id = v_e.id;
+  select pr.id into v_pt from public.profiles pr
+   where pr.persona = 'partner' and pr.partner_id = v_e.partner_id order by pr.id limit 1;
+  if v_p is null or v_miss > 0 or v_pt is null then
+    raise notice 'DEMO DEC 1c: ENQ-SEED-1 has unpriced lines or no seller sign-in; not re-quoted.';
+    return;
+  end if;
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', v_pt, 'role', 'authenticated')::text, true);
+    perform public.send_quote(v_e.id, v_p, greatest(date '2027-01-01', current_date + 2),
+              'Re-quoted at the same prices for the new year.');
+    perform set_config('request.jwt.claims', null, true);
+    insert into dd_log values ('1', 'quotes re-quoted', 1);
+  exception when others then
+    perform set_config('request.jwt.claims', null, true);
+    raise notice 'DEMO DEC 1c: ENQ-SEED-1 was not re-quoted: %', sqlerrm;
+  end;
+end a1c $$;
+
+/* 1d. B-1: renewals a seller owns are left `awaiting` by the nightly job for
+   the seller's report. Each Kenyan one that fell due is reported here by
+   report_renewal, signed in as the vendor's seller (the marketplace on their
+   behalf where the seller has no sign-in), one cycle at a time to today.
+   SUB-KE-450121 stays in dollars on purpose: it belongs to Otieno, who is
+   billed in dollars (his December basket ORD-D2612-S06 is in USD too), so
+   re-pricing it to shillings would break guard_subscription_currency. */
+do $$
+<<a1d>>
+declare
+  s       record;
+  v_op    uuid := (select v::uuid from dd_flag where k = 'op');
+  v_uid   uuid;
+  v_due   date;
+  v_k     integer;
+  v_n     integer := 0;
+begin
+  for s in
+    select x.id, x.ref, p.partner_id as vendor
+      from public.subscriptions x
+      join public.products p on p.id = x.product_id
+     where x.ref in ('SUB-KE-770781', 'SUB-KE-771744', 'SUB-KE-450121', 'SUB-KE-770920')
+       and x.status = 'active' and x.auto_renew and p.partner_id is not null
+       and x.next_renewal is not null and x.next_renewal <= current_date
+     order by x.ref
+  loop
+    v_uid := null;
+    select pr.id into v_uid from public.profiles pr
+     where pr.persona = 'partner' and pr.partner_id = s.vendor order by pr.id limit 1;
+    v_uid := coalesce(v_uid, v_op);
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
+      v_k := 0;
+      loop
+        select x.next_renewal into v_due from public.subscriptions x where x.id = s.id;
+        exit when v_due is null or v_due > current_date;
+        v_k := v_k + 1;
+        exit when v_k > 3;
+        perform public.report_renewal(s.ref, v_due,
+          format('%s-%s', right(regexp_replace(s.vendor, '[^0-9]', '', 'g'), 4),
+                 to_char(v_due, 'YYMMDD') || right(regexp_replace(s.ref, '[^0-9]', '', 'g'), 4)),
+          null);
+        v_n := v_n + 1;
+      end loop;
+      perform set_config('request.jwt.claims', null, true);
+    exception when others then
+      perform set_config('request.jwt.claims', null, true);
+      raise notice 'DEMO DEC 1d: % was not reported: %', s.ref, sqlerrm;
+    end;
+  end loop;
+  raise notice 'DEMO DEC 1d (B-1, Kenyan renewals): % cycles reported by their sellers.', v_n;
+  insert into dd_log values ('1', 'KE renewal cycles reported', v_n);
+end a1d $$;
+
+/* 1e. Shopper baskets, the spec 38 way. Each basket: the order is written as
+   checkout writes it (awaiting payment, no account, its payment reference);
+   its lines are priced from the catalogue and the order totalled by the
+   triggers; the shopper starts the payment (start_payment, at the server's
+   total); the sandbox answers (payment_sandbox_simulate), or the shopper
+   cancels (settle_payment_attempt 'cancelled'). A placed basket then gets one
+   part per seller, as the fulfilment screen shows it, and those due are
+   delivered by their seller's part, which restates the order and fires the
+   settlement, protection and reseller triggers. Wanjiru arrives through
+   Beacon's link before her first basket (record_referral). Priya's device
+   plan basket is part 10. Refs ORD-D3012-xxx, PAY-D3012-xxx. */
+create temp table if not exists dd_shop (
+  ref text primary key, uid uuid, buyer text, email text, market text, cur text, method text,
+  days_ago integer, lines text, outcome text, target text, addr jsonb, referral text
+) on commit drop;
+insert into dd_shop values
+  ('ORD-D3012-P01', 'd5a4012b-56dc-4ade-ab33-a00b55a5f32e', 'Priya Raman', 'priya.raman@example.com', 'IN', 'INR', 'card',
+   8, 'SKU-4004:1', 'succeeded', 'delivered', '{"city":"Chennai","address":"12 Besant Avenue, Adyar","country":"India"}', null),
+  ('ORD-D3012-P02', 'd5a4012b-56dc-4ade-ab33-a00b55a5f32e', 'Priya Raman', 'priya.raman@example.com', 'IN', 'INR', 'card',
+   1, 'SKU-4008:2', 'failed', null, '{"city":"Chennai","address":"12 Besant Avenue, Adyar","country":"India"}', null),
+  ('ORD-D3012-P03', 'd5a4012b-56dc-4ade-ab33-a00b55a5f32e', 'Priya Raman', 'priya.raman@example.com', 'IN', 'INR', 'upi',
+   0, 'SKU-5005:1', 'succeeded', 'placed', '{"city":"Chennai","address":"12 Besant Avenue, Adyar","country":"India"}', null),
+  ('ORD-D3012-W01', '7c9e1f42-3b8a-4d61-9e05-2a7f6b4c8d13', 'Wanjiru Kamau', 'wanjiru.kamau@example.com', 'KE', 'KES', 'mobile_money',
+   6, 'SKU-4003:1', 'succeeded', 'delivered', '{"city":"Nairobi","address":"Riara Road, Kilimani — Apartment 4B","country":"Kenya"}', 'BEACON-KE'),
+  ('ORD-D3012-W02', '7c9e1f42-3b8a-4d61-9e05-2a7f6b4c8d13', 'Wanjiru Kamau', 'wanjiru.kamau@example.com', 'KE', 'KES', 'card',
+   2, 'SKU-4008:1', 'cancelled', null, '{"city":"Nairobi","address":"Riara Road, Kilimani — Apartment 4B","country":"Kenya"}', null)
+on conflict (ref) do nothing;
+
+do $$
+<<a1e>>
+declare
+  s        record;
+  v_oid    uuid;
+  v_pay    text;
+  v_at     timestamptz;
+  v_n      integer;
+  v_amt    numeric;
+  v_pa     jsonb;
+  v_res    jsonb;
+  v_day    date;
+  v_ok     integer := 0;
+  v_fail   integer := 0;
+  v_canc   integer := 0;
+  v_del    integer := 0;
+  v_ref    integer := 0;
+begin
+  if (select v from dd_flag where k = 'payment_mode') is distinct from 'sandbox' then
+    raise notice 'DEMO DEC 1e: not in sandbox mode; no basket was paid.';
+    return;
+  end if;
+
+  for s in select * from dd_shop order by ref loop
+    v_oid := md5(s.ref)::uuid;
+    v_pay := replace(s.ref, 'ORD-', 'PAY-');
+    continue when exists (select 1 from public.orders o where o.id = v_oid or o.order_ref = s.ref);
+    continue when exists (select 1 from public.payment_attempts pa where pa.reference = v_pay);
+    continue when not exists (select 1 from public.profiles pr where pr.id = s.uid and pr.persona = 'consumer');
+    begin
+      v_at := ((current_date - s.days_ago) + time '10:40') at time zone 'UTC';
+
+      /* Referred first, as the link is followed before the shopper buys. */
+      if s.referral is not null then
+        perform set_config('request.jwt.claims', json_build_object('sub', s.uid, 'role', 'authenticated')::text, true);
+        v_res := public.record_referral(s.referral);
+        perform set_config('request.jwt.claims', null, true);
+        if coalesce((v_res ->> 'recorded')::boolean, false) then v_ref := v_ref + 1; end if;
+      end if;
+
+      /* 1. The basket's order, as checkout writes it; the database zeroes
+            and then writes its figures (zz_zero_basket_order_totals). */
+      insert into public.orders
+        (id, order_ref, status, total, subtotal, tax, discount, payment_method, buyer_name, buyer_email,
+         shipping_address, created_at, placed_date, seller, vertical, failed, stage, stages, user_id,
+         currency, market, tax_rate, payment_ref)
+      select v_oid, s.ref, 'awaiting_payment', 0, 0, 0, 0, s.method, s.buyer, s.email,
+             s.addr, v_at, to_char(v_at at time zone 'UTC', 'DD Mon YYYY'),
+             (select case when count(distinct coalesce(p.seller, 'Aventa Telecom')) = 1
+                          then min(coalesce(p.seller, 'Aventa Telecom')) end
+                from unnest(string_to_array(s.lines, ',')) x(l)
+                join public.products p on p.id = split_part(x.l, ':', 1)),
+             (select p.category_id from unnest(string_to_array(s.lines, ',')) x(l)
+                join public.products p on p.id = split_part(x.l, ':', 1) limit 1),
+             false, 0, array['Ordered', 'Confirmed', 'Dispatched', 'In transit', 'Delivered'], s.uid,
+             s.cur, s.market, coalesce((select mk.tax_rate from public.markets mk where mk.code = s.market), 0), v_pay;
+
+      /* 2. Its lines: priced by zz_reprice_order_item, totalled by
+            zz_total_order. The price written here is replaced. */
+      insert into public.order_items
+        (id, order_id, product_id, product_name, price, quantity, fulfil, status, user_id)
+      select md5(s.ref || '-' || x.n)::uuid, v_oid, p.id, p.name, 0, split_part(x.l, ':', 2)::integer,
+             coalesce(p.fulfil, 'shipped'), 'placed', s.uid
+        from unnest(string_to_array(s.lines, ',')) with ordinality as x(l, n)
+        join public.products p on p.id = split_part(x.l, ':', 1);
+      get diagnostics v_n = row_count;
+      if v_n <> array_length(string_to_array(s.lines, ','), 1) then
+        raise exception 'a line of % names no listing', s.ref;
+      end if;
+
+      /* 3. The shopper starts the payment at the total the server wrote. */
+      select coalesce(sum(o.total), 0) into v_amt from public.orders o where o.payment_ref = v_pay;
+      perform set_config('request.jwt.claims', json_build_object('sub', s.uid, 'role', 'authenticated')::text, true);
+      v_pa := public.start_payment('order', v_pay, s.method, v_amt, null);
+
+      /* 4. The answer: the sandbox's, or the shopper's cancel. */
+      if s.outcome = 'cancelled' then
+        v_res := public.settle_payment_attempt(v_pa ->> 'id', 'cancelled', null, null, 'Cancelled at the payment page.');
+      else
+        v_res := public.payment_sandbox_simulate(v_pa ->> 'id', s.outcome, null);
+      end if;
+      perform set_config('request.jwt.claims', null, true);
+
+      /* When it happened: the attempt is dated with its basket (a direct
+         UPDATE of its two times as postgres; stamp_attempt_sandbox allows
+         it, the sandbox flag is unchanged). */
+      update public.payment_attempts pa
+         set started_at = v_at + interval '2 minutes',
+             decided_at = case when pa.decided_at is not null then v_at + interval '3 minutes' end
+       where pa.id = v_pa ->> 'id' and pa.started_at > v_at + interval '1 hour';
+
+      if s.outcome = 'failed' then v_fail := v_fail + 1; continue; end if;
+      if s.outcome = 'cancelled' then v_canc := v_canc + 1; continue; end if;
+      if not exists (select 1 from public.orders o where o.id = v_oid and o.status = 'placed') then
+        raise notice 'DEMO DEC 1e: % was paid but is % (held by the risk check, say); left as it is.',
+          s.ref, (select o.status from public.orders o where o.id = v_oid);
+        v_ok := v_ok + 1;
+        continue;
+      end if;
+      v_ok := v_ok + 1;
+      update public.orders o set stage = 1 where o.id = v_oid and coalesce(o.stage, 0) = 0;
+
+      /* 5. One part per seller and way of fulfilling. */
+      insert into public.order_part (id, order_id, seller, partner_id, kind, state, sort_order)
+      select format('%s-%s', s.ref, x.k), v_oid, x.seller, x.partner_id, x.fulfil, 'placed', x.k
+        from (select coalesce(p.seller, 'Aventa Telecom') as seller, i.fulfil, max(p.partner_id) as partner_id,
+                     (dense_rank() over (order by coalesce(p.seller, 'Aventa Telecom'), i.fulfil))::integer as k
+                from public.order_items i join public.products p on p.id = i.product_id
+               where i.order_id = v_oid
+               group by coalesce(p.seller, 'Aventa Telecom'), i.fulfil) x
+      on conflict (order_id, seller, kind) do nothing;
+      update public.order_items i
+         set part_id = pt.id
+        from public.products p, public.order_part pt
+       where i.order_id = v_oid and i.part_id is null and p.id = i.product_id
+         and pt.order_id = v_oid and pt.seller = coalesce(p.seller, 'Aventa Telecom') and pt.kind = i.fulfil;
+
+      /* 6. Delivered, by the parcel's own moves. */
+      if s.target = 'delivered' then
+        v_day := current_date - s.days_ago;
+        update public.order_part pt
+           set state = 'in transit',
+               carrier = case s.market when 'IN' then 'BlueDart' else 'G4S Courier' end,
+               tracking_ref = case s.market when 'IN' then 'BD' else 'G4S' end
+                              || lpad((abs(hashtext(pt.id)) % 1000000000)::text, 9, '0'),
+               despatched_on = least(v_day + 1, current_date)
+         where pt.order_id = v_oid and pt.kind = 'shipped' and pt.state = 'placed';
+        update public.order_part pt
+           set state = 'delivered', delivered_on = least(v_day + 3, current_date)
+         where pt.order_id = v_oid and pt.kind = 'shipped' and pt.state = 'in transit';
+        update public.order_items i set status = 'delivered'
+          from public.order_part pt
+         where i.order_id = v_oid and i.part_id = pt.id and pt.state = 'delivered' and i.status <> 'delivered';
+        update public.orders o set stage = 4 where o.id = v_oid and o.status = 'delivered' and coalesce(o.stage, 0) < 4;
+        if exists (select 1 from public.orders o where o.id = v_oid and o.status = 'delivered') then
+          v_del := v_del + 1;
+        end if;
+      end if;
+    exception when others then
+      perform set_config('request.jwt.claims', null, true);
+      raise notice 'DEMO DEC 1e: basket % was not written: % (%)', s.ref, sqlerrm, sqlstate;
+    end;
+  end loop;
+
+  raise notice 'DEMO DEC 1e (baskets): % paid through start_payment and the sandbox, % failed, % cancelled, % delivered; % referral recorded.',
+    v_ok, v_fail, v_canc, v_del, v_ref;
+  insert into dd_log values
+    ('1', 'baskets paid through start_payment', v_ok), ('1', 'basket payments failed', v_fail),
+    ('1', 'basket payments cancelled', v_canc), ('1', 'baskets delivered', v_del), ('9', 'shopper referrals', v_ref);
+end a1e $$;
+
 
 commit;
