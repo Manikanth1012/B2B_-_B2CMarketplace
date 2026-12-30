@@ -1100,7 +1100,8 @@ end a1g $$;
    the last days of December); Priya's November bill stays overdue on
    purpose. There is no bill payment function yet (start_payment refuses
    bills), so the bill is marked paid as the earlier passes did; its paid
-   check (paid_on with paid) and currency guard run. */
+   check (paid_on with paid) and currency guard run. This is a demo fix: no
+   attempt, wallet line or reference records how it was paid. */
 do $$
 <<a1h>>
 declare
@@ -1713,7 +1714,9 @@ end a11 $$;
    approved first and then paid, never straight to paid. June: paid (those
    without an approver get one). July to September and October: approved,
    then paid. November: approved on 20 Dec and left to pay. A statement still
-   disputed, still open or closed after 20 Dec is left as it is. */
+   disputed, still open or closed after 20 Dec is left as it is. A demo fix,
+   as in the earlier passes: `paid` has no payout record or bank file behind
+   it, so the seller screens read it as paid on the statement alone. */
 do $$
 <<a12>>
 declare
