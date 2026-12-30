@@ -100,6 +100,11 @@ create temp table if not exists dd_flag (
   k text primary key, v text
 ) on commit drop;
 
+/* The messages already on file before this pass: the pass's own messages are
+   the ones not in this list (played in part 11, checked in ZZ). */
+create temp table if not exists dd_nl_before on commit drop as
+  select x.id from public.notification_log x;
+
 /* ===================================================== 0. preflight === */
 
 do $$
@@ -1600,7 +1605,7 @@ end a10 $$;
    that is already there; refused and skipped if it is not). Then the night's
    reminders are run once as the marketplace (run_reminders keeps its own log,
    so a re-run sends nothing twice), and this pass's own sandbox messages
-   (sandbox channels only, created in this transaction) are played twice
+   (sandbox channels only, not on file before the pass) are played twice
    through notify_sandbox_run: queued to sent, sent to delivered, with their
    attempts, receipts and costs. Nothing on a live channel is touched. */
 do $$
@@ -1673,7 +1678,7 @@ begin
         select x.id from public.notification_log x
           join public.operator_channels oc on oc.id = x.channel_id
          where x.sandbox and oc.mode = 'sandbox' and x.state in ('queued', 'sent')
-           and x.sent_at >= now()
+           and not exists (select 1 from dd_nl_before b where b.id = x.id)
          order by x.id
       loop
         begin
@@ -1831,7 +1836,8 @@ begin
   end if;
 
   select count(*) into v_live from public.notification_log x
-   where x.sent_at >= now() and x.channel_id in ('ch-001', 'ch-002', 'ch-003', 'ch-004', 'ch-005', 'ch-006');
+   where not exists (select 1 from dd_nl_before b where b.id = x.id)
+     and x.channel_id in ('ch-001', 'ch-002', 'ch-003', 'ch-004', 'ch-005', 'ch-006');
   if v_live > 0 then
     raise exception 'DEMO DEC ZZ: % messages written by this pass sit on a live channel.', v_live;
   end if;
