@@ -1,4 +1,5 @@
 import { blocksOf, embedUrl } from '../lib/kb'
+import { safeExternalUrl } from '../lib/url'
 import type { KbBlock } from '../lib/kb'
 
 /* An article's body, rendered.
@@ -63,14 +64,19 @@ function Block({ block, compact }: { block: KbBlock; compact: boolean }) {
             aspectRatio: '16 / 9', borderRadius: 'var(--radius)', overflow: 'hidden',
             border: '1px solid var(--border-light)', background: 'var(--bg-alt)',
           }}>
+            {/* Sandboxed (spec 38 part 9, SEC-35): the player may run its own
+                scripts on its own origin, and nothing else. */}
             <iframe src={src} title={block.heading} loading="lazy" allowFullScreen
+              sandbox="allow-scripts allow-same-origin allow-presentation"
               referrerPolicy="strict-origin-when-cross-origin"
               style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0 }} />
           </div>
         ) : (
-          <a href={block.url} target="_blank" rel="noreferrer noopener" style={prose}>
-            Watch it on the original site ↗
-          </a>
+          safeExternalUrl(block.url, 'public') && (
+            <a href={safeExternalUrl(block.url, 'public') ?? undefined} target="_blank" rel="noreferrer noopener" style={prose}>
+              Watch it on the original site ↗
+            </a>
+          )
         )}
         {block.caption && <div style={caption}>{block.caption}</div>}
       </div>

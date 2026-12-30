@@ -20,6 +20,7 @@ import { isMasked } from '../lib/pii'
 import type { PiiTable } from '../lib/piiRepo'
 import { MaskedValue } from './operator/MaskedValue'
 import type { MaskedSubject } from './operator/MaskedValue'
+import { safeStorageUrl } from '../lib/url'
 
 export interface EvidenceDoc {
   id: string
@@ -60,7 +61,9 @@ export function EvidenceLink({ viewer, doc, compact, pii, onRevealed }: {
     if (!res.url) { setError(res.error); return }
     /* `noopener` because the signed URL is on a different origin and the opened
        tab has no business reaching back into this one. */
-    window.open(res.url, '_blank', 'noopener,noreferrer')
+    const safe = safeStorageUrl(res.url)
+    if (!safe) { setError('That file could not be opened.'); return }
+    window.open(safe, '_blank', 'noopener,noreferrer')
   }
 
   if (blocked) {

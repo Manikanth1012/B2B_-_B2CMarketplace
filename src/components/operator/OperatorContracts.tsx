@@ -19,6 +19,7 @@ import type { Contract } from '../../lib/contracts'
 import { netLabel } from '../../lib/credit'
 import { rankingIn } from '../../lib/money'
 import { useMarket } from '../../lib/MarketContext'
+import { safeStorageUrl } from '../../lib/url'
 
 /* What every account is buying under.
  *
@@ -208,7 +209,9 @@ function Detail({ contract, book, today, fmtIn, onRenew, onEnd, onAmend }: {
   const download = async () => {
     const url = await signedCopyUrl(contract.document_path)
     if (!url) { toast('There is no signed copy on file for this one.', 'error'); return }
-    window.open(url, '_blank', 'noopener')
+    const safe = safeStorageUrl(url)
+    if (!safe) { toast('That signed copy could not be opened.', 'error'); return }
+    window.open(safe, '_blank', 'noopener,noreferrer')
   }
 
   return (

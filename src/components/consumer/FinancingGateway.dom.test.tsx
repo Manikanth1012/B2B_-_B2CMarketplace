@@ -99,3 +99,29 @@ describe('the financing step', () => {
     expect(gw.settle).not.toHaveBeenCalled()
   })
 })
+
+/* Spec 38 part 9: the financier's application page is offered only on its own
+   host, over https. */
+describe("the financier's link", () => {
+  const live = { ...term, sandbox: false, complaints_url: 'https://www.lender.example/complaints' }
+  const show = async (redirect_url: string) => {
+    repo.apply.mockResolvedValue({ ok: true, application: 'FA-1', state: 'pending' })
+    repo.loadApplication.mockResolvedValue(app({ sandbox: false, redirect_url }))
+    render(<FinancingGateway attempt={attempt} term={live} money={money} onSettled={vi.fn()} />)
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to Aventa Sandbox Financier' }))
+    await screen.findByText(/Waiting for/)
+  }
+
+  it('is shown on the provider\'s own host', async () => {
+    await show('https://apply.lender.example/a/1')
+    const a = screen.getByRole('link', { name: /application page/ }) as HTMLAnchorElement
+    expect(a.href).toBe('https://apply.lender.example/a/1')
+  })
+
+  it.each(['javascript:alert(1)', 'http://apply.lender.example/a', 'https://evil.test/a', 'https://169.254.169.254/'])(
+    'is dropped when it is %s', async (url) => {
+      await show(url)
+      expect(screen.queryByRole('link', { name: /application page/ })).toBeNull()
+    })
+})

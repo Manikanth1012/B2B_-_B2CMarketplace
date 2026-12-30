@@ -12,7 +12,7 @@ import { Tabs } from '../ui/Tabs'
 import { Callout } from '../OnboardingJourney'
 import { Fact } from '../enterprise/teamPieces'
 import { PageLoading } from '../ui/PageLoading'
-import { planStatus, applicationStatus, arrearsText, reportedLine, referralText } from '../../lib/financing'
+import { planStatus, applicationStatus, arrearsText, reportedLine, referralText, financierLink } from '../../lib/financing'
 import { loadMyPlans, requestPayoff, acceptOffer, cancelApplication } from '../../lib/financingRepo'
 import type { PlanBook, FinancingPlan, FinancingApplication } from '../../lib/financingRepo'
 
@@ -43,6 +43,10 @@ export function FinancingPlans({ load = loadMyPlans, accept = acceptOffer, cance
 
   const providerOf = (p: { provider_id: string }) => book.providers.find(x => x.id === p.provider_id)
   const name = (p: { provider_id: string }) => providerOf(p)?.name ?? p.provider_id
+  /* The plan's own page if the financier sent one, else the provider's; either
+     only on the provider's own host (spec 38 part 9). */
+  const manageLink = (p: FinancingPlan) =>
+    financierLink(p.manage_url, providerOf(p)) ?? financierLink(providerOf(p)?.manage_url, providerOf(p))
   const openApps = book.open ?? []
 
   const acceptApp = async (a: FinancingApplication) => {
@@ -132,8 +136,8 @@ export function FinancingPlans({ load = loadMyPlans, accept = acceptOffer, cance
             {(plan.state === 'active' || plan.state === 'in_arrears') && (
               <Btn variant="secondary" loading={busy} onClick={() => void payoff(plan)}>Pay off early</Btn>
             )}
-            {(plan.manage_url ?? providerOf(plan)?.manage_url) && (
-              <a className="c-btn c-btn--secondary" href={plan.manage_url ?? providerOf(plan)?.manage_url ?? '#'} target="_blank" rel="noreferrer">Manage with {name(plan)}</a>
+            {manageLink(plan) && (
+              <a className="c-btn c-btn--secondary" href={manageLink(plan) ?? undefined} target="_blank" rel="noopener noreferrer">Manage with {name(plan)}</a>
             )}
           </div>
         )}>
@@ -148,7 +152,7 @@ export function FinancingPlans({ load = loadMyPlans, accept = acceptOffer, cance
             {plan.payoff_amount != null && (
               <Callout tone="info" title="Pay-off quote">
                 {name(plan)} quotes {money(plan.payoff_amount, plan.currency)} to pay off, valid until {fmtDate(plan.payoff_valid_until)}. Pay {name(plan)} to settle; the plan closes when they say so.
-                {(plan.manage_url ?? providerOf(plan)?.manage_url) && <> <a href={plan.manage_url ?? providerOf(plan)?.manage_url ?? '#'} target="_blank" rel="noreferrer">Pay {name(plan)}</a></>}
+                {manageLink(plan) && <> <a href={manageLink(plan) ?? undefined} target="_blank" rel="noopener noreferrer">Pay {name(plan)}</a></>}
               </Callout>
             )}
             <KpiRow>

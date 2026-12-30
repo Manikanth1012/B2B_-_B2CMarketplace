@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  regimeFor, inScope, canIssue, faceOfDocument, scannable, cancellable,
+  regimeFor, inScope, canIssue, faceOfDocument, scannable, cancellable, authorityLink,
   regimeLine, outstanding, coverage, STATUS_LABEL,
 } from './einvoice'
 import type { Regime, ClearanceRecord } from './einvoice'
@@ -231,5 +231,17 @@ describe('STATUS_LABEL', () => {
     expect(Object.keys(STATUS_LABEL).sort())
       .toEqual(['cancelled', 'cleared', 'failed', 'not-required', 'pending'])
     expect(STATUS_LABEL['not-required']).toBe('Out of scope')
+  })
+})
+
+describe('authorityLink (spec 38 part 9)', () => {
+  it.each([
+    ['https://itax.kra.go.ke/KRA-Portal/invoiceChk.htm?invoiceNo=1', true],
+    ['https://einvoice1.gst.gov.in/x', true],
+    ['http://itax.kra.go.ke/x', false],
+    ['https://kra.go.ke.evil.test/x', false],
+    ['javascript:alert(1)', false],
+  ])('%s', (url, kept) => {
+    expect(authorityLink(url) !== null).toBe(kept)
   })
 })

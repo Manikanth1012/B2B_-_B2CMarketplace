@@ -27,6 +27,8 @@
  * in front of it.
  */
 
+import { safeExternalUrl } from './url'
+
 export type Clearance = 'before-issue' | 'at-issue' | 'after-issue' | 'none'
 export type ClearanceStatus = 'pending' | 'cleared' | 'failed' | 'cancelled' | 'not-required'
 export type DocKind = 'consumer_bill' | 'enterprise_invoice' | 'credit_note'
@@ -158,6 +160,17 @@ export function scannable(record: ClearanceRecord | null): string | null {
   if (!record || record.status !== 'cleared') return null
   return record.verify_url ?? (record.signed_qr ? 'signed' : null)
 }
+
+/**
+ * The tax authorities' own domains, for the verification links a clearance
+ * returns (spec 38 part 9): Kenya's KRA, India's GST network, the UAE's FTA
+ * and Saudi Arabia's ZATCA. Subdomains pass (`itax.kra.go.ke`).
+ */
+export const TAX_AUTHORITY_HOSTS: readonly string[] = ['kra.go.ke', 'gst.gov.in', 'tax.gov.ae', 'zatca.gov.sa']
+
+/** A verification link, or null when it is not https on an authority's host. */
+export const authorityLink = (url: string | null | undefined): string | null =>
+  safeExternalUrl(url, TAX_AUTHORITY_HOSTS)
 
 /**
  * Whether a cleared document can still be pulled back, and if not, what to do

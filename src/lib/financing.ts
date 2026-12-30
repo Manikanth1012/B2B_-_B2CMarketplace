@@ -7,6 +7,8 @@
    financier reports. `financingQuote` is the same arithmetic as the
    database's `financing_quote_for`. */
 
+import { safeExternalUrl, hostOf } from './url'
+
 export type FundedBy = 'buyer' | 'marketplace' | 'promotion'
 
 /** One row of the rate card, as `financing_rate_card(market)` returns it. */
@@ -299,4 +301,36 @@ export function devicePlanProblem({ lines, rateCard, amount, screened }: {
   if (!rateCard || rateCard.length === 0) return NOT_AVAILABLE
   if (termsFor(amount, rateCard).length === 0) return NO_TERM_COVERS
   return prescreenProblem(screened)
+}
+
+/* ------------------------------------------------------ the lender's links -- */
+
+/**
+ * The hosts a financier's links may point at (spec 38 part 9, section 10).
+ *
+ * The provider's own: its `allowed_hosts` when the column exists, else the
+ * hosts of the pages the operator configured for it (plans, complaints). A
+ * leading `www.` is dropped, so `apply.lender.example` passes when the
+ * complaints page is on `www.lender.example`. A link the financier sends back
+ * (`redirect_url`, `manage_url`) on any other host is not shown.
+ */
+export function financierHosts(p: {
+  allowed_hosts?: readonly string[] | null
+  manage_url?: string | null
+  complaints_url?: string | null
+} | null | undefined): string[] {
+  if (!p) return []
+  if (p.allowed_hosts && p.allowed_hosts.length) return [...p.allowed_hosts]
+  const hosts = [hostOf(p.manage_url), hostOf(p.complaints_url)]
+    .filter((h): h is string => !!h)
+    .map(h => h.replace(/^www\./, ''))
+  return [...new Set(hosts)]
+}
+
+/** A financier's link, or null when it is not https on the provider's own host. */
+export function financierLink(
+  url: string | null | undefined,
+  provider: Parameters<typeof financierHosts>[0],
+): string | null {
+  return safeExternalUrl(url, financierHosts(provider))
 }

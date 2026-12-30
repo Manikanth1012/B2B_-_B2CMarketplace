@@ -13,7 +13,7 @@ import { Btn, toast } from '../operator/shared'
 import { StatusBadge } from '../ui/StatusBadge'
 import { Callout } from '../OnboardingJourney'
 import {
-  financingQuote, declineText, referralText, pollDelay, applicationStatus,
+  financingQuote, declineText, referralText, pollDelay, applicationStatus, financierLink,
 } from '../../lib/financing'
 import type { RateCardRow } from '../../lib/financing'
 import { apply, acceptOffer, loadApplication } from '../../lib/financingRepo'
@@ -41,6 +41,7 @@ export function FinancingGateway({ attempt, term, money, onSettled }: {
   const [app, setApp] = useState<FinancingApplication | null>(null)
   const started = useRef<number>(0)
   const quote = financingQuote(attempt.amount, term)
+  const redirect = financierLink(app?.redirect_url, term)
 
   const refresh = useCallback(async (id: string) => {
     const a = await loadApplication(id)
@@ -158,8 +159,9 @@ export function FinancingGateway({ attempt, term, money, onSettled }: {
             </>
           )}
 
-          {app && !term.sandbox && app.redirect_url && ['submitted', 'pending'].includes(app.state) && (
-            <a className="c-btn c-btn--primary" href={app.redirect_url} target="_blank" rel="noreferrer">Open {provider}&rsquo;s application page</a>
+          {/* Only a link on the financier's own host (spec 38 part 9). */}
+          {app && !term.sandbox && redirect && ['submitted', 'pending'].includes(app.state) && (
+            <a className="c-btn c-btn--primary" href={redirect} target="_blank" rel="noopener noreferrer">Open {provider}&rsquo;s application page</a>
           )}
 
           {app?.state === 'approved' && offer && (
