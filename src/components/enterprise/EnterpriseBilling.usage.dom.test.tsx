@@ -15,7 +15,7 @@ vi.mock('../../lib/billAdvertRepo', () => ({ pickBillAdvert: async () => ({ sour
 
 const repo = vi.hoisted(() => ({ book: null as unknown, usage: null as unknown, running: [] as unknown[] }))
 vi.mock('../../lib/enterpriseRepo', () => ({
-  loadAccount: async () => repo.book, payInvoice: async () => ({ ok: true }), disputeInvoice: async () => ({ ok: true }), invoiceCsv: () => '',
+  loadAccount: async () => repo.book, startInvoicePayment: async () => ({ ok: false, reason: 'x' }), disputeInvoice: async () => ({ ok: true }), invoiceCsv: () => '',
 }))
 vi.mock('../../lib/usageRepo', () => ({
   loadUsageBook: async () => repo.usage,

@@ -8,7 +8,13 @@ import { KpiCard, KpiRow, groupsToKpi } from '../ui/KpiCard'
 import { byCurrency, money as asMoney, formatGroups, rankingIn } from '../../lib/money'
 import { Callout } from '../OnboardingJourney'
 import { useAccountMoney } from './money'
-import { loadAccount, payInvoice, disputeInvoice, invoiceCsv } from '../../lib/enterpriseRepo'
+import { loadAccount, startInvoicePayment, disputeInvoice, invoiceCsv } from '../../lib/enterpriseRepo'
+import { loadPaymentCatalogue } from '../../lib/gatewayRepo'
+import type { PaymentCatalogue } from '../../lib/gatewayRepo'
+import { offersIn, describe as describeAttempt } from '../../lib/gateway'
+import type { PaymentAttempt, PaymentMethod } from '../../lib/gateway'
+import { PaymentGateway } from '../PaymentGateway'
+import { Spinner } from '../ui/Spinner'
 import { loadDocumentSetup } from '../../lib/documentRepo'
 import { loadClearanceFor } from '../../lib/einvoiceRepo'
 import { ClearanceStamp } from '../ClearanceStamp'
@@ -442,35 +448,109 @@ function Fact({ label, value }: { label: string; value: string }) {
   )
 }
 
+/* Paying an invoice is a payment like a top-up (spec 38 part 3, SEC-08): the
+   buyer picks a way to pay that the invoice's market offers, the server starts
+   it at the invoice's open amount, and the provider (or the sandbox) decides
+   it. The invoice is marked paid by the database when the payment succeeds,
+   never by this screen. */
 function PayModal({ invoice, onClose, onDone }: {
   invoice: Invoice; onClose: () => void; onDone: () => Promise<void>
 }) {
   const { money } = useAccountMoney(invoice.currency)
-  const { fmtIn } = useMarket()
   const [busy, setBusy] = useState(false)
+  const [catalogue, setCatalogue] = useState<PaymentCatalogue | null>(null)
+  const [chosen, setChosen] = useState<string | null>(null)
+  const [away, setAway] = useState<{ attempt: PaymentAttempt; method: PaymentMethod } | null>(null)
+  const [outcome, setOutcome] = useState<PaymentAttempt | null>(null)
+
+  useEffect(() => { void loadPaymentCatalogue().then(setCatalogue) }, [])
+
+  /* Not on credit, not on account, not from a shopper's wallet. */
+  const offers = (catalogue ? offersIn(invoice.market, catalogue.methods, catalogue.links) : [])
+    .filter(o => !o.method.financed && !['financing', 'account', 'stored_value'].includes(o.method.kind as string))
+  const method = offers.find(o => o.method.id === chosen)?.method ?? null
+
+  if (outcome) {
+    const d = describeAttempt(outcome, money)
+    return (
+      <Modal open onClose={onClose} title={d.headline}
+        footer={<Btn size="sm" onClick={onClose}>Done</Btn>}>
+        <Callout tone={d.tone === 'good' ? 'success' : d.tone === 'bad' ? 'danger' : 'warning'} title={d.headline}>
+          {d.detail}
+        </Callout>
+      </Modal>
+    )
+  }
+
+  if (away) {
+    return (
+      <PaymentGateway
+        attempt={away.attempt}
+        method={away.method}
+        savedLabel={null}
+        merchant="Aventa Telecom"
+        money={money}
+        onSettled={async settled => {
+          setAway(null)
+          setOutcome(settled)
+          if (settled.state === 'succeeded') await onDone()
+        }}
+      />
+    )
+  }
+
   const submit = async () => {
+    if (!method) return
     setBusy(true)
-    const res = await payInvoice(invoice)
-    setBusy(false)
-    toast(res.ok ? res.note ?? 'Paid' : res.reason, res.ok ? 'success' : 'error')
-    if (res.ok) await onDone()
+    try {
+      const res = await startInvoicePayment(invoice, method.id)
+      if (!res.ok) { toast(res.reason, 'error'); return }
+      setAway({ attempt: res.value, method })
+    } finally { setBusy(false) }
   }
   return (
     <Modal open onClose={onClose} title={`Pay ${invoice.id}`}
       footer={<>
         <Btn variant="secondary" size="sm" onClick={onClose}>Cancel</Btn>
-        <Btn size="sm" onClick={submit} disabled={busy}>{busy ? 'Paying…' : `Pay ${money(invoice.total)}`}</Btn>
+        <Btn size="sm" onClick={submit} disabled={busy || !method}>{busy ? 'Starting…' : `Pay ${money(invoice.total)}`}</Btn>
       </>}>
-      <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-        {money(invoice.total)} against {invoice.id} for {invoice.period}, from the account on file. Remittance
-        advice follows to the finance address.
-      </p>
-      {invoice.status === 'overdue' && (
-        <Callout tone="info" title="This clears the arrears">
-          Paying it lifts anything that was restricted immediately — new orders resume across every seller on
-          the account.
-        </Callout>
-      )}
+      <div className="wl-stack">
+        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+          {money(invoice.total)} against {invoice.id} for {invoice.period}. The invoice is marked paid when the
+          payment provider confirms the payment.
+        </p>
+        {invoice.status === 'overdue' && (
+          <Callout tone="info" title="This clears the arrears">
+            Paying it lifts anything that was restricted immediately — new orders resume across every seller on
+            the account.
+          </Callout>
+        )}
+        {catalogue?.loadError && <Callout tone="danger">{catalogue.loadError}</Callout>}
+        <FormField label="Pay with" required>
+          {!catalogue ? (
+            <Spinner size={18} />
+          ) : offers.length === 0 ? (
+            <Callout tone="warning">
+              No way to pay online is set up for this market. Pay by bank transfer; billing marks the invoice paid
+              when it arrives.
+            </Callout>
+          ) : (
+            <div className="av-list av-list--tight">
+              {offers.map(o => (
+                <button key={o.method.id} type="button" aria-pressed={chosen === o.method.id}
+                        onClick={() => setChosen(o.method.id)}
+                        className={`wl-offer${chosen === o.method.id ? ' wl-offer--on' : ''}`}>
+                  <div className="wl-offer__head">
+                    <strong>{o.method.label}</strong>
+                    <span className="wl-pot__text">via {o.provider} · {o.method.typical}</span>
+                  </div>
+                  <div className="wl-pot__text">{o.method.blurb}</div>
+                </button>
+              ))}
+            </div>
+          )}
+        </FormField>
+      </div>
     </Modal>
   )
 }

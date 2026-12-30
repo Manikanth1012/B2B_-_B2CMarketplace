@@ -10,7 +10,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { supabase } from './supabase'
 import { signIn, signOut } from './authRepo'
-import { loadAccount, decideRequisition, savePolicy, payInvoice, invoiceCsv } from './enterpriseRepo'
+import { loadAccount, decideRequisition, savePolicy, startInvoicePayment, invoiceCsv } from './enterpriseRepo'
 import type { AccountBook } from './enterpriseRepo'
 import { loadAccountRefunds } from './refundRepo'
 import {
@@ -445,45 +445,38 @@ describe('what the database refuses whatever the screen says', () => {
 })
 
 describe('paying an invoice', () => {
-  let target: string | null = null
+  let attempt: string | null = null
 
   beforeAll(async () => { await signIn(ENTERPRISE.email, ENTERPRISE.password) })
 
-  /* Restoring here rather than at the end of the test body, so a failing
-     assertion cannot leave the demo account with a paid invoice.
-
-     As the operator, not as the buyer. `account_settle_enterprise_invoices`
-     only sees rows that are open, overdue or disputed, so an account trying to
-     un-pay its own invoice matches nothing and the update succeeds having done
-     nothing — which is the policy working, and was quietly leaving the demo
-     with a paid invoice after every run. */
+  /* Spec 38 part 3: a buyer never sets `paid`; a payment does. The attempt
+     started here is cancelled afterwards, so the demo keeps its invoice open. */
   afterAll(async () => {
-    if (target) {
-      await signOut()
-      await signIn(OPERATOR.email, OPERATOR.password)
-      const { data } = await supabase.from('enterprise_invoices')
-        .update({ status: 'open', paid_on: null }).eq('id', target).select('id')
-      expect(data?.length, `${target} is still marked paid`).toBe(1)
-    }
+    if (attempt) await supabase.rpc('settle_payment_attempt', { p_attempt: attempt, p_outcome: 'cancelled' })
     await signOut()
   })
 
-  it('marks it paid, refuses to pay it twice, and does not touch the amount', async () => {
+  it('cannot be marked paid by the account, and a payment starts at its open amount, once', async () => {
     const book = await loadAccount()
     const open = book.invoices.find(i => i.status === 'open')!
     expect(open, 'the demo account has no unpaid invoice').toBeTruthy()
-    target = open.id
 
-    const res = await payInvoice(open)
+    await supabase.from('enterprise_invoices').update({ status: 'paid', paid_on: '2026-12-30' }).eq('id', open.id)
+    const still = (await loadAccount()).invoices.find(i => i.id === open.id)!
+    expect(still.status).toBe('open')
+
+    const { data: links } = await supabase.from('payment_method_markets').select('method_id').eq('market_code', open.market)
+    const { data: methods } = await supabase.from('payment_methods').select('id, kind, financed')
+    const card = (methods ?? []).find(m => m.kind === 'card' && !m.financed && (links ?? []).some(l => l.method_id === m.id))
+    expect(card, 'no card method in the invoice market').toBeTruthy()
+
+    const res = await startInvoicePayment(open, card!.id)
     expect(res.ok, res.ok ? '' : res.reason).toBe(true)
-
-    const after = await loadAccount()
-    const paid = after.invoices.find(i => i.id === open.id)!
-    expect(paid.status).toBe('paid')
-    expect(paid.paid_on).toBeTruthy()
-    expect(Number(paid.total)).toBe(Number(open.total))
-
-    const again = await payInvoice(paid)
+    if (res.ok) {
+      attempt = res.value.id
+      expect(Number(res.value.amount)).toBe(Number(open.total))
+    }
+    const again = await startInvoicePayment(open, card!.id)
     expect(again.ok).toBe(false)
   })
 

@@ -96,6 +96,22 @@ export async function startTopUp(
   return { ok: true, value: asAttempt(data) }
 }
 
+/** Starts the payment of a business invoice (spec 38 part 3). The server
+    reads the invoice's open amount; `expected` is what the buyer was shown,
+    and a different figure is refused. */
+export async function startInvoicePayment(
+  { invoiceId, methodId, expected }: { invoiceId: string; methodId: string; expected: number },
+): Promise<Res<PaymentAttempt>> {
+  const { data, error } = await supabase.rpc('start_payment', {
+    p_purpose: 'invoice', p_ref: invoiceId, p_method: methodId, p_expected_amount: +expected.toFixed(2),
+  })
+  if (error) {
+    const why = reasonOf(error)
+    return { ok: false, reason: missing(why) ? 'Paying an invoice needs migration 20261229300000. Ask an operator to apply it.' : why }
+  }
+  return { ok: true, value: asAttempt(data) }
+}
+
 /** Sandbox only: asks the stand-in provider to answer. The outcome is the
     server's (it can still refuse a success: a bundle not bought whole). */
 export async function simulateSandbox(
