@@ -13,7 +13,17 @@
 //
 // Idempotent: re-running updates the existing user rather than erroring.
 //
-//   SUPABASE_SERVICE_ROLE_KEY=... node scripts/seed-auth-users.mjs
+//   ALLOW_DEMO_SEED=true SUPABASE_SERVICE_ROLE_KEY=... node scripts/seed-auth-users.mjs
+//
+// Demo projects only (spec 38 part 9, SEC-12). These are shared accounts with
+// published passwords, an operator administrator among them, so seeding them
+// into a production project hands its console to anyone. The script refuses to
+// run unless ALLOW_DEMO_SEED=true is set on purpose.
+
+if (process.env.ALLOW_DEMO_SEED !== 'true') {
+  console.error('Refusing to seed the demo accounts: set ALLOW_DEMO_SEED=true, and only for a demo project.')
+  process.exit(1)
+}
 
 const url = process.env.VITE_SUPABASE_URL
 const key = process.env.SUPABASE_SERVICE_ROLE_KEY
@@ -23,7 +33,7 @@ if (!url || !key) {
   process.exit(1)
 }
 
-// Must stay in step with DEMO_CREDENTIALS in src/components/LoginScreen.tsx.
+// Must stay in step with DEMO_CREDENTIALS in src/demo/accounts.ts.
 export const PERSONA_USERS = [
   { persona: 'consumer',   email: 'priya.raman@example.com',          password: 'demo1234' },
   { persona: 'operator',   email: 'anika.sharma@aventa.com',          password: 'operator123' },

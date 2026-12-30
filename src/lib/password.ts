@@ -2,31 +2,21 @@
    without a network — and so there is one place that decides what "strong enough"
    means rather than a chain of ifs inside a modal. */
 
-/* The seeded demo accounts — four personas, and two shoppers under the consumer
-   one because the marketplace trades in more than one country. Their credentials are printed on the sign-in cards and
-   re-seeded by scripts/seed-auth-users.mjs, and they are *shared* — every visitor to
-   the demo signs in as the same Priya. One person changing her password locks
-   everybody else out of the demo, including the integration suite.
+import { demoAccountEmails } from '../demo/registry'
 
-   So the change is refused for these accounts specifically, and the refusal says why.
-   Everything else about the flow is real: the current password is genuinely verified
-   against Supabase Auth and a real account's password genuinely changes. Delete this
-   list to enable it everywhere. */
-const DEMO_ACCOUNTS = new Set([
-  'priya.raman@example.com',
-  'wanjiru.kamau@example.com',
-  'anika.sharma@aventa.com',
-  'rajesh.kumar@nimbussensors.com',
-  'vikram.shah@smartbuild.in',
-  /* The Kenyan seller and buyer. Every persona that has a demo account has one
-     in two markets now, so a demo of Kenya is a demo of the whole marketplace
-     rather than of its storefront. */
-  'amara.okonkwo@example.com',
-  'grace.wanjiru@harbourpoint.co.ke',
-])
+/* The seeded demo accounts are *shared*: every visitor to the demo signs in as
+   the same Priya, so one person changing her password locks everybody else out,
+   the integration suite included. The change is refused for those accounts, and
+   the refusal says why. Everything else about the flow is real.
 
-export function isDemoAccount(email: string): boolean {
-  return DEMO_ACCOUNTS.has(email.trim().toLowerCase())
+   The list lives in `src/demo/` (spec 38 part 9, SEC-12) and exists only in a
+   build with VITE_DEMO_LOGINS=true. Without it there are no demo accounts, and
+   every account may change its password. `accounts` is for the tests. */
+export function isDemoAccount(
+  email: string,
+  accounts: ReadonlySet<string> | null = demoAccountEmails(),
+): boolean {
+  return accounts?.has(email.trim().toLowerCase()) ?? false
 }
 
 export interface PasswordCheck {

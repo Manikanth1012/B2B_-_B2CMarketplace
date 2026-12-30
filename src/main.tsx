@@ -2,6 +2,7 @@ import { StrictMode, Suspense, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App.tsx'
 import { claimChunkReload } from './lib/chunkReload'
+import { loadDemo } from './demo/registry'
 import './styles/global.css'
 import './styles/ui.css'
 import './styles/console.css'
@@ -40,10 +41,15 @@ window.addEventListener('vite:preloadError', (event) => {
 const DesignSystemPage = lazy(() => import('./components/DesignSystemPage').then(m => ({ default: m.DesignSystemPage })))
 const isDesignSystem = window.location.pathname.replace(/\/+$/, '') === '/design-system'
 
-createRoot(document.getElementById('root')!).render(
+/* The demo logins (spec 38 part 9) load before the first render, so every
+   screen can ask for them synchronously. In a build without VITE_DEMO_LOGINS
+   this resolves at once to null and the demo code is not in the bundle. If
+   the chunk fails to load the app still starts, without the demo. */
+const render = () => createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {isDesignSystem
       ? <Suspense fallback={null}><DesignSystemPage /></Suspense>
       : <App />}
   </StrictMode>,
 )
+loadDemo().catch(() => null).finally(render)

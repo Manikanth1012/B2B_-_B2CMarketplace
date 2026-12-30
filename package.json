@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:prod": "tsc && node scripts/build-prod.mjs",
+    "check:demo": "node scripts/check-no-demo.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",

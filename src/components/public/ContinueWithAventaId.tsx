@@ -5,7 +5,7 @@ import { Callout } from '../OnboardingJourney'
 import { beginSso, openFromSso, linkToSso, signInWithSso } from '../../lib/ssoRepo'
 import { nextStep, carried, stillNeeded, canBind } from '../../lib/sso'
 import type { Begun } from '../../lib/sso'
-import { DEMO_IDENTITIES } from '../../lib/demoShoppers'
+import { demoModule } from '../../demo/registry'
 import { signIn } from '../../lib/authRepo'
 import type { Session } from '../../types/view'
 
@@ -135,6 +135,7 @@ function Pick({ busy, onChoose, onRegisterInstead }: {
   onChoose: (subject: string, secret: string) => void
   onRegisterInstead: () => void
 }) {
+  const identities = demoModule()?.DEMO_IDENTITIES ?? []
   return (
     <>
       <h1 className="c-text-3xl c-text-ink c-w-800">
@@ -153,8 +154,16 @@ function Pick({ busy, onChoose, onRegisterInstead }: {
         straight back. Pick a subscriber below to see what the marketplace does with what it is told.
       </Callout>
 
+      {/* The stand-in subscribers exist only in a demo build (spec 38 part 9).
+          Without them there is nobody to pick, and saying so beats an empty list. */}
+      {identities.length === 0 && (
+        <Callout tone="warning" title="Aventa ID is not connected here yet">
+          Sign in with your marketplace address and password, or create an account.
+        </Callout>
+      )}
+
       <div className="pub-choices">
-        {DEMO_IDENTITIES.map(d => (
+        {identities.map(d => (
           <button key={d.subject} type="button" disabled={busy}
             onClick={() => onChoose(d.subject, d.secret)}
             className="pub-choice" style={{ cursor: busy ? 'wait' : 'pointer' }}>
