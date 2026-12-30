@@ -72,7 +72,10 @@ Sign in through the login screen rather than faking a session — the app derive
 persona from the JWT, and every table is behind RLS keyed to it. Click **Demo
 sign-in** in the header (not the footer, which has no sign-in), then the persona
 card, then **Sign In**. Credentials are pre-filled; they are in
-`src/components/LoginScreen.tsx`.
+`src/demo/accounts.ts`. The persona cards exist only when the dev server (or
+build) has `VITE_DEMO_LOGINS=true` in its environment or `.env` (spec 38 part
+9); without it, "Sign in" opens the real form with empty boxes, and you type
+the credentials from that file yourself.
 
 Selectors that hold up:
 
