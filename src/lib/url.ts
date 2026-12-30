@@ -72,13 +72,31 @@ export function safeAppPath(path: string | null | undefined, prefix: string): st
   return path
 }
 
-/** The app's own Supabase project: signed storage links and public buckets. */
-export const SUPABASE_HOSTS: readonly string[] =
-  [hostOf(import.meta.env.VITE_SUPABASE_URL as string | undefined)].filter((h): h is string => !!h)
+/**
+ * A link into the app's own Supabase storage, or null (spec 38 part 9, I1).
+ *
+ * Exactly the origin of `base` (VITE_SUPABASE_URL), whatever its scheme, so
+ * an http base works too: the run-app proxy (`http://127.0.0.1:4180/sb`) and a
+ * local `supabase start` (`http://127.0.0.1:54321`). The path must be under
+ * `<base path>/storage/v1/`, and the link must carry no credentials. Anything
+ * else is refused.
+ */
+export function storageUrlFor(url: string | null | undefined, base: string | null | undefined): string | null {
+  if (typeof url !== 'string' || !url.trim() || !base) return null
+  let u: URL
+  let b: URL
+  try { u = new URL(url.trim()); b = new URL(base) } catch { return null }
+  if (b.protocol !== 'https:' && b.protocol !== 'http:') return null
+  if (u.username || u.password || u.origin !== b.origin) return null
+  const prefix = `${b.pathname.replace(/\/+$/, '')}/storage/v1/`
+  if (!u.pathname.startsWith(prefix)) return null
+  if (u.pathname.split('/').includes('..') || /%2e|%5c/i.test(u.pathname)) return null
+  return u.href
+}
 
-/** A link into the app's own Supabase storage (a signed URL), or null. */
+/** A link into this build's own Supabase storage, or null. */
 export const safeStorageUrl = (url: string | null | undefined): string | null =>
-  safeExternalUrl(url, SUPABASE_HOSTS)
+  storageUrlFor(url, import.meta.env.VITE_SUPABASE_URL as string | undefined)
 
 function normaliseHost(h: string): string {
   let host = h.toLowerCase()

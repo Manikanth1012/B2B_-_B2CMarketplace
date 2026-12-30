@@ -2,7 +2,7 @@ import { FileText, FileSpreadsheet, BookOpen, Play, Download, Newspaper } from '
 import { assetsByKind, assetMeta } from '../lib/kb'
 import type { KbAsset, KbAssetKind } from '../lib/kb'
 import { assetUrl } from '../lib/kbRepo'
-import { safeExternalUrl, SUPABASE_HOSTS } from '../lib/url'
+import { safeExternalUrl, safeStorageUrl } from '../lib/url'
 
 /* The files that go with an article — the manual, the datasheet, the brochure,
    the walkthrough, the spreadsheet template.
@@ -51,7 +51,7 @@ export function KbAssets({ assets }: { assets: KbAsset[] }) {
                 /* An authored link may be any public https page (a vendor's
                    manual); a hosted file must be in our own bucket. Anything
                    else is shown disabled (spec 38 part 9). */
-                const href = safeExternalUrl(assetUrl(a), a.url ? 'public' : SUPABASE_HOSTS)
+                const href = a.url ? safeExternalUrl(a.url, 'public') : safeStorageUrl(assetUrl(a))
                 return (
                   <a
                     key={a.id}

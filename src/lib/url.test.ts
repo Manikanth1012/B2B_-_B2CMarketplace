@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { safeExternalUrl, hostOf, safeAppPath } from './url'
+import { safeExternalUrl, hostOf, safeAppPath, storageUrlFor } from './url'
 import { financierHosts, financierLink } from './financing'
 
 /* The case table for section 10's URL rule (spec 38 part 9). The database's
@@ -117,5 +117,24 @@ describe('the Edge Functions copy of safeExternalUrl', () => {
     const edge = await import('../../supabase/functions/_shared/url')
     expect(edge.safeExternalUrl(url, ALLOWED) !== null).toBe(kept)
     expect(edge.safeExternalUrl(url, ALLOWED)).toBe(safeExternalUrl(url, ALLOWED))
+  })
+})
+
+/* I1: the project's own storage, on its exact origin, http included. */
+describe('storageUrlFor', () => {
+  it.each([
+    ['https://abc.supabase.co/storage/v1/object/sign/evidence/a.pdf?token=t', 'https://abc.supabase.co', true],
+    ['http://127.0.0.1:54321/storage/v1/object/public/kb-assets/m.pdf', 'http://127.0.0.1:54321', true],
+    ['http://127.0.0.1:4180/sb/storage/v1/object/sign/x?token=t', 'http://127.0.0.1:4180/sb', true],
+    ['http://127.0.0.1:4180/storage/v1/object/sign/x', 'http://127.0.0.1:4180/sb', false],
+    ['https://abc.supabase.co/rest/v1/orders', 'https://abc.supabase.co', false],
+    ['http://abc.supabase.co/storage/v1/object/x', 'https://abc.supabase.co', false],
+    ['https://evil.test/storage/v1/object/x', 'https://abc.supabase.co', false],
+    ['https://u:p@abc.supabase.co/storage/v1/object/x', 'https://abc.supabase.co', false],
+    ['https://abc.supabase.co/storage/v1/%2e%2e/rest/v1/x', 'https://abc.supabase.co', false],
+    ['javascript:alert(1)', 'https://abc.supabase.co', false],
+    ['https://abc.supabase.co/storage/v1/object/x', undefined, false],
+  ])('%s on %s', (url, base, kept) => {
+    expect(storageUrlFor(url, base) !== null).toBe(kept)
   })
 })
