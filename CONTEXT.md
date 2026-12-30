@@ -362,7 +362,8 @@ backlog lists the hard-coded shell names and search boxes that remain.
 - **Migrations**: `supabase/migrations/`, 353 files, applied by hand in timestamp order in the
   Supabase SQL editor. Each runs in one transaction, copies the latest body of every function it
   replaces, and ends with a self-check. Each has a structural test (`*.migration.test.ts`). The
-  latest on main is `20261221100000_escrow_order_protection.sql`, applied 2026-12-24.
+  latest applied is `20261229200000_payments_are_decided_by_the_server.sql` (spec 38 part 2),
+  applied 2026-12-30; every migration on main up to it is applied.
 - **Row-level security** is scoped per persona (since `20260729130200` and `…130300`). Every
   predicate goes through `current_persona()`, never `auth.role() = 'authenticated'`. Writes that
   matter go through security-definer functions that check their caller. A refused write usually
@@ -444,25 +445,24 @@ otherwise. `README.md` "What changed recently" has one paragraph per item.
   (spec 26).
 - **Demo data pass**. The calendar was brought to December, and the Kenyan personas' screens filled.
   Delivery dates, risk scores and clearances were added, and test leftovers removed.
+- **Security hardening (spec 38, from the 2026-12-29 assessment)**, applied so far:
+  - part 1 (SEC-03, `20261229100000`, applied 2026-12-29): definer functions are not executable
+    by anon except the `anon_callable` allow-list; new functions get no default EXECUTE, so each
+    migration grants its own; `has_capability` and `require_capability` gate operator functions;
+  - part 2 (SEC-01, 06, 13, 30, `20261229200000`, applied 2026-12-30): payments are decided by
+    the server (a signed provider webhook, or the sandbox in sandbox mode); attempts start at the
+    server's amount; basket orders are repriced in the database; saved cards are provider tokens;
+    Operator › Payments. The project is in sandbox mode; `payment-webhook` waits for a provider.
+- **TM Forum Open APIs (spec 34)**, `20261222100000` applied and `tmf-api` and `tmf-hub-dispatch`
+  deployed 2026-12-29 (cron job every minute). **Reseller sales phase 1 (spec 35)**,
+  `20261225100000` applied 2026-12-29. **Omnichannel notifications phase 1 (spec 37)**,
+  `20261224100000` applied 2026-12-29, in sandbox; `notify-dispatch` and `notify-webhook` are not
+  deployed until real providers are chosen.
 - **In progress**:
-  - spec 38, security hardening from the 2026-12-29 assessment, part 1 (SEC-03): built on
-    `security-hardening-1`, not merged; migration `20261229100000` to apply after 20261225100000.
-    Definer functions are no longer executable by anon except the `anon_callable` allow-list;
-    new functions get no default EXECUTE, so each migration grants its own; `has_capability` and
-    `require_capability` gate operator functions by role capability;
-  - spec 38 part 2 (SEC-01, 06, 13, 30): built on `security-hardening-2`, not merged; migration
-    `20261229200000` to apply after 20261229100000, Edge Function `payment-webhook` to deploy.
-    Payments are decided by the server, attempts start at the server's amount, basket orders are
-    repriced in the database, saved cards are tokens, Operator › Payments;
-  - spec 34, TM Forum Open APIs: built on `tmf-open-apis`, not merged; migration `20261222100000`
-    and Edge Functions to deploy;
-  - spec 35, reseller sales, phase 1 referral: built on `reseller-sales` (2026-12-29), not merged;
-    migration `20261225100000` to apply after 20261224100000. Resellers are a role on a partner,
-    paid by the marketplace out of its own commission through `reseller_commission` settlement
-    lines (account 5040);
-  - spec 37, omnichannel notifications, phase 1 delivery: built on `omnichannel-delivery`, for
-    review; migration `20261224100000` and Edge Functions `notify-dispatch` and `notify-webhook`
-    to deploy; phases 2 (new kinds) and 3 (inbound to tickets) designed.
+  - spec 38 part 3 (wallets, refunds and invoices move through functions, migration
+    `20261229300000`) on `security-hardening-3`;
+  - spec 38 part 9, client and supply-chain hardening (no migration) on `security-hardening-9`;
+  - then spec 38 parts 4, 7, 5, 6 and 8, and spec 37 phases 2 and 3.
 
 Open follow-ups for each spec are in `docs/superpowers/backlog.md`. Among them:
 - show controls on a few masked screens;
