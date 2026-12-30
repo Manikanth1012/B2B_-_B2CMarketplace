@@ -750,6 +750,8 @@ declare
   v_id        text;
   v_today     date := current_date;
   v_note      text;
+  v_dup       boolean := false;
+  v_npaid     integer := 0;
 begin
   if v_uid is null then
     raise exception using errcode = '42501', message = 'Sign in to raise a refund.';
@@ -894,10 +896,26 @@ begin
   end if;
   select t.auto_approve_below into v_below from public.refund_thresholds t where t.currency = v_currency;
   v_below := coalesce(v_below, pol.auto_approve_below);
-  v_auto := p_reason = any (pol.auto_approve_reasons) or v_amount < v_below;
+  /* Fix round 1 (I1): the threshold is measured against everything claimed
+     on the line (open and approved) plus this request, so a line cannot be
+     claimed in small pieces that each approve themselves. A duplicate is
+     approved by the policy only when the payment records prove it: more
+     than one succeeded payment for the order. Otherwise it is requested. */
+  if p_reason = 'duplicate' and not v_isinv then
+    select count(*)::integer into v_npaid
+      from public.payment_attempts pa
+     where pa.state = 'succeeded' and pa.purpose = 'order' and pa.order_ref is not null
+       and pa.order_ref in (select pb.order_ref
+                              from public.payment_attempts pb
+                              join public.orders o on o.payment_ref = pb.reference
+                             where o.order_ref = v_order_ref);
+    v_dup := v_npaid > 1;
+  end if;
+  v_auto := (p_reason = any (pol.auto_approve_reasons) and (p_reason <> 'duplicate' or v_dup))
+            or round(v_gross - v_cap + v_amount, 2) < v_below;
   v_decider := case when v_auto then 'auto' when v_first then 'marketplace' else 'seller' end;
   if v_auto then
-    v_note := case when p_reason = any (pol.auto_approve_reasons)
+    v_note := case when p_reason = any (pol.auto_approve_reasons) and (p_reason <> 'duplicate' or v_dup)
                    then 'Provable from the payment record and never a judgement call, so it approved itself.'
                    else format('Under the %s threshold, where arguing about it costs both sides more than the refund.',
                                public.money_text(v_below, v_currency)) end;
@@ -2067,6 +2085,7 @@ declare
   v_bpartner text;
   v_lid      text := 'INV-ZZ999-P3-L1';
   v_bok      boolean := false;
+  v_split    numeric := 0;
 begin
   /* ---- 1. grants and policies: this migration's own objects ---- */
   foreach v_sig in array v_client || v_service || v_internal loop
@@ -2337,6 +2356,20 @@ begin
               v_bad := v_bad || ('over-refund: ' || sqlerrm);
             end if;
           end;
+          /* I1: a split claim. The first piece is under the threshold and
+             approves itself; the second takes the line's claims past it, so
+             it is requested. */
+          v_split := round(v_below * 0.6, 2);
+          if v_split > 0 then
+            set local role authenticated;
+            v_res := public.request_refund(v_iid::text, 'faulty', 'ZZ999 the self check line arrived broken today', v_split);
+            v_res2 := public.request_refund(v_iid::text, 'faulty', 'ZZ999 the self check line arrived broken today', v_split);
+            reset role;
+            if v_res ->> 'state' is distinct from 'approved' or v_res2 ->> 'state' is distinct from 'requested' then
+              v_bad := v_bad || format('split claims of %s under a %s threshold were %s then %s, not approved then requested',
+                                       v_split, v_below, v_res ->> 'state', v_res2 ->> 'state');
+            end if;
+          end if;
           /* a request above the threshold is requested, decided by nobody yet */
           set local role authenticated;
           v_res := public.request_refund(v_iid::text, 'faulty', 'ZZ999 the self check line arrived broken today',
@@ -2351,8 +2384,18 @@ begin
             v_bad := v_bad || format('request_refund wrote %s, not a requested refund for the seller', coalesce(v_state, 'nothing'));
           end if;
           v_cap := public.refund_line_cap('ORD-ZZ999-P3R', v_prod);
-          if v_cap is distinct from round(v_price - round(v_below * 2, 2), 2) then
+          if v_cap is distinct from round(v_price - round(v_below * 2, 2) - 2 * greatest(v_split, 0), 2) then
             v_bad := v_bad || format('the cap after a refund of %s on %s is %s', round(v_below * 2, 2), v_price, v_cap);
+          end if;
+          /* I1: a duplicate the payment records do not prove is requested */
+          if v_cap > 0 then
+            set local role authenticated;
+            v_res := public.request_refund(v_iid::text, 'duplicate', 'ZZ999 the self check line was charged twice today',
+                                           least(round(v_below * 0.5, 2), v_cap));
+            reset role;
+            if v_res ->> 'state' is distinct from 'requested' then
+              v_bad := v_bad || format('an unproven duplicate was %s, not requested', v_res ->> 'state');
+            end if;
           end if;
           /* the whole line again is more than is left */
           begin
