@@ -163,6 +163,17 @@ export function may(me: { role: string } | null, roles: EnterpriseRole[], capabi
   return r ? r[capability] === true : false
 }
 
+/* Spec 38 part 3 (fix round 1, I4): the database pays an invoice for a member
+   whose role approves finance or administers the account, and lets one that
+   sees billing (or either of those) query it. The screen asks the same. */
+export function mayPayInvoices(me: { role: string } | null, roles: EnterpriseRole[]): boolean {
+  return may(me, roles, 'approves_finance') || may(me, roles, 'can_manage_users')
+}
+export function mayQueryInvoices(me: { role: string } | null, roles: EnterpriseRole[]): boolean {
+  return may(me, roles, 'can_view_billing') || mayPayInvoices(me, roles)
+}
+export const ASK_TO_PAY = 'Ask your finance approver or account admin to pay this invoice.'
+
 /**
  * What a role adds up to, in one line.
  *

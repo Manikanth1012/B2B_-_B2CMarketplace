@@ -65,7 +65,7 @@ export type AttemptState = 'initiated' | 'succeeded' | 'failed' | 'cancelled' | 
 export interface PaymentAttempt {
   id: string
   reference: string
-  purpose?: 'wallet_topup' | 'order'
+  purpose?: 'wallet_topup' | 'order' | 'invoice'
   /* What the financier approved, or null on everything that is not financing.
      Null on a financed attempt still in flight, which is a different thing from
      no plan — hence null rather than 0. */
@@ -613,18 +613,20 @@ export function describe(a: PaymentAttempt, money: (n: number) => string, now = 
   headline: string
   detail: string
 } {
+  /* Spec 38 part 3 (fix round 1, M3): an invoice is paid, not topped up. */
+  const invoice = a.purpose === 'invoice'
   switch (a.state) {
     case 'succeeded':
       return {
         tone: 'good',
-        headline: `${money(a.amount)} added`,
+        headline: invoice ? `${money(a.amount)} paid` : `${money(a.amount)} added`,
         detail: `Paid by ${a.instrument ?? 'card'} and cleared by ${a.provider ?? 'the provider'}. Reference ${a.reference}.`,
       }
     case 'failed':
       return {
         tone: 'bad',
         headline: 'The payment did not go through',
-        detail: `${a.failure_reason ?? 'The provider refused it.'} Nothing was added and nothing was charged. Reference ${a.reference}.`,
+        detail: `${a.failure_reason ?? 'The provider refused it.'} ${invoice ? 'The invoice is still open' : 'Nothing was added'} and nothing was charged. Reference ${a.reference}.`,
       }
     case 'cancelled':
       return {
@@ -645,7 +647,7 @@ export function describe(a: PaymentAttempt, money: (n: number) => string, now = 
         headline: `Waiting on ${a.provider ?? 'the provider'}`,
         detail: mins >= HANDOFF_MINUTES
           ? `Started ${mins} minutes ago and still unanswered. Do not pay again — quote ${a.reference} to support and they will find it.`
-          : `${money(a.amount)} is with ${a.provider ?? 'the provider'}. Nothing is added to your wallet until they answer. Reference ${a.reference}.`,
+          : `${money(a.amount)} is with ${a.provider ?? 'the provider'}. ${invoice ? 'The invoice is marked paid when they answer.' : 'Nothing is added to your wallet until they answer.'} Reference ${a.reference}.`,
       }
     }
   }

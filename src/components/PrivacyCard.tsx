@@ -110,7 +110,8 @@ export function PrivacyCard({ profile, showToast }: {
       const res = await requestWalletReturn({
         walletId: w.id,
         instrument: (card ?? [])[0]?.detail ?? null,
-        effective: formatDateOnly(effective),
+        /* ISO: the database reads it as a date. */
+        effective,
       })
       if (!res.ok) { showToast(res.reason); return }
       if (res.cashReturned && res.cashReturned > 0) {

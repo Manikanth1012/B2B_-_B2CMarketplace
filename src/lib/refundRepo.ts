@@ -4,7 +4,6 @@
 import { supabase } from './supabase'
 import {
   STATES, REASONS, canDecide, validateDecision, applyDecision, escalationDue, ownership,
-  thresholdFor,
 } from './refunds'
 import type { Refund, RefundPolicy, RefundReason, Decision, RefundThreshold } from './refunds'
 import { format as formatMoney, money as asMoney } from './money'
@@ -257,30 +256,27 @@ export async function markRefundPaid(refund: Refund, by: string): Promise<Result
 /**
  * A customer asking for their money back.
  *
- * Who decides is settled here rather than argued about later: the marketplace
- * takes what it sold itself, and a claim that decides itself is decided on the
- * spot rather than made to wait two days for a person to agree with the payment
- * records.
+ * Spec 38 part 3 (SEC-05): the database raises it (`request_refund`). The
+ * browser names the line and says why; the seller, item, currency, amount
+ * cap, state and who decides all come from the server, by the published
+ * policy. What `autoApproves` says on screen is the same rule, asked first
+ * so the customer reads it before pressing the button.
  */
 export async function requestRefund(
-  { order, policy, thresholds, reason, detail, evidence, accountId }: {
+  { order, reason, detail, evidence }: {
     order: {
+      /* The order line (order_items.id) or, for a business, the invoice line
+         (enterprise_invoice_lines.id) being claimed against. */
+      line_id: string
       order_ref: string; product_id: string; item: string; category_id: string | null
       partner_id: string | null; seller: string; first_party: boolean
-      /* The money the order was placed in. `guard_refund_currency` refuses a
-         refund raised in anything else, and `refunds.currency` is NOT NULL — so
-         this is not decoration, it is what makes the insert land. */
       customer: string; amount: number; currency: string
     }
-    policy: RefundPolicy
-    thresholds: readonly RefundThreshold[]
+    policy?: RefundPolicy
+    thresholds?: readonly RefundThreshold[]
     reason: RefundReason
     detail: string
     evidence: string
-    /* Set when a business raises it. An enterprise refund belongs to the
-       company rather than to whichever buyer happened to be signed in — the
-       money goes back to the company's account, and the colleague who chases
-       it next week is not the same person. */
     accountId?: string
   },
 ): Promise<RaiseResult> {
@@ -288,55 +284,31 @@ export async function requestRefund(
     return { ok: false, reason: `Say what went wrong in a line or two. "${REASONS[reason].label}" on its own gives the seller nothing to check.` }
   }
 
-  const { data: session } = await supabase.auth.getSession()
-  const uid = session.session?.user.id
-  if (!uid) return { ok: false, reason: 'Sign in to raise a refund.' }
-
-  /* The threshold that applies where this customer is, not the reporting one.
-     Read through `thresholdFor` so a ₹549 refund is measured against ₹2,000
-     rather than against twenty-five of something else. */
-  const below = thresholdFor(thresholds, order.currency, policy)
-  const auto = policy.auto_approve_reasons.includes(reason) || order.amount < below
-  const today = new Date()
-  const due = new Date(today.getTime() + policy.seller_sla_hours * 3600000)
-  const iso = (d: Date) => d.toISOString().slice(0, 10)
-
-  const decider = auto ? 'auto' : order.first_party ? 'marketplace' : 'seller'
-  const state = auto ? 'approved' : 'requested'
-
-  /* Named before the insert rather than inside it, because the caller uploads
-     the evidence against this id the moment the row lands. */
-  const refundId = `RFN-${Date.now().toString(36).slice(-5).toUpperCase()}`
-
-  const { error } = await supabase.from('refunds').insert({
-    id: refundId,
-    order_ref: order.order_ref, product_id: order.product_id, item: order.item,
-    category_id: order.category_id, partner_id: order.partner_id, seller: order.seller,
-    first_party: order.first_party, customer: order.customer,
-    currency: order.currency,
-    buyer_type: accountId ? 'enterprise' : 'consumer',
-    user_id: accountId ? null : uid,
-    account_id: accountId ?? null,
-    amount: order.amount, refunded: null, reason,
-    detail: detail.trim(), evidence: evidence.trim() || null,
-    requested: iso(today), decider, sla_due: iso(due), state,
-    decided_on: auto ? iso(today) : null,
-    decided_by: auto ? 'Auto' : null,
-    decision_note: auto
-      ? (policy.auto_approve_reasons.includes(reason)
-          ? `${REASONS[reason].label} is provable from the payment record and is never a judgement call, so it approved itself.`
-          : `Under the ${mny(below, order.currency)} threshold, where arguing about it costs both sides more than the refund.`)
-      : null,
-    sort_order: 0,
+  const { data, error } = await supabase.rpc('request_refund', {
+    p_order_item: order.line_id,
+    p_reason: reason,
+    p_detail: detail.trim(),
+    p_amount: null,
+    p_evidence: evidence.trim() || null,
   })
-  if (error) return { ok: false, reason: `That was not raised: ${error.message}` }
+  if (error) {
+    const m = (error.message ?? '').replace(/^.*?\bERROR:\s*/i, '').replace(/^P0001:\s*/, '').trim()
+    if (/could not find the function|schema cache/i.test(m)) {
+      return { ok: false, reason: 'Refunds need migration 20261229300000. Ask an operator to apply it.' }
+    }
+    return { ok: false, reason: `That was not raised: ${m || 'the request was refused.'}` }
+  }
 
+  const out = (data ?? {}) as { id?: string; state?: string; amount?: number; currency?: string; seller?: string; first_party?: boolean; sla_due?: string }
+  const amount = Number(out.amount ?? order.amount)
+  const currency = out.currency ?? order.currency
+  const firstParty = out.first_party ?? order.first_party
   return {
     ok: true,
-    refund_id: refundId,
-    note: auto
-      ? `Agreed on the spot. ${mny(order.amount, order.currency)} is queued back to the instrument that paid.`
-      : `Raised. ${order.first_party ? 'The marketplace' : order.seller} owes you an answer by ${iso(due)}, and if none comes the marketplace takes the decision itself.`,
+    refund_id: String(out.id ?? ''),
+    note: out.state === 'approved'
+      ? `Agreed on the spot. ${mny(amount, currency)} is queued back to the instrument that paid.`
+      : `Raised. ${firstParty ? 'The marketplace' : (out.seller ?? order.seller)} owes you an answer by ${out.sla_due ?? ''}, and if none comes the marketplace takes the decision itself.`,
   }
 }
 
