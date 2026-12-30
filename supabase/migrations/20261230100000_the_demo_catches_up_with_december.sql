@@ -773,5 +773,319 @@ begin
     ('1', 'basket payments cancelled', v_canc), ('1', 'baskets delivered', v_del), ('9', 'shopper referrals', v_ref);
 end a1e $$;
 
+/* 1f. Stale December orders move on: S03 is despatched by its seller's part;
+   S05 is delivered (and protected, part 7); S06, held by the risk check, is
+   released by the marketplace through decide_held_order. */
+do $$
+<<a1f>>
+declare
+  v_op  uuid := (select v::uuid from dd_flag where k = 'op');
+  v_n   integer := 0;
+  v_k   integer;
+begin
+  begin
+    update public.order_part pt
+       set state = 'in transit', carrier = 'BlueDart',
+           tracking_ref = 'BD' || lpad((abs(hashtext(pt.id)) % 1000000000)::text, 9, '0'),
+           despatched_on = least(date '2026-12-29', current_date)
+     where pt.id = 'ORD-D2612-S03-1' and pt.kind = 'shipped' and pt.state in ('placed', 'packed');
+    get diagnostics v_k = row_count;
+    v_n := v_n + v_k;
+    update public.orders o set stage = 3
+     where o.order_ref = 'ORD-D2612-S03' and o.status = 'in transit' and coalesce(o.stage, 0) < 3;
+  exception when others then
+    raise notice 'DEMO DEC 1f: ORD-D2612-S03 was not despatched: %', sqlerrm;
+  end;
+
+  begin
+    update public.order_part pt
+       set state = 'delivered', delivered_on = greatest(coalesce(pt.despatched_on, current_date), least(date '2026-12-29', current_date))
+     where pt.id = 'ORD-D2612-S05-1' and pt.kind = 'shipped' and pt.state = 'in transit';
+    get diagnostics v_k = row_count;
+    v_n := v_n + v_k;
+    update public.order_items i set status = 'delivered'
+      from public.order_part pt
+     where pt.id = 'ORD-D2612-S05-1' and i.part_id = pt.id and pt.state = 'delivered' and i.status <> 'delivered';
+    update public.orders o set stage = 4
+     where o.order_ref = 'ORD-D2612-S05' and o.status = 'delivered' and coalesce(o.stage, 0) < 4;
+  exception when others then
+    raise notice 'DEMO DEC 1f: ORD-D2612-S05 was not delivered: %', sqlerrm;
+  end;
+
+  if exists (select 1 from public.orders o where o.order_ref = 'ORD-D2612-S06' and o.status = 'held') then
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+      perform public.decide_held_order('ORD-D2612-S06', 'release',
+        'Called the customer on the number on file: he confirmed the order and the office address. Released.');
+      perform set_config('request.jwt.claims', null, true);
+      v_n := v_n + 1;
+    exception when others then
+      perform set_config('request.jwt.claims', null, true);
+      raise notice 'DEMO DEC 1f: ORD-D2612-S06 was not released: %', sqlerrm;
+    end;
+  end if;
+  raise notice 'DEMO DEC 1f (stale orders): % moved on.', v_n;
+  insert into dd_log values ('1', 'stale December orders moved on', v_n);
+end a1f $$;
+
+/* 1g and 9b. Business orders, the way the app places them: a requisition is
+   approved (the credit guard decides whether it is held), then ordered by
+   place_requisition_order, or released by finance with release_credit_hold,
+   which orders it. SmartBuild's two smaller July requisitions are approved
+   now; the third is left pending and re-raised on 28 Dec. Harbourpoint's two
+   new requisitions are raised after it is assigned to Beacon (part 9), so
+   their orders are attributed to the reseller, and are delivered. New ids
+   REQ-D3012-nn, lines RL-D3012-nn-k. */
+do $$
+<<a9a>>
+declare
+  v_op uuid := (select v::uuid from dd_flag where k = 'op');
+begin
+  if exists (select 1 from public.reseller_customers c
+              where c.customer_kind = 'business' and c.customer_ref = 'ENT-2014' and c.ended_reason is null) then
+    return;
+  end if;
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+    perform public.assign_reseller_customer('PTR-1009', 'ENT-2014',
+      'Harbourpoint buys its SIM estate and voice lines through Beacon; assigned at Beacon''s request, agreed with the account.');
+    perform set_config('request.jwt.claims', null, true);
+    insert into dd_log values ('9', 'reseller customers assigned', 1);
+  exception when others then
+    perform set_config('request.jwt.claims', null, true);
+    raise notice 'DEMO DEC 9a: Harbourpoint was not assigned to Beacon: %', sqlerrm;
+  end;
+end a9a $$;
+
+create temp table if not exists dd_biz (
+  req text primary key, account_id text, raised_by text, decided_by text, days_ago integer,
+  title text, vertical text, cost_centre text, lines text, target text
+) on commit drop;
+insert into dd_biz values
+  ('REQ-D3012-01', 'ENT-2014', 'EU-2014-01', 'EU-2014-01', 5, 'Kestrel K7 handsets for the Mombasa store team', 'device',
+   'CC-2014-RET', 'SKU-4003:4', 'delivered'),
+  ('REQ-D3012-02', 'ENT-2014', 'EU-2014-01', 'EU-2014-01', 3, 'Asset trackers for the delivery vans', 'iot',
+   'CC-2014-LOG', 'SKU-5005:6', 'delivered')
+on conflict (req) do nothing;
+
+do $$
+<<a1g>>
+declare
+  r        record;
+  a        record;
+  v_op     uuid := (select v::uuid from dd_flag where k = 'op');
+  v_amt    numeric;
+  v_n      integer;
+  v_hold   boolean;
+  v_ref    text;
+  v_oid    uuid;
+  v_at     timestamptz;
+  v_new    integer := 0;
+  v_rel    integer := 0;
+  v_ord    integer := 0;
+  v_del    integer := 0;
+begin
+  /* SmartBuild's July requisitions: REQ-5514 and REQ-5521 approved by the
+     lead; REQ-5512 (the large one) stays pending, re-raised on 28 Dec. */
+  for r in
+    select x.req, null::text as account_id, null::text as raised_by, 'EU-2007-01'::text as decided_by,
+           0 as days_ago, null::text as title, null::text as vertical, null::text as cost_centre,
+           null::text as lines, 'placed'::text as target, false as fresh
+      from unnest(array['REQ-5514', 'REQ-5521']) x(req)
+    union all
+    select b.req, b.account_id, b.raised_by, b.decided_by, b.days_ago, b.title, b.vertical, b.cost_centre,
+           b.lines, b.target, true
+      from dd_biz b
+     order by 1
+  loop
+    begin
+      v_at := ((current_date - r.days_ago) + time '09:30') at time zone 'UTC';
+      if r.fresh and not exists (select 1 from public.enterprise_requisitions q where q.id = r.req) then
+        select ea.id, ea.currency into a from public.enterprise_accounts ea where ea.id = r.account_id;
+        create temp table if not exists dd_biz_line (
+          req text, n integer, product_id text, name text, seller text, partner_id text, qty integer, price numeric
+        ) on commit drop;
+        delete from dd_biz_line where req = r.req;
+        insert into dd_biz_line
+        select r.req, x.n::integer, p.id, p.name, p.seller, p.partner_id, split_part(x.l, ':', 2)::integer, pp.price
+          from unnest(string_to_array(r.lines, ',')) with ordinality as x(l, n)
+          join public.products p on p.id = split_part(x.l, ':', 1)
+          join public.product_prices pp on pp.product_id = p.id and pp.currency = a.currency;
+        select count(*) into v_n from dd_biz_line l where l.req = r.req;
+        if v_n <> array_length(string_to_array(r.lines, ','), 1) then
+          raise exception '% names a product with no % price', r.req, a.currency;
+        end if;
+        select sum(round(l.price * l.qty, 2)) into v_amt from dd_biz_line l where l.req = r.req;
+        insert into public.enterprise_requisitions
+          (id, account_id, raised_by, raised_on, raised_at, title, vertical, cost_centre, amount, model, reason,
+           need, policy_note, state, po_ref, sort_order, currency, quantity, credit_hold)
+        values
+          (r.req, r.account_id, r.raised_by, (v_at at time zone 'UTC')::date,
+           to_char((v_at at time zone 'UTC')::date, 'DD Mon'), r.title, r.vertical, r.cost_centre, v_amt,
+           'oneoff', 'Raised for ' || to_char(v_at at time zone 'UTC', 'Mon YYYY') || '.',
+           'none', 'Within the account''s buying rules', 'pending',
+           'PO-' || replace(r.account_id, 'ENT-', '') || '-' || replace(r.req, 'REQ-', ''), 900, a.currency, 1, false);
+        insert into public.enterprise_requisition_lines
+          (id, requisition_id, product_id, name, seller, partner_id, quantity, unit_price, line_total, sort_order)
+        select format('RL-%s-%s', replace(r.req, 'REQ-', ''), l.n), r.req, l.product_id, l.name, l.seller,
+               l.partner_id, l.qty, l.price, round(l.price * l.qty, 2), l.n
+          from dd_biz_line l where l.req = r.req;
+        v_new := v_new + 1;
+      end if;
+
+      /* The approval (the app's Approvals screen writes the same UPDATE);
+         guard_requisition_credit decides here whether it is held. */
+      update public.enterprise_requisitions q
+         set state = 'approved', decided_by = r.decided_by,
+             decided_on = least((v_at at time zone 'UTC')::date, current_date),
+             decision_note = 'Approved.'
+       where q.id = r.req and q.state = 'pending';
+
+      v_ref := null;
+      select o.order_ref into v_ref from public.orders o where o.requisition_id = r.req limit 1;
+      if v_ref is null and exists (select 1 from public.enterprise_requisitions q where q.id = r.req and q.state = 'approved') then
+        select coalesce(q.credit_hold, false) into v_hold from public.enterprise_requisitions q where q.id = r.req;
+        perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+        if v_hold then
+          perform public.release_credit_hold(r.req, 'Finance',
+                    'Released: the overdue invoice is paid and this order is within the agreed plan.');
+          v_rel := v_rel + 1;
+        else
+          perform public.place_requisition_order(r.req);
+        end if;
+        perform set_config('request.jwt.claims', null, true);
+        select o.order_ref into v_ref from public.orders o where o.requisition_id = r.req limit 1;
+        if v_ref is not null then v_ord := v_ord + 1; end if;
+      end if;
+      if v_ref is null then
+        raise notice 'DEMO DEC 1g: % is % and has no order.', r.req,
+          (select q.state from public.enterprise_requisitions q where q.id = r.req);
+        continue;
+      end if;
+
+      select o.id into v_oid from public.orders o where o.order_ref = v_ref;
+      update public.orders o
+         set created_at = v_at, placed_date = to_char(v_at at time zone 'UTC', 'DD Mon YYYY')
+       where o.id = v_oid and o.created_at > v_at + interval '1 day';
+
+      insert into public.order_part (id, order_id, seller, partner_id, kind, state, sort_order)
+      select format('%s-%s', v_ref, x.k), v_oid, x.seller, x.partner_id, x.fulfil, 'placed', x.k
+        from (select coalesce(p.seller, 'Aventa Telecom') as seller, i.fulfil, max(p.partner_id) as partner_id,
+                     (dense_rank() over (order by coalesce(p.seller, 'Aventa Telecom'), i.fulfil))::integer as k
+                from public.order_items i join public.products p on p.id = i.product_id
+               where i.order_id = v_oid
+               group by coalesce(p.seller, 'Aventa Telecom'), i.fulfil) x
+      on conflict (order_id, seller, kind) do nothing;
+      update public.order_items i
+         set part_id = pt.id
+        from public.products p, public.order_part pt
+       where i.order_id = v_oid and i.part_id is null and p.id = i.product_id
+         and pt.order_id = v_oid and pt.seller = coalesce(p.seller, 'Aventa Telecom') and pt.kind = i.fulfil;
+
+      if r.target = 'delivered' then
+        update public.order_part pt
+           set state = 'in transit', carrier = 'G4S Courier',
+               tracking_ref = 'G4S' || lpad((abs(hashtext(pt.id)) % 1000000000)::text, 9, '0'),
+               despatched_on = least((v_at at time zone 'UTC')::date + 1, current_date)
+         where pt.order_id = v_oid and pt.kind = 'shipped' and pt.state in ('placed', 'packed');
+        update public.order_part pt
+           set state = 'delivered', delivered_on = least((v_at at time zone 'UTC')::date + 2, current_date)
+         where pt.order_id = v_oid and pt.kind = 'shipped' and pt.state = 'in transit';
+        update public.order_items i set status = 'delivered'
+          from public.order_part pt
+         where i.order_id = v_oid and i.part_id = pt.id and pt.state = 'delivered' and i.status <> 'delivered';
+        update public.orders o set stage = 4 where o.id = v_oid and o.status = 'delivered' and coalesce(o.stage, 0) < 4;
+        if exists (select 1 from public.orders o where o.id = v_oid and o.status = 'delivered') then
+          v_del := v_del + 1;
+        end if;
+      end if;
+    exception when others then
+      perform set_config('request.jwt.claims', null, true);
+      raise notice 'DEMO DEC 1g: % was not ordered: % (%)', r.req, sqlerrm, sqlstate;
+    end;
+  end loop;
+
+  /* REQ-5512 is raised again on 28 Dec for the new depots. */
+  begin
+    update public.enterprise_requisitions q
+       set raised_on = date '2026-12-28', raised_at = '28 Dec'
+     where q.id = 'REQ-5512' and q.state = 'pending' and q.raised_on < date '2026-12-01';
+  exception when others then
+    raise notice 'DEMO DEC 1g: REQ-5512 was not re-raised: %', sqlerrm;
+  end;
+
+  raise notice 'DEMO DEC 1g (business orders): % requisitions raised, % released from a credit hold, % ordered, % delivered.',
+    v_new, v_rel, v_ord, v_del;
+  insert into dd_log values
+    ('1', 'business requisitions raised', v_new), ('1', 'released from a credit hold', v_rel),
+    ('1', 'business orders placed', v_ord), ('9', 'attributed business orders delivered', v_del);
+end a1g $$;
+
+/* 1h. Shopper bills. The July and August bills still open are paid (paid in
+   the last days of December); Priya's November bill stays overdue on
+   purpose. There is no bill payment function yet (start_payment refuses
+   bills), so the bill is marked paid as the earlier passes did; its paid
+   check (paid_on with paid) and currency guard run. */
+do $$
+<<a1h>>
+declare
+  v_id text;
+  v_k  integer;
+  v_n  integer := 0;
+begin
+  foreach v_id in array array['BILL-2026-07', 'BILL-449288-2026-07-KES', 'BILL-449288-2026-07-USD', 'BILL-450031-2026-08-KES'] loop
+    begin
+      update public.consumer_bills b
+         set status = 'paid', paid_on = '28 Dec 2026'
+       where b.id = v_id and b.status = 'open';
+      get diagnostics v_k = row_count;
+      v_n := v_n + v_k;
+    exception when others then
+      raise notice 'DEMO DEC 1h: bill % was not paid: %', v_id, sqlerrm;
+    end;
+  end loop;
+  raise notice 'DEMO DEC 1h (bills): % July and August bills paid; BILL-2026-11 stays overdue.', v_n;
+  insert into dd_log values ('1', 'old shopper bills paid', v_n);
+end a1h $$;
+
+/* 1i. One December top-up per shopper: start_payment('topup') on the
+   shopper's own wallet, succeeded by the sandbox, which credits the wallet
+   through the settle core. */
+do $$
+<<a1i>>
+declare
+  t      record;
+  v_pa   jsonb;
+  v_n    integer := 0;
+begin
+  if (select v from dd_flag where k = 'payment_mode') is distinct from 'sandbox' then
+    raise notice 'DEMO DEC 1i: not in sandbox mode; no top-up.';
+    return;
+  end if;
+  for t in
+    select * from (values
+      ('d5a4012b-56dc-4ade-ab33-a00b55a5f32e'::uuid, 'WAL-4100', 'upi', 2000::numeric),
+      ('7c9e1f42-3b8a-4d61-9e05-2a7f6b4c8d13'::uuid, 'WAL-4130', 'mobile_money', 1500::numeric)
+    ) as x(uid, wallet, method, amount)
+  loop
+    continue when not exists (select 1 from public.wallets w where w.id = t.wallet and w.user_id = t.uid and w.state = 'active');
+    continue when exists (select 1 from public.payment_attempts pa
+                           where pa.wallet_id = t.wallet and pa.purpose = 'wallet_topup'
+                             and pa.started_at >= timestamptz '2026-12-24 00:00:00+00');
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', t.uid, 'role', 'authenticated')::text, true);
+      v_pa := public.start_payment('topup', t.wallet, t.method, t.amount, t.amount);
+      perform public.payment_sandbox_simulate(v_pa ->> 'id', 'succeeded', null);
+      perform set_config('request.jwt.claims', null, true);
+      v_n := v_n + 1;
+    exception when others then
+      perform set_config('request.jwt.claims', null, true);
+      raise notice 'DEMO DEC 1i: % was not topped up: %', t.wallet, sqlerrm;
+    end;
+  end loop;
+  raise notice 'DEMO DEC 1i (top-ups): % wallets topped up through start_payment.', v_n;
+  insert into dd_log values ('1', 'wallet top-ups through start_payment', v_n);
+end a1i $$;
+
 
 commit;
