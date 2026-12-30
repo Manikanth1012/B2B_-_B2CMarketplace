@@ -438,8 +438,10 @@ end sfw $$;
 comment on function public.spend_from_wallet(text, numeric, text, text) is
   'Spec 38 part 3: money out of a wallet the caller owns (a company''s: a member whose role pays), under a row lock; promo before cash; refused when short; once per (wallet, ref).';
 
-revoke all on function public.spend_from_wallet(text, numeric, text, text) from public, anon;
-grant execute on function public.spend_from_wallet(text, numeric, text, text) to authenticated;
+/* Fix round 1 (M7): nothing in the product spends a wallet directly yet;
+   pay_with_wallet (definer) calls this as its owner. Granted to a client
+   role when checkout uses the wallet. */
+revoke all on function public.spend_from_wallet(text, numeric, text, text) from public, anon, authenticated; -- internal: no client role
 
 /* The wallet rail for a basket: started by start_payment with the
    aventa_wallet method, decided here at once. The spend and the settle are
@@ -2092,7 +2094,6 @@ do $$
 <<chk>>
 declare
   v_client   text[] := array[
-    'public.spend_from_wallet(text,numeric,text,text)',
     'public.pay_with_wallet(text)',
     'public.credit_wallet_from_redemption(text)',
     'public.request_wallet_return(text,text,date)',
@@ -2106,6 +2107,7 @@ declare
     'public.ingest_payment_event(jsonb)'];
   v_internal text[] := array[
     'public.account_member_may(text)',
+    'public.spend_from_wallet(text,numeric,text,text)',
     'public.refund_line_cap(text,text,text,numeric)',
     'public.money_note_ok(text,integer)',
     'public.guard_invoice_paid()',
@@ -2300,7 +2302,6 @@ begin
 
       /* overspend */
       begin
-        set local role authenticated;
         v_res := public.spend_from_wallet(v_wal, 15, 'ZZ999-P3-S0', 'ZZ999 self-check');
         reset role;
         v_bad := v_bad || 'spend_from_wallet spent 15 from a wallet holding 12'::text;
@@ -2312,7 +2313,6 @@ begin
       end;
 
       /* promo first, then cash; once per ref */
-      set local role authenticated;
       v_res := public.spend_from_wallet(v_wal, 5, 'ZZ999-P3-S1', 'ZZ999 self-check');
       reset role;
       select x.cash, x.promo into v_cash, v_promo from public.wallets x where x.id = v_wal;
@@ -2321,7 +2321,6 @@ begin
         v_bad := v_bad || format('a spend of 5 from 10 + 2 took %s promo and %s cash, leaving %s + %s',
                                  v_res ->> 'from_promo', v_res ->> 'from_cash', v_cash, v_promo);
       end if;
-      set local role authenticated;
       v_res2 := public.spend_from_wallet(v_wal, 5, 'ZZ999-P3-S1', 'ZZ999 self-check');
       reset role;
       select x.cash into v_cash from public.wallets x where x.id = v_wal;
@@ -2333,7 +2332,6 @@ begin
         v_bad := v_bad || format('a spend from both pots wrote %s ledger rows, not 2', v_n);
       end if;
       begin
-        set local role authenticated;
         v_res2 := public.spend_from_wallet(v_wal, 4, 'ZZ999-P3-S1', 'ZZ999 self-check');
         reset role;
         v_bad := v_bad || 'a spend reference was reused for another amount'::text;
@@ -2344,7 +2342,6 @@ begin
       perform set_config('request.jwt.claims',
         json_build_object('sub', v_other, 'role', 'authenticated', 'aud', 'authenticated')::text, true);
       begin
-        set local role authenticated;
         v_res := public.spend_from_wallet(v_wal, 1, 'ZZ999-P3-S2', 'ZZ999 self-check');
         reset role;
         v_bad := v_bad || 'a shopper spent from another shopper''s wallet'::text;

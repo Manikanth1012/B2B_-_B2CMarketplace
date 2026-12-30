@@ -217,7 +217,10 @@ export async function creditWalletFromRewards(
 
 /** Money out, against a purchase. Promotional credit is drawn down first; the
     database refuses a wallet that is short ("Not enough in the wallet"), and a
-    repeat of the same reference answers the first payment. */
+    repeat of the same reference answers the first payment.
+    Not callable from the browser yet (spec 38 part 3, fix round 1 M7):
+    `spend_from_wallet` is granted to no client role until checkout pays from
+    the wallet; a basket is paid through `payWithWallet`. */
 export async function spendFromWallet(
   { walletId, amount, what, ref }: { walletId: string; amount: number; what: string; ref: string },
 ): Promise<Result & { fromPromo?: number; fromCash?: number }> {
