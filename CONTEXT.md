@@ -193,6 +193,12 @@ and can never go live while sandbox payments exist. Saved cards are provider tok
 four, expiry); the payment page shows a labelled `SandboxCardForm` in sandbox mode and the
 provider's hosted fields in live mode, never card inputs of its own.
 
+**Wallets, refunds and invoices** (spec 38 part 3). No client writes a wallet, its ledger or a
+return: money moves through `spend_from_wallet`, `pay_with_wallet`, `credit_wallet_from_redemption`
+and the wallet-return functions, each locking the wallet first. Refunds are raised only by
+`request_refund`, capped at what the line was paid. A business invoice is paid by its payment
+(`start_payment('invoice', …)`) or by billing (`mark_enterprise_invoice_paid`), never edited to paid.
+
 **Risk** (specs 13, 17, 22). Each shopper order is scored when its payment settles. Every account
 is scored nightly. A score at or above Hold holds the order until the operator releases it or
 cancels it with a refund. Business orders are never held. Operators manage the rules: turn them on
@@ -454,6 +460,9 @@ otherwise. `README.md` "What changed recently" has one paragraph per item.
     `20261229200000` to apply after 20261229100000, Edge Function `payment-webhook` to deploy.
     Payments are decided by the server, attempts start at the server's amount, basket orders are
     repriced in the database, saved cards are tokens, Operator › Payments;
+  - spec 38 part 3 (SEC-02, 05, 08): built on `security-hardening-3`, not merged; migration
+    `20261229300000` to apply after 20261229200000. Wallets, refunds and invoices move through
+    definer functions; late-captured top-ups and invoice payments are listed as refunds due;
   - spec 34, TM Forum Open APIs: built on `tmf-open-apis`, not merged; migration `20261222100000`
     and Edge Functions to deploy;
   - spec 35, reseller sales, phase 1 referral: built on `reseller-sales` (2026-12-29), not merged;
