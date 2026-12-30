@@ -19,8 +19,9 @@
  *       awaiting payment, lines priced by the triggers, start_payment as the
  *       shopper, payment_sandbox_simulate) with one failed and one cancelled
  *       payment; S03 sent on, S05 delivered, S06 released through the hold
- *       path; two of SmartBuild's July requisitions approved and ordered, the
- *       third re-raised; the July and August shopper bills paid; one December
+ *       path; SmartBuild's July requisitions left pending for the tests, and
+ *       Harbourpoint's raised and decided signed in; the July and August
+ *       shopper bills paid; one December
  *       wallet top-up per shopper through start_payment('topup').
  *    2. Saved cards: a sandbox Visa (4242) for Priya and a sandbox Mastercard
  *       (4444) for Wanjiru, through payment_sandbox_tokenise as each shopper.
@@ -830,14 +831,22 @@ begin
   insert into dd_log values ('1', 'stale December orders moved on', v_n);
 end a1f $$;
 
-/* 1g and 9b. Business orders, the way the app places them: a requisition is
-   approved (the credit guard decides whether it is held), then ordered by
-   place_requisition_order, or released by finance with release_credit_hold,
-   which orders it. SmartBuild's two smaller July requisitions are approved
-   now; the third is left pending and re-raised on 28 Dec. Harbourpoint's two
-   new requisitions are raised after it is assigned to Beacon (part 9), so
-   their orders are attributed to the reseller, and are delivered. New ids
-   REQ-D3012-nn, lines RL-D3012-nn-k. */
+/* 1g and 9b. Business orders, the way the app places them. A requisition is
+   raised by a member who can raise, signed in (guard_requisition and
+   check_requisition_raise run, the line guards price each line), approved by
+   an approver signed in (separation of duties, role, limit and the credit
+   guard run, and decided_by is stamped), then ordered by
+   place_requisition_order, or released by finance with release_credit_hold.
+   SmartBuild's July requisitions (REQ-5512, REQ-5514, REQ-5521) stay pending
+   as they are: enterprise.integration and credit.integration need two the
+   lead may decide and one the lead raised. SmartBuild's new demand
+   (REQ-D3012-03) is raised by its lead and needs another approver with a
+   sign-in; the demo has none, so it is skipped with a NOTICE. Harbourpoint's
+   two requisitions are raised by its lead, who also decides them where the
+   account's own rules allow self-approval (the guard refuses otherwise, and
+   the item is skipped), after Harbourpoint is assigned to Beacon (part 9), so
+   the orders are attributed to the reseller; they are dated today and
+   delivered. New ids REQ-D3012-nn, lines RL-D3012-nn-k. */
 do $$
 <<a9a>>
 declare
@@ -860,14 +869,16 @@ begin
 end a9a $$;
 
 create temp table if not exists dd_biz (
-  req text primary key, account_id text, raised_by text, decided_by text, days_ago integer,
+  req text primary key, account_id text, raised_by text, approver text,
   title text, vertical text, cost_centre text, lines text, target text
 ) on commit drop;
 insert into dd_biz values
-  ('REQ-D3012-01', 'ENT-2014', 'EU-2014-01', 'EU-2014-01', 5, 'Kestrel K7 handsets for the Mombasa store team', 'device',
+  ('REQ-D3012-01', 'ENT-2014', 'EU-2014-01', 'EU-2014-01', 'Kestrel K7 handsets for the Mombasa store team', 'device',
    'CC-2014-RET', 'SKU-4003:4', 'delivered'),
-  ('REQ-D3012-02', 'ENT-2014', 'EU-2014-01', 'EU-2014-01', 3, 'Asset trackers for the delivery vans', 'iot',
-   'CC-2014-LOG', 'SKU-5005:6', 'delivered')
+  ('REQ-D3012-02', 'ENT-2014', 'EU-2014-01', 'EU-2014-01', 'Asset trackers for the delivery vans', 'iot',
+   'CC-2014-LOG', 'SKU-5005:6', 'delivered'),
+  ('REQ-D3012-03', 'ENT-2007', 'EU-2007-01', null, 'Asset trackers for the Pune site, second batch', 'iot',
+   'CC-4100', 'SKU-5005:4', 'placed')
 on conflict (req) do nothing;
 
 do $$
@@ -875,101 +886,125 @@ do $$
 declare
   r        record;
   a        record;
+  rr       record;
   v_op     uuid := (select v::uuid from dd_flag where k = 'op');
+  v_ruid   uuid;
+  v_apid   text;
+  v_auid   uuid;
   v_amt    numeric;
   v_n      integer;
+  v_need   text;
   v_hold   boolean;
   v_ref    text;
   v_oid    uuid;
-  v_at     timestamptz;
   v_new    integer := 0;
   v_rel    integer := 0;
   v_ord    integer := 0;
   v_del    integer := 0;
 begin
-  /* SmartBuild's July requisitions: REQ-5514 and REQ-5521 approved by the
-     lead; REQ-5512 (the large one) stays pending, re-raised on 28 Dec. */
-  for r in
-    select x.req, null::text as account_id, null::text as raised_by, 'EU-2007-01'::text as decided_by,
-           0 as days_ago, null::text as title, null::text as vertical, null::text as cost_centre,
-           null::text as lines, 'placed'::text as target, false as fresh
-      from unnest(array['REQ-5514', 'REQ-5521']) x(req)
-    union all
-    select b.req, b.account_id, b.raised_by, b.decided_by, b.days_ago, b.title, b.vertical, b.cost_centre,
-           b.lines, b.target, true
-      from dd_biz b
-     order by 1
-  loop
+  for r in select * from dd_biz order by req loop
+    continue when exists (select 1 from public.enterprise_requisitions q where q.id = r.req);
+    /* Who raises it (a sign-in that can raise) and who decides it. */
+    select u.user_id into v_ruid from public.enterprise_users u
+     where u.id = r.raised_by and u.account_id = r.account_id and u.status = 'active' and u.can_raise
+       and u.user_id is not null;
+    v_apid := null; v_auid := null;
+    if r.approver is not null then
+      select u.id, u.user_id into v_apid, v_auid from public.enterprise_users u
+       where u.id = r.approver and u.account_id = r.account_id and u.status = 'active' and u.user_id is not null;
+    else
+      select u.id, u.user_id into v_apid, v_auid
+        from public.enterprise_users u join public.enterprise_roles ro on ro.id = u.role
+       where u.account_id = r.account_id and u.status = 'active' and u.user_id is not null
+         and u.id <> r.raised_by and (u.approves_finance or ro.approves_finance)
+       order by u.sort_order, u.id limit 1;
+    end if;
+    if v_ruid is null or v_auid is null then
+      raise notice 'DEMO DEC 1g: % skipped: % has no sign-in that can raise it, or no other approver with a sign-in can decide it.',
+        r.req, r.account_id;
+      continue;
+    end if;
     begin
-      v_at := ((current_date - r.days_ago) + time '09:30') at time zone 'UTC';
-      if r.fresh and not exists (select 1 from public.enterprise_requisitions q where q.id = r.req) then
-        select ea.id, ea.currency into a from public.enterprise_accounts ea where ea.id = r.account_id;
-        create temp table if not exists dd_biz_line (
-          req text, n integer, product_id text, name text, seller text, partner_id text, qty integer, price numeric
-        ) on commit drop;
-        delete from dd_biz_line where req = r.req;
-        insert into dd_biz_line
-        select r.req, x.n::integer, p.id, p.name, p.seller, p.partner_id, split_part(x.l, ':', 2)::integer, pp.price
-          from unnest(string_to_array(r.lines, ',')) with ordinality as x(l, n)
-          join public.products p on p.id = split_part(x.l, ':', 1)
-          join public.product_prices pp on pp.product_id = p.id and pp.currency = a.currency;
-        select count(*) into v_n from dd_biz_line l where l.req = r.req;
-        if v_n <> array_length(string_to_array(r.lines, ','), 1) then
-          raise exception '% names a product with no % price', r.req, a.currency;
-        end if;
-        select sum(round(l.price * l.qty, 2)) into v_amt from dd_biz_line l where l.req = r.req;
-        insert into public.enterprise_requisitions
-          (id, account_id, raised_by, raised_on, raised_at, title, vertical, cost_centre, amount, model, reason,
-           need, policy_note, state, po_ref, sort_order, currency, quantity, credit_hold)
-        values
-          (r.req, r.account_id, r.raised_by, (v_at at time zone 'UTC')::date,
-           to_char((v_at at time zone 'UTC')::date, 'DD Mon'), r.title, r.vertical, r.cost_centre, v_amt,
-           'oneoff', 'Raised for ' || to_char(v_at at time zone 'UTC', 'Mon YYYY') || '.',
-           'none', 'Within the account''s buying rules', 'pending',
-           'PO-' || replace(r.account_id, 'ENT-', '') || '-' || replace(r.req, 'REQ-', ''), 900, a.currency, 1, false);
-        insert into public.enterprise_requisition_lines
-          (id, requisition_id, product_id, name, seller, partner_id, quantity, unit_price, line_total, sort_order)
-        select format('RL-%s-%s', replace(r.req, 'REQ-', ''), l.n), r.req, l.product_id, l.name, l.seller,
-               l.partner_id, l.qty, l.price, round(l.price * l.qty, 2), l.n
-          from dd_biz_line l where l.req = r.req;
-        v_new := v_new + 1;
+      select ea.id, ea.currency into a from public.enterprise_accounts ea where ea.id = r.account_id;
+      create temp table if not exists dd_biz_line (
+        req text, n integer, product_id text, name text, seller text, partner_id text, qty integer, price numeric
+      ) on commit drop;
+      delete from dd_biz_line where req = r.req;
+      /* The price guard_requisition_line_price holds a line to: the
+         account's price where one runs today (never under the floor, never
+         over the book), else the book price in the account's money. */
+      insert into dd_biz_line
+      select r.req, x.n::integer, p.id, p.name, p.seller, p.partner_id, split_part(x.l, ':', 2)::integer,
+             coalesce(
+               (select least(round(pp.price, 2), greatest(round(ap.unit_price, 2), coalesce(round(pp.floor_price, 2), 0)))
+                  from public.account_prices ap
+                 where ap.account_id = r.account_id and ap.product_id = p.id and ap.currency = a.currency
+                   and ap.starts_on <= current_date and (ap.ends_on is null or ap.ends_on >= current_date)
+                 order by ap.starts_on desc limit 1),
+               round(pp.price, 2))
+        from unnest(string_to_array(r.lines, ',')) with ordinality as x(l, n)
+        join public.products p on p.id = split_part(x.l, ':', 1)
+        join public.product_prices pp on pp.product_id = p.id and pp.currency = a.currency;
+      select count(*) into v_n from dd_biz_line l where l.req = r.req;
+      if v_n <> array_length(string_to_array(r.lines, ','), 1) then
+        raise exception '% names a product with no % price', r.req, a.currency;
       end if;
+      select sum(round(l.price * l.qty, 2)) into v_amt from dd_biz_line l where l.req = r.req;
+      /* The approval it needs, computed as check_requisition_raise computes
+         it (need_minimum over the rules of the cost centre's unit); the
+         guard checks it again on the insert. */
+      select * into rr from public.unit_rules_for(public.requisition_unit(r.account_id, r.cost_centre));
+      v_need := public.need_minimum(v_amt, r.vertical, rr.threshold, rr.security_signoff);
 
-      /* The approval (the app's Approvals screen writes the same UPDATE);
-         guard_requisition_credit decides here whether it is held. */
+      /* Raised by the raiser, signed in: guard_requisition and
+         check_requisition_raise run, and the line guards price each line. */
+      perform set_config('request.jwt.claims', json_build_object('sub', v_ruid, 'role', 'authenticated')::text, true);
+      insert into public.enterprise_requisitions
+        (id, account_id, raised_by, raised_on, raised_at, title, vertical, cost_centre, amount, model, reason,
+         need, policy_note, state, po_ref, sort_order, currency, quantity, credit_hold)
+      values
+        (r.req, r.account_id, r.raised_by, current_date, to_char(current_date, 'DD Mon'), r.title, r.vertical,
+         r.cost_centre, v_amt, 'oneoff', 'Raised for ' || to_char(current_date, 'Mon YYYY') || '.',
+         v_need, case when v_need = 'none' then 'Within the account''s buying rules'
+                      else 'Needs ' || v_need || ' approval under the unit''s rules' end,
+         'pending', 'PO-' || replace(r.account_id, 'ENT-', '') || '-' || replace(r.req, 'REQ-', ''), 900, a.currency, 1, false);
+      insert into public.enterprise_requisition_lines
+        (id, requisition_id, product_id, name, seller, partner_id, quantity, unit_price, line_total, sort_order)
+      select format('RL-%s-%s', replace(r.req, 'REQ-', ''), l.n), r.req, l.product_id, l.name, l.seller,
+             l.partner_id, l.qty, l.price, round(l.price * l.qty, 2), l.n
+        from dd_biz_line l where l.req = r.req;
+      v_new := v_new + 1;
+
+      /* Decided by the approver, signed in, as the Approvals screen does:
+         guard_requisition checks separation of duties (the account's
+         self-approval rule), the role and the limit, and stamps decided_by;
+         guard_requisition_credit decides whether it is held. */
+      perform set_config('request.jwt.claims', json_build_object('sub', v_auid, 'role', 'authenticated')::text, true);
       update public.enterprise_requisitions q
-         set state = 'approved', decided_by = r.decided_by,
-             decided_on = least((v_at at time zone 'UTC')::date, current_date),
-             decision_note = 'Approved.'
+         set state = 'approved', decided_on = current_date, decision_note = 'Approved.'
        where q.id = r.req and q.state = 'pending';
 
-      v_ref := null;
-      select o.order_ref into v_ref from public.orders o where o.requisition_id = r.req limit 1;
-      if v_ref is null and exists (select 1 from public.enterprise_requisitions q where q.id = r.req and q.state = 'approved') then
-        select coalesce(q.credit_hold, false) into v_hold from public.enterprise_requisitions q where q.id = r.req;
-        perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
-        if v_hold then
-          perform public.release_credit_hold(r.req, 'Finance',
-                    'Released: the overdue invoice is paid and this order is within the agreed plan.');
-          v_rel := v_rel + 1;
-        else
-          perform public.place_requisition_order(r.req);
-        end if;
-        perform set_config('request.jwt.claims', null, true);
-        select o.order_ref into v_ref from public.orders o where o.requisition_id = r.req limit 1;
-        if v_ref is not null then v_ord := v_ord + 1; end if;
+      /* Ordered by the marketplace, or released by finance if held. */
+      select coalesce(q.credit_hold, false) into v_hold from public.enterprise_requisitions q where q.id = r.req;
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+      if v_hold then
+        perform public.release_credit_hold(r.req, 'Finance',
+                  'Released: within the agreed plan for the account.');
+        v_rel := v_rel + 1;
+      else
+        perform public.place_requisition_order(r.req);
       end if;
+      perform set_config('request.jwt.claims', null, true);
+
+      select o.order_ref, o.id into v_ref, v_oid from public.orders o where o.requisition_id = r.req limit 1;
       if v_ref is null then
-        raise notice 'DEMO DEC 1g: % is % and has no order.', r.req,
-          (select q.state from public.enterprise_requisitions q where q.id = r.req);
-        continue;
+        raise exception '% was approved but not ordered', r.req;
       end if;
+      v_ord := v_ord + 1;
 
-      select o.id into v_oid from public.orders o where o.order_ref = v_ref;
-      update public.orders o
-         set created_at = v_at, placed_date = to_char(v_at at time zone 'UTC', 'DD Mon YYYY')
-       where o.id = v_oid and o.created_at > v_at + interval '1 day';
-
+      /* One part per seller and way of fulfilling. Not back-dated: the
+         order is dated today, on or after the Beacon assignment it is
+         attributed under. */
       insert into public.order_part (id, order_id, seller, partner_id, kind, state, sort_order)
       select format('%s-%s', v_ref, x.k), v_oid, x.seller, x.partner_id, x.fulfil, 'placed', x.k
         from (select coalesce(p.seller, 'Aventa Telecom') as seller, i.fulfil, max(p.partner_id) as partner_id,
@@ -988,10 +1023,10 @@ begin
         update public.order_part pt
            set state = 'in transit', carrier = 'G4S Courier',
                tracking_ref = 'G4S' || lpad((abs(hashtext(pt.id)) % 1000000000)::text, 9, '0'),
-               despatched_on = least((v_at at time zone 'UTC')::date + 1, current_date)
+               despatched_on = current_date
          where pt.order_id = v_oid and pt.kind = 'shipped' and pt.state in ('placed', 'packed');
         update public.order_part pt
-           set state = 'delivered', delivered_on = least((v_at at time zone 'UTC')::date + 2, current_date)
+           set state = 'delivered', delivered_on = current_date
          where pt.order_id = v_oid and pt.kind = 'shipped' and pt.state = 'in transit';
         update public.order_items i set status = 'delivered'
           from public.order_part pt
@@ -1001,25 +1036,18 @@ begin
           v_del := v_del + 1;
         end if;
       end if;
-    exception when others then
-      perform set_config('request.jwt.claims', null, true);
-      raise notice 'DEMO DEC 1g: % was not ordered: % (%)', r.req, sqlerrm, sqlstate;
+    exception
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
+        perform set_config('request.jwt.claims', null, true);
+        raise notice 'DEMO DEC 1g: % was not raised and ordered: % (%)', r.req, sqlerrm, sqlstate;
     end;
   end loop;
 
-  /* REQ-5512 is raised again on 28 Dec for the new depots. */
-  begin
-    update public.enterprise_requisitions q
-       set raised_on = date '2026-12-28', raised_at = '28 Dec'
-     where q.id = 'REQ-5512' and q.state = 'pending' and q.raised_on < date '2026-12-01';
-  exception when others then
-    raise notice 'DEMO DEC 1g: REQ-5512 was not re-raised: %', sqlerrm;
-  end;
-
-  raise notice 'DEMO DEC 1g (business orders): % requisitions raised, % released from a credit hold, % ordered, % delivered.',
+  raise notice 'DEMO DEC 1g (business orders): % requisitions raised and approved, % released from a credit hold, % ordered, % delivered. Reseller commission on the delivered Harbourpoint orders arrives with their settlement lines, which buyer protection holds for its window (about 7 days), so it reads 0 today.',
     v_new, v_rel, v_ord, v_del;
   insert into dd_log values
-    ('1', 'business requisitions raised', v_new), ('1', 'released from a credit hold', v_rel),
+    ('1', 'business requisitions raised and approved', v_new), ('1', 'released from a credit hold', v_rel),
     ('1', 'business orders placed', v_ord), ('9', 'attributed business orders delivered', v_del);
 end a1g $$;
 
