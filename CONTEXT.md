@@ -33,7 +33,7 @@ are not the app; `README.md` covers both.
 
 - **Frontend**: React 18, TypeScript 5, Vite 5. No router: `App.tsx` holds a `Surface` union
   (`public` | `login` | `apply` | `register` | `sso` | `session`) and each console holds its own
-  view state. `react-router-dom` is declared but not imported.
+  view state. There is no router package (spec 38 part 9 removed the unused `react-router-dom`).
 - **Backend**: Supabase — Postgres with row-level security on every table, security-definer
   functions for every state change that matters, pg_cron for the nightly run, Supabase Auth,
   Storage (evidence bucket) and Vault (integration secrets).

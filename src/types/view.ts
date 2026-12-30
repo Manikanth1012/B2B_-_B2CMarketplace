@@ -119,7 +119,8 @@ export interface Session {
 
 export type PublicPage = 'landing' | 'partner' | 'retail' | 'enterprise'
 
-/* The app has no router — react-router-dom is declared but never imported.
+/* The app has no router (and no router package: spec 38 part 9 removed the
+   unused one).
    Rather than introduce one here (which would touch every console), the
    existing state machine gains a third surface. */
 export type Surface =
