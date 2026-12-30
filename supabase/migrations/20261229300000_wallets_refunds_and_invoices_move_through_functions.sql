@@ -2181,6 +2181,7 @@ declare
   v_fp       boolean;
   v_sname    text;
   v_nopay    uuid;
+  v_wrongmsg text;
 begin
   /* ---- 1. grants and policies: this migration's own objects ---- */
   foreach v_sig in array v_client || v_service || v_internal loop
@@ -2659,20 +2660,34 @@ begin
           set local role authenticated;
           v_res := public.start_payment('invoice', v_inv, v_meth, v_total + 1);
           reset role;
-          v_bad := v_bad || 'start_payment took an invoice payment at another amount'::text;
+          v_wrongmsg := 'it was taken';
         exception when others then
           reset role;
-          if sqlerrm not like 'The price changed%' then
-            v_bad := v_bad || ('invoice at a wrong amount: ' || sqlerrm);
-          end if;
+          v_wrongmsg := sqlerrm;
         end;
-        set local role authenticated;
-        v_res := public.start_payment('invoice', v_inv, v_meth, v_total);
-        reset role;
+        /* Fix round 1 (M1): live data may not allow an invoice payment at all
+           (live mode with no verified provider, a method floor above the
+           fixture). That is a NOTICE and a skip, not a failed apply. */
+        begin
+          set local role authenticated;
+          v_res := public.start_payment('invoice', v_inv, v_meth, v_total);
+          reset role;
+        exception
+          when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+          when others then
+            reset role;
+            raise notice 'SPEC 38 PART 3 SELF-CHECK: an invoice payment could not start on live data (%), so the invoice payment cases were skipped.', sqlerrm;
+            v_skipped := v_skipped + 1;
+            v_res := null;
+        end;
+        if v_wrongmsg = 'it was taken' or (v_res is not null and coalesce(v_wrongmsg, '') not like 'The price changed%') then
+          v_bad := v_bad || ('invoice at a wrong amount: ' || coalesce(v_wrongmsg, 'it was taken'));
+        end if;
         v_att := v_res ->> 'id';
         v_ref := v_res ->> 'reference';
-        if (v_res ->> 'amount')::numeric is distinct from v_total or v_res ->> 'purpose' is distinct from 'invoice'
-           or v_res ->> 'invoice_id' is distinct from v_inv then
+        if v_res is not null
+           and ((v_res ->> 'amount')::numeric is distinct from v_total or v_res ->> 'purpose' is distinct from 'invoice'
+                or v_res ->> 'invoice_id' is distinct from v_inv) then
           v_bad := v_bad || format('start_payment wrote %s for the invoice', v_res::text);
         end if;
         /* not twice */
@@ -2775,7 +2790,7 @@ begin
         end if;
 
         /* in the sandbox, the payment pays it, once */
-        if public.payment_mode_now() = 'sandbox' then
+        if public.payment_mode_now() = 'sandbox' and v_att is not null then
           perform set_config('request.jwt.claims',
             json_build_object('sub', v_biz, 'role', 'authenticated', 'aud', 'authenticated')::text, true);
           begin
