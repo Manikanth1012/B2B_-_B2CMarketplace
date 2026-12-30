@@ -565,3 +565,17 @@ Data pass also (decided 2026-12-22 with spec 30's review): settle the stale over
   - [ ] N2: any network error on the webhook Test or the TMF token check reads as "blocked by the security policy", even on the dev server and for a truly unreachable host. Fix with the server-side ping already on the backlog;
   - [ ] N3: check the hosted demo's browser console after the first deploy, now that the CSP is enforced there.
   - Still deferred from part 9: the dependency upgrades (vite, vitest, jsdom, sharp, npm audit fix), self-hosted fonts, deno.lock with --frozen, and CI actions pinned by SHA.
+- **December demo data applied 2026-12-31** (`20261230100000`, first attempt). Verified read-only:
+  - Payments: 6 December baskets through start_payment and the sandbox (P01 and W01 delivered, P03 and F01 placed, P02 failed, W02 cancelled); 9 sandbox attempts (baskets, 2 top-ups, SmartBuild's invoice); INV-2007-202610-INR paid by payment.
+  - Protection on in IN (7/3) and KE (7/2), AE off; 5 protections.
+  - Financing: Priya's device plan accepted.
+  - Reseller: Beacon has Harbourpoint and Wanjiru as customers and 1 referral; W01 and two Harbourpoint orders are attributed to it.
+  - Business: REQ-D3012-01 and -02 approved without a hold. 6 business units, Harbourpoint's 2 reorder lists.
+  - Usage, TMF, notifications: 90 December usage records; SmartBuild's sandbox TMF app with no hub; 9 reminder steps on; 6 sandbox notifications delivered on sandbox channels.
+  - Statements and ledger: 74 paid, 5 approved, 2 pending, 1 open; only GL 2026-12 open.
+  - KE renewals rolled to January; no held orders.
+  - Rows the tests rely on are untouched: REQ-5512, 5514 and 5521 pending, DSP-2213 and 2214 open, RFN-3222 and 3241 escalated, Wanjiru's July bills open.
+  - Sandbox Visa 4242 saved for Priya.
+- Open after it:
+  - [ ] SmartBuild is still over its credit limit (owed 760k + committed 487k against 990k), so its pay-on-account hold stays. Paying the October invoice was not enough, and the limit raise was skipped (no amendment function). Decide on an operator function for credit-limit changes, or a data fix.
+  - [ ] The failed and cancelled baskets (ORD-D3012-P02, W02) stay `awaiting_payment`, as after any failed checkout. This is the orphaned-basket clean-up already on the backlog from spec 38 part 2.
