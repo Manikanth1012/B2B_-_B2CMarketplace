@@ -1109,7 +1109,10 @@ declare
   v_k  integer;
   v_n  integer := 0;
 begin
-  foreach v_id in array array['BILL-2026-07', 'BILL-449288-2026-07-KES', 'BILL-449288-2026-07-USD', 'BILL-450031-2026-08-KES'] loop
+  /* Wanjiru's two July bills (BILL-449288-2026-07-KES and -USD) stay open:
+     twoCurrencyBuyer.integration needs her open bills in two currencies
+     (re-review C4). */
+  foreach v_id in array array['BILL-2026-07', 'BILL-450031-2026-08-KES'] loop
     begin
       update public.consumer_bills b
          set status = 'paid', paid_on = '28 Dec 2026'
@@ -1122,7 +1125,7 @@ begin
       raise notice 'DEMO DEC 1h: bill % was not paid: %', v_id, sqlerrm;
     end;
   end loop;
-  raise notice 'DEMO DEC 1h (bills): % July and August bills paid; BILL-2026-11 stays overdue.', v_n;
+  raise notice 'DEMO DEC 1h (bills): % July and August bills paid; BILL-2026-11 and Wanjiru''s two July bills stay open.', v_n;
   insert into dd_log values ('1', 'old shopper bills paid', v_n);
 end a1h $$;
 
