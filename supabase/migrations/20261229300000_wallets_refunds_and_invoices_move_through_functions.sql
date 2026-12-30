@@ -860,7 +860,11 @@ begin
   v_seller := coalesce(case when v_isinv then v_lseller else p.seller end, 'Aventa Telecom');
   v_category := p.category_id;
 
-  /* The cap: what was paid on the line, less its refunds not declined. */
+  /* The cap: what was paid on the line, less its refunds not declined.
+     Two requests for the same line at once are taken one after the other
+     (a lock held to the end of the transaction), so the second sees the
+     first and neither takes the line past what was paid. */
+  perform pg_advisory_xact_lock(hashtextextended('refund_line:' || v_order_ref || ':' || v_product, 0));
   v_cap := public.refund_line_cap(v_order_ref, v_product, null, v_gross);
   if v_cap is null or v_cap <= 0 then
     raise exception 'That line has already been refunded in full, or a request for all of it is open.';
@@ -1261,8 +1265,8 @@ begin
     if inv.status not in ('open', 'overdue', 'disputed') then
       raise exception 'Invoice % is %, so there is nothing to pay on it.', inv.id, inv.status;
     end if;
-    if m.financed then
-      raise exception 'An invoice is not paid on credit. % is for paying for a basket.', m.label;
+    if m.financed or m.kind in ('account', 'financing', 'emi', 'bnpl') then
+      raise exception 'An invoice is not paid on credit or on account. % is for paying for a basket.', m.label;
     end if;
     v_amount := round(inv.total, 2);
     if v_amount <= 0 then
