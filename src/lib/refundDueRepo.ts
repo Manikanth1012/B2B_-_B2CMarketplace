@@ -66,7 +66,7 @@ export async function loadRefundsDue(): Promise<RefundsDueRead> {
       instrument: a.instrument == null ? null : String(a.instrument),
       reason: String(a.failure_reason ?? 'The orders did not match what was charged.'),
       decided_at: a.decided_at == null ? null : String(a.decided_at),
-      purpose: a.purpose === 'wallet_topup' || a.purpose === 'invoice' ? a.purpose : 'order',
+      purpose: (a.purpose === 'wallet_topup' || a.purpose === 'invoice' ? a.purpose : 'order') as RefundDue['purpose'],
     }))
     return { rows, error: null }
   } catch (e) {
