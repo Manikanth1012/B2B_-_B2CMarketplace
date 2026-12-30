@@ -25,8 +25,9 @@ The app opens on a **public front** anyone can browse. Four signed-in personas s
 
 All data is synthetic; the rules are real and enforced in the database.
 
-The static HTML files at the repository root (`index.html`, `consumer.html`, `operator.html`, …)
-are the earlier no-build prototypes. They are not the app; `README.md` covers both.
+The static HTML files in `docs/prototype/` (`consumer.html`, `operator.html`, `partner.html`,
+`enterprise.html`, moved from the root by spec 38 part 9) are the earlier no-build prototypes. They
+are not the app; `README.md` covers both.
 
 ## Tech Stack
 
@@ -38,7 +39,11 @@ are the earlier no-build prototypes. They are not the app; `README.md` covers bo
   Storage (evidence bucket) and Vault (integration secrets).
 - **Edge Functions** (Deno, in `supabase/functions/`): `financing-dispatch` and `financing-webhook`
   (spec 36) are on main, written but **not deployed**. Spec 34 (`tmf-api`, `tmf-hub-dispatch`) and
-  spec 37 (`notify-dispatch`, `notify-webhook`) add more on their branches.
+  spec 37 (`notify-dispatch`, `notify-webhook`) add more on their branches. Since spec 38 part 9
+  every function imports through the pinned `supabase/functions/deno.json` and is declared in
+  `supabase/config.toml` with an explicit `verify_jwt`.
+- **Hosting**: `public/_headers` and `vercel.json` carry the CSP and security headers (placeholders
+  `<ref>` and `<psp-origin>` to fill in); `src/lib/url.ts` `safeExternalUrl` guards every dynamic link.
 - **Design system**: tokens in `src/styles/*.css` (6D palette, 40px controls, 48px rows, 4px
   radii), shared components in `src/components/ui/` and `src/components/operator/shared.tsx`,
   charts in `src/components/ui/charts/`, a `/design-system` reference page and a guardrail test
@@ -72,7 +77,10 @@ sign-ins, so a sudden "Incorrect email or password" during a full run is usually
 
 **Demo sign-in** (public header or footer) opens four persona cards with their credentials
 prefilled. The real sign-in (one address, one password, nothing prefilled) is the same form without
-`demo`.
+`demo`. The cards exist only in a build with `VITE_DEMO_LOGINS=true` (spec 38 part 9): the
+accounts, passwords and cards live in `src/demo/`, behind a dynamic import, and
+`npm run build:prod` checks that a production bundle has none of them. Without the flag the header's
+"Sign in" opens the real form.
 
 - Shopper: `priya.raman@example.com` / `demo1234`
 - Operator: `anika.sharma@aventa.com` / `operator123`
