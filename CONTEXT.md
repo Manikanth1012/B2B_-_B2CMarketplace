@@ -451,6 +451,12 @@ otherwise. `README.md` "What changed recently" has one paragraph per item.
   and adverts (spec 20), ticket SLAs from central ticketing (spec 24) and notification placeholders
   (spec 26).
 - **Demo data pass**. The calendar was brought to December, and the Kenyan personas' screens filled.
+- **December demo pass** (`20261230100000`, to apply; data only). The calendar brought to 30 Dec and the
+  newer features filled through their functions: baskets paid through `start_payment` and the sandbox
+  (one failed, one cancelled), sandbox cards from the tokeniser, an invoice paid on the payment page,
+  Kenyan seller renewals reported (B-1), reminder steps on the dated events (B-3), units, reorder lists,
+  usage and meters, buyer protection in IN and KE, a TMF sandbox app (no listener), Beacon's reseller
+  customer and referral, a device plan, statements approved and paid to October, GL closed to November.
   Delivery dates, risk scores and clearances were added, and test leftovers removed.
 - **Security hardening (spec 38, from the 2026-12-29 assessment)**, applied so far:
   - part 1 (SEC-03, `20261229100000`, applied 2026-12-29): definer functions are not executable
