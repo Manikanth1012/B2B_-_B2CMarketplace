@@ -108,6 +108,9 @@ describe('safeAppPath', () => {
     ['https://evil.test/specs/x', false],
     ['/other/x', false],
     ['/specs\\..\\x', false],
+    ['/specs/%2e%2e/x', false],
+    ['/specs/%2E%2E/x', false],
+    ['/specs/a%5cb', false],
   ])('%s', (p, kept) => { expect(safeAppPath(p, '/specs/') !== null).toBe(kept) })
 })
 

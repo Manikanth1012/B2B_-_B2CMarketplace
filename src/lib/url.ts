@@ -69,6 +69,8 @@ export function hostOf(url: string | null | undefined): string | null {
 export function safeAppPath(path: string | null | undefined, prefix: string): string | null {
   if (typeof path !== 'string' || !path.startsWith(prefix)) return null
   if (path.startsWith('//') || path.includes('\\') || path.split(/[/?#]/).includes('..')) return null
+  /* Encoded dot segments, slashes and backslashes, which the URL parser decodes (M1). */
+  if (/%2e|%5c|%2f/i.test(path)) return null
   return path
 }
 
