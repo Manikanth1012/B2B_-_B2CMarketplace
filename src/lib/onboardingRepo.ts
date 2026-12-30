@@ -3,6 +3,7 @@
    read path and one write path. */
 import { supabase } from './supabase'
 import { piiSource } from './piiRepo'
+import { setPartnerStatus } from './ownFieldsRepo'
 import { techStatus, canClearGate, nextGate, gateIdFor, buildJourney } from './onboarding'
 import type {
   GateRow, TaskRow, Endpoint, TestCall, SandboxRun, TechStatus,
@@ -129,11 +130,10 @@ export async function clearGate(
      A state-changing write has to check what it actually changed, not
      just whether the request errored. */
   if (!next) {
-    const { data, error } = await supabase.from('partners').update({ status: 'live' }).eq('id', partnerId).select('id')
-    if (error) return { ok: false, reason: `Gate cleared, but the partner could not be published live: ${error.message}` }
-    if (!data || data.length === 0) {
-      return { ok: false, reason: 'Gate cleared, but the partner could not be published live: no row was updated (check that the partner exists and that write access is permitted).' }
-    }
+    /* Through set_partner_status (spec 38 part 4), which checks on the server
+       that every gate is cleared; a partner already live is left as it is. */
+    const published = await setPartnerStatus(partnerId, 'live', `All onboarding gates cleared (${gate.gate_name} last).`)
+    if (!published.ok) return { ok: false, reason: `Gate cleared, but the partner could not be published live: ${published.reason}` }
   }
 
   /* The audit insert is handled differently from the writes above: by this

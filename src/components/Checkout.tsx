@@ -36,6 +36,7 @@ import type { RateCardRow, Prescreen } from '../lib/financing'
 import { loadRateCard, prescreen as runPrescreen } from '../lib/financingRepo'
 import { DevicePlanChoice } from './consumer/DevicePlanChoice'
 import { FinancingGateway } from './consumer/FinancingGateway'
+import { discardUnpaidSubscriptions } from '../lib/ownFieldsRepo'
 
 /* One icon per rail, so the list reads at a glance rather than as six identical
    rows of text. */
@@ -222,13 +223,14 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
 
   /* The orders go, and the monthly subscriptions written with them: they were
      never charged, and one left behind would renew a purchase that did not
-     happen and refuse the retry as a duplicate. A shopper may delete their own
-     (owner_delete_subscriptions). When the database refused the payment itself
-     (a bundle not bought whole) it has removed both already, and this finds
-     nothing left to delete. */
+     happen and refuse the retry as a duplicate. Since spec 38 part 4 a
+     shopper cannot delete a subscription directly: discard_unpaid_subscriptions
+     removes only their own, never one charged or on an order that was placed.
+     When the database refused the payment itself (a bundle not bought whole)
+     it has removed both already, and this finds nothing left to delete. */
   const undo = async (rows: { id: string; ref: string }[]) => {
     const refs = rows.map(o => o.ref)
-    if (refs.length) await supabase.from('subscriptions').delete().in('ref', refs)
+    if (refs.length) await discardUnpaidSubscriptions(refs)
     for (const o of rows) await supabase.from('orders').delete().eq('id', o.id)
   }
 
@@ -325,7 +327,10 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
         return
       }
 
-      // Create subscriptions for monthly products
+      /* Subscriptions for monthly products. Since spec 38 part 4 the database
+         prices each one from its order line (checkout_subscription_terms):
+         the price, currency, seller, dates and status sent here are replaced,
+         and a subscription with no order of this shopper's is refused. */
       const subs = group.lines
         .filter((item) => item.product?.model === 'monthly')
         .map((item) => ({
