@@ -247,3 +247,27 @@ export function nextEndpointId(partnerId: string, existing: readonly Endpoint[])
     .reduce((a, b) => Math.max(a, b), 0)
   return `EP-${suffix}-${String(highest + 1).padStart(2, '0')}`
 }
+
+/* ------------------------------------- tests the browser may not send -- */
+
+/**
+ * What the seller is told when the browser refuses to send a test call
+ * (spec 38 part 9, I2). The site's CSP lets the browser talk only to the
+ * marketplace itself, so a fetch to a seller's host is refused before it
+ * leaves; that says nothing about the host, so nothing is recorded and the
+ * endpoint's health does not change.
+ */
+export const BROWSER_TEST_BLOCKED =
+  'Testing from the browser is blocked by the security policy. A server-side test is coming.'
+
+/**
+ * Whether a failed fetch was refused by the browser rather than by the host:
+ * a CSP violation seen for the request, or a TypeError (what fetch throws when
+ * the request is never sent, for CSP and for a network refusal alike). A
+ * timeout (AbortError) is the host's doing and is still recorded.
+ */
+export function refusedByBrowser(error: unknown, violationSeen: boolean): boolean {
+  if (violationSeen) return true
+  if (error instanceof DOMException && error.name === 'AbortError') return false
+  return error instanceof TypeError
+}

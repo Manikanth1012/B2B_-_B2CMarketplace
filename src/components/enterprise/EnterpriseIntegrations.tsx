@@ -34,7 +34,7 @@ const empty = { name: '', description: '', contact: '', email: '', canRaise: tru
 export function EnterpriseIntegrations() {
   const [book, setBook] = useState<AccountBook | null>(null)
   const [data, setData] = useState<AccountIntegrations | null>(null)
-  const [deployed, setDeployed] = useState<{ base: string | null; answers: boolean } | null>(null)
+  const [deployed, setDeployed] = useState<{ base: string | null; answers: boolean; blocked?: boolean } | null>(null)
   const [registering, setRegistering] = useState(false)
   const [draft, setDraft] = useState(empty)
   const [saving, setSaving] = useState(false)
@@ -110,7 +110,7 @@ export function EnterpriseIntegrations() {
         <Callout tone="info" title="Not set up yet">Integrations open once the marketplace has switched the TM Forum APIs on.</Callout>
       ) : (
         <>
-          {deployed && !deployed.answers && (
+          {deployed && !deployed.answers && !deployed.blocked && (
             <Callout tone="warning" title="Not deployed yet">
               The marketplace has not deployed the API yet, so keys can be issued but no call will be answered.
             </Callout>

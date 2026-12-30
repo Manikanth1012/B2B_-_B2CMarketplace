@@ -3,6 +3,7 @@
    missing, and every loader answers `available: false` instead of failing. */
 import { supabase } from './supabase'
 import { isMissing } from './tmf'
+import { refusedByBrowser } from './endpoints'
 import type { Listener, OutboxEntry, TokenAttempt } from './tmf'
 import { loadPublishedApis, selectApplications } from './devPortalRepo'
 import type { Application, Credential, Subscription, Version, Environment } from './devPortal'
@@ -148,15 +149,20 @@ export const setIntegrationCanRaise = (applicationId: string, canRaise: boolean)
 
 /* "Not deployed yet": the token endpoint does not answer. An opaque
    (no-cors) request resolves when anything answers and rejects when nothing
-   does, which is all this needs to know. */
-export async function tokenEndpointAnswers(): Promise<{ base: string | null; answers: boolean }> {
+   does, which is all this needs to know.
+   When the browser itself refuses the request (the site's CSP allows only the
+   marketplace's own hosts, spec 38 part 9, I2), nothing is known about the
+   API: `blocked` is set and the screen says neither "deployed" nor "not
+   deployed". */
+export async function tokenEndpointAnswers(): Promise<{ base: string | null; answers: boolean; blocked?: boolean }> {
   const { data, error } = await supabase.from('tmf_settings').select('public_base_url').maybeSingle()
   const base = error ? null : ((data as { public_base_url: string | null } | null)?.public_base_url ?? null)
   if (!base) return { base: null, answers: false }
   try {
     await fetch(`${base}/oauth2/token`, { method: 'POST', mode: 'no-cors', body: 'grant_type=client_credentials' })
     return { base, answers: true }
-  } catch {
+  } catch (e) {
+    if (refusedByBrowser(e, false)) return { base, answers: false, blocked: true }
     return { base, answers: false }
   }
 }

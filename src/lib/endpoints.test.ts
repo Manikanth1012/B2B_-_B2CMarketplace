@@ -4,8 +4,7 @@ import { describe, it, expect } from 'vitest'
 import {
   recent, successRate, healthOf, healthNote, eventsUncovered,
   validateEndpoint, blankDraft, describeResult, nextCallId, nextEndpointId,
-  REQUIRED_EVENTS,
-} from './endpoints'
+  REQUIRED_EVENTS, refusedByBrowser, BROWSER_TEST_BLOCKED } from './endpoints'
 import type { Endpoint, TestCall, EndpointDraft } from './endpoints'
 
 const ep = (over: Partial<Endpoint> = {}): Endpoint => ({
@@ -205,5 +204,21 @@ describe('reporting a call back', () => {
     expect(nextEndpointId('PTR-1004', [ep(), ep({ id: 'EP-1004-03' }), ep({ id: 'EP-1002-09', partner_id: 'PTR-1002' })]))
       .toBe('EP-1004-04')
     expect(nextEndpointId('PTR-1007', [])).toBe('EP-1007-01')
+  })
+})
+
+
+/* Spec 38 part 9, I2: a browser refusal is not the host's failure. */
+describe('refusedByBrowser', () => {
+  it('counts a CSP violation or a TypeError as the browser refusing', () => {
+    expect(refusedByBrowser(new TypeError('Failed to fetch'), false)).toBe(true)
+    expect(refusedByBrowser(new Error('x'), true)).toBe(true)
+  })
+  it('leaves a timeout and anything else to be recorded', () => {
+    expect(refusedByBrowser(new DOMException('aborted', 'AbortError'), false)).toBe(false)
+    expect(refusedByBrowser(new Error('x'), false)).toBe(false)
+  })
+  it('says so in words', () => {
+    expect(BROWSER_TEST_BLOCKED).toMatch(/blocked by the security policy/)
   })
 })

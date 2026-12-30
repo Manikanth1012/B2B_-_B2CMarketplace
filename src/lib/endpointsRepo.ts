@@ -7,7 +7,7 @@
 import { supabase } from './supabase'
 import { piiSource } from './piiRepo'
 import type { Topic, Delivery } from './devPortal'
-import { nextCallId, nextEndpointId } from './endpoints'
+import { nextCallId, nextEndpointId, refusedByBrowser, BROWSER_TEST_BLOCKED } from './endpoints'
 import type { Endpoint, TestCall, EndpointDraft, TestResult, Check } from './endpoints'
 
 export interface EndpointBook {
@@ -138,11 +138,18 @@ export async function removeEndpoint(id: string): Promise<Check> {
  */
 export async function sendTestCall(
   endpoint: Endpoint, calls: readonly TestCall[],
-): Promise<{ ok: boolean; reason?: string; note?: string; result?: TestResult }> {
+): Promise<{ ok: boolean; reason?: string; note?: string; result?: TestResult; blocked?: boolean }> {
   const calledBy = await whoAmI()
   const started = Date.now()
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), endpoint.timeout_ms)
+  /* A CSP refusal (spec 38 part 9, I2) is the browser's, not the host's. */
+  let violated = false
+  const onViolation = (ev: Event) => {
+    const blocked = (ev as SecurityPolicyViolationEvent).blockedURI ?? ''
+    if (blocked && endpoint.url.startsWith(blocked.replace(/\/$/, ''))) violated = true
+  }
+  if (typeof document !== 'undefined') document.addEventListener('securitypolicyviolation', onViolation)
 
   let result: TestResult
   try {
@@ -160,12 +167,19 @@ export async function sendTestCall(
       detail: 'the host accepted the request (the status code is not readable cross-origin)',
     }
   } catch (e) {
+    /* Refused before it left: record nothing, leave the health alone. */
+    if (refusedByBrowser(e, violated)) {
+      clearTimeout(timer)
+      if (typeof document !== 'undefined') document.removeEventListener('securitypolicyviolation', onViolation)
+      return { ok: false, blocked: true, reason: BROWSER_TEST_BLOCKED, note: BROWSER_TEST_BLOCKED }
+    }
     const aborted = e instanceof DOMException && e.name === 'AbortError'
     result = aborted
       ? { status: 'timeout', ms: endpoint.timeout_ms, detail: 'the host did not answer' }
       : { status: 'failed', ms: Date.now() - started, detail: reachFailure(e) }
   } finally {
     clearTimeout(timer)
+    if (typeof document !== 'undefined') document.removeEventListener('securitypolicyviolation', onViolation)
   }
 
   const { error } = await supabase.from('endpoint_test_calls').insert({
