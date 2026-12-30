@@ -548,3 +548,10 @@ Data pass also (decided 2026-12-22 with spec 30's review): settle the stale over
   - N1 fixed at merge: `apply_refund_to_settlement` takes request_refund's line lock, so two decisions applied at once cannot both reach the cap.
   - [ ] N2 (true before part 3): business refunds never reach seller settlement, because their order reference is a requisition, subscription or invoice id rather than an order.
   - Behaviour change: operators below billing at full (support agents) can no longer change who bears a refund or overturn an auto-approval.
+- **Spec 38 part 3 migration applied 2026-12-30** (`20261229300000`, first attempt). Verified read-only:
+  - Anon is refused request_refund and pay_with_wallet; the storefront still reads products.
+  - A shopper is refused direct writes to wallets, wallet_ledger and refunds, refunds on a line not theirs, spend_from_wallet (internal), wallet_spends and marking a wallet return paid. They still read their own wallet and refunds.
+  - The business user is refused marking an invoice paid, paying or querying another account's invoice.
+  - The operator gets "There is no invoice" for an unknown id. The aventa_wallet method exists (stored_value).
+  - Sellers still read their refunds.
+  - No ZZ999 leftovers. 28 refunds, 12 wallets, 0 refunds due.

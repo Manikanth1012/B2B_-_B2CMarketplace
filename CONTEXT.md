@@ -369,8 +369,8 @@ backlog lists the hard-coded shell names and search boxes that remain.
 - **Migrations**: `supabase/migrations/`, 353 files, applied by hand in timestamp order in the
   Supabase SQL editor. Each runs in one transaction, copies the latest body of every function it
   replaces, and ends with a self-check. Each has a structural test (`*.migration.test.ts`). The
-  latest applied is `20261229200000_payments_are_decided_by_the_server.sql` (spec 38 part 2),
-  applied 2026-12-30; every migration on main up to it is applied.
+  latest applied is `20261229300000_wallets_refunds_and_invoices_move_through_functions.sql`
+  (spec 38 part 3), applied 2026-12-30; every migration on main up to it is applied.
 - **Row-level security** is scoped per persona (since `20260729130200` and `…130300`). Every
   predicate goes through `current_persona()`, never `auth.role() = 'authenticated'`. Writes that
   matter go through security-definer functions that check their caller. A refused write usually
@@ -466,8 +466,7 @@ otherwise. `README.md` "What changed recently" has one paragraph per item.
   `20261224100000` applied 2026-12-29, in sandbox; `notify-dispatch` and `notify-webhook` are not
   deployed until real providers are chosen.
 - **In progress**:
-  - spec 38 part 3 (SEC-02, 05, 08): merged 2026-12-30; migration `20261229300000` to apply
-    after 20261229200000, with the app deployed right after it. Wallets, refunds and invoices
+  - spec 38 part 3 (SEC-02, 05, 08): merged and `20261229300000` applied 2026-12-30. Wallets, refunds and invoices
     move through definer functions; late-captured top-ups and invoice payments are refunds due;
   - spec 38 part 9, client and supply-chain hardening (no migration) on `security-hardening-9`;
   - then spec 38 parts 4, 7, 5, 6 and 8, and spec 37 phases 2 and 3.
