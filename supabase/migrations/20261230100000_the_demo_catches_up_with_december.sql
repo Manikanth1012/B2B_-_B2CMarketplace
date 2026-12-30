@@ -634,7 +634,7 @@ insert into dd_shop values
   ('ORD-D3012-P03', 'd5a4012b-56dc-4ade-ab33-a00b55a5f32e', 'Priya Raman', 'priya.raman@example.com', 'IN', 'INR', 'upi',
    0, 'SKU-5005:1', 'succeeded', 'placed', '{"city":"Chennai","address":"12 Besant Avenue, Adyar","country":"India"}', null),
   ('ORD-D3012-W01', '7c9e1f42-3b8a-4d61-9e05-2a7f6b4c8d13', 'Wanjiru Kamau', 'wanjiru.kamau@example.com', 'KE', 'KES', 'mobile_money',
-   6, 'SKU-4003:1', 'succeeded', 'delivered', '{"city":"Nairobi","address":"Riara Road, Kilimani — Apartment 4B","country":"Kenya"}', 'BEACON-KE'),
+   0, 'SKU-4003:1', 'succeeded', 'delivered', '{"city":"Nairobi","address":"Riara Road, Kilimani — Apartment 4B","country":"Kenya"}', 'BEACON-KE'),
   ('ORD-D3012-W02', '7c9e1f42-3b8a-4d61-9e05-2a7f6b4c8d13', 'Wanjiru Kamau', 'wanjiru.kamau@example.com', 'KE', 'KES', 'card',
    2, 'SKU-4008:1', 'cancelled', null, '{"city":"Nairobi","address":"Riara Road, Kilimani — Apartment 4B","country":"Kenya"}', null)
 on conflict (ref) do nothing;
@@ -669,7 +669,14 @@ begin
     continue when exists (select 1 from public.payment_attempts pa where pa.reference = v_pay);
     continue when not exists (select 1 from public.profiles pr where pr.id = s.uid and pr.persona = 'consumer');
     begin
-      v_at := ((current_date - s.days_ago) + time '10:40') at time zone 'UTC';
+      /* Never in the future, whenever this is applied. A referred basket is
+         not back-dated at all: order_reseller_for attributes an order to a
+         referral first seen on or before the order's day, and the referral
+         is recorded now, just before it. */
+      v_at := least(((current_date - s.days_ago) + time '10:40') at time zone 'UTC', now() - interval '10 minutes');
+      if s.referral is not null then
+        v_at := now();
+      end if;
 
       /* Referred first, as the link is followed before the shopper buys. */
       if s.referral is not null then
@@ -724,10 +731,13 @@ begin
 
       /* When it happened: the attempt is dated with its basket (a direct
          UPDATE of its two times as postgres; stamp_attempt_sandbox allows
-         it, the sandbox flag is unchanged). */
+         it, the sandbox flag is unchanged), never later than it really was.
+         Its sandbox payment event keeps the time it was played (today): the
+         event trail is the provider's record and is not rewritten. */
       update public.payment_attempts pa
-         set started_at = v_at + interval '2 minutes',
-             decided_at = case when pa.decided_at is not null then v_at + interval '3 minutes' end
+         set started_at = least(v_at + interval '2 minutes', pa.started_at),
+             decided_at = case when pa.decided_at is not null
+                               then least(v_at + interval '3 minutes', pa.decided_at) end
        where pa.id = v_pa ->> 'id' and pa.started_at > v_at + interval '1 hour';
 
       if s.outcome = 'failed' then v_fail := v_fail + 1; continue; end if;
@@ -1533,7 +1543,7 @@ declare
   v_ref  text := 'ORD-D3012-F01';
   v_pay  text := 'PAY-D3012-F01';
   v_oid  uuid := md5('ORD-D3012-F01')::uuid;
-  v_at   timestamptz := ((current_date - 1) + time '18:15') at time zone 'UTC';
+  v_at   timestamptz := least(((current_date - 1) + time '18:15') at time zone 'UTC', now() - interval '10 minutes');
   v_amt  numeric;
   v_pa   jsonb;
   v_ap   jsonb;
