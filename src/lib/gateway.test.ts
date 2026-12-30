@@ -606,3 +606,14 @@ describe('device_plan', () => {
     expect(instrumentLabel(plan, {}, null)).toBe('a device plan with the financier')
   })
 })
+
+describe('an invoice payment reads as paying the invoice (spec 38 part 3, fix round 1 M3)', () => {
+  const m = (n: number) => `INR ${n}`
+  it('says paid, not added, and says the invoice is still open when it fails', () => {
+    expect(describeAttempt(attempt({ purpose: 'invoice', state: 'succeeded' }), m).headline).toBe('INR 2500 paid')
+    expect(describeAttempt(attempt({ purpose: 'invoice', state: 'failed' }), m).detail).toMatch(/The invoice is still open/)
+    expect(describeAttempt(attempt({ purpose: 'invoice' }), m, new Date('2026-08-05T09:01:00Z')).detail)
+      .toMatch(/marked paid when they answer/)
+    expect(describeAttempt(attempt({ state: 'succeeded' }), m).headline).toBe('INR 2500 added')
+  })
+})

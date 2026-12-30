@@ -348,7 +348,7 @@ export function EnterpriseBilling() {
         </div>
       </SectionCard>
 
-      {paying && <PayModal invoice={paying} onClose={() => setPaying(null)} onDone={async () => { setPaying(null); await reload() }} />}
+      {paying && <PayModal invoice={paying} accountMarket={account.market} onClose={() => setPaying(null)} onDone={async () => { setPaying(null); await reload() }} />}
       {disputing && <DisputeModal invoice={disputing} initial={disputeText} onClose={() => setDisputing(null)} onDone={async () => { setDisputing(null); await reload() }} />}
     </div>
   )
@@ -459,8 +459,8 @@ function Fact({ label, value }: { label: string; value: string }) {
    it at the invoice's open amount, and the provider (or the sandbox) decides
    it. The invoice is marked paid by the database when the payment succeeds,
    never by this screen. */
-export function PayModal({ invoice, onClose, onDone }: {
-  invoice: Invoice; onClose: () => void; onDone: () => Promise<void>
+export function PayModal({ invoice, accountMarket, onClose, onDone }: {
+  invoice: Invoice; accountMarket?: string | null; onClose: () => void; onDone: () => Promise<void>
 }) {
   const { money } = useAccountMoney(invoice.currency)
   const [busy, setBusy] = useState(false)
@@ -472,12 +472,12 @@ export function PayModal({ invoice, onClose, onDone }: {
   useEffect(() => { void loadPaymentCatalogue().then(setCatalogue) }, [])
 
   /* Not on credit, not on account, not from a shopper's wallet. */
-  const offers = (catalogue ? offersIn(invoice.market, catalogue.methods, catalogue.links) : [])
+  const offers = (catalogue ? offersIn(invoice.market ?? accountMarket ?? null, catalogue.methods, catalogue.links) : [])
     .filter(o => !o.method.financed && !['financing', 'account', 'stored_value'].includes(o.method.kind as string))
   const method = offers.find(o => o.method.id === chosen)?.method ?? null
 
   if (outcome) {
-    const d = describeAttempt(outcome, money)
+    const d = describeAttempt({ ...outcome, purpose: 'invoice' }, money)
     return (
       <Modal open onClose={onClose} title={d.headline}
         footer={<Btn size="sm" onClick={onClose}>Done</Btn>}>
