@@ -1087,5 +1087,422 @@ begin
   insert into dd_log values ('1', 'wallet top-ups through start_payment', v_n);
 end a1i $$;
 
+/* ================================================ 4. business units === */
+
+/* Saved by each account's procurement lead (who sets the policy, from the
+   top unit) through save_business_unit, move_cost_centre_to_unit and
+   save_unit_rules. A unit already on file under that name is reused. */
+create temp table if not exists dd_unit (
+  account_id text, member text, name text, code text, cost_centres text[], rules jsonb, sort integer
+) on commit drop;
+insert into dd_unit values
+  ('ENT-2007', 'EU-2007-01', 'Facilities', 'FAC', array['CC-1000'],
+   '{"threshold": 25000, "note": "Facilities buys its own consumables up to the threshold."}', 1),
+  ('ENT-2007', 'EU-2007-01', 'IT & Security', 'ITSEC', array['CC-2200'],
+   '{"threshold": 100000, "security_signoff": true, "note": "Security tools need the IT approver as well."}', 2),
+  ('ENT-2007', 'EU-2007-01', 'Sites North', 'SITES-N', array['CC-4100'],
+   '{"threshold": 50000, "off_contract": "reason"}', 3),
+  ('ENT-2007', 'EU-2007-01', 'Sites South', 'SITES-S', array['CC-RETAIL'],
+   '{"threshold": 50000}', 4),
+  ('ENT-2014', 'EU-2014-01', 'Stores', 'STORES', array['CC-2014-RET', 'CC-2014-LOG'],
+   '{"threshold": 150000, "note": "Store and van kit up to the threshold."}', 1),
+  ('ENT-2014', 'EU-2014-01', 'Head office', 'HQ', array['CC-2014-HQ'],
+   '{"security_signoff": true}', 2);
+
+do $$
+<<a4>>
+declare
+  u      record;
+  v_uid  uuid;
+  v_root text;
+  v_id   text;
+  v_cc   text;
+  v_res  jsonb;
+  v_un   integer := 0;
+  v_cn   integer := 0;
+  v_rn   integer := 0;
+begin
+  for u in select * from dd_unit order by account_id, sort loop
+    select x.user_id into v_uid from public.enterprise_users x
+     where x.id = u.member and x.account_id = u.account_id and x.status = 'active' and x.user_id is not null;
+    select eu.id into v_root from public.enterprise_units eu where eu.account_id = u.account_id and eu.parent_id is null;
+    if v_uid is null or v_root is null then
+      raise notice 'DEMO DEC 4: % has no lead sign-in or no top unit; % skipped.', u.account_id, u.name;
+      continue;
+    end if;
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
+      select eu.id into v_id from public.enterprise_units eu
+       where eu.account_id = u.account_id and eu.parent_id = v_root and lower(btrim(eu.name)) = lower(u.name);
+      if v_id is null then
+        v_res := public.save_business_unit(null, v_root, u.name, u.code);
+        v_id := v_res ->> 'id';
+        v_un := v_un + 1;
+      end if;
+      foreach v_cc in array u.cost_centres loop
+        if exists (select 1 from public.enterprise_cost_centres c
+                    where c.id = v_cc and c.account_id = u.account_id and c.unit_id is distinct from v_id) then
+          perform public.move_cost_centre_to_unit(v_cc, v_id);
+          v_cn := v_cn + 1;
+        end if;
+      end loop;
+      if not exists (select 1 from public.enterprise_unit_rules r where r.unit_id = v_id) then
+        perform public.save_unit_rules(v_id, u.rules);
+        v_rn := v_rn + 1;
+      end if;
+      perform set_config('request.jwt.claims', null, true);
+    exception when others then
+      perform set_config('request.jwt.claims', null, true);
+      raise notice 'DEMO DEC 4: unit % of % was not saved: %', u.name, u.account_id, sqlerrm;
+    end;
+  end loop;
+  raise notice 'DEMO DEC 4 (units): % units created, % cost centres moved, % unit rules set.', v_un, v_cn, v_rn;
+  insert into dd_log values ('4', 'business units created', v_un), ('4', 'cost centres moved', v_cn), ('4', 'unit rules set', v_rn);
+end a4 $$;
+
+/* =============================================== 5. reorder lists === */
+
+/* Harbourpoint's lead saves two lists through save_reorder_list, with lines
+   only on products the account can buy today (live, sold to business, sold
+   in Kenya, priced in shillings). */
+create temp table if not exists dd_rl (
+  account_id text, member text, name text, product_id text, qty integer, cost_centre text, sort integer
+) on commit drop;
+insert into dd_rl values
+  ('ENT-2014', 'EU-2014-01', 'New store opening kit', 'SKU-4002', 2,  'CC-2014-RET', 1),
+  ('ENT-2014', 'EU-2014-01', 'New store opening kit', 'SKU-4004', 1,  'CC-2014-RET', 2),
+  ('ENT-2014', 'EU-2014-01', 'New store opening kit', 'SKU-4008', 4,  'CC-2014-RET', 3),
+  ('ENT-2014', 'EU-2014-01', 'Van fleet top-up',      'SKU-5005', 10, 'CC-2014-LOG', 1),
+  ('ENT-2014', 'EU-2014-01', 'Van fleet top-up',      'SKU-5007', 2,  'CC-2014-LOG', 2);
+
+do $$
+<<a5>>
+declare
+  l       record;
+  v_uid   uuid;
+  v_lines jsonb;
+  v_n     integer := 0;
+begin
+  for l in select distinct d.account_id, d.member, d.name from dd_rl d order by 1, 3 loop
+    continue when exists (select 1 from public.reorder_lists r
+                           where r.account_id = l.account_id and lower(btrim(r.name)) = lower(l.name));
+    select u.user_id into v_uid from public.enterprise_users u
+     where u.id = l.member and u.status = 'active' and u.can_raise and u.user_id is not null;
+    if v_uid is null then
+      raise notice 'DEMO DEC 5: % has no sign-in that can raise; "%" not saved.', l.member, l.name;
+      continue;
+    end if;
+    select coalesce(jsonb_agg(jsonb_build_object('product_id', d.product_id, 'quantity', d.qty,
+                                                 'cost_centre', d.cost_centre) order by d.sort), '[]'::jsonb)
+      into v_lines
+      from dd_rl d
+      join public.enterprise_accounts a on a.id = d.account_id
+      join public.products p on p.id = d.product_id
+     where d.account_id = l.account_id and d.name = l.name
+       and p.status = 'live' and 'enterprise' = any (coalesce(p.audiences, array[]::text[]))
+       and exists (select 1 from public.product_markets pm where pm.product_id = p.id and pm.market_code = a.market)
+       and exists (select 1 from public.product_prices pp where pp.product_id = p.id and pp.currency = a.currency)
+       and exists (select 1 from public.enterprise_cost_centres c where c.id = d.cost_centre and c.account_id = d.account_id);
+    continue when jsonb_array_length(v_lines) = 0;
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
+      perform public.save_reorder_list(null, l.name, v_lines, null);
+      perform set_config('request.jwt.claims', null, true);
+      v_n := v_n + 1;
+    exception when others then
+      perform set_config('request.jwt.claims', null, true);
+      raise notice 'DEMO DEC 5: "%" was not saved: %', l.name, sqlerrm;
+    end;
+  end loop;
+  raise notice 'DEMO DEC 5 (reorder lists): % Harbourpoint lists saved.', v_n;
+  insert into dd_log values ('5', 'reorder lists saved', v_n);
+end a5 $$;
+
+/* ====================================================== 6. usage === */
+
+/* SmartBuild's December to today: its IoT data (Aventa's own listing, so the
+   marketplace records it) takes it past the 800 GB allowance; ClearVault
+   (PTR-1010) sends its archive records itself, so its Ingest log has the
+   rows. Harbourpoint's SIM estate gets a Beacon data meter: Beacon prices
+   it on its listing (save_product_meter), the marketplace attaches it to
+   ESUB-2014-01 from 1 December (attach_subscription_meter), and Beacon sends
+   December's records. Nimbus prices readings on its sensor listing. No usage
+   charge is written: the 1 January jobs rate the month. Each batch is sent
+   once: a re-run finds its external ids and sends nothing. */
+do $$
+<<a6>>
+declare
+  v_op    uuid := (select v::uuid from dd_flag where k = 'op');
+  v_cv    uuid;
+  v_bc    uuid;
+  v_nb    uuid;
+  v_recs  jsonb;
+  v_res   jsonb;
+  v_n1    integer := 0;
+  v_n2    integer := 0;
+  v_n3    integer := 0;
+  v_m     integer := 0;
+begin
+  select pr.id into v_cv from public.profiles pr where pr.persona = 'partner' and pr.partner_id = 'PTR-1010' order by pr.id limit 1;
+  select pr.id into v_bc from public.profiles pr where pr.persona = 'partner' and pr.partner_id = 'PTR-1009' order by pr.id limit 1;
+  select pr.id into v_nb from public.profiles pr where pr.persona = 'partner' and pr.partner_id = 'PTR-1004' order by pr.id limit 1;
+
+  /* SmartBuild data (SUB-7783), 24 Dec to today, as the marketplace. */
+  select jsonb_agg(jsonb_build_object('external_id', 'DEMO-7783-' || to_char(d, 'YYYYMMDD'), 'subscription_id', 'SUB-7783',
+                                      'meter', 'data', 'occurred_on', d,
+                                      'quantity', 34.5 + ((extract(day from d)::integer * 7) % 9)) order by d)
+    into v_recs
+    from generate_series(date '2026-12-24', least(date '2026-12-31', current_date), interval '1 day') g(x),
+         lateral (select g.x::date as d) dd
+   where not exists (select 1 from public.usage_records r
+                      where r.subscription_id = 'SUB-7783' and r.external_id = 'DEMO-7783-' || to_char(dd.d, 'YYYYMMDD'));
+  if v_recs is not null and exists (select 1 from public.subscription_meters m where m.subscription_id = 'SUB-7783' and m.meter = 'data') then
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+      v_res := public.record_usage(v_recs);
+      perform set_config('request.jwt.claims', null, true);
+      v_n1 := coalesce((v_res ->> 'accepted')::integer, 0);
+    exception when others then
+      perform set_config('request.jwt.claims', null, true);
+      raise notice 'DEMO DEC 6: SmartBuild data records were not sent: %', sqlerrm;
+    end;
+  end if;
+
+  /* SmartBuild archive (SUB-7784), by ClearVault. */
+  select jsonb_agg(jsonb_build_object('external_id', 'DEMO-7784-' || to_char(d, 'YYYYMMDD'), 'subscription_id', 'SUB-7784',
+                                      'meter', 'archive', 'occurred_on', d,
+                                      'quantity', 115 + ((extract(day from d)::integer * 5) % 11)) order by d)
+    into v_recs
+    from generate_series(date '2026-12-24', least(date '2026-12-31', current_date), interval '1 day') g(x),
+         lateral (select g.x::date as d) dd
+   where not exists (select 1 from public.usage_records r
+                      where r.subscription_id = 'SUB-7784' and r.external_id = 'DEMO-7784-' || to_char(dd.d, 'YYYYMMDD'));
+  if v_recs is not null and exists (select 1 from public.subscription_meters m where m.subscription_id = 'SUB-7784' and m.meter = 'archive') then
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', coalesce(v_cv, v_op), 'role', 'authenticated')::text, true);
+      v_res := public.record_usage(v_recs);
+      perform set_config('request.jwt.claims', null, true);
+      v_n2 := coalesce((v_res ->> 'accepted')::integer, 0);
+    exception when others then
+      perform set_config('request.jwt.claims', null, true);
+      raise notice 'DEMO DEC 6: SmartBuild archive records were not sent: %', sqlerrm;
+    end;
+  end if;
+
+  /* Harbourpoint: Beacon's data meter on its SIM estate. */
+  if v_bc is not null and not exists (select 1 from public.subscription_meters m
+                                       where m.subscription_id = 'ESUB-2014-01' and m.meter = 'data') then
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', v_bc, 'role', 'authenticated')::text, true);
+      perform public.save_product_meter('SKU-7010', 'data', jsonb_build_object(
+        'currency', 'KES', 'label', 'Data', 'unit', 'GB', 'included_per_unit', 1, 'included_fixed', 0,
+        'tiers', jsonb_build_array(jsonb_build_object('up_to', 500, 'unit_price', 45),
+                                   jsonb_build_object('up_to', null, 'unit_price', 30))));
+      perform set_config('request.jwt.claims', json_build_object('sub', v_op, 'role', 'authenticated')::text, true);
+      perform public.attach_subscription_meter('ESUB-2014-01', 'data', jsonb_build_object('effective_from', '2026-12-01'));
+      perform set_config('request.jwt.claims', null, true);
+      v_m := v_m + 1;
+    exception when others then
+      perform set_config('request.jwt.claims', null, true);
+      raise notice 'DEMO DEC 6: the Harbourpoint data meter was not set up: %', sqlerrm;
+    end;
+  end if;
+  select jsonb_agg(jsonb_build_object('external_id', 'DEMO-2014-01-' || to_char(d, 'YYYYMMDD'), 'subscription_id', 'ESUB-2014-01',
+                                      'meter', 'data', 'occurred_on', d,
+                                      'quantity', 6.5 + ((extract(day from d)::integer * 3) % 5) * 0.8) order by d)
+    into v_recs
+    from generate_series(date '2026-12-01', least(date '2026-12-31', current_date), interval '1 day') g(x),
+         lateral (select g.x::date as d) dd
+   where not exists (select 1 from public.usage_records r
+                      where r.subscription_id = 'ESUB-2014-01' and r.external_id = 'DEMO-2014-01-' || to_char(dd.d, 'YYYYMMDD'));
+  if v_recs is not null and v_bc is not null
+     and exists (select 1 from public.subscription_meters m where m.subscription_id = 'ESUB-2014-01' and m.meter = 'data') then
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', v_bc, 'role', 'authenticated')::text, true);
+      v_res := public.record_usage(v_recs);
+      perform set_config('request.jwt.claims', null, true);
+      v_n3 := coalesce((v_res ->> 'accepted')::integer, 0);
+    exception when others then
+      perform set_config('request.jwt.claims', null, true);
+      raise notice 'DEMO DEC 6: Harbourpoint records were not sent: %', sqlerrm;
+    end;
+  end if;
+
+  /* Nimbus: readings priced on its cold-chain sensor, in rupees. */
+  if v_nb is not null and not exists (select 1 from public.product_meters pm where pm.product_id = 'SKU-5003' and pm.meter = 'readings') then
+    begin
+      perform set_config('request.jwt.claims', json_build_object('sub', v_nb, 'role', 'authenticated')::text, true);
+      perform public.save_product_meter('SKU-5003', 'readings', jsonb_build_object(
+        'currency', 'INR', 'label', 'Sensor readings', 'unit', 'k readings', 'included_per_unit', 50, 'included_fixed', 0,
+        'tiers', jsonb_build_array(jsonb_build_object('up_to', 1000, 'unit_price', 4),
+                                   jsonb_build_object('up_to', null, 'unit_price', 2.5))));
+      perform set_config('request.jwt.claims', null, true);
+      v_m := v_m + 1;
+    exception when others then
+      perform set_config('request.jwt.claims', null, true);
+      raise notice 'DEMO DEC 6: the Nimbus meter was not saved: %', sqlerrm;
+    end;
+  end if;
+
+  raise notice 'DEMO DEC 6 (usage): % SmartBuild data, % archive and % Harbourpoint records accepted; % meters set up.',
+    v_n1, v_n2, v_n3, v_m;
+  insert into dd_log values
+    ('6', 'SmartBuild data records', v_n1), ('6', 'SmartBuild archive records', v_n2),
+    ('6', 'Harbourpoint records', v_n3), ('6', 'meters set up', v_m);
+end a6 $$;
+
+/* ========================================= 7b. a problem reported === */
+
+/* Wanjiru reports her December charger (S05, delivered and protected by the
+   delivery trigger) as not working, signed in as herself. */
+do $$
+<<a7b>>
+declare
+  v_id text;
+begin
+  select pr.id into v_id from public.order_protection pr
+   where pr.order_ref = 'ORD-D2612-S05' and pr.state = 'protected' and pr.dispute_id is null
+   order by pr.id limit 1;
+  if v_id is null then
+    raise notice 'DEMO DEC 7b: S05 has no open protection (already reported, or not protected); nothing raised.';
+    return;
+  end if;
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', '7c9e1f42-3b8a-4d61-9e05-2a7f6b4c8d13', 'role', 'authenticated')::text, true);
+    perform public.raise_protection_dispute(v_id, 'faulty',
+      'The charger stops after ten minutes and gets very hot to the touch.');
+    perform set_config('request.jwt.claims', null, true);
+    insert into dd_log values ('7', 'protection problems reported', 1);
+  exception when others then
+    perform set_config('request.jwt.claims', null, true);
+    raise notice 'DEMO DEC 7b: the problem was not reported: %', sqlerrm;
+  end;
+end a7b $$;
+
+/* ======================================================== 8. TMF === */
+
+/* SmartBuild's lead registers a sandbox application (it is issued its
+   sandbox key, whose secret is never kept here), subscribes it to TMF620
+   (catalogue, read) and TMF648 (quote), and the integration asks for a token
+   twice: once with a wrong secret (refused) and once with the right one
+   (answered "needs binding": no integration user is bound, so no token is
+   issued). No listener is registered: tmf_register_hub writes a Vault
+   secret and is the integration's own call, so it cannot be made disabled
+   from here; the dispatcher stays with nothing to send. */
+do $$
+<<a8>>
+declare
+  v_uid   uuid;
+  v_app   jsonb;
+  v_ver   text;
+  v_scope text[];
+  v_sub   integer := 0;
+  v_tok   integer := 0;
+begin
+  select u.user_id into v_uid from public.enterprise_users u
+   where u.id = 'EU-2007-01' and u.status = 'active' and u.user_id is not null;
+  if v_uid is null then
+    raise notice 'DEMO DEC 8: SmartBuild has no lead sign-in; no application.';
+    return;
+  end if;
+  if exists (select 1 from public.api_applications a where a.account_id = 'ENT-2007' and a.name = 'SmartBuild procurement sync') then
+    raise notice 'DEMO DEC 8: the SmartBuild application is already on file.';
+    return;
+  end if;
+  begin
+    perform set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
+    v_app := public.register_account_application('SmartBuild procurement sync',
+               'Reads the catalogue and raises quote requests from the SmartBuild ERP, in the sandbox first.',
+               'Vikram Shah', 'vikram.shah@smartbuild.in', true);
+    for v_ver, v_scope in
+      select v.id, case when a.id = 'AP-CAT' then array(select s from unnest(a.scopes) s where s like '%:read')
+                        else a.scopes end
+        from public.api_versions v join public.operator_apis a on a.id = v.api_id
+       where v.api_id in ('AP-CAT', 'AP-QUO') and v.lifecycle = 'current'
+       order by v.api_id
+    loop
+      perform public.subscribe_application(v_app ->> 'application_id', v_ver, 'sandbox', v_scope, null);
+      v_sub := v_sub + 1;
+    end loop;
+    perform set_config('request.jwt.claims', null, true);
+
+    /* The token endpoint is anonymous: nobody is signed in for it. */
+    perform public.tmf_issue_token(v_app ->> 'client_id', 'ak_sandbox_not_the_secret', null);
+    perform public.tmf_issue_token(v_app ->> 'client_id', v_app ->> 'client_secret', null);
+    v_tok := 2;
+    v_app := null;
+    insert into dd_log values ('8', 'TMF applications', 1), ('8', 'TMF subscriptions', v_sub), ('8', 'TMF token attempts', v_tok);
+    raise notice 'DEMO DEC 8 (TMF): 1 sandbox application, % subscriptions, % token attempts; no listener (needs Vault and the integration).', v_sub, v_tok;
+  exception when others then
+    perform set_config('request.jwt.claims', null, true);
+    v_app := null;
+    raise notice 'DEMO DEC 8: the TMF application was not set up: %', sqlerrm;
+  end;
+end a8 $$;
+
+/* ================================================== 10. financing === */
+
+/* Priya buys a Kestrel K9 Lite on a six-month device plan: the basket is
+   written as checkout writes it, she starts the payment with the device plan,
+   applies (financing_apply, with her consent) and the sandbox financier
+   approves; she accepts the offer (financing_accept_offer), which settles
+   the payment and places the order. The plan's payout comes when it is
+   delivered. Wanjiru's declined and referred applications are skipped: the
+   sandbox decides by the amount's cents (.13, .77) and no catalogue basket
+   in shillings comes to such an amount. */
+do $$
+<<a10>>
+declare
+  v_uid  uuid := 'd5a4012b-56dc-4ade-ab33-a00b55a5f32e';
+  v_ref  text := 'ORD-D3012-F01';
+  v_pay  text := 'PAY-D3012-F01';
+  v_oid  uuid := md5('ORD-D3012-F01')::uuid;
+  v_at   timestamptz := ((current_date - 1) + time '18:15') at time zone 'UTC';
+  v_amt  numeric;
+  v_pa   jsonb;
+  v_ap   jsonb;
+  v_ac   jsonb;
+begin
+  if (select v from dd_flag where k = 'payment_mode') is distinct from 'sandbox' then
+    raise notice 'DEMO DEC 10: not in sandbox mode; no device plan.';
+    return;
+  end if;
+  if exists (select 1 from public.orders o where o.id = v_oid or o.order_ref = v_ref)
+     or exists (select 1 from public.payment_attempts pa where pa.reference = v_pay) then
+    return;
+  end if;
+  begin
+    insert into public.orders
+      (id, order_ref, status, total, subtotal, tax, discount, payment_method, buyer_name, buyer_email,
+       shipping_address, created_at, placed_date, seller, vertical, failed, stage, stages, user_id,
+       currency, market, tax_rate, payment_ref)
+    select v_oid, v_ref, 'awaiting_payment', 0, 0, 0, 0, 'device_plan', 'Priya Raman', 'priya.raman@example.com',
+           '{"city":"Chennai","address":"12 Besant Avenue, Adyar","country":"India"}'::jsonb, v_at,
+           to_char(v_at at time zone 'UTC', 'DD Mon YYYY'), p.seller, p.category_id, false, 0,
+           array['Ordered', 'Confirmed', 'Dispatched', 'In transit', 'Delivered'], v_uid,
+           'INR', 'IN', coalesce((select mk.tax_rate from public.markets mk where mk.code = 'IN'), 0), v_pay
+      from public.products p where p.id = 'SKU-4002';
+    insert into public.order_items (id, order_id, product_id, product_name, price, quantity, fulfil, status, user_id)
+    select md5(v_ref || '-1')::uuid, v_oid, p.id, p.name, 0, 1, coalesce(p.fulfil, 'shipped'), 'placed', v_uid
+      from public.products p where p.id = 'SKU-4002';
+    select coalesce(sum(o.total), 0) into v_amt from public.orders o where o.payment_ref = v_pay;
+
+    perform set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
+    v_pa := public.start_payment('order', v_pay, 'device_plan', v_amt, null);
+    v_ap := public.financing_apply(v_pa ->> 'id', 'sandbox-IN-6', true);
+    if v_ap ->> 'state' = 'approved' then
+      v_ac := public.financing_accept_offer(v_ap ->> 'application');
+    end if;
+    perform set_config('request.jwt.claims', null, true);
+    raise notice 'DEMO DEC 10 (financing): % applied (%), offer %; the order is %.',
+      v_ref, coalesce(v_ap ->> 'state', '?'), coalesce(v_ac ->> 'state', 'not accepted'),
+      (select o.status from public.orders o where o.id = v_oid);
+    insert into dd_log values ('10', 'device plan applications', 1);
+  exception when others then
+    perform set_config('request.jwt.claims', null, true);
+    raise notice 'DEMO DEC 10: the device plan was not set up: % (%)', sqlerrm, sqlstate;
+  end;
+end a10 $$;
+
 
 commit;
