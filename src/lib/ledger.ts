@@ -7,6 +7,8 @@
    liability until settlement, and only commission and fees are earned. Nearly
    every function here exists to keep those two apart. */
 
+import { csvRows } from './csv'
+
 export type AccountType =
   | 'Asset' | 'Liability' | 'Revenue' | 'Expense' | 'Equity' | 'Tax' | 'Contra'
 
@@ -619,8 +621,8 @@ export function journalRows(
   return out
 }
 
+/* Each cell through `csvCell`: quoted when it must be, and a leading `'` on
+   anything a spreadsheet would run as a formula (spec 38 part 9, SEC-29). */
 export function toCsv(rows: readonly string[][]): string {
-  return rows
-    .map(r => r.map(c => /[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c).join(','))
-    .join('\n')
+  return csvRows(rows)
 }

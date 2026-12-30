@@ -32,6 +32,7 @@ import { raiseScopeProblem, unitPolicyFor } from './businessUnits'
 import type { BusinessUnit, UnitRules } from './businessUnits'
 import { loadUnits } from './businessUnitsRepo'
 import { joinNote } from './priceBookPayload'
+import { csvRows } from './csv'
 
 export type Result = Check
 
@@ -584,9 +585,9 @@ export function invoiceCsv(invoice: Invoice, lines: InvoiceLine[]): string {
     ['', '', '', '', '', '', `Tax (${invoice.tax_rate}%)`, invoice.tax.toFixed(2)],
     ['', '', '', '', '', '', 'Total', invoice.total.toFixed(2)],
   ]
-  return [head, ...rows, ...foot]
-    .map(r => r.map(c => (/[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(','))
-    .join('\n')
+  /* Neutralised as every export is (spec 38 part 9, SEC-29): a seller writes
+     the description, and a buyer the cost centre. */
+  return csvRows([head, ...rows, ...foot])
 }
 
 /* ------------------------------------------------ what a business may buy -- */
