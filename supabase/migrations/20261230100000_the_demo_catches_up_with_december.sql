@@ -388,7 +388,7 @@ begin
      where t.status in ('new', 'open', 'waiting', 'escalated')
        and t.opened_at < timestamptz '2026-12-24 00:00:00+00'),
   x as (
-    select o.*, timestamptz '2026-12-30 09:00:00+00' - make_interval(mins => (o.resolve_mins *
+    select o.*, least(timestamptz '2026-12-30 09:00:00+00', now()) - make_interval(mins => (o.resolve_mins *
              case o.rn % 3 when 1 then 0.20 when 2 then 0.85 else 1.60 end)::integer) as opened
       from o)
   update public.support_tickets t
@@ -495,7 +495,7 @@ begin
      breached, escalated, waiting_on_customer, messages, sort_order,
      persona, account_id, partner_id, user_id, raised_by_member, ref, channel, first_response_mins)
   select v.id, v.subject, v.category, v.priority, v.status, v.opened_by, v.org, v.owner,
-         timestamptz '2026-12-30 08:00:00+00' - make_interval(mins => v.ago), s.resolve_mins,
+         least(timestamptz '2026-12-30 08:00:00+00', now()) - make_interval(mins => v.ago), s.resolve_mins,
          false, false, false, '[]'::jsonb, 0,
          v.persona, v.account_id, v.partner_id, v.user_id, v.member, v.ref, v.channel, v.fr
     from (values
