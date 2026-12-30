@@ -31,6 +31,11 @@ import type { MethodLabel } from '../../lib/payments'
 import { loadPaymentCatalogue } from '../../lib/gatewayRepo'
 import { useBundleNames } from '../bundles/useBundleNames'
 
+/* What the payment was for (spec 38 part 3, N1: a late-captured top-up or
+   invoice is due back too). Older rows without one were orders. */
+const purposeLabel = (p: RefundDue['purpose'] | undefined): string =>
+  p === 'wallet_topup' ? 'Wallet top-up' : p === 'invoice' ? 'Invoice' : 'Order'
+
 /* Working somebody else's order.
  *
  * Every persona could see its own orders and nobody could see all of them. A
@@ -139,12 +144,13 @@ export function RefundsDue() {
   if (rows.length === 0) return null
   return (
     <SectionCard title={`Refund at the provider (${fmtInt(rows.length)})`}
-      subtitle="Payments the provider took that were refused because the orders did not come to what was charged. Nothing was placed; refund each one at the provider, then mark it refunded.">
+      subtitle="Payments the provider took that were not applied: orders that did not come to what was charged, and late captures of a basket, a top-up or an invoice. Nothing was placed or credited; refund each one at the provider, then mark it refunded.">
       <Table headers={['Payment', 'Provider', 'Amount', 'Why', 'Refused', 'State', '']}>
         {rows.map(r => (
           <tr key={r.id}>
             <Td>
               <div className="c-mono">{r.reference}</div>
+              <div className="c-sub">{purposeLabel(r.purpose)}</div>
               {r.gateway_ref && <div className="c-sub c-mono">{r.gateway_ref}</div>}
             </Td>
             <Td>

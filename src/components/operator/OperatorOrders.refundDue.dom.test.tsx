@@ -33,6 +33,24 @@ describe('payments to refund at the provider', () => {
     expect(within(row).getByText('Refund due')).toBeTruthy()
   })
 
+  it('lists a late-captured wallet top-up and invoice payment too, saying what each paid for (spec 38 part 3, N1)', async () => {
+    due.rows = [
+      { id: 'PA-2', reference: 'PAY-0002', amount: 50, currency: 'INR', provider: 'Razorpay', gateway_ref: null,
+        instrument: null, purpose: 'wallet_topup', decided_at: '2026-12-30T10:00:00Z',
+        reason: 'The provider reported the payment succeeded after it was cancelled (late capture). Refund it at the provider.' },
+      { id: 'PA-3', reference: 'PAY-0003', amount: 900, currency: 'INR', provider: 'Razorpay', gateway_ref: null,
+        instrument: null, purpose: 'invoice', decided_at: '2026-12-30T11:00:00Z',
+        reason: 'Invoice INV-1 was already paid on 30 Dec 2026. This payment was not applied; refund it at the provider.' },
+    ]
+    render(<RefundsDue />)
+    expect(await screen.findByText('Refund at the provider (2)')).toBeTruthy()
+    const topup = screen.getByText('PAY-0002', { selector: 'div.c-mono' }).closest('tr')!
+    expect(within(topup).getByText('Wallet top-up')).toBeTruthy()
+    expect(within(topup).getByText(/late capture/)).toBeTruthy()
+    const inv = screen.getByText('PAY-0003', { selector: 'div.c-mono' }).closest('tr')!
+    expect(within(inv).getByText('Invoice')).toBeTruthy()
+  })
+
   it('shows nothing when no payment is owed back', async () => {
     due.rows = []
     const { container } = render(<RefundsDue />)

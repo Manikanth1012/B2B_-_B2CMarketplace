@@ -18,6 +18,9 @@ export interface RefundDue {
   instrument: string | null
   reason: string
   decided_at: string | null
+  /* What it paid for: an order, a wallet top-up or (spec 38 part 3) an
+     invoice. A late capture of any of them is due back (N1). */
+  purpose: 'order' | 'wallet_topup' | 'invoice'
 }
 
 /** The operator marks a refund done at the provider. A note is required; the database audits it. */
@@ -49,7 +52,7 @@ const notThereYet = (e: { code?: string; message?: string }) =>
 export async function loadRefundsDue(): Promise<RefundsDueRead> {
   try {
     const { data, error } = await supabase.from('payment_attempts')
-      .select('id, reference, amount, currency, provider, gateway_ref, instrument, failure_reason, decided_at')
+      .select('id, reference, amount, currency, provider, gateway_ref, instrument, failure_reason, decided_at, purpose')
       .eq('refund_due', true)
       .order('decided_at', { ascending: false })
     if (error) return notThereYet(error) ? { rows: [], error: null } : { rows: [], error: error.message || 'The payments could not be read.' }
@@ -63,6 +66,7 @@ export async function loadRefundsDue(): Promise<RefundsDueRead> {
       instrument: a.instrument == null ? null : String(a.instrument),
       reason: String(a.failure_reason ?? 'The orders did not match what was charged.'),
       decided_at: a.decided_at == null ? null : String(a.decided_at),
+      purpose: a.purpose === 'wallet_topup' || a.purpose === 'invoice' ? a.purpose : 'order',
     }))
     return { rows, error: null }
   } catch (e) {

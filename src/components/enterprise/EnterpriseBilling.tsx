@@ -453,7 +453,7 @@ function Fact({ label, value }: { label: string; value: string }) {
    it at the invoice's open amount, and the provider (or the sandbox) decides
    it. The invoice is marked paid by the database when the payment succeeds,
    never by this screen. */
-function PayModal({ invoice, onClose, onDone }: {
+export function PayModal({ invoice, onClose, onDone }: {
   invoice: Invoice; onClose: () => void; onDone: () => Promise<void>
 }) {
   const { money } = useAccountMoney(invoice.currency)
