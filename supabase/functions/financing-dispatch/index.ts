@@ -11,7 +11,7 @@
 // Spec 38 part 9: an endpoint is called only when it is https on the
 // provider's own hosts, and the secret is read only after that check. A
 // failure answers a generic message with a request id; the detail is logged.
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from 'npm:@supabase/supabase-js@2.110.9'
 import { adapterFor, safeEqual, secretNames, providerHosts, allowedEndpoint } from '../_shared/financing/adapter.ts'
 import { newRequestId, serverError } from '../_shared/errors.ts'
 import type { CallKind } from '../_shared/financing/adapter.ts'

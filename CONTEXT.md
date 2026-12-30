@@ -40,7 +40,7 @@ are not the app; `README.md` covers both.
 - **Edge Functions** (Deno, in `supabase/functions/`): `financing-dispatch` and `financing-webhook`
   (spec 36) are on main, written but **not deployed**. Spec 34 (`tmf-api`, `tmf-hub-dispatch`) and
   spec 37 (`notify-dispatch`, `notify-webhook`) add more on their branches. Since spec 38 part 9
-  every function imports through the pinned `supabase/functions/deno.json` and is declared in
+  every function's imports are exact inline `npm:` pins (no import map) and each is declared in
   `supabase/config.toml` with an explicit `verify_jwt`.
 - **Hosting**: the build writes `dist/_headers` (CSP and security headers from
   `src/lib/securityHeaders.ts`, with the Supabase origin from `VITE_SUPABASE_URL`); `vercel.json`

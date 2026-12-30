@@ -8,7 +8,7 @@
 // role: 200 for applied, duplicate, stale, unmatched and unmapped, 500 only
 // for an ingest error. GET is Meta's hub.challenge (notify_<id>_verify).
 // The logic is in _shared/notify/handlers.ts, where it is tested.
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from 'npm:@supabase/supabase-js@2.110.9'
 import { handleWebhook } from '../_shared/notify/handlers.ts'
 
 Deno.serve(async (req: Request) => {

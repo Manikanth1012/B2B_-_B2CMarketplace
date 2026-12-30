@@ -10,7 +10,7 @@
 // Spec 38 part 9: a manage_url not on the provider's own hosts is dropped
 // before ingest, and a failure answers a generic message with a request id
 // (the detail goes to the log).
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from 'npm:@supabase/supabase-js@2.110.9'
 import { adapterFor, routeOf, secretNames, webhookStatus, providerHosts } from '../_shared/financing/adapter.ts'
 import { newRequestId, serverError } from '../_shared/errors.ts'
 

@@ -12,7 +12,7 @@
 // recorded can arrive twice. Payloads are built at
 // send time and never logged; keys come from Vault. The logic is in
 // _shared/notify/handlers.ts, where it is tested.
-import { createClient } from '@supabase/supabase-js'
+import { createClient } from 'npm:@supabase/supabase-js@2.110.9'
 import { newRequestId, serverError } from '../_shared/errors.ts'
 import { authorizeDispatch, runDispatch, json, DISPATCH_LIMIT } from '../_shared/notify/handlers.ts'
 import type { DueMessage, DuePing } from '../_shared/notify/handlers.ts'
