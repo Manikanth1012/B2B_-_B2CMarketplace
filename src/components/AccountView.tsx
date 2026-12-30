@@ -1308,6 +1308,8 @@ function RefundsTab({ book, onChanged, showToast }: {
 }
 
 interface RefundableOrder {
+  /* The order line itself: request_refund is asked by line (spec 38 part 3). */
+  line_id: string
   order_ref: string; product_id: string; item: string; category_id: string | null
   partner_id: string | null; seller: string; first_party: boolean
   /* Carried from the order rather than from the shopper's current market: the
@@ -1341,7 +1343,7 @@ function AskForRefund({ policy, thresholds, onClose, onDone, showToast }: {
       const ordersSrc = await piiSource('orders')
       const [oRes, iRes, pRes, existing] = await Promise.all([
         supabase.from(ordersSrc).select('id,order_ref,buyer_name,placed_date,total,currency'),
-        supabase.from('order_items').select('order_id,product_id,product_name,price,quantity'),
+        supabase.from('order_items').select('id,order_id,product_id,product_name,price,quantity'),
         supabase.from('products').select('id,category_id,partner_id,seller'),
         supabase.from('refunds').select('order_ref,product_id'),
       ])
@@ -1350,11 +1352,12 @@ function AskForRefund({ policy, thresholds, onClose, onDone, showToast }: {
         .map((r) => `${r.order_ref}::${r.product_id}`))
       const rows: RefundableOrder[] = []
       for (const o of (oRes.data ?? []) as { id: string; order_ref: string; buyer_name: string; placed_date: string; total: number; currency: string }[]) {
-        for (const i of (iRes.data ?? []) as { order_id: string; product_id: string; product_name: string; price: number; quantity: number }[]) {
+        for (const i of (iRes.data ?? []) as { id: string; order_id: string; product_id: string; product_name: string; price: number; quantity: number }[]) {
           if (i.order_id !== o.id) continue
           if (claimed.has(`${o.order_ref}::${i.product_id}`)) continue
           const p = products.find((x) => x.id === i.product_id)
           rows.push({
+            line_id: i.id,
             order_ref: o.order_ref, product_id: i.product_id, item: i.product_name,
             category_id: p?.category_id ?? null, partner_id: p?.partner_id ?? null,
             seller: p?.seller ?? 'Aventa Telecom', first_party: !p?.partner_id,
