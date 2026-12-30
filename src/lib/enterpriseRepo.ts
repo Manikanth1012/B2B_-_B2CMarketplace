@@ -7,6 +7,7 @@
 
 import { bundleColumns } from './bundleLines'
 import { supabase } from './supabase'
+import { startInvoicePayment as startInvoicePaymentRpc } from './payments/paymentsRepo'
 import { piiSource } from './piiRepo'
 import { loadPriceBook, loadCopyBook, describeIn, loadMarketReach } from './moneyRepo'
 import { businessShelf } from './marketPricing'
@@ -510,25 +511,20 @@ export async function savePolicy(next: Policy, me: Member): Promise<Result> {
 
 /* -------------------------------------------------------------- billing -- */
 
-/** Paying is an outward-facing action against a real balance, so it is
-    deliberately not a fire-and-forget button — the caller confirms first. */
-export async function payInvoice(invoice: Invoice): Promise<Result> {
+/** Paying an invoice is a payment like any other (spec 38 part 3, SEC-08):
+    the server starts it at the invoice's open amount, the provider (or the
+    sandbox) decides it, and the settle core marks the invoice paid. Nothing
+    here sets `paid`. This only refuses early, in words. */
+export async function startInvoicePayment(invoice: Invoice, methodId: string) {
   if (invoice.status === 'paid') {
-    return { ok: false, reason: `${invoice.id} was already paid on ${invoice.paid_on}.` }
+    return { ok: false as const, reason: `${invoice.id} was already paid on ${invoice.paid_on}.` }
   }
-  const { data, error } = await supabase.from('enterprise_invoices').update({
-    status: 'paid', paid_on: new Date().toISOString().slice(0, 10),
-  }).eq('id', invoice.id).select('id')
-  if (error) return { ok: false, reason: friendly(error.message) }
-  if (!data?.length) return { ok: false, reason: REFUSED }
-  return {
-    ok: true,
-    note: `${money(invoice.total, invoice.currency)} paid against ${invoice.id}. Remittance advice follows to the finance address on file.`,
-  }
+  return startInvoicePaymentRpc({ invoiceId: invoice.id, methodId, expected: Number(invoice.total) })
 }
 
 /** A buyer disagreeing with an invoice, which is not the same as refusing to
-    pay it — the balance stands until somebody looks. */
+    pay it — the balance stands until somebody looks. The database makes the
+    change (`dispute_enterprise_invoice`), which opens the dispute as before. */
 export async function disputeInvoice(invoice: Invoice, why: string): Promise<Result> {
   if (!why.trim()) {
     return { ok: false, reason: 'Say what is wrong with it. "Disputed" with no reason cannot be investigated.' }
@@ -536,11 +532,8 @@ export async function disputeInvoice(invoice: Invoice, why: string): Promise<Res
   if (invoice.status === 'paid') {
     return { ok: false, reason: `${invoice.id} has been paid. Raise a refund against the order instead.` }
   }
-  const { data, error } = await supabase.from('enterprise_invoices').update({
-    status: 'disputed', note: why.trim(),
-  }).eq('id', invoice.id).select('id')
+  const { error } = await supabase.rpc('dispute_enterprise_invoice', { p_invoice: invoice.id, p_note: why.trim() })
   if (error) return { ok: false, reason: friendly(error.message) }
-  if (!data?.length) return { ok: false, reason: REFUSED }
   return {
     ok: true,
     note: `${invoice.id} marked as disputed. The balance stands until it is settled, and nothing is suspended while it is open.`,

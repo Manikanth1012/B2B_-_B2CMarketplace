@@ -7,7 +7,7 @@
    exists to prevent. */
 
 import { supabase } from './supabase'
-import { canTopUp, settleOnClosure, canCloseWallet, planSpend, limitFor } from './wallet'
+import { settleOnClosure, canCloseWallet, limitFor } from './wallet'
 import type { Wallet, WalletPolicy, WalletLimit, LedgerEntry } from './wallet'
 import { format as formatMoney, money as asMoney } from './money'
 import type { Currency } from './money'
@@ -138,11 +138,6 @@ export async function loadMyWallet(): Promise<MyWallet> {
   }
 }
 
-export type Result = { ok: true; note?: string } | { ok: false; reason: string }
-
-const today = () => new Date().toISOString().slice(0, 10)
-const txId = () => `WTX-${Date.now().toString(36).slice(-6).toUpperCase()}`
-
 /* Re-read before deciding. The ceiling is checked against what the wallet holds
    now, not what the screen was showing when the form opened. */
 async function fresh(walletId: string): Promise<
@@ -165,110 +160,102 @@ async function fresh(walletId: string): Promise<
   }
 }
 
-/* Money in used to be written here, from a browser, in two writes: a ledger row
-   and then the balance. It has moved to `settle_payment_attempt` in the
-   database, called by `gatewayRepo`, because a top-up now begins with a trip to
-   a provider who may say no — and because two writes from a browser cannot
-   promise that the second one happens. What used to live here had to apologise
-   in prose when it did not ("the movement was recorded but the balance did not
-   update... tell support before trying again"), and that apology was an honest
-   description of a bug rather than a message worth writing. */
+export type Result = { ok: true; note?: string } | { ok: false; reason: string }
+
+/* Spec 38 part 3 (SEC-02): the browser no longer writes a wallet, its ledger
+   or its closures. Every movement is a database function that locks the
+   wallet, decides from what the wallet holds now, and writes the ledger row
+   and the balance together. These are the calls; the rules in wallet.ts are
+   still asked first where a screen wants a sentence before the button. */
+
+/** The database's sentence, without the Postgres wrapper. */
+export function reasonOf(error: { message?: string; details?: string } | null | undefined): string {
+  const m = (error?.message ?? '').replace(/^.*?\bERROR:\s*/i, '').replace(/^P0001:\s*/, '').trim()
+  if (/permission denied/i.test(m)) return 'That is not yours to change.'
+  return m || 'Something went wrong. Try again.'
+}
+
+const missing = (m: string) => /could not find the function|does not exist|schema cache/i.test(m)
+const BEFORE = 'This needs migration 20261229300000. Ask an operator to apply it.'
+
+type Rpc = (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { message?: string; details?: string } | null }>
+const rpc: Rpc = async (fn, args) => {
+  const { data, error } = await supabase.rpc(fn, args)
+  return { data, error }
+}
+
+async function call<T>(fn: string, args: Record<string, unknown>): Promise<{ ok: true; value: T } | { ok: false; reason: string }> {
+  const { data, error } = await rpc(fn, args)
+  if (error) {
+    const why = reasonOf(error)
+    return { ok: false, reason: missing(why) ? BEFORE : (error.details ? `${why} ${error.details}` : why) }
+  }
+  return { ok: true, value: (data ?? {}) as T }
+}
 
 /**
  * Points converted to spendable credit.
  *
- * Lands in the *promotional* pot, and that is the whole point: the customer did
- * not pay for these points, so converting them must not create money they can
- * withdraw to a card.
- *
- * Deliberately narrow — it touches the wallet and nothing else. The loyalty
- * side (the points balance, the lifetime totals, the points statement) is the
- * rewards screen's own business, and two modules both deducting points is how
- * a balance goes negative.
+ * Lands in the *promotional* pot: the customer did not pay for these points,
+ * so converting them must not create money they can withdraw to a card. The
+ * figure is the one `redeem_points()` recorded on the loyalty row, read by
+ * the database (`credit_wallet_from_redemption`), once per redemption.
  */
 export async function creditWalletFromRewards(
-  { walletId, points, credit, optionId }: {
-    walletId: string; points: number; credit: number; optionId: string
-  },
-): Promise<Result> {
-  const now = await fresh(walletId)
-  if (!now) return { ok: false, reason: 'Could not read the wallet. Try again.' }
-
-  const after = +(Number(now.wallet.balance) + credit).toFixed(2)
-  if (after > now.limit.max_balance) {
-    return {
-      ok: false,
-      reason: `That would take your wallet to ${now.fmt(after)}, past the ${now.fmt(now.limit.max_balance)} ceiling. Spend some before converting more.`,
-    }
-  }
-
-  const { error: ledErr } = await supabase.from('wallet_ledger').insert({
-    id: txId(), wallet_id: walletId, when_date: today(), source: 'reward',
-    what: `${points.toLocaleString()} points redeemed for credit`,
-    amount: credit, pot: 'promo', ref: optionId, sort_order: 999,
-  })
-  if (ledErr) return { ok: false, reason: `The credit was not recorded: ${ledErr.message}` }
-
-  const { error } = await supabase.from('wallets')
-    .update({ promo: +(Number(now.wallet.promo) + credit).toFixed(2), last_move: today() })
-    .eq('id', walletId)
-  if (error) return { ok: false, reason: `The credit was not applied: ${error.message}` }
-
+  { ledgerId }: { ledgerId: string },
+): Promise<Result & { credit?: number }> {
+  const r = await call<{ amount?: number; already?: boolean }>('credit_wallet_from_redemption', { p_ledger: ledgerId })
+  if (!r.ok) return r
   return {
     ok: true,
-    note: `$${credit.toFixed(2)} of credit added. It is spendable in the marketplace but cannot be paid out as cash.`,
+    credit: Number(r.value.amount ?? 0),
+    note: r.value.already
+      ? 'That credit was already in your wallet.'
+      : 'Credit added. It is spendable in the marketplace but cannot be paid out as cash.',
   }
 }
 
-/** Money out, against a purchase. Promotional credit is drawn down first. */
+/** Money out, against a purchase. Promotional credit is drawn down first; the
+    database refuses a wallet that is short ("Not enough in the wallet"), and a
+    repeat of the same reference answers the first payment.
+    Not callable from the browser yet (spec 38 part 3, fix round 1 M7):
+    `spend_from_wallet` is granted to no client role until checkout pays from
+    the wallet; a basket is paid through `payWithWallet`. */
 export async function spendFromWallet(
-  { walletId, amount, what, ref }: { walletId: string; amount: number; what: string; ref?: string },
-): Promise<Result> {
-  const now = await fresh(walletId)
-  if (!now) return { ok: false, reason: 'Could not read the wallet. Try again.' }
-
-  const plan = planSpend(now.wallet, amount)
-  if (!plan.ok) {
-    return { ok: false, reason: `The wallet holds $${now.wallet.balance.toFixed(2)}, which is $${plan.shortfall.toFixed(2)} short of $${amount.toFixed(2)}.` }
-  }
-
-  /* Two entries where both pots are touched, because one line saying "$20" over
-     two kinds of money is the ambiguity this model exists to remove. */
-  const rows = []
-  if (plan.fromPromo > 0) {
-    rows.push({ id: txId(), wallet_id: walletId, when_date: today(), source: 'spend',
-      what: `${what} — from credit`, amount: -plan.fromPromo, pot: 'promo', ref: ref ?? null, sort_order: 999 })
-  }
-  if (plan.fromCash > 0) {
-    rows.push({ id: `${txId()}C`, wallet_id: walletId, when_date: today(), source: 'spend',
-      what, amount: -plan.fromCash, pot: 'cash', ref: ref ?? null, sort_order: 999 })
-  }
-  const { error: ledErr } = await supabase.from('wallet_ledger').insert(rows)
-  if (ledErr) return { ok: false, reason: `The payment was not recorded: ${ledErr.message}` }
-
-  const { error } = await supabase.from('wallets').update({
-    cash: +(Number(now.wallet.cash) - plan.fromCash).toFixed(2),
-    promo: +(Number(now.wallet.promo) - plan.fromPromo).toFixed(2),
-    last_move: today(),
-  }).eq('id', walletId)
-  if (error) return { ok: false, reason: `The balance did not update: ${error.message}` }
-
+  { walletId, amount, what, ref }: { walletId: string; amount: number; what: string; ref: string },
+): Promise<Result & { fromPromo?: number; fromCash?: number }> {
+  const r = await call<{ from_promo?: number; from_cash?: number; amount?: number; currency?: string; already?: boolean }>(
+    'spend_from_wallet', { p_wallet: walletId, p_amount: +amount.toFixed(2), p_ref: ref, p_purpose: what })
+  if (!r.ok) return r
+  const fromPromo = Number(r.value.from_promo ?? 0)
+  const fromCash = Number(r.value.from_cash ?? 0)
+  const paid = Number(r.value.amount ?? amount)
+  const cur = r.value.currency ?? ''
   return {
-    ok: true,
-    note: plan.fromPromo > 0 && plan.fromCash > 0
-      ? `Paid $${amount.toFixed(2)} — $${plan.fromPromo.toFixed(2)} of credit first, then $${plan.fromCash.toFixed(2)} of your own money.`
-      : `Paid $${amount.toFixed(2)} from your wallet.`,
+    ok: true, fromPromo, fromCash,
+    note: r.value.already
+      ? `That payment was already made (${cur} ${paid.toFixed(2)}).`
+      : fromPromo > 0 && fromCash > 0
+        ? `Paid ${cur} ${paid.toFixed(2)}: ${fromPromo.toFixed(2)} of credit first, then ${fromCash.toFixed(2)} of your own money.`
+        : `Paid ${cur} ${paid.toFixed(2)} from your wallet.`,
   }
+}
+
+/** A basket paid from the wallet: the attempt was started by `start_payment`
+    with the `aventa_wallet` method; the database spends and places it at
+    once, or does neither. */
+export async function payWithWallet(attemptId: string): Promise<Result & { state?: string }> {
+  const r = await call<{ state?: string; reason?: string; already?: boolean }>('pay_with_wallet', { p_attempt: attemptId })
+  if (!r.ok) return r
+  return { ok: true, state: r.value.state, note: r.value.already ? 'That basket was already paid.' : 'Paid from your wallet.' }
 }
 
 /**
  * The customer has scheduled their account to close.
  *
- * Nothing moves yet, and that is deliberate: closure is thirty days out and can
- * be withdrawn until then, so paying the money back now would mean clawing it
- * back if they change their mind. What this does is record what *will* happen —
- * the split, and where the returnable part is going — and freeze the wallet so
- * nothing more can be added to it.
+ * Nothing moves yet: closure is thirty days out and can be withdrawn. The
+ * database records the split from what the wallet holds now and freezes it.
+ * The prose comes from `settleOnClosure`, for the screen only.
  */
 export async function requestWalletReturn(
   { walletId, instrument, effective }: {
@@ -276,114 +263,44 @@ export async function requestWalletReturn(
   },
 ): Promise<Result & { cashReturned?: number; promoWrittenOff?: number }> {
   const now = await fresh(walletId)
-  if (!now) return { ok: false, reason: 'Could not read the wallet. Try again.' }
-
-  const verdict = canCloseWallet(now.wallet, instrument)
-  if (!verdict.ok) return verdict
-
-  const settlement = settleOnClosure(now.wallet, instrument)
-
-  /* One pending return per wallet — scheduling twice is one closure, not two. */
-  await supabase.from('wallet_closures').delete()
-    .eq('wallet_id', walletId).eq('state', 'requested')
-
-  const { error: closeErr } = await supabase.from('wallet_closures').insert({
-    id: `WCL-${Date.now().toString(36).slice(-6).toUpperCase()}`,
-    wallet_id: walletId, instrument: instrument ?? 'none on file',
-    cash_returned: settlement.cashReturned,
-    promo_written_off: settlement.promoWrittenOff,
-    state: 'requested', completed_at: null,
-    note: `Account closes ${effective}. ${settlement.lines.join(' ')}`,
-  })
-  if (closeErr) return { ok: false, reason: `The return was not recorded: ${closeErr.message}` }
-
-  const { error } = await supabase.from('wallets')
-    .update({ state: 'closing' }).eq('id', walletId)
-  if (error) return { ok: false, reason: `The wallet was not frozen: ${error.message}` }
-
+  if (now) {
+    const verdict = canCloseWallet(now.wallet, instrument, now.fmt)
+    if (!verdict.ok) return verdict
+  }
+  const r = await call<{ cash_returned?: number; promo_written_off?: number; note?: string }>(
+    'request_wallet_return', { p_wallet: walletId, p_instrument: instrument, p_effective: effective })
+  if (!r.ok) return r
+  const lines = now ? settleOnClosure(now.wallet, instrument, now.fmt).lines.join(' ') : (r.value.note ?? '')
   return {
     ok: true,
-    cashReturned: settlement.cashReturned,
-    promoWrittenOff: settlement.promoWrittenOff,
-    note: settlement.lines.join(' '),
+    cashReturned: Number(r.value.cash_returned ?? 0),
+    promoWrittenOff: Number(r.value.promo_written_off ?? 0),
+    note: lines,
   }
 }
 
 /** They changed their mind. The wallet goes back to normal and the pending
     return is dropped — nothing was paid, so there is nothing to reverse. */
 export async function cancelWalletReturn(walletId: string): Promise<Result> {
-  const { error: delErr } = await supabase.from('wallet_closures')
-    .delete().eq('wallet_id', walletId).eq('state', 'requested')
-  if (delErr) return { ok: false, reason: `Could not withdraw the return: ${delErr.message}` }
-
-  const { error } = await supabase.from('wallets')
-    .update({ state: 'active' }).eq('id', walletId)
-  if (error) return { ok: false, reason: `The wallet was not reopened: ${error.message}` }
+  const r = await call('cancel_wallet_return', { p_wallet: walletId })
+  if (!r.ok) return r
   return { ok: true, note: 'Your wallet is active again.' }
 }
 
 /**
- * The operator has actually paid the money back.
+ * Billing has actually paid the money back (`billing` at full).
  *
- * This is where the balance moves, because this is where the money does. Both
- * pots are recorded as movements before the wallet is zeroed, so the statement
- * still explains how it got to nothing — a wallet that empties with no entry
- * saying why is the thing the ledger exists to prevent.
+ * The database writes both pots as movements before the wallet is zeroed, so
+ * the statement still explains how it got to nothing, and audits it.
  */
 export async function markReturnPaid(
-  { closureId, actor }: { closureId: string; actor: string },
+  { closureId }: { closureId: string; actor?: string },
 ): Promise<Result> {
-  const { data: c, error: readErr } = await supabase
-    .from('wallet_closures').select('*').eq('id', closureId).maybeSingle()
-  if (readErr || !c) return { ok: false, reason: 'That return no longer exists.' }
-  const closure = c as WalletClosure
-  if (closure.state !== 'requested') return { ok: false, reason: `It is already ${closure.state}.` }
-
-  const now = await fresh(closure.wallet_id)
-  if (!now) return { ok: false, reason: 'Could not read the wallet.' }
-
-  const rows = []
-  if (Number(now.wallet.cash) > 0) {
-    rows.push({
-      id: txId(), wallet_id: closure.wallet_id, when_date: today(), source: 'return',
-      what: `Returned to ${closure.instrument} on closing the account`,
-      amount: -Number(now.wallet.cash), pot: 'cash', sort_order: 999,
-    })
-  }
-  if (Number(now.wallet.promo) > 0) {
-    rows.push({
-      id: `${txId()}W`, wallet_id: closure.wallet_id, when_date: today(), source: 'writeoff',
-      what: 'Promotional credit cancelled on closing the account',
-      amount: -Number(now.wallet.promo), pot: 'promo', sort_order: 999,
-    })
-  }
-  if (rows.length > 0) {
-    const { error: ledErr } = await supabase.from('wallet_ledger').insert(rows)
-    if (ledErr) return { ok: false, reason: `The closing movements were not recorded: ${ledErr.message}` }
-  }
-
-  const { error: wErr } = await supabase.from('wallets')
-    .update({ cash: 0, promo: 0, state: 'closed', last_move: today() })
-    .eq('id', closure.wallet_id)
-  if (wErr) return { ok: false, reason: `The wallet did not close: ${wErr.message}` }
-
-  const { data, error } = await supabase.from('wallet_closures')
-    .update({ state: 'returned', completed_at: new Date().toISOString() })
-    .eq('id', closureId).eq('state', 'requested').select('id')
-  if (error) return { ok: false, reason: `That did not save: ${error.message}` }
-  if (!data || data.length === 0) {
-    return { ok: false, reason: 'Nothing was updated — it may already have been settled.' }
-  }
-
-  await supabase.from('operator_audit_log').insert({
-    id: `AUD-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    actor, role: 'Marketplace operations', action: 'wallet.return.paid', object: closureId,
-    category: 'Commercial', severity: 'high', outcome: 'success',
-    before_val: 'requested',
-    after_val: `returned — $${Number(closure.cash_returned).toFixed(2)} paid to ${closure.instrument}`,
-  })
+  const r = await call<{ cash_returned?: number; currency?: string; instrument?: string }>(
+    'mark_wallet_return_paid', { p_closure: closureId })
+  if (!r.ok) return r
   return {
     ok: true,
-    note: `$${Number(closure.cash_returned).toFixed(2)} returned to ${closure.instrument}. The marketplace no longer holds it.`,
+    note: `${r.value.currency ?? ''} ${Number(r.value.cash_returned ?? 0).toFixed(2)} returned to ${r.value.instrument ?? 'the customer'}. The marketplace no longer holds it.`.trim(),
   }
 }

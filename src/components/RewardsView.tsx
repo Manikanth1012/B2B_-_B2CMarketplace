@@ -169,10 +169,9 @@ export function RewardsView() {
     let walletNote = ''
     if (opt.kind === 'wallet') {
       const mine = await loadMyWallet()
-      if (mine.wallet) {
-        const credited = await creditWalletFromRewards({
-          walletId: mine.wallet.id, points: redeemPoints, credit: res.worth ?? 0, optionId: opt.id,
-        })
+      if (mine.wallet && res.ledgerId) {
+        /* The database credits what redeem_points() recorded, once. */
+        const credited = await creditWalletFromRewards({ ledgerId: res.ledgerId })
         walletNote = credited.ok
           ? ' — spendable in the marketplace, not refundable as cash'
           : ` — but the wallet was not credited: ${credited.reason}`

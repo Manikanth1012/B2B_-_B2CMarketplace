@@ -193,6 +193,13 @@ and can never go live while sandbox payments exist. Saved cards are provider tok
 four, expiry); the payment page shows a labelled `SandboxCardForm` in sandbox mode and the
 provider's hosted fields in live mode, never card inputs of its own.
 
+**Wallets, refunds and invoices** (spec 38 part 3). No client writes a wallet, its ledger or a
+return: money moves through `spend_from_wallet`, `pay_with_wallet`, `credit_wallet_from_redemption`
+and the wallet-return functions, each locking the wallet first. Refunds are raised only by
+`request_refund`, capped at what the line was paid (a business claims against its paid invoice
+line only). A business invoice is paid by its payment
+(`start_payment('invoice', …)`) or by billing (`mark_enterprise_invoice_paid`), never edited to paid.
+
 **Risk** (specs 13, 17, 22). Each shopper order is scored when its payment settles. Every account
 is scored nightly. A score at or above Hold holds the order until the operator releases it or
 cancels it with a refund. Business orders are never held. Operators manage the rules: turn them on
@@ -459,8 +466,9 @@ otherwise. `README.md` "What changed recently" has one paragraph per item.
   `20261224100000` applied 2026-12-29, in sandbox; `notify-dispatch` and `notify-webhook` are not
   deployed until real providers are chosen.
 - **In progress**:
-  - spec 38 part 3 (wallets, refunds and invoices move through functions, migration
-    `20261229300000`) on `security-hardening-3`;
+  - spec 38 part 3 (SEC-02, 05, 08): merged 2026-12-30; migration `20261229300000` to apply
+    after 20261229200000, with the app deployed right after it. Wallets, refunds and invoices
+    move through definer functions; late-captured top-ups and invoice payments are refunds due;
   - spec 38 part 9, client and supply-chain hardening (no migration) on `security-hardening-9`;
   - then spec 38 parts 4, 7, 5, 6 and 8, and spec 37 phases 2 and 3.
 

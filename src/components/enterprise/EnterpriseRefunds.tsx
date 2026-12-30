@@ -250,6 +250,8 @@ function Detail({ refund, book }: { refund: Refund; book: RefundBook }) {
 /* -------------------------------------------------------------- raise one -- */
 
 interface Refundable {
+  /* The invoice line: request_refund is asked by line (spec 38 part 3). */
+  line_id: string
   order_ref: string; product_id: string; item: string; category_id: string | null
   partner_id: string | null; seller: string; first_party: boolean; amount: number
   /* The configured bundle this part was bought as, if any: the picker groups
@@ -285,7 +287,9 @@ function AskForRefund({ policy, thresholds, accountId, company, currency, onClos
   useEffect(() => {
     void (async () => {
       const [invRes, lineRes, prodRes, claimed] = await Promise.all([
-        supabase.from('enterprise_invoices').select('id,account_id').eq('account_id', accountId),
+        /* Paid invoices only: a refund gives back money that was paid. An unpaid
+           one is queried on Billing instead (spec 38 part 3). */
+        supabase.from('enterprise_invoices').select('id,account_id').eq('account_id', accountId).eq('status', 'paid'),
         supabase.from('enterprise_invoice_lines').select('*'),
         supabase.from('products').select('id,category_id,partner_id,seller,name'),
         supabase.from('refunds').select('order_ref,product_id').eq('account_id', accountId),
@@ -306,11 +310,14 @@ function AskForRefund({ policy, thresholds, accountId, company, currency, onClos
         requisition_id: string | null; amount: number; quantity: number | null
       }[]) {
         if (!invoices.has(l.invoice_id)) continue
+        /* A credit line has nothing to give back. */
+        if (Number(l.amount) <= 0) continue
         const p = products.find(x => x.seller === l.seller && l.description.startsWith(x.name.slice(0, 12)))
         const ref = l.requisition_id ?? l.subscription_id ?? l.invoice_id
         const key = `${ref}::${p?.id ?? l.id}`
         if (taken.has(key)) continue
         rows.push({
+          line_id: l.id,
           order_ref: ref, product_id: p?.id ?? l.id, item: l.description,
           category_id: p?.category_id ?? null, partner_id: l.partner_id,
           seller: l.seller, first_party: !l.partner_id, amount: Number(l.amount),
