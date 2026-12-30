@@ -16,6 +16,7 @@ baked into the bundle — changing them needs a restart, not a page refresh):
 ```
 VITE_SUPABASE_URL       https://<ref>.supabase.co
 VITE_SUPABASE_ANON_KEY  <the project anon key>
+VITE_DEMO_LOGINS        true   (the persona cards; without it there are none)
 ```
 
 `src/lib/supabase.ts` throws on startup if either is missing, so a blank white page
@@ -46,7 +47,7 @@ misdiagnose:
 That is not a bug in the app. Do not go looking for one. Use the bundled proxy:
 
 ```bash
-VITE_SUPABASE_URL="http://127.0.0.1:4180/sb" npm run build
+VITE_DEMO_LOGINS=true VITE_SUPABASE_URL="http://127.0.0.1:4180/sb" npm run build
 SUPABASE_UPSTREAM="https://<ref>.supabase.co" node scripts/dev-proxy.mjs
 # -> http://127.0.0.1:4180
 ```

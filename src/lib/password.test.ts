@@ -75,9 +75,11 @@ describe('isDemoAccount', () => {
     expect(isDemoAccount('someone@elsewhere.test', DEMO_ACCOUNT_EMAILS)).toBe(false)
   })
 
-  /* A build without VITE_DEMO_LOGINS has no demo accounts (spec 38 part 9). */
-  it('knows no demo accounts when the demo is not loaded', () => {
-    expect(isDemoAccount('priya.raman@example.com')).toBe(false)
+  /* Spec 38 part 9, fix I5: refused whatever the flag, by the hashes. */
+  it('refuses every seeded account without the demo module loaded', () => {
+    for (const e of DEMO_ACCOUNT_EMAILS) expect(isDemoAccount(e), e).toBe(true)
+    expect(isDemoAccount('  PRIYA.RAMAN@example.com ')).toBe(true)
+    expect(isDemoAccount('someone@elsewhere.test')).toBe(false)
   })
 })
 

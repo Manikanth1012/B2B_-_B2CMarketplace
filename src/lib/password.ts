@@ -2,21 +2,34 @@
    without a network — and so there is one place that decides what "strong enough"
    means rather than a chain of ifs inside a modal. */
 
-import { demoAccountEmails } from '../demo/registry'
-
 /* The seeded demo accounts are *shared*: every visitor to the demo signs in as
    the same Priya, so one person changing her password locks everybody else out,
    the integration suite included. The change is refused for those accounts, and
    the refusal says why. Everything else about the flow is real.
 
-   The list lives in `src/demo/` (spec 38 part 9, SEC-12) and exists only in a
-   build with VITE_DEMO_LOGINS=true. Without it there are no demo accounts, and
-   every account may change its password. `accounts` is for the tests. */
-export function isDemoAccount(
-  email: string,
-  accounts: ReadonlySet<string> | null = demoAccountEmails(),
-): boolean {
-  return accounts?.has(email.trim().toLowerCase()) ?? false
+   Always on, whatever VITE_DEMO_LOGINS says (spec 38 part 9, fix I5): a hosted
+   demo built without the flag still has the seeded accounts and their
+   published passwords. The addresses are not secret, but they are kept here as
+   FNV-1a hashes so a production bundle names no demo account (`check:demo`).
+   `src/demo/accounts.ts` holds the addresses, and a test keeps the two in step. */
+const DEMO_ACCOUNT_HASHES: ReadonlySet<string> = new Set([
+  '7927fed0', '4254add7', '38e09a29', '8614c7fe', '1f180a41', '34becc06', '5a65c3d0',
+])
+
+/** FNV-1a, 32 bits, over the UTF-8 bytes, as 8 hex digits. Not for secrets: a lookup key. */
+export function fnv1a32(text: string): string {
+  let h = 0x811c9dc5
+  for (const c of new TextEncoder().encode(text)) {
+    h ^= c
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return h.toString(16).padStart(8, '0')
+}
+
+/** `accounts` (plain addresses) is for the tests; by default the hashes decide. */
+export function isDemoAccount(email: string, accounts?: ReadonlySet<string>): boolean {
+  const e = email.trim().toLowerCase()
+  return accounts ? accounts.has(e) : DEMO_ACCOUNT_HASHES.has(fnv1a32(e))
 }
 
 export interface PasswordCheck {

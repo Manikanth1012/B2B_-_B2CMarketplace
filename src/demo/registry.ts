@@ -22,8 +22,3 @@ export async function loadDemo(): Promise<DemoModule | null> {
     synchronously. */
 export const demoModule = (): DemoModule | null => (DEMO_LOGINS ? loaded : null)
 
-/** The shared demo accounts, or null in a build without the demo. */
-export function demoAccountEmails(): ReadonlySet<string> | null {
-  if (!DEMO_LOGINS || !loaded) return null
-  return loaded.DEMO_ACCOUNT_EMAILS
-}
