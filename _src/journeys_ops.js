@@ -56,7 +56,7 @@ function confirmDialog(w, typeWord){
 /* ------------------------------------------------------------- INVENTORY */
 head('INVENTORY — stock is a ledger, not a display field');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('inventory'); await wait(230);
   const t = w.document.getElementById('main').textContent;
 
@@ -102,7 +102,7 @@ head('INVENTORY — stock is a ledger, not a display field');
 }
 head('INVENTORY — the storefront cannot promise what the warehouse lacks');
 {
-  const { w, G } = await load('consumer.html');
+  const { w, G } = await load('docs/prototype/consumer.html');
   w.App = G('App'); await wait(190);
   const sku = G("Object.keys(INVENTORY).filter(function(k){return SKUMAP[k]})[0]");
 
@@ -126,7 +126,7 @@ head('INVENTORY — the storefront cannot promise what the warehouse lacks');
 }
 head('INVENTORY — a seller sees only its own stock');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('inventory'); await wait(230);
   ok('the seller has an inventory screen', /Inventory/.test(w.document.getElementById('main').textContent));
   ok('scoped to its own lines',
@@ -138,7 +138,7 @@ head('INVENTORY — a seller sees only its own stock');
 /* -------------------------------------------------------------- TICKETING */
 head('TICKETING — a queue with an SLA that stops when we are not the blocker');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('tickets'); await wait(230);
   const t = w.document.getElementById('main').textContent;
 
@@ -187,7 +187,7 @@ head('TICKETING — a queue with an SLA that stops when we are not the blocker')
 }
 head('TICKETING — raising one, and who can see it');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('tickets'); await wait(220);
   const before = G('TICKETS.length');
   w.eval("newTicketDialog('operator')"); await wait(170);
@@ -209,7 +209,7 @@ head('TICKETING — raising one, and who can see it');
   ok('including that reassignment does not restart it', /does not restart it/.test(m.textContent));
 }
 {
-  for (const [file, ctx] of [['partner.html','partner'],['enterprise.html','buyer'],['consumer.html','consumer']]){
+  for (const [file, ctx] of [['docs/prototype/partner.html','partner'],['docs/prototype/enterprise.html','buyer'],['docs/prototype/consumer.html','consumer']]){
     const { w, G } = await load(file);
     w.App = G('App'); w.App.go('tickets'); await wait(210);
     ok(file + ' — has a support screen',
@@ -224,7 +224,7 @@ head('TICKETING — raising one, and who can see it');
 /* ---------------------------------------------------------------- REVIEWS */
 head('REVIEWS — only buyers write them, and a person checks them');
 {
-  const { w, G } = await load('consumer.html');
+  const { w, G } = await load('docs/prototype/consumer.html');
   w.App = G('App'); await wait(200);
 
   const bought = G('MY_ORDERS[0].sku');
@@ -266,7 +266,7 @@ head('REVIEWS — only buyers write them, and a person checks them');
 }
 head('REVIEWS — moderation is about content, not sentiment');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('reviews'); await wait(240);
   const t = w.document.getElementById('main').textContent;
 
@@ -300,7 +300,7 @@ head('REVIEWS — moderation is about content, not sentiment');
 /* --------------------------------------------------------------- BRANDING */
 head('BRANDING — the seller styles their console, not the checkout');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('branding'); await wait(230);
   const t = w.document.getElementById('main').textContent;
 
@@ -349,10 +349,10 @@ head('BRANDING — the seller styles their console, not the checkout');
 /* ------------------------------------------------------- KNOWLEDGE BASE */
 head('KNOWLEDGE BASE — scoped to the persona, and it drives the console');
 {
-  for (const [file, ctx, term] of [['operator.html','operator','settlement'],
-                                   ['partner.html','partner','settlement'],
-                                   ['enterprise.html','buyer','approval'],
-                                   ['consumer.html','consumer','subscription']]){
+  for (const [file, ctx, term] of [['docs/prototype/operator.html','operator','settlement'],
+                                   ['docs/prototype/partner.html','partner','settlement'],
+                                   ['docs/prototype/enterprise.html','buyer','approval'],
+                                   ['docs/prototype/consumer.html','consumer','subscription']]){
     const { w, G } = await load(file);
     w.App = G('App'); w.App.go('help'); await wait(240);
     const t = w.document.getElementById('main').textContent;
@@ -380,7 +380,7 @@ head('KNOWLEDGE BASE — scoped to the persona, and it drives the console');
 }
 head('KNOWLEDGE BASE — the reader is honest about scope and about ratings');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('help'); await wait(230);
 
   const id = G('kbAll()[0].id');
@@ -415,7 +415,7 @@ head('KNOWLEDGE BASE — the reader is honest about scope and about ratings');
 }
 head('KNOWLEDGE BASE — a walkthrough moves the console, and help follows you');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('help'); await wait(230);
 
   const tour = G('kbTours()[0]');

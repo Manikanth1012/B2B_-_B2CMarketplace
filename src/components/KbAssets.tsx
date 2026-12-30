@@ -2,6 +2,7 @@ import { FileText, FileSpreadsheet, BookOpen, Play, Download, Newspaper } from '
 import { assetsByKind, assetMeta } from '../lib/kb'
 import type { KbAsset, KbAssetKind } from '../lib/kb'
 import { assetUrl } from '../lib/kbRepo'
+import { safeExternalUrl, safeStorageUrl } from '../lib/url'
 
 /* The files that go with an article — the manual, the datasheet, the brochure,
    the walkthrough, the spreadsheet template.
@@ -47,7 +48,10 @@ export function KbAssets({ assets }: { assets: KbAsset[] }) {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '10px' }}>
               {g.assets.map(a => {
                 const Icon = ICONS[a.kind] ?? FileText
-                const href = assetUrl(a)
+                /* An authored link may be any public https page (a vendor's
+                   manual); a hosted file must be in our own bucket. Anything
+                   else is shown disabled (spec 38 part 9). */
+                const href = a.url ? safeExternalUrl(a.url, 'public') : safeStorageUrl(assetUrl(a))
                 return (
                   <a
                     key={a.id}

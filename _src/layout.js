@@ -52,7 +52,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 let bad=0,tables=0,cells=0,views=0;
 function span(cs,a){let n=0;cs.forEach(c=>{n+=parseInt(c.getAttribute(a)||'1',10)||1;});return n;}
 (async()=>{
- for(const f of ['operator.html','partner.html','enterprise.html','consumer.html']){
+ for(const f of ['docs/prototype/operator.html','docs/prototype/partner.html','docs/prototype/enterprise.html','docs/prototype/consumer.html']){
   const vc=new VirtualConsole();const errs=[];vc.on('jsdomError',e=>errs.push(e.message));
   const w=new JSDOM(fs.readFileSync(f,'utf8'),{runScripts:'dangerously',virtualConsole:vc,pretendToBeVisual:true,url:'http://localhost/'}).window;
   await wait(430); const G=n=>w.eval(n);

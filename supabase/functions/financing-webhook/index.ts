@@ -6,8 +6,13 @@
 // event (personal fields dropped), and hands it to financing_ingest_event as
 // the service role. 401 on a bad signature; 200 for applied, duplicate and
 // stale.
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4'
-import { adapterFor, routeOf, secretNames, webhookStatus } from '../_shared/financing/adapter.ts'
+//
+// Spec 38 part 9: a manage_url not on the provider's own hosts is dropped
+// before ingest, and a failure answers a generic message with a request id
+// (the detail goes to the log).
+import { createClient } from 'npm:@supabase/supabase-js@2.110.9'
+import { adapterFor, routeOf, secretNames, webhookStatus, providerHosts } from '../_shared/financing/adapter.ts'
+import { newRequestId, serverError } from '../_shared/errors.ts'
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -21,7 +26,11 @@ Deno.serve(async (req: Request) => {
     auth: { persistSession: false },
   })
 
-  const { data: provider } = await db.from('financing_providers').select('adapter').eq('id', route.provider).maybeSingle()
+  /* allowed_hosts comes with section 10's migration; before it, the
+     configured pages' hosts. */
+  let pr = await db.from('financing_providers').select('adapter, manage_url, complaints_url, allowed_hosts').eq('id', route.provider).maybeSingle()
+  if (pr.error) pr = await db.from('financing_providers').select('adapter, manage_url, complaints_url').eq('id', route.provider).maybeSingle()
+  const provider = pr.data as { adapter: string } | null
   const adapter = provider ? adapterFor(String(provider.adapter)) : null
   if (!adapter) return json(404, { error: 'Unknown financier' })
 
@@ -33,12 +42,12 @@ Deno.serve(async (req: Request) => {
 
   let body: unknown
   try { body = JSON.parse(raw) } catch { return json(400, { error: 'Not JSON' }) }
-  const event = adapter.mapEvent(body)
+  const event = adapter.mapEvent(body, providerHosts(pr.data as Parameters<typeof providerHosts>[0]))
   if (!event) return json(400, { error: 'Not an event this adapter knows' })
 
   const { data: state, error } = await db.rpc('financing_ingest_event', {
     p_provider: route.provider, p_market: route.market, p_event: event,
   })
-  if (error) return json(500, { error: error.message })
+  if (error) return serverError('financing-webhook', newRequestId(), error)
   return json(webhookStatus(String(state)), { state })
 })

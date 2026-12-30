@@ -198,6 +198,7 @@ describe('the Edge Function', () => {
   const config = readFileSync(new URL('../../supabase/config.toml', import.meta.url), 'utf8')
   it('pins its imports to exact versions and runs as the service role', () => {
     const imports = [...index.matchAll(/from '([^']+)'/g)].map(m => m[1])
+    /* An exact inline pin, so no deploy path needs an import map (spec 38 part 9, I3). */
     expect(imports).toEqual(['npm:@supabase/supabase-js@2.110.9', '../_shared/payments/handler.ts'])
     expect(index).toContain("Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')")
     expect(index).toContain("db.rpc('ingest_payment_event', { p: event })")

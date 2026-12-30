@@ -43,7 +43,7 @@ const set = (w, id, v) => { const e = w.document.getElementById(id); if (e) { e.
 /* ------------------------------------------------------------ TASK SCOPE */
 head('TASKS — a task belongs to a partner, and follows that partner’s gates');
 {
-  const { w, G, errs } = await load('operator.html');
+  const { w, G, errs } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('onboardq'); await wait(340);
   ok('the queue renders', errs.length === 0, errs[0]);
 
@@ -96,7 +96,7 @@ head('TASKS — a task belongs to a partner, and follows that partner’s gates'
 
 head('TASKS — a cleared gate says cleared, not open');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('onboardq'); await wait(320);
   w.eval("openGate('PTR-1001','finance')"); await wait(300);
   const t = (w.document.getElementById('inspector').textContent || '').replace(/\s+/g, ' ');
@@ -116,7 +116,7 @@ head('TASKS — a cleared gate says cleared, not open');
 /* ------------------------------------------------- OPERATOR-LED CAPTURE */
 head('CAPTURE — the desk can record everything the seller would have typed');
 {
-  const { w, G, errs } = await load('operator.html');
+  const { w, G, errs } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('onboardq'); await wait(320);
   w.eval('operatorOnboardDialog()'); await wait(250);
   ok('the capture opens without error', errs.length === 0, errs[0]);
@@ -218,7 +218,7 @@ head('CAPTURE — the desk can record everything the seller would have typed');
 /* -------------------------------------------------------------- MASKING */
 head('MASKING — the record holds the number, the screens hold a mask');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('onboardq'); await wait(320);
 
   ok('every partner has a settlement instruction on file',
@@ -267,7 +267,7 @@ head('MASKING — the record holds the number, the screens hold a mask');
 /* ------------------------------------------------------- THE SELLER SIDE */
 head('SELLER — a seller can see and correct what we hold about them');
 {
-  const { w, G, errs } = await load('partner.html');
+  const { w, G, errs } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('profile'); await wait(420);
   const txt = w.document.getElementById('main').textContent.replace(/\s+/g, ' ');
   ok('the profile renders', errs.length === 0, errs[0]);
@@ -324,7 +324,7 @@ head('SELLER — a seller can see and correct what we hold about them');
 /* ---------------------------------------------------------- THE BUYER SIDE */
 head('BUYER — a buyer pays us, so what they hold is a payment instruction');
 {
-  const { w, G, errs } = await load('enterprise.html');
+  const { w, G, errs } = await load('docs/prototype/enterprise.html');
   w.App = G('App'); w.App.go('profile'); await wait(460);
   const txt = w.document.getElementById('main').textContent.replace(/\s+/g, ' ');
   ok('the profile renders', errs.length === 0, errs[0]);
@@ -387,7 +387,7 @@ head('BUYER — a buyer pays us, so what they hold is a payment instruction');
 /* -------------------------------------------------- CONSUMER ALERT CHANNELS */
 head('ALERTS — a customer picks the subject and the channel, not a rule engine');
 {
-  const { w, G, errs } = await load('consumer.html');
+  const { w, G, errs } = await load('docs/prototype/consumer.html');
   w.App = G('App'); w.App.go('notifications'); await wait(460);
   const m = w.document.getElementById('main');
   ok('the screen renders', errs.length === 0, errs[0]);
@@ -441,7 +441,7 @@ head('ALERTS — a customer picks the subject and the channel, not a rule engine
 /* ------------------------------------------------------------- ARTWORK */
 head('ARTWORK — a catalogue tile shows the product, not a generic glyph');
 {
-  const { w, G, errs } = await load('consumer.html');
+  const { w, G, errs } = await load('docs/prototype/consumer.html');
   w.App = G('App'); w.App.go('browse'); await wait(420);
   const m = w.document.getElementById('main');
   ok('the storefront renders', errs.length === 0, errs[0]);
@@ -486,7 +486,7 @@ head('ARTWORK — a catalogue tile shows the product, not a generic glyph');
 /* ------------------------------------------------------------ THE BASKET */
 head('BASKET — saved items sit inside the drawer, whatever else is in it');
 {
-  const { w, G, errs } = await load('consumer.html');
+  const { w, G, errs } = await load('docs/prototype/consumer.html');
   await wait(120);
   /* The close tag for the totals block used to be emitted unconditionally, so
      an empty basket closed the drawer body early and the saved list rendered
@@ -514,7 +514,7 @@ head('BASKET — saved items sit inside the drawer, whatever else is in it');
 /* ---------------------------------------------------------- ACTION COLUMNS */
 head('COLUMNS — an action column holds its shape when the primary action does not');
 {
-  const { w, G, errs } = await load('operator.html');
+  const { w, G, errs } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('settlements'); await wait(420);
   const t = w.document.querySelectorAll('#main table')[0];
   const rows = Array.prototype.slice.call(t.querySelectorAll('tbody tr'));
@@ -572,7 +572,7 @@ head('COLUMNS — an action column holds its shape when the primary action does 
 
 head('COLUMNS — a list of checkboxes wraps instead of running off the page');
 {
-  const { w, G, errs } = await load('operator.html');
+  const { w, G, errs } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('billing'); await wait(460);
   ok('the billing configuration renders', errs.length === 0, errs[0]);
 
@@ -603,7 +603,7 @@ head('COLUMNS — a list of checkboxes wraps instead of running off the page');
 /* -------------------------------------------------------- BILL TEMPLATES */
 head('TEMPLATES — the sketch follows the sections, or the whole panel is decoration');
 {
-  const { w, G, errs } = await load('operator.html');
+  const { w, G, errs } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('billing'); await wait(460);
   ok('the billing configuration renders', errs.length === 0, errs[0]);
 
@@ -665,7 +665,7 @@ head('TEMPLATES — the sketch follows the sections, or the whole panel is decor
 /* ------------------------------------------------------------------ TAX */
 head('TAX — one document, not two overlapping statements of the same figure');
 {
-  const { w, G, errs } = await load('operator.html');
+  const { w, G, errs } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('tax'); await wait(440);
   ok('the tax screen renders', errs.length === 0, errs[0]);
   const pv = () => w.document.querySelector('#main .doc-preview')
@@ -713,7 +713,7 @@ head('TAX — one document, not two overlapping statements of the same figure');
 
 head('TAX — a certificate row opens its record, and a chase shows its words');
 {
-  const { w, G, errs } = await load('operator.html');
+  const { w, G, errs } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('tax'); await wait(460);
   ok('the tax screen renders', errs.length === 0, errs[0]);
 
@@ -783,7 +783,7 @@ head('TAX — a certificate row opens its record, and a chase shows its words');
 /* -------------------------------------------------------------- INVENTORY */
 head('INVENTORY — the warehouse panels sit on the page, not inside another one');
 {
-  const { w, G, errs } = await load('operator.html');
+  const { w, G, errs } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('inventory'); await wait(620);
   ok('the inventory screen renders', errs.length === 0, errs[0]);
 
@@ -806,7 +806,7 @@ head('INVENTORY — the warehouse panels sit on the page, not inside another one
 
 head('ROUTING — the rules are configuration, and the order is the logic');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('inventory'); await wait(600);
   const main = w.document.getElementById('main');
 

@@ -44,7 +44,7 @@ function confirmDialog(w){
 /* ------------------------------------------------------- THE MODEL ITSELF */
 head('PROGRAMME — a point is a liability, and the model says so');
 {
-  const { w, G, errs } = await load('operator.html');
+  const { w, G, errs } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('rewards'); await wait(320);
   ok('the rewards screen renders without error', errs.length === 0, errs[0]);
 
@@ -81,7 +81,7 @@ head('PROGRAMME — a point is a liability, and the model says so');
 /* ------------------------------------------------------------ THE LEDGER */
 head('LEDGER — the postings follow the points');
 {
-  const { G } = await load('operator.html');
+  const { G } = await load('docs/prototype/operator.html');
   const posts = G("GL_POSTINGS.filter(function(p){return /^reward\\./.test(p.charge)})");
   ok('reward movements reach the general ledger', posts.length > 0);
   ok('marketplace-funded issuance is expensed, not deferred',
@@ -102,7 +102,7 @@ head('LEDGER — the postings follow the points');
 /* ------------------------------------------------------- THE CUSTOMER SIDE */
 head('MEMBER — redeeming moves real balances, not a toast');
 {
-  const { w, G } = await load('consumer.html');
+  const { w, G } = await load('docs/prototype/consumer.html');
   w.App = G('App'); w.App.go('rewards'); await wait(320);
 
   const before = G("LMMAP['LM-4001'].balance");
@@ -151,7 +151,7 @@ head('MEMBER — redeeming moves real balances, not a toast');
 
 head('MEMBER — the tier is explained, not just displayed');
 {
-  const { w, G } = await load('consumer.html');
+  const { w, G } = await load('docs/prototype/consumer.html');
   w.App = G('App'); w.App.go('rewards'); await wait(320);
   const txt = w.document.getElementById('main').textContent.replace(/\s+/g,' ');
 
@@ -177,7 +177,7 @@ head('MEMBER — the tier is explained, not just displayed');
 /* --------------------------------------------------------- THE SELLER SIDE */
 head('SELLER — a seller sees their own cost and nobody else’s customers');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('rewards'); await wait(320);
   const txt = w.document.getElementById('main').textContent.replace(/\s+/g,' ');
 
@@ -221,7 +221,7 @@ head('SELLER — a seller sees their own cost and nobody else’s customers');
 /* ------------------------------------------------------- THE OPERATOR SIDE */
 head('OPERATOR — approving, pausing and adjusting all leave a trace');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('rewards'); await wait(320);
 
   /* A decline has to say why, or the seller cannot fix it. */
@@ -277,7 +277,7 @@ head('OPERATOR — approving, pausing and adjusting all leave a trace');
 
 head('OPERATOR — changing the value of a point is treated as a balance-sheet act');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('rewards'); await wait(300);
 
   w.eval('rewardPolicyDialog()'); await wait(220);
@@ -313,7 +313,7 @@ head('OPERATOR — changing the value of a point is treated as a balance-sheet a
 /* --------------------------------------------- THE REDEMPTION CATALOGUE */
 head('CATALOGUE — points are spent inside the marketplace, and the editor holds that');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('rewards'); await wait(340);
   const main = w.document.getElementById('main');
 
@@ -405,7 +405,7 @@ head('CATALOGUE — points are spent inside the marketplace, and the editor hold
 /* -------------------------------------------------------------- THE TIERS */
 head('TIERS — the ladder has to climb in both directions at once');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('rewards'); await wait(340);
   const main = w.document.getElementById('main');
 
@@ -495,7 +495,7 @@ head('TIERS — the ladder has to climb in both directions at once');
 /* ------------------------------------------------------ THE ENTERPRISE SIDE */
 head('ENTERPRISE — the organisation earns it, and finance decides who spends it');
 {
-  const { w, G } = await load('enterprise.html');
+  const { w, G } = await load('docs/prototype/enterprise.html');
   w.App = G('App'); w.App.go('rewards'); await wait(340);
   const txt = w.document.getElementById('main').textContent.replace(/\s+/g,' ');
 
@@ -523,13 +523,13 @@ head('ENTERPRISE — the organisation earns it, and finance decides who spends i
 /* ------------------------------------------------------------ THE BOUNDARY */
 head('BOUNDARY — each persona sees its own question, not everybody’s');
 {
-  const { w: cw } = await load('consumer.html');
+  const { w: cw } = await load('docs/prototype/consumer.html');
   cw.eval('App.go("rewards")'); await wait(300);
   const ct = cw.document.getElementById('main').textContent;
   ok('a customer is not shown the programme liability', !/breakage/i.test(ct));
   ok('nor other members’ accounts', !/Harbourpoint|Cadence Health/.test(ct));
 
-  const { w: pw } = await load('partner.html');
+  const { w: pw } = await load('docs/prototype/partner.html');
   pw.eval('App.go("rewards")'); await wait(300);
   const pt = pw.document.getElementById('main').textContent;
   ok('a seller is not shown the customer behind a movement',
@@ -537,7 +537,7 @@ head('BOUNDARY — each persona sees its own question, not everybody’s');
   ok('nor the programme-wide liability', !/breakage/i.test(pt));
   ok('but is shown what it costs them', /Cost of issuing/.test(pt));
 
-  const { w: ow } = await load('operator.html');
+  const { w: ow } = await load('docs/prototype/operator.html');
   ow.eval('App.go("rewards")'); await wait(320);
   const ot = ow.document.getElementById('main').textContent;
   ok('the operator sees the liability', /Gross liability/.test(ot));

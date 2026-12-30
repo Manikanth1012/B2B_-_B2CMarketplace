@@ -10,6 +10,7 @@ import {
 } from '../../lib/contracts'
 import type { Contract, Amendment } from '../../lib/contracts'
 import { useMarket } from '../../lib/MarketContext'
+import { safeStorageUrl } from '../../lib/url'
 
 /* The account's own agreement, from the buyer's seat.
  *
@@ -47,7 +48,9 @@ export function EnterpriseAgreement() {
   const download = async (path: string | null) => {
     const url = await signedCopyUrl(path)
     if (!url) { toast('There is no signed copy on file for that one.', 'error'); return }
-    window.open(url, '_blank', 'noopener')
+    const safe = safeStorageUrl(url)
+    if (!safe) { toast('That signed copy could not be opened.', 'error'); return }
+    window.open(safe, '_blank', 'noopener,noreferrer')
   }
 
   return (

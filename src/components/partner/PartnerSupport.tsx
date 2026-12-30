@@ -15,6 +15,7 @@ import {
   loadPartnerSupport, contactMarketplace, disputeSummary, TOPICS, OUTCOME_LABEL,
 } from '../../lib/disputeRepo'
 import type { SupportSnapshot, Dispute, PartnerMessage } from '../../lib/disputeRepo'
+import { safeStorageUrl } from '../../lib/url'
 
 /* Disputes hold the seller's money until they close, so who owns the next move
    and by when is the substance of the screen. The thread with the desk sits
@@ -182,7 +183,9 @@ function DisputeCard({ d, onRespond }: { d: Dispute; onRespond: () => void }) {
   const open = async (a: Attachment) => {
     const url = await openLink(a)
     if (!url) { toast('That file cannot be opened.', 'error'); return }
-    window.open(url, '_blank', 'noopener')
+    const safe = safeStorageUrl(url)
+    if (!safe) { toast('That file cannot be opened.', 'error'); return }
+    window.open(safe, '_blank', 'noopener,noreferrer')
   }
 
   const withdraw = async (a: Attachment) => {

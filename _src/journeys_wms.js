@@ -53,7 +53,7 @@ function confirmDialog(w, typeWord){
 (async () => {
 head('WAREHOUSES — a real place, with an address and somebody to call');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('inventory'); await wait(300);
   const t = w.document.getElementById('main').textContent;
 
@@ -94,7 +94,7 @@ head('WAREHOUSES — a real place, with an address and somebody to call');
 }
 head('WAREHOUSES — stock moves leave a trail, and a full one cannot be closed');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('inventory'); await wait(290);
 
   const sku = G("Object.keys(INVENTORY).filter(function(k){return !INVENTORY[k].reserved})[0]");
@@ -119,7 +119,7 @@ head('WAREHOUSES — stock moves leave a trail, and a full one cannot be closed'
 }
 head('SHIPMENTS — under which order, from whom, to whom');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('inventory'); await wait(290);
   const t = w.document.getElementById('main').textContent;
 
@@ -142,7 +142,7 @@ head('SHIPMENTS — under which order, from whom, to whom');
 }
 head('BILL FORMATTER — saving the settings creates a listed template');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('billing'); await wait(270);
   ok('the formatter offers to save a template',
      /Save as a template/.test(w.document.getElementById('main').textContent));

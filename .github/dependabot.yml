@@ -1,0 +1,12 @@
+# Spec 38 part 9 (SEC-21): weekly updates for npm and for the workflow actions.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

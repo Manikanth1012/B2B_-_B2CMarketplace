@@ -4,7 +4,7 @@ import type { Persona, Session } from '../types/view'
 import { signIn, requestPasswordReset, SignInError } from '../lib/authRepo'
 import { looksLikeEmail, RESET_SENT_MESSAGE } from '../lib/password'
 import { useMarket } from '../lib/MarketContext'
-import { shoppersFor, shopperForMarket } from '../lib/demoShoppers'
+import { demoModule } from '../demo/registry'
 import { Btn } from './ui/Btn'
 import { TextInput } from './operator/shared'
 
@@ -68,18 +68,10 @@ const NEW_ACCOUNT: Record<Persona, { lead: string; cta: string }> = {
   enterprise: { lead: 'No account for your company yet?', cta: 'Ask for one' },
 }
 
-const DEMO_CREDENTIALS: Record<Persona, { email: string; password: string }> = {
-  consumer: { email: 'priya.raman@example.com', password: 'demo1234' },
-  operator: { email: 'anika.sharma@aventa.com', password: 'operator123' },
-  partner: { email: 'rajesh.kumar@nimbussensors.com', password: 'partner123' },
-  enterprise: { email: 'vikram.shah@smartbuild.in', password: 'enterprise123' },
-}
-
-const PERSONA_META: Record<Persona, { label: string; sub: string; user: string; icon: React.ReactNode; accentBg: string; accentFg: string; accentColor: string }> = {
+const PERSONA_META: Record<Persona, { label: string; sub: string; icon: React.ReactNode; accentBg: string; accentFg: string; accentColor: string }> = {
   consumer: {
     label: 'Consumer',
     sub: 'Browse add-ons, devices & services',
-    user: 'Priya Raman · Gold member',
     icon: <ShoppingBag size={24} />,
     accentBg: 'var(--indigo-tint-on-dark)',
     accentFg: 'var(--accent-on-dark)',
@@ -88,7 +80,6 @@ const PERSONA_META: Record<Persona, { label: string; sub: string; user: string; 
   operator: {
     label: 'Operator Admin',
     sub: 'Manage marketplace operations',
-    user: 'Anika Sharma · Aventa Communications',
     icon: <Settings size={24} />,
     accentBg: 'rgba(245,166,35,0.15)',
     accentFg: 'var(--brand-gold)',
@@ -97,7 +88,6 @@ const PERSONA_META: Record<Persona, { label: string; sub: string; user: string; 
   partner: {
     label: 'Partner / Seller',
     sub: 'Onboard products, manage orders & settlement',
-    user: 'Rajesh Kumar · Nimbus Sensors',
     icon: <Store size={24} />,
     accentBg: 'rgba(94,75,155,0.2)',
     accentFg: 'var(--accent-on-dark-2)',
@@ -106,7 +96,6 @@ const PERSONA_META: Record<Persona, { label: string; sub: string; user: string; 
   enterprise: {
     label: 'Enterprise Buyer',
     sub: 'Procure IoT, security & devices with approvals',
-    user: 'Vikram Shah · SmartBuild Ltd',
     icon: <Building2 size={24} />,
     accentBg: 'rgba(0,107,107,0.25)',
     accentFg: 'var(--info-border)',
@@ -115,15 +104,19 @@ const PERSONA_META: Record<Persona, { label: string; sub: string; user: string; 
 }
 
 export function LoginScreen(
-  { onLogin, prefill, notice, demo = false, onBack, onNewAccount, onSso }: LoginScreenProps,
+  { onLogin, prefill, notice, demo: demoAsked = false, onBack, onNewAccount, onSso }: LoginScreenProps,
 ) {
+  /* The demo kit, or null. It exists only in a build with VITE_DEMO_LOGINS=true
+     (spec 38 part 9, SEC-12); without it, "Demo sign-in" is the real form. */
+  const kit = demoAsked ? demoModule() : null
+  const demo = kit !== null
   /* In real mode there is nothing to select — the form is the screen. `selected`
      still carries the audience, so the heading and its icon are the right ones. */
   const [selected, setSelected] = useState<Persona | null>(demo ? prefill ?? null : prefill ?? 'consumer')
   /* Empty in real mode. Filling a stranger's password into a live sign-in box is
      the whole thing this separation exists to stop. */
-  const [email, setEmail] = useState(demo && prefill ? DEMO_CREDENTIALS[prefill].email : '')
-  const [password, setPassword] = useState(demo && prefill ? DEMO_CREDENTIALS[prefill].password : '')
+  const [email, setEmail] = useState(kit && prefill ? kit.DEMO_CREDENTIALS[prefill].email : '')
+  const [password, setPassword] = useState(kit && prefill ? kit.DEMO_CREDENTIALS[prefill].password : '')
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -143,8 +136,8 @@ export function LoginScreen(
   const { market } = useMarket()
   /* Three of the four personas are registered somewhere. The operator runs all
      three markets and is registered in none, so their card has no picker. */
-  const cardShoppers = shoppersFor(selected ?? '')
-  const suggested = shopperForMarket(market?.code, cardShoppers)
+  const cardShoppers = kit ? kit.shoppersFor(selected ?? '') : []
+  const suggested = kit ? kit.shopperForMarket(market?.code, cardShoppers) : 0
   const activeShopper = shopper ?? suggested
 
   /* Keep the boxes in step with whichever account is active — the market
@@ -160,15 +153,16 @@ export function LoginScreen(
   }, [demo, selected, activeShopper, cardShoppers])
 
   const pickPersona = (p: Persona) => {
+    if (!kit) return
     setSelected(p)
     /* Back to following the picker rather than to the Indian account, so coming
        back from another card in a Kenyan demo does not quietly reset the
        country. */
     setShopper(null)
-    const list = shoppersFor(p)
-    const pick = list[shopperForMarket(market?.code, list)]
-    setEmail(pick?.email ?? DEMO_CREDENTIALS[p].email)
-    setPassword(pick?.password ?? DEMO_CREDENTIALS[p].password)
+    const list = kit.shoppersFor(p)
+    const pick = list[kit.shopperForMarket(market?.code, list)]
+    setEmail(pick?.email ?? kit.DEMO_CREDENTIALS[p].email)
+    setPassword(pick?.password ?? kit.DEMO_CREDENTIALS[p].password)
     setError('')
   }
 
@@ -187,8 +181,6 @@ export function LoginScreen(
       setLoading(false)
     }
   }
-
-  const personaCards: Persona[] = ['consumer', 'operator', 'partner', 'enterprise']
 
   /* Whose wording the form wears. In demo mode a card has been picked by now; in
      real mode it is whichever page they came from, and the shopper's is the
@@ -215,42 +207,8 @@ export function LoginScreen(
             {notice}
           </div>
         )}
-        {demo && !selected ? (
-          <>
-            <div className="lg__welcome">
-              <h1 className="lg__welcome-title">
-                Welcome back
-              </h1>
-              <p className="lg__welcome-sub">
-                Choose how you'd like to sign in
-              </p>
-            </div>
-
-            <div className="lg__cards">
-              {personaCards.map((p) => {
-                const meta = PERSONA_META[p]
-                return (
-                  <button
-                    key={p}
-                    onClick={() => pickPersona(p)}
-                    className="lg__card"
-                  >
-                    {/* The persona's own accent is data, so it stays a value. */}
-                    <div className="lg__card-icon" style={{ background: meta.accentBg, color: meta.accentFg }}>
-                      {meta.icon}
-                    </div>
-                    <div className="lg__card-text">
-                      <div className="lg__card-label">{meta.label}</div>
-                      <div className="lg__card-sub">
-                        {meta.sub}
-                      </div>
-                    </div>
-                    <span className="lg__card-go"><ArrowRight size={20} aria-hidden="true" /></span>
-                  </button>
-                )
-              })}
-            </div>
-          </>
+        {kit && !selected ? (
+          <kit.PersonaCards meta={PERSONA_META} onPick={pickPersona} />
         ) : (
           <>
             <div className="lg__panel">
@@ -282,7 +240,7 @@ export function LoginScreen(
                     {!demo ? REAL_SUB[audience]
                       : cardShoppers[activeShopper]
                         ? `${cardShoppers[activeShopper].who} · ${cardShoppers[activeShopper].where}`
-                        : PERSONA_META[audience].user}
+                        : kit?.DEMO_PERSONA_USERS[audience]}
                   </p>
                 </div>
               </div>

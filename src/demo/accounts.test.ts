@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest'
 import {
   shopperForMarket, shoppersFor,
   CONSUMER_SHOPPERS, PARTNER_SHOPPERS, ENTERPRISE_SHOPPERS, SHOPPERS_BY_PERSONA,
-} from './demoShoppers'
+} from './accounts'
 
 describe('the account a market implies', () => {
   it('opens the card on the account registered in that market', () => {

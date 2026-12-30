@@ -9,7 +9,14 @@
  * The in-database sandbox (`financing_sandbox_run`) answers sandbox calls
  * without any of this; the `sandbox` adapter here is the HTTP shape of the
  * same financier, for testing a deployed dispatcher against a stub.
+ *
+ * URLs (spec 38 part 9, section 10): an endpoint is called, and a
+ * `redirect_url` or `manage_url` kept, only when it is https on the
+ * provider's own hosts (`safeExternalUrl`). The dispatcher reads the secret
+ * only after the endpoint has passed.
  */
+import { safeExternalUrl, hostOf } from '../url.ts'
+import { safeEqual as constantTimeEqual } from '../crypto.ts'
 
 export type CallKind =
   | 'create_application' | 'accept_offer' | 'cancel' | 'notify_fulfilled' | 'refund'
@@ -23,6 +30,8 @@ export interface Call {
   apiSecret: string
   idempotencyKey: string
   payload: Record<string, unknown>
+  /** The provider's hosts (`providerHosts`). An endpoint or link elsewhere is refused. */
+  allowedHosts?: readonly string[]
 }
 
 /** What the adapter makes of the financier's answer. Only references and links are kept. */
@@ -62,7 +71,8 @@ export interface FinancingAdapter {
   send(call: Call, fetcher?: typeof fetch): Promise<Answer>
   /** Calls in. */
   verifyWebhook(headers: Headers, rawBody: string, secret: string): Promise<boolean>
-  mapEvent(body: unknown): MappedEvent | null
+  /** `allowedHosts`: the provider's hosts; a `manage_url` elsewhere is dropped. */
+  mapEvent(body: unknown, allowedHosts?: readonly string[]): MappedEvent | null
 }
 
 /* ------------------------------------------------------------- signing -- */
@@ -75,12 +85,34 @@ export async function hmacSha256(secret: string, message: string): Promise<strin
   return hex(await crypto.subtle.sign('HMAC', key, enc.encode(message)))
 }
 
-/** Constant-time comparison of two hex strings. */
+/** Constant-time comparison (spec 38 part 9, SEC-25): no early exit, even
+    when the lengths differ, so the time says nothing about the secret. */
 export function safeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false
-  let d = 0
-  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i)
-  return d === 0
+  return constantTimeEqual(a, b)
+}
+
+/* ---------------------------------------------------- the provider's hosts -- */
+
+/**
+ * The hosts a financier's endpoint and links may be on: its `allowed_hosts`
+ * when the column exists and is filled, else the hosts of its configured pages
+ * (`manage_url`, `complaints_url`) with a leading `www.` dropped. The same
+ * rule as `financierHosts` in src/lib/financing.ts.
+ */
+export function providerHosts(p: {
+  allowed_hosts?: readonly string[] | null; manage_url?: string | null; complaints_url?: string | null
+} | null | undefined): string[] {
+  if (!p) return []
+  if (p.allowed_hosts && p.allowed_hosts.length) return [...p.allowed_hosts]
+  const hosts = [hostOf(p.manage_url), hostOf(p.complaints_url)]
+    .filter((h): h is string => !!h)
+    .map(h => h.replace(/^www\./, ''))
+  return [...new Set(hosts)]
+}
+
+/** The endpoint, if it may be called: https on one of the provider's hosts. */
+export function allowedEndpoint(endpoint: string | null | undefined, hosts: readonly string[]): string | null {
+  return safeExternalUrl(endpoint, hosts)
 }
 
 /** Signature header: `t=<unix seconds>,v1=<hex hmac of "t.body">`. Older than five minutes is refused. */
@@ -115,6 +147,10 @@ export const sandboxAdapter: FinancingAdapter = {
   id: 'sandbox',
 
   async send(call, fetcher = fetch) {
+    const hosts = call.allowedHosts ?? []
+    if (!allowedEndpoint(call.endpoint, hosts)) {
+      return { ok: false, httpStatus: 0, error: "Endpoint refused: not https on the provider's allowed hosts" }
+    }
     const url = call.endpoint.replace(/\/$/, '') + PATHS[call.kind]
     try {
       const res = await fetcher(url, {
@@ -135,7 +171,8 @@ export const sandboxAdapter: FinancingAdapter = {
         ok: true, httpStatus: res.status,
         response: {
           ...(typeof body.reference === 'string' ? { provider_ref: body.reference } : {}),
-          ...(typeof body.redirect_url === 'string' ? { redirect_url: body.redirect_url } : {}),
+          ...(typeof body.redirect_url === 'string' && safeExternalUrl(body.redirect_url, hosts)
+            ? { redirect_url: safeExternalUrl(body.redirect_url, hosts)! } : {}),
         },
       }
     } catch (e) {
@@ -149,7 +186,7 @@ export const sandboxAdapter: FinancingAdapter = {
 
   /* The sandbox's events are already in our shape; anything else is dropped,
      the buyer's own details first among them. */
-  mapEvent(body) {
+  mapEvent(body, allowedHosts) {
     if (!body || typeof body !== 'object') return null
     const b = body as Record<string, unknown>
     const id = b.event_id ?? b.id
@@ -159,6 +196,12 @@ export const sandboxAdapter: FinancingAdapter = {
     for (const [k, v] of Object.entries(b)) if (KEEP.has(k) && !(k in out)) out[k] = v
     if (typeof out.provider_status === 'string') out.provider_status = out.provider_status.trim().toUpperCase()
     if (out.decision_category !== undefined && !CATEGORIES.has(String(out.decision_category))) out.decision_category = 'other'
+    /* A link is kept only on the provider's own hosts; with none known, none is kept. */
+    if (out.manage_url !== undefined) {
+      const safe = typeof out.manage_url === 'string' ? safeExternalUrl(out.manage_url, allowedHosts ?? []) : null
+      if (safe) out.manage_url = safe
+      else delete out.manage_url
+    }
     return out as unknown as MappedEvent
   },
 }

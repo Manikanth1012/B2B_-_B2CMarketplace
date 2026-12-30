@@ -3,6 +3,7 @@ import { Paperclip, FileText, Image as ImageIcon, ExternalLink, ShieldAlert, Shi
 import { openLink } from '../lib/attachmentRepo'
 import { scanNote, canOpen, sizeOf } from '../lib/attachments'
 import type { Attachment } from '../lib/attachments'
+import { safeStorageUrl } from '../lib/url'
 
 /* What a customer sent with their complaint, shown to whoever is allowed to see
    it — the person who raised the ticket, and the desk working it.
@@ -30,7 +31,9 @@ export function AttachmentList({ attachments, onWithdraw, compact }: {
     const url = await openLink(a)
     setOpening(null)
     if (!url) { setFailed(a.id); return }
-    window.open(url, '_blank', 'noopener,noreferrer')
+    const safe = safeStorageUrl(url)
+    if (!safe) { setFailed(a.id); return }
+    window.open(safe, '_blank', 'noopener,noreferrer')
   }
 
   return (

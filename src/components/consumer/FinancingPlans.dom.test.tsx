@@ -22,7 +22,7 @@ const book = (plans: FinancingPlan[]): PlanBook => ({
     { plan_id: 'FP-1', seq: 1, due_on: '2027-01-01', amount: 4518.58, state: 'paid', paid_on: '2027-01-01' },
     { plan_id: 'FP-1', seq: 2, due_on: '2027-02-01', amount: 4518.58, state: 'missed', paid_on: null },
   ],
-  providers: [{ id: 'sandbox', name: 'Aventa Sandbox Financier', kind: 'sandbox', complaints_url: null, help_phone: null, manage_url: null }],
+  providers: [{ id: 'sandbox', name: 'Aventa Sandbox Financier', kind: 'sandbox', complaints_url: null, help_phone: null, manage_url: 'https://fin/home' }],
 })
 
 afterEach(() => { cleanup(); vi.clearAllMocks() })

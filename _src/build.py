@@ -47,16 +47,16 @@ TPL = u"""<!doctype html>
 # (views file, output path, data file, shared file, title, description)
 TARGETS = [
     # ---- Marketplace (current deliverable) ----
-    ('views_consumer.js',  'consumer.html',   'mp_data.js', 'mp_shared.js',
+    ('views_consumer.js',  'docs/prototype/consumer.html',   'mp_data.js', 'mp_shared.js',
      'Consumer storefront - Marketplace',
      'Telecom marketplace prototype: consumer B2C storefront across consumer, device and digital content marketplaces.'),
-    ('views_partner.js',   'partner.html',    'mp_data.js', 'mp_shared.js',
+    ('views_partner.js',   'docs/prototype/partner.html',    'mp_data.js', 'mp_shared.js',
      'Partner console - Marketplace',
      'Telecom marketplace prototype: B2B2X partner onboarding, product onboarding, orders and settlement.'),
-    ('views_mpoperator.js','operator.html',   'mp_data.js', 'mp_shared.js',
+    ('views_mpoperator.js','docs/prototype/operator.html',   'mp_data.js', 'mp_shared.js',
      'Marketplace operator - Marketplace',
      'Telecom marketplace prototype: operator governance, commission plans, settlement runs and disputes.'),
-    ('views_enterprise.js','enterprise.html', 'mp_data.js', 'mp_shared.js',
+    ('views_enterprise.js','docs/prototype/enterprise.html', 'mp_data.js', 'mp_shared.js',
      'Enterprise buyer - Marketplace',
      'Telecom marketplace prototype: enterprise procurement of IoT, security and device products with approvals.'),
 

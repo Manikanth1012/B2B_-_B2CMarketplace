@@ -32,6 +32,13 @@ cp .env.example .env      # then fill in the two values
 npm run dev               # http://localhost:5173
 ```
 
+**For the demo, turn the demo logins on** (spec 38 part 9): set
+`VITE_DEMO_LOGINS=true` in `.env` **and** in the hosting (or Bolt) environment,
+then restart the dev server or rebuild and redeploy. It is read at build time, so
+a page refresh does nothing. Without it, "Sign in" is the real form with empty
+boxes and the Aventa ID page has no stand-in subscribers. The seeded demo
+accounts still cannot change their passwords, with or without the flag.
+
 Node 18 or newer.
 
 ### Windows PowerShell
@@ -66,12 +73,21 @@ the Supabase dashboard. Both are read at build time, so **restart the dev server
 after editing; a page refresh will not pick them up. A blank page with *"Missing
 Supabase environment variables"* in the console means this file.
 
+**Demo logins.** The persona cards on "Sign in", with the demo passwords filled
+in, and the stand-in Aventa ID subscribers exist only when `VITE_DEMO_LOGINS=true`
+(`.env.example` ships it as `false`; spec 38 part 9, SEC-12). Without it, "Sign in" is the
+real form with empty boxes. The demo accounts are in `src/demo/accounts.ts` and
+are seeded by `ALLOW_DEMO_SEED=true node scripts/seed-auth-users.mjs`, which
+refuses to run without that variable. Never set either for a production project.
+
 ### Scripts
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | Dev server on :5173 |
+| `npm run dev` | Dev server on localhost:5173 only; `npm run dev -- --host` to open it to the network |
 | `npm run build` | Type-check and build to `dist/` (untracked — build where you serve) |
+| `npm run build:prod` | The production build: `VITE_DEMO_LOGINS` forced off, then `check:demo` fails if `dist/` holds a demo account, password or `DEMO_CREDENTIALS` |
+| `npm run check:demo` | The check alone, on an existing `dist/` |
 | `npm run assets` | Resize source artwork in `images/` to WebP in `public/assets/mp/` and regenerate `src/lib/assets.ts` |
 | `npm test` | Unit tests — no network |
 | `npm run test:integration` | Integration tests **against the live project** |
@@ -216,7 +232,90 @@ npm ci && npm run build     # with the VITE_* variables set
 
 They are needed at build time rather than run time: Vite inlines
 `import.meta.env.VITE_*` into the bundle, so a build made without them produces
-an app that throws on boot.
+an app that throws on boot. For production use `npm run build:prod`, which
+leaves the demo logins out and checks that it did.
+
+### Hosting and security headers
+
+The headers are built from `src/lib/securityHeaders.ts` (spec 38 part 9, SEC-18),
+so nothing has to be filled in by hand and no placeholder is ever deployed:
+
+- **Netlify, Cloudflare Pages (and Bolt's hosting):** the build writes
+  `dist/_headers`, with the Supabase origin taken from `VITE_SUPABASE_URL` (its
+  `https:` origin for REST and storage images, and `wss:` for realtime). Set
+  `CSP_REPORT_URL` (https) at build time to add CSP reporting, and
+  `HSTS_PRELOAD=true` only for a production apex you submit to the preload list.
+- **Vercel:** `vercel.json` is static, so its CSP is sent as
+  `Content-Security-Policy-Report-Only`, for any `*.supabase.co` project. The
+  other headers are enforced. To enforce the CSP on Vercel, rename the key to
+  `Content-Security-Policy` and replace `https://*.supabase.co` and
+  `wss://*.supabase.co` with the project's own host (and keep
+  `securityHeaders.test.ts` in step).
+
+`npm run build:prod` fails if `dist/_headers` or `vercel.json` contains a `<`.
+
+The CSP is `default-src 'self'`, scripts from self only (no PSP is chosen; when
+one is, its origin goes into `script-src`, `frame-src`, `form-action` and the
+`payment` permission in `securityHeaders.ts`), images from self, `data:` and the
+project, connections to the project's REST, storage and realtime, frames from
+YouTube and Vimeo, `frame-ancestors 'none'`, `object-src 'none'`. The other
+headers are HSTS (two years, subdomains), `nosniff`,
+`strict-origin-when-cross-origin`, a permissions policy (camera, microphone and
+geolocation off; payment for self), `Cross-Origin-Opener-Policy: same-origin`
+and `X-Frame-Options: DENY`. Three interim allowances, each to remove when its
+cause goes: `fonts.googleapis.com` and `fonts.gstatic.com` (Poppins still comes
+from Google Fonts; self-hosting is deferred) and `images.pexels.com` (the demo
+catalogue's product photos). Images an operator links from any other host
+(banners, adverts, KB) are blocked; put them in storage.
+
+Consequences to know: the browser can no longer reach other hosts, so the
+"Test" button on a webhook endpoint says that testing from the browser is
+blocked and records nothing (a server-side test is on the backlog); and any new
+third-party script, style or frame needs `securityHeaders.ts` and `vercel.json`
+changed. Every script on the payment pages is listed in
+`docs/security/payment-page-scripts.md` (PCI DSS 6.4.3), which is updated
+whenever the bundle's entry chunks change.
+
+The prototype pages (`consumer.html`, `operator.html`, `partner.html`,
+`enterprise.html`) now live in `docs/prototype/` (SEC-35), out of what the dev
+server serves.
+
+### Edge Functions: imports and the lockfile
+
+Every package an Edge Function imports is an exact inline pin:
+`npm:@supabase/supabase-js@2.110.9` (the app's version) and `npm:postgres@3.4.4`
+(spec 38 part 9, SEC-20). No function relies on an import map, so every deploy
+path works as written, including the commands above:
+`supabase functions deploy <name>` (plus `--no-verify-jwt` for the functions
+`config.toml` marks `verify_jwt = false`, and `--project-ref <ref>`).
+`supabase/functions/deno.json` repeats the pins for local tooling only.
+`supabase/config.toml` declares each function with an explicit `verify_jwt`. A
+test fails if a function imports a bare name, a URL or an unpinned version, or is
+not declared.
+
+**Redeploy and smoke-test the financing and notify functions.** Their
+supabase-js moved from `esm.sh/@supabase/supabase-js@2.45.4` to
+`npm:@supabase/supabase-js@2.110.9` (payment-webhook already used it). tmf-api
+and tmf-hub-dispatch are unchanged: they import only `npm:postgres@3.4.4`, as
+deployed.
+
+The lockfile is not committed yet (deno was not available where this was built).
+To make it, on a machine with Deno 2:
+
+```
+cd supabase/functions
+deno cache --lock=deno.lock */index.ts
+git add deno.lock
+```
+
+Before each deploy, `deno cache --lock=deno.lock --frozen */index.ts` (in
+`supabase/functions`) must pass, so a changed dependency fails the check
+instead of deploying.
+
+Errors: a function that fails on our side answers
+`{ "error": "Something went wrong on our side. Quote the request id if you report it.", "request_id": "…" }`,
+and the detail is in the function's logs under that id; database error text no
+longer reaches the caller (SEC-25).
 
 ---
 
@@ -269,7 +368,7 @@ Spec 38 part 2 (`20261229200000`) makes the server the only place a payment is d
    supabase functions deploy payment-webhook --no-verify-jwt --project-ref <ref>
    ```
 
-4. When the product owner chooses a PSP: its adapter goes in `supabase/functions/_shared/payments/`, a `payment_providers` row gives its label, `hosted_origin` and `allowed_hosts` (https only), its secret goes in Vault as `payment_webhook_<psp>`, its dashboard's webhook URL is `https://<ref>.supabase.co/functions/v1/payment-webhook/<psp>`, and its origin goes in the CSP (part 9). `verified_at` is set once it has been checked end to end.
+4. When the product owner chooses a PSP: its adapter goes in `supabase/functions/_shared/payments/`, a `payment_providers` row gives its label, `hosted_origin` and `allowed_hosts` (https only), its secret goes in Vault as `payment_webhook_<psp>`, its dashboard's webhook URL is `https://<ref>.supabase.co/functions/v1/payment-webhook/<psp>`, and its origin goes in the CSP (`src/lib/securityHeaders.ts`, part 9). `verified_at` is set once it has been checked end to end.
 5. Live mode is switched on from Operator › Payments (billing at full), and the server refuses it with the reason while any sandbox payment exists or no provider is verified. It never goes back. The demo project therefore never goes live, on purpose: production is a new project, created without the demo's payment history.
 
 Answers are generic (`Not accepted`, `Not processed`) with a `request_id`; the detail is in the function's log under the same id. A repeated event answers `duplicate`, an event older than the attempt's last decision `stale`, and an amount or currency that differs from the attempt's fails it ("amount mismatch", refund due on an order) and alerts the operators.
@@ -282,6 +381,7 @@ Apply `20261229300000` in the SQL editor after `20261229200000`, then deploy the
 
 Each item is merged to `main`; the spec or backlog entry says why and what was decided. Migrations are applied by hand (see above).
 
+- **Security hardening, part 9 (partial): client, deployment and supply chain (spec 38, SEC-12, 18, 19, 20, 21, 25, 29, 31, 32, 34, 35)** (no migration; redeploy the Edge Functions, see "Edge Functions: imports and the lockfile"). The demo logins (accounts, passwords, persona cards, Aventa ID stand-ins) move to `src/demo/` behind `VITE_DEMO_LOGINS=true` and a dynamic import, so a production build has none: `npm run build:prod` checks, and CI runs it; the seed script needs `ALLOW_DEMO_SEED=true`. **On merge: set `VITE_DEMO_LOGINS=true` in `.env` and the hosting environment, then rebuild**, or the demo shows the real sign-in form; the demo accounts' password refusal works either way. Every dynamic link goes through `safeExternalUrl` (`src/lib/url.ts`: https, no credentials, no private or local host, an allowed host): a financier's links only on its own hosts, KB downloads, the clearance verification link only on a tax authority's domain, signed storage links, TMF spec downloads. CSV exports put `'` before a cell a spreadsheet would run as a formula. the build writes `dist/_headers` with the CSP and security headers from `VITE_SUPABASE_URL`, and `vercel.json` sends the CSP report-only (see "Hosting and security headers"); the payment pages' scripts are listed in `docs/security/payment-page-scripts.md`; the KB player iframe is sandboxed; the prototype pages move to `docs/prototype/`; the dev server binds to localhost. Edge Functions import exact inline `npm:` pins (financing and notify move from supabase-js 2.45.4 to 2.110.9: redeploy and smoke-test them), are all declared in `config.toml`, answer generic errors with a request id, and the financing adapter calls and keeps URLs only on the provider's hosts. CI: `contents: read`, a blocking production `npm audit`, gitleaks, a CycloneDX SBOM, Dependabot. The unused `react-router-dom` is removed (package.json and the lockfile), which takes the production audit to zero high. Deferred: self-hosted fonts, `deno.lock`, actions pinned by SHA, and the toolchain upgrades (vite, vitest, jsdom, sharp).
 - **Security hardening, part 3: wallets, refunds and invoices move through functions (spec 38, SEC-02, SEC-05, SEC-08)** (`20261229300000`, applied 2026-12-30; deploy the app built from this branch right after, because the old app writes wallets, refunds and invoices directly). No client role writes `wallets`, `wallet_ledger` or `wallet_closures` any more (the owner and operator write policies are dropped; SELECT stays). Money leaves a wallet through `spend_from_wallet` (the owner, or a company member whose role pays; the wallet locked `for update`; promo before cash; "Not enough in the wallet" when short; once per reference) and pays a basket through `pay_with_wallet` with the new `aventa_wallet` method, which spends and settles in one transaction (no sandbox or provider can succeed a wallet payment). Points redeemed for wallet credit are credited by `credit_wallet_from_redemption` from the loyalty row, once; a wallet return is scheduled and reopened by `request_wallet_return` and `cancel_wallet_return`, and marked paid by `mark_wallet_return_paid` (billing at full). Refunds are raised only by `request_refund(line, reason, detail, amount, evidence)`: the buyer's own line (a business's paid invoice line, never the order line too), in a state that can be refunded, at most what the line was paid less its refunds not declined (two requests at once are taken in turn), with the seller, amount and decider from the server; it approves itself only under the threshold counted over the line's claims, or for a duplicate the payments prove. `apply_refund_to_settlement` caps at what the line was paid less what other refunds applied, and `guard_refund` stops a seller changing who pays or undoing an auto-approval. A business member whose role approves finance or administers the account pays an invoice on the payment page (`start_payment('invoice', …)`, at the invoice's open amount, one payment at a time, not on credit or on account; others are told to ask them); the payment marks it paid, once, and a late or second payment is failed with a refund due. Billing marks a bank transfer paid with `mark_enterprise_invoice_paid`; a trigger refuses any other client route to `paid`. Queries go through `dispute_enterprise_invoice`. Orders › Refund at the provider now lists late-captured top-ups and invoice payments too, saying what each paid for (part 2 minor N1).
 - **Security hardening, part 2: payments are decided by the server (spec 38, SEC-01, SEC-06, SEC-13, SEC-30)** (`20261229200000`, applied 2026-12-30; the `payment-webhook` Edge Function is deployed by hand once a payment provider is chosen, see "Payments" above). The browser no longer decides a payment. `settle_payment_attempt` keeps its signature but answers 42501 "A payment's result comes from the provider, not the browser." to anything but `cancelled`; only `ingest_payment_event` (service role, from the signed webhook: deduplicated per provider event, a stale event refused, an amount or currency mismatch failed and the operators alerted) and, in sandbox mode, `payment_sandbox_simulate` (the attempt's owner, a sandbox attempt) settle a payment. Attempts are created only by `start_payment(purpose, ref, method, expected, topup)`: the amount comes from the server (a basket's orders, a wallet's limits), and a total more than half a cent from what the shopper saw is refused with "The price changed. Refresh the basket and check the new total." The client insert policy is gone. Basket orders are priced in the database: each line from the price book for the order's currency (bundle parts keep their selection's price), each order's subtotal, tax and total from its lines by the basket's own rule (`basketMoney`, pinned on both sides by the same figures), no promotion (checkout applies none). Checkout now writes its orders first and starts the payment at their total. New `payment_settings` (starts in sandbox; never back from live; never live while a sandbox payment exists or no provider is verified), `payment_providers` (the sandbox PSP only; no live PSP is chosen), `payment_events` (service role only, no personal or card data); every existing attempt is marked sandbox, and UPI IDs and M-Pesa numbers already stored are masked. The instrument label is built on the server ("card ending 1234", "UPI pri…@okhdfcbank", "M-Pesa •••• 1234"), and a PAN-shaped guard (`!~ '[0-9]{12,}'`) sits on attempts and saved cards. Saved cards are provider tokens with brand, last four and expiry: "Add a payment method" has no number field (sandbox: `payment_sandbox_tokenise`; live: the provider's own page), and primary and remove go through `set_primary_payment_method` and `remove_payment_method`. The payment page shows `SandboxCardForm` only in sandbox mode, under "Sandbox: this is not a real card form. Do not type a real card number.", sends nothing typed, and waits for the attempt's outcome from the server; in live mode it shows the provider's hosted-fields container (`src/lib/payments/cardEntry.ts`). Net banking asks for no customer ID or password. New Operator › Payments: the mode badge, the switch refused with its reason, and the providers. After applying, walk a demo checkout and a wallet top-up in sandbox, and check that a browser call of `settle_payment_attempt(…, 'succeeded')` answers 42501.
 - **Security hardening, part 1: signed out runs nothing it should not (spec 38, SEC-03)** (`20261229100000`, applied 2026-12-29): every SECURITY DEFINER function in `public` stops being executable by `anon` and through `PUBLIC`, except the ones on the new allow-list table `anon_callable` (each with its reason: the persona helpers and other functions that policies and anon-readable views call, the applicant, registration and Telco sign-in RPCs, and `sso_begin`/`sso_signin` until part 7). The migration writes the list out and completes it at apply time from the database's own policies, views and dependencies, so the signed-out storefront cannot lose a function it reads. Whatever `authenticated` and the service role could run before, they still can. Default privileges change too: a function created from now on is executable only by the roles its own migration grants, so **every new function's migration must `grant execute` explicitly** (definer or invoker, policy helpers included). New `has_capability(capability, level)` and `require_capability(...)` (none < read < scoped < full; 42501 "Your role does not allow this (needs integrations at full)"). The functions that had no caller check now check it: the order-manager pushes (`com_send`, `com_poll`, `push_to_com`, `com_state`: the scheduler or integrations at full; `com_context` and `com_payload`: integrations at read, with the customer's name, e-mail and MSISDN masked unless the role holds `pii.view_pi`), `set_channel_secret` and `test_channel` (integrations at full), numbers (`assign_number`: inventory at full, or anyone else a retail number for themselves with no account or their own; `release_number`: inventory at full, or the number's own user or account), stock (`receive_units`, `despatch_units`: inventory at full or the product's seller), `publish_due_listings` (the scheduler or listings at full publish everything; a seller only their own), and `expire_stale_payments` (the scheduler or billing at full expire everybody's; anyone else only their own). `claim_number`, `hold_number`, `open_dispute`, `raise_partner_charges`, `roll_renewals` and `sweep_test_shoppers` are internal only (the register integration test now sweeps with `SUPABASE_SERVICE_ROLE_KEY` from the test environment, and leaves its shoppers with a warning without it). Anon also loses its default grant on `order_part` and `account_credit_position`, which only signed-in screens read. Nothing changes for pg_cron, `run_nightly`, the Edge Functions or the four personas, but an operator role below the level a function now asks for is refused: Retry on the order-manager pushes needs integrations at full, and the catalogue's publish-on-load does nothing for a role without listings at full. After applying, check that the output ends "SPEC 38 PART 1 SELF-CHECK: passed", read the NOTICE that lists the functions kept for anon because a policy or view needs them, and open the storefront, registration and Apply to sell signed out. Then run `signedOut.integration` (anon is refused the closed functions and still runs the signed-out ones).

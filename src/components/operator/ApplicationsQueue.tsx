@@ -45,6 +45,7 @@ import type {
   Answers, DeskApplication, DocumentKind, FieldSpec, UploadedDocument,
 } from '../../lib/partnerApplication'
 import { openEvidence } from '../../lib/evidenceRepo'
+import { safeStorageUrl } from '../../lib/url'
 
 export function ApplicationsQueue({ onAccepted }: {
   /* The parent owns the partner directory and the journey panel below, so an
@@ -254,7 +255,9 @@ function Detail({ app, fields, answers, kinds, documents, onDecide }: {
   const openDocument = async (file: UploadedDocument) => {
     const res = await openEvidence({ persona: 'operator' }, { path: file.path, name: file.name, id: file.id })
     if (!res.url) { toast(res.error ?? 'That file could not be opened.', 'error'); return }
-    window.open(res.url, '_blank', 'noopener')
+    const safe = safeStorageUrl(res.url)
+    if (!safe) { toast('That file could not be opened.', 'error'); return }
+    window.open(safe, '_blank', 'noopener,noreferrer')
   }
 
   return (

@@ -13,11 +13,11 @@ import { Btn, toast } from '../operator/shared'
 import { StatusBadge } from '../ui/StatusBadge'
 import { Callout } from '../OnboardingJourney'
 import {
-  financingQuote, declineText, referralText, pollDelay, applicationStatus,
+  financingQuote, declineText, referralText, pollDelay, applicationStatus, financierLink,
 } from '../../lib/financing'
 import type { RateCardRow } from '../../lib/financing'
-import { apply, acceptOffer, loadApplication } from '../../lib/financingRepo'
-import type { FinancingApplication } from '../../lib/financingRepo'
+import { apply, acceptOffer, loadApplication, loadProvider } from '../../lib/financingRepo'
+import type { FinancingApplication, Provider } from '../../lib/financingRepo'
 import { settle } from '../../lib/gatewayRepo'
 import type { PaymentAttempt } from '../../lib/gateway'
 
@@ -41,6 +41,16 @@ export function FinancingGateway({ attempt, term, money, onSettled }: {
   const [app, setApp] = useState<FinancingApplication | null>(null)
   const started = useRef<number>(0)
   const quote = financingQuote(attempt.amount, term)
+  /* The provider's own row, so the browser derives its hosts from manage_url
+     and complaints_url as the Edge Functions do (spec 38 part 9, M2). Until it
+     loads, the rate card's complaints_url stands in. */
+  const [providerRow, setProviderRow] = useState<Provider | null>(null)
+  useEffect(() => {
+    let live = true
+    void loadProvider(term.provider_id).then(p => { if (live) setProviderRow(p) }).catch(() => {})
+    return () => { live = false }
+  }, [term.provider_id])
+  const redirect = financierLink(app?.redirect_url, providerRow ?? term)
 
   const refresh = useCallback(async (id: string) => {
     const a = await loadApplication(id)
@@ -158,8 +168,9 @@ export function FinancingGateway({ attempt, term, money, onSettled }: {
             </>
           )}
 
-          {app && !term.sandbox && app.redirect_url && ['submitted', 'pending'].includes(app.state) && (
-            <a className="c-btn c-btn--primary" href={app.redirect_url} target="_blank" rel="noreferrer">Open {provider}&rsquo;s application page</a>
+          {/* Only a link on the financier's own host (spec 38 part 9). */}
+          {app && !term.sandbox && redirect && ['submitted', 'pending'].includes(app.state) && (
+            <a className="c-btn c-btn--primary" href={redirect} target="_blank" rel="noopener noreferrer">Open {provider}&rsquo;s application page</a>
           )}
 
           {app?.state === 'approved' && offer && (

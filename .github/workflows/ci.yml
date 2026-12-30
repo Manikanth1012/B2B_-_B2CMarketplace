@@ -5,19 +5,32 @@ on:
   push:
     branches: [main]
 
+# Least privilege (spec 38 part 9, SEC-21): the jobs only read the code.
+permissions:
+  contents: read
+
+# TODO(spec 38 part 9): pin every action below by its full commit SHA, with the
+# tag in a trailing comment (e.g. `actions/checkout@<sha> # v4.2.2`). The SHAs
+# were not pinned when this was written because they could not be checked
+# offline; Dependabot (github-actions) keeps them current once pinned.
+
 jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
 
+      # Lifecycle scripts off (SEC-31); only the two packages with native
+      # binaries are rebuilt.
       - name: Install
-        run: npm ci
+        run: npm ci --ignore-scripts && npm rebuild esbuild sharp
 
       - name: Typecheck
         run: npx tsc --noEmit
@@ -36,3 +49,49 @@ jobs:
       # variables set.
       - name: Build
         run: npm run build
+
+      # The production build has no demo logins (SEC-12): build:prod forces
+      # VITE_DEMO_LOGINS off and fails if dist/ names a demo account,
+      # password or DEMO_CREDENTIALS.
+      - name: Production build has no demo logins
+        run: npm run build:prod
+
+  supply-chain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install
+        run: npm ci --ignore-scripts
+
+      # Blocking: no high or critical advisory in what ships to the browser.
+      - name: npm audit (production dependencies, blocking)
+        run: npm audit --omit=dev --audit-level=high
+
+      # Informational: the dev toolchain too. Never fails the build.
+      - name: npm audit (everything, non-blocking)
+        run: npm audit || true
+
+      # Secrets in the tree (SEC-34). .gitleaks.toml allow-lists the named
+      # test fixtures and the documented dummy values.
+      - name: gitleaks
+        run: >
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.21.2
+          dir /repo --config /repo/.gitleaks.toml --redact --no-banner
+
+      # A CycloneDX SBOM of the production dependencies, kept with the run.
+      - name: SBOM (CycloneDX)
+        run: npx --yes @cyclonedx/cyclonedx-npm@7.0.1 --omit dev --output-format JSON --output-file sbom.cdx.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.cdx.json
+          if-no-files-found: error

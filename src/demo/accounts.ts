@@ -15,6 +15,12 @@
  * Pure, and here rather than in `LoginScreen` for the reason the unit suite
  * insists on: the rule is worth testing and the component drags a Supabase
  * client in behind it.
+ *
+ * Demo only (spec 38 part 9, SEC-12). Everything in `src/demo/` is reached
+ * through `loadDemo()` in `./registry`, a dynamic import behind
+ * `VITE_DEMO_LOGINS === 'true'`, so a build without the flag contains none of
+ * these addresses or passwords. `npm run build:prod` checks that it does not.
+ * Never import this file from anything outside `src/demo/`.
  */
 export interface DemoShopper {
   email: string
@@ -29,6 +35,37 @@ export interface DemoShopper {
      decide which of them the sign-in card opens on. */
   market: string
 }
+
+/* The one account per persona the sign-in card opens on when the persona has
+   no country picker (the operator) or the picker finds nobody. */
+export const DEMO_CREDENTIALS: Record<'consumer' | 'operator' | 'partner' | 'enterprise', { email: string; password: string }> = {
+  consumer: { email: 'priya.raman@example.com', password: 'demo1234' },
+  operator: { email: 'anika.sharma@aventa.com', password: 'operator123' },
+  partner: { email: 'rajesh.kumar@nimbussensors.com', password: 'partner123' },
+  enterprise: { email: 'vikram.shah@smartbuild.in', password: 'enterprise123' },
+}
+
+/* Who each card signs in as, under its title. */
+export const DEMO_PERSONA_USERS: Record<'consumer' | 'operator' | 'partner' | 'enterprise', string> = {
+  consumer: 'Priya Raman · Gold member',
+  operator: 'Anika Sharma · Aventa Communications',
+  partner: 'Rajesh Kumar · Nimbus Sensors',
+  enterprise: 'Vikram Shah · SmartBuild Ltd',
+}
+
+/* The seeded demo accounts. They are *shared*: every visitor to the demo signs
+   in as the same Priya, so one person changing her password locks everybody
+   else out, the integration suite included. `isDemoAccount` refuses the change
+   for these. */
+export const DEMO_ACCOUNT_EMAILS: ReadonlySet<string> = new Set([
+  'priya.raman@example.com',
+  'wanjiru.kamau@example.com',
+  'anika.sharma@aventa.com',
+  'rajesh.kumar@nimbussensors.com',
+  'vikram.shah@smartbuild.in',
+  'amara.okonkwo@example.com',
+  'grace.wanjiru@harbourpoint.co.ke',
+])
 
 /* The first entry in each list is what `DEMO_CREDENTIALS` has always been, so a
    demo that never touches the market picker opens exactly as it did. */

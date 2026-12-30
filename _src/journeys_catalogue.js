@@ -56,7 +56,7 @@ function confirmDialog(w, typeWord){
 /* -------------------------------------------------- NOTIFICATION RULES */
 head('NOTIFICATIONS — the rule builder creates a real rule');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('notifications'); await wait(150);
 
   const before = G("NOTIF_RULES.operator.length");
@@ -112,7 +112,7 @@ head('NOTIFICATIONS — the rule builder creates a real rule');
 }
 head('NOTIFICATIONS — the message is editable per channel');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('notifications'); await wait(160);
   ok('there is a message content panel',
      /Message content/.test(w.document.getElementById('main').textContent));
@@ -162,8 +162,8 @@ head('NOTIFICATIONS — the message is editable per channel');
 }
 head('NOTIFICATIONS — message authoring belongs to whoever owns the wording');
 {
-  for (const [file, ctx] of [['operator.html','operator'],['partner.html','partner'],
-                             ['enterprise.html','buyer'],['consumer.html','consumer']]){
+  for (const [file, ctx] of [['docs/prototype/operator.html','operator'],['docs/prototype/partner.html','partner'],
+                             ['docs/prototype/enterprise.html','buyer'],['docs/prototype/consumer.html','consumer']]){
     const { w, G } = await load(file);
     w.App = G('App'); w.App.go('notifications'); await wait(150);
     const t = w.document.getElementById('main').textContent;
@@ -186,7 +186,7 @@ head('NOTIFICATIONS — message authoring belongs to whoever owns the wording');
 /* --------------------------------------------------- MARKETPLACE WORDING */
 head('WORDING — the label generalises past six');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App');
   const nav = Array.from(w.document.querySelectorAll('.nav-item')).map(b => b.textContent).join(' ');
   ok('the rail no longer hard-codes six', !/six/i.test(nav), nav.match(/[^ ]*six[^ ]*/i));
@@ -204,7 +204,7 @@ head('WORDING — the label generalises past six');
 /* -------------------------------------------------------- ONBOARDING GATES */
 head('ONBOARDING — every gate opens the inputs behind it');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('onboardq'); await wait(170);
 
   const steps = w.document.querySelectorAll('#main .pipe .step');
@@ -250,7 +250,7 @@ head('ONBOARDING — every gate opens the inputs behind it');
 /* ------------------------------------------------------------ LISTING POLICY */
 head('CATALOGUE — listing policy is a real screen');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('catalogue'); await wait(180);
   w.eval('listingPolicyDialog()'); await wait(150);
   const m = w.document.getElementById('modalHost');
@@ -267,7 +267,7 @@ head('CATALOGUE — listing policy is a real screen');
 /* --------------------------------------------------------- COMMERCIAL MODELS */
 head('PLANS — commercial models drive which parameters exist');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('plans'); await wait(190);
   ok('the models are on the screen', /Commercial models/.test(w.document.getElementById('main').textContent));
   ok('every existing plan is bound to a model', G('COMM_PLANS.every(function(p){return !!CMMAP[p.modelId]})'));
@@ -329,7 +329,7 @@ head('PLANS — commercial models drive which parameters exist');
 }
 head('PLANS — a new commercial model can be defined');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('plans'); await wait(190);
   const before = G('COMMERCIAL_MODELS.length');
   w.eval('newCommercialModelDialog()'); await wait(140);
@@ -356,7 +356,7 @@ head('PLANS — a new commercial model can be defined');
 /* --------------------------------------------------------- PARTNER BILLS */
 head('PARTNERS — bills can be read and downloaded');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('partners'); await wait(180);
   w.eval("window.__dl=[]; URL.createObjectURL=function(b){ window.__dl.push(b); return 'blob:t'; };" +
          "URL.revokeObjectURL=function(){};");
@@ -402,7 +402,7 @@ head('PARTNERS — bills can be read and downloaded');
 /* ----------------------------------------- FIRST-PARTY PRODUCTS AND BUNDLES */
 head('CATALOGUE — the operator can build its own products from its own catalogue');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('catalogue'); await wait(190);
   ok('there is a first-party section', /First-party listings/.test(w.document.getElementById('main').textContent));
 
@@ -480,7 +480,7 @@ head('CATALOGUE — the operator can build its own products from its own catalog
 /* --------------------------------------------------------- PERIOD SWITCH */
 head('PERIOD — the 90-day and 12-month tabs change the figures');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); await wait(150);
 
   ok('the period starts at 90 days', G('PERIOD') === '90d');
@@ -529,7 +529,7 @@ head('PERIOD — the 90-day and 12-month tabs change the figures');
 }
 head('PERIOD — the seller sees its own history, not the marketplace total');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); await wait(150);
   const my = G('MY_HIST()');
   ok('the seller has its own series', my.length === 12);
@@ -555,7 +555,7 @@ head('PERIOD — the seller sees its own history, not the marketplace total');
 /* -------------------------------------------------- PARTNER ONBOARDING */
 head('PARTNER — the onboarding guide is a real document');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('onboarding'); await wait(180);
   w.eval('onboardingGuide()'); await wait(150);
   const m = w.document.getElementById('modalHost');
@@ -575,7 +575,7 @@ head('PARTNER — the onboarding guide is a real document');
 }
 head('PARTNER — the application shows what was submitted, not just a summary');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('onboarding'); await wait(190);
 
   const steps = w.document.querySelectorAll('#main .pipe .step');
@@ -618,7 +618,7 @@ head('PARTNER — the application shows what was submitted, not just a summary')
 /* ------------------------------------------------------- PARTNER BILLS */
 head('PARTNER — statements can be read and downloaded');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App');
   w.eval("window.__dl=[]; URL.createObjectURL=function(b){window.__dl.push(b);return 'blob:t'};" +
          "URL.revokeObjectURL=function(){};");
@@ -662,7 +662,7 @@ head('PARTNER — statements can be read and downloaded');
 /* ------------------------------------------------ LISTING RULE CATALOGUE */
 head('RULES — the checks themselves are configurable, not just their level');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('rules'); await wait(260);
   const t = w.document.getElementById('main').textContent;
 
@@ -689,7 +689,7 @@ head('RULES — the checks themselves are configurable, not just their level');
 }
 head('RULES — authoring, cost and retirement');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('rules'); await wait(250);
 
   const n0 = G('POLICY_RULES.length');
@@ -742,7 +742,7 @@ head('RULES — authoring, cost and retirement');
 }
 head('CAP — the per-seller listing limit is enforced, not merely recorded');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); await wait(210);
 
   ok('every category carries a cap', G("Object.keys(VERTICAL_POLICY).every(function(v){return listingCap(v)>0})"));
@@ -772,7 +772,7 @@ head('CAP — the per-seller listing limit is enforced, not merely recorded');
 
 head('POLICY INSPECTOR — the rules are findable, and the lock holds here too');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('verticals'); await wait(230);
 
   ok('the rules are reachable without opening a category',

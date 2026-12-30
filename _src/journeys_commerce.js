@@ -56,7 +56,7 @@ function confirmDialog(w, typeWord){
 /* ------------------------------------------------------------ PRODUCT MEDIA */
 head('MEDIA — a listing carries several images, not one placeholder');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('newlisting'); await wait(170);
   w.eval('NL.step=1'); w.App.go('newlisting'); await wait(170);
 
@@ -110,7 +110,7 @@ head('MEDIA — a listing carries several images, not one placeholder');
 /* --------------------------------------------------------- INTEGRATIONS */
 head('INTEGRATIONS — the seller registers the APIs the marketplace calls');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('integrations'); await wait(200);
   const t = w.document.getElementById('main').textContent;
 
@@ -189,7 +189,7 @@ head('INTEGRATIONS — the seller registers the APIs the marketplace calls');
 /* ------------------------------------------------- COST AND SALE PRICE */
 head('PRICING — cost, list and sale, and what is actually left');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('newlisting'); await wait(170);
   w.eval('NL.step=2'); w.App.go('newlisting'); await wait(170);
   const t = w.document.getElementById('main').textContent;
@@ -224,7 +224,7 @@ head('PRICING — cost, list and sale, and what is actually left');
 /* ------------------------------------------ BUNDLE DISCOUNTS AT THE FLOOR */
 head('BUNDLES — the operator may discount per component, never below cost');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('catalogue'); await wait(200);
   w.eval('newListingDialog()'); await wait(150);
   w.eval("nbToggle('TP-MOB-100'); nbToggle('TP-VAS-SEC'); nbToggle('TP-VAS-CLD')"); await wait(120);
@@ -265,7 +265,7 @@ head('BUNDLES — the operator may discount per component, never below cost');
 /* ------------------------------------------------- DISCOUNT RULES ENGINE */
 head('PROMOTIONS — conditions that actually evaluate');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('promotions'); await wait(210);
   const t = w.document.getElementById('main').textContent;
   ok('the promotions screen exists', /Promotions/.test(t));
@@ -348,7 +348,7 @@ head('PROMOTIONS — conditions that actually evaluate');
 }
 head('PROMOTIONS — creating one, and the simulator');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('promotions'); await wait(200);
 
   const before = G('DISCOUNT_RULES.length');
@@ -410,7 +410,7 @@ head('PROMOTIONS — creating one, and the simulator');
 }
 head('PROMOTIONS — the buyer sees them, and the maths reconciles');
 {
-  const { w, G } = await load('consumer.html');
+  const { w, G } = await load('docs/prototype/consumer.html');
   w.App = G('App');
   w.eval("CLOCK.hhmm='21:00'; CLOCK.day='Sat'; CART.length=0; addToCart('SKU-3001'); addToCart('SKU-4001')");
   await wait(150);
@@ -429,7 +429,7 @@ head('PROMOTIONS — the buyer sees them, and the maths reconciles');
   ok('and says why others did not apply', /Not applied/.test(insp.textContent));
 }
 {
-  const { w, G } = await load('enterprise.html');
+  const { w, G } = await load('docs/prototype/enterprise.html');
   w.App = G('App');
   w.eval("CART.length=0; addToCart('SKU-6001'); CART[0].qty=40;"); await wait(150);
   ok('an enterprise basket is recognised as enterprise', G('cartBasket().audience') === 'Enterprise');
@@ -444,7 +444,7 @@ head('PROMOTIONS — the buyer sees them, and the maths reconciles');
 /* ------------------------------------------------ ORDER STAGE DETAIL */
 head('ORDER STAGES \u2014 every stage in the tracker has a record behind it');
 {
-  const { w, G } = await load('consumer.html');
+  const { w, G } = await load('docs/prototype/consumer.html');
   w.App = G('App'); w.App.go('orders'); await wait(320);
   const main = w.document.getElementById('main');
   const steps = Array.from(main.querySelectorAll('.pipe .step'));
@@ -488,7 +488,7 @@ head('ORDER STAGES \u2014 every stage in the tracker has a record behind it');
      preview of a pipeline that belongs to nobody yet. Whichever it is drawing,
      button and handler have to agree: clickable means something opens, and
      something opens only if it is clickable. */
-  const { w: pw, G: pG } = await load('partner.html');
+  const { w: pw, G: pG } = await load('docs/prototype/partner.html');
   pw.App = pG('App'); pw.App.go('onboarding'); await wait(320);
   const gates = Array.from(pw.document.getElementById('main').querySelectorAll('.pipe .step'));
   ok('onboarding gates are drawn', gates.length > 0);

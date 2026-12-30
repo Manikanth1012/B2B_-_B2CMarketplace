@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 vi.mock('../../lib/supabase', () => ({ supabase: {} }))
-const repo = vi.hoisted(() => ({ apply: vi.fn(), acceptOffer: vi.fn(), loadApplication: vi.fn() }))
+const repo = vi.hoisted(() => ({ apply: vi.fn(), acceptOffer: vi.fn(), loadApplication: vi.fn(), loadProvider: vi.fn(async () => null) }))
 vi.mock('../../lib/financingRepo', () => repo)
 const gw = vi.hoisted(() => ({ settle: vi.fn() }))
 vi.mock('../../lib/gatewayRepo', () => gw)
@@ -32,7 +32,7 @@ const app = (over: Partial<FinancingApplication>): FinancingApplication => ({
 })
 const money = (n: number) => `₹${n.toFixed(2)}`
 
-afterEach(() => { cleanup(); vi.clearAllMocks() })
+afterEach(() => { cleanup(); vi.clearAllMocks(); repo.loadProvider.mockImplementation(async () => null) })
 
 const start = async (next: FinancingApplication) => {
   repo.apply.mockResolvedValue({ ok: true, application: 'FA-1', state: next.state })
@@ -97,5 +97,46 @@ describe('the financing step', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back to checkout' }))
     await vi.waitFor(() => expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ state: 'expired' })))
     expect(gw.settle).not.toHaveBeenCalled()
+  })
+})
+
+/* Spec 38 part 9: the financier's application page is offered only on its own
+   host, over https. */
+describe("the financier's link", () => {
+  const live = { ...term, sandbox: false, complaints_url: 'https://www.lender.example/complaints' }
+  const show = async (redirect_url: string) => {
+    repo.apply.mockResolvedValue({ ok: true, application: 'FA-1', state: 'pending' })
+    repo.loadApplication.mockResolvedValue(app({ sandbox: false, redirect_url }))
+    render(<FinancingGateway attempt={attempt} term={live} money={money} onSettled={vi.fn()} />)
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to Aventa Sandbox Financier' }))
+    await screen.findByText(/Waiting for/)
+  }
+
+  it('is shown on the provider\'s own host', async () => {
+    await show('https://apply.lender.example/a/1')
+    const a = screen.getByRole('link', { name: /application page/ }) as HTMLAnchorElement
+    expect(a.href).toBe('https://apply.lender.example/a/1')
+  })
+
+  it.each(['javascript:alert(1)', 'http://apply.lender.example/a', 'https://evil.test/a', 'https://169.254.169.254/'])(
+    'is dropped when it is %s', async (url) => {
+      await show(url)
+      expect(screen.queryByRole('link', { name: /application page/ })).toBeNull()
+    })
+})
+
+/* M2: the provider's manage_url counts, as in the Edge Functions. */
+describe("the financier's hosts from its own row", () => {
+  it('keeps a link on the manage_url host when the rate card has no complaints page', async () => {
+    repo.loadProvider.mockImplementation(async () => ({
+      id: 'acme', name: 'Acme', kind: 'live', complaints_url: null, help_phone: null, manage_url: 'https://www.acme.example/plans',
+    }) as never)
+    repo.apply.mockResolvedValue({ ok: true, application: 'FA-1', state: 'pending' })
+    repo.loadApplication.mockResolvedValue(app({ sandbox: false, redirect_url: 'https://apply.acme.example/x' }))
+    render(<FinancingGateway attempt={attempt} term={{ ...term, sandbox: false, complaints_url: null }} money={money} onSettled={vi.fn()} />)
+    fireEvent.click(screen.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to Aventa Sandbox Financier' }))
+    expect(await screen.findByRole('link', { name: /application page/ })).toBeTruthy()
   })
 })

@@ -18,5 +18,8 @@ if [ -d node_modules ]; then
   exit 0
 fi
 
-npm install --no-audit --no-fund || true
+# From the lockfile, with lifecycle scripts off (spec 38 part 9, SEC-31): a
+# dependency's install script never runs at session start. Only the two
+# packages with native binaries are rebuilt. Audit stays on.
+npm ci --ignore-scripts --no-fund && npm rebuild esbuild sharp || true
 exit 0

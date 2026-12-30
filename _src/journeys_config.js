@@ -59,7 +59,7 @@ function confirmDialog(w, typeWord){
 /* ------------------------------------------------- ROLES AND PERMISSIONS */
 head('ADMIN — roles configuration is a real editor, not a read-only grid');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('roles'); await wait(105);
 
   ok('roles page renders its own screen', /Roles configuration/.test(w.document.getElementById('main').textContent));
@@ -97,7 +97,7 @@ head('ADMIN — roles configuration is a real editor, not a read-only grid');
 /* ------------------------------------------------ PASSWORDS AND SECURITY */
 head('ADMIN — password, MFA and session control');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('team'); await wait(120);
 
   ok('the users screen carries a security panel',
@@ -159,7 +159,7 @@ head('ADMIN — password, MFA and session control');
 /* --------------------------------------- SELLER VS BUYER PRODUCT ACTIONS */
 head('LISTINGS — the seller and the operator get seller actions, not a basket');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('listings'); await wait(120);
   const sku = G('MY_LIST[0].id');
   w.eval("openProduct('"+sku+"',{showComm:true,mode:'seller'})"); await wait(105);
@@ -196,7 +196,7 @@ head('LISTINGS — the seller and the operator get seller actions, not a basket'
      'got ' + G('SKUMAP["'+target+'"].price'));
 }
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('catalogue'); await wait(120);
   const sku = G('LIVE_PRODUCTS.filter(p=>p.partner)[0].id');
   w.eval("openProduct('"+sku+"',{showComm:true,mode:'operator'})"); await wait(105);
@@ -217,7 +217,7 @@ head('LISTINGS — the seller and the operator get seller actions, not a basket'
 /* ------------------------------------ SETTLEMENT DOCUMENT BEFORE APPROVAL */
 head('SETTLEMENT — the invoice can be read before the money moves');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('settlements'); await wait(120);
 
   const st = G('SETTLEMENTS.filter(s=>s.status==="pending")[0]');
@@ -263,7 +263,7 @@ head('SETTLEMENT — the invoice can be read before the money moves');
 /* --------------------------------------------- BILLING CONFIGURATION */
 head('BILLING — formatting and per-partner cycles');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('billing'); await wait(140);
   const main = w.document.getElementById('main');
   ok('bill formatting is on screen', /Bill formatting/i.test(main.textContent));
@@ -325,7 +325,7 @@ head('BILLING — formatting and per-partner cycles');
   ok('and drops the now-meaningless reason', G('PARTNER_BILLING["'+plain+'"].note') === null);
 }
 {
-  const { w, G } = await load('enterprise.html');
+  const { w, G } = await load('docs/prototype/enterprise.html');
   w.App = G('App'); w.App.go('billing'); await wait(140);
   const bt = w.document.getElementById('main').textContent;
   /* A buyer receives the marketplace's invoice; they do not restyle it. What
@@ -342,7 +342,7 @@ head('BILLING — formatting and per-partner cycles');
   ok('turning it back on restores it', /\bPO\b/.test(billPreviewText(w)));
 }
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('plan'); await wait(140);
   const t = w.document.getElementById('main').textContent;
   ok('the seller can see the cycle they are actually on', /Your bill cycle/i.test(t));
@@ -354,10 +354,10 @@ head('BILLING — formatting and per-partner cycles');
 head('NAVIGATION — every persona can reach the configuration surfaces');
 {
   for (const [file, expect] of [
-    ['operator.html',   ['users','roles','notifications','billing']],
-    ['partner.html',    ['team','roles','notifications']],
-    ['enterprise.html', ['users','roles','notifications','billing']],
-    ['consumer.html',   ['access','roles','notifications','account']]
+    ['docs/prototype/operator.html',   ['users','roles','notifications','billing']],
+    ['docs/prototype/partner.html',    ['team','roles','notifications']],
+    ['docs/prototype/enterprise.html', ['users','roles','notifications','billing']],
+    ['docs/prototype/consumer.html',   ['access','roles','notifications','account']]
   ]){
     const { w, G } = await load(file);
     const ids = Array.from(w.document.querySelectorAll('.nav-item')).map(b => b.id.replace('nav_',''));
@@ -371,7 +371,7 @@ head('NAVIGATION — every persona can reach the configuration surfaces');
 /* ---------------------------------------------------- EXPORT IS A REAL FILE */
 head('EXPORT — a file, not a toast');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('partners'); await wait(140);
 
   /* capture what the browser is asked to download */
@@ -436,10 +436,10 @@ head('EXPORT — a file, not a toast');
 head('PROFILE — the avatar opens an account menu that works');
 {
   for (const [file, ctx, target] of [
-    ['operator.html','operator','profile'],
-    ['partner.html','partner','profile'],
-    ['enterprise.html','buyer','profile'],
-    ['consumer.html','consumer','account']
+    ['docs/prototype/operator.html','operator','profile'],
+    ['docs/prototype/partner.html','partner','profile'],
+    ['docs/prototype/enterprise.html','buyer','profile'],
+    ['docs/prototype/consumer.html','consumer','account']
   ]){
     const { w, G } = await load(file);
     w.App = G('App');
@@ -457,7 +457,7 @@ head('PROFILE — the avatar opens an account menu that works');
 }
 head('PROFILE — editing your own details changes the record');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('profile'); await wait(150);
 
   w.document.getElementById('mpName').value = '';

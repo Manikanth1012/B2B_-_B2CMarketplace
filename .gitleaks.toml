@@ -1,0 +1,29 @@
+# gitleaks configuration (spec 38 part 9, SEC-34). The default rules, plus an
+# allow-list of the named test fixtures and documented dummy values. Nothing
+# here is a live secret: each entry says what it is.
+
+title = "Aventa marketplace"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Named test fixtures and documented dummies"
+paths = [
+  # A throwaway certificate and key, generated for the SNS signature tests.
+  '''src/lib/__fixtures__/snsTestCert\.ts''',
+  # sk_live_-shaped dummy, to test how a stored key's last four are shown.
+  '''src/lib/notify\.test\.ts''',
+  # A JWT-shaped dummy signed QR (header only, no key).
+  '''src/lib/einvoice\.test\.ts''',
+  # Migrations that build a JWT-shaped dummy IRN signature in SQL, and the
+  # spec 37 self-check's dummy channel key.
+  '''supabase/migrations/20260807440000_a_tax_invoice_nobody_had_registered_with_anybody\.sql''',
+  '''supabase/migrations/20261214300000_tax_authorities_the_operator_manages\.sql''',
+  '''supabase/migrations/20261224100000_notifications_are_delivered\.sql''',
+  # The assessment quotes the shapes it found.
+  '''docs/security/2026-12-29-security-assessment\.md''',
+  # Dependencies and build output are not ours to scan.
+  '''node_modules/''',
+  '''dist/''',
+]

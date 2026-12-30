@@ -27,6 +27,7 @@ import {
   issueCredential, publishEvent, loadTmfStandards,
 } from '../../lib/devPortalRepo'
 import type { PortalAdmin, InboundView } from '../../lib/devPortalRepo'
+import { safeAppPath } from '../../lib/url'
 
 /* The marketplace's half of the developer portal.
  *
@@ -301,8 +302,8 @@ function ApisTab({ apis, versions, subscriptions, onEdit, onPublishVersion, onDe
                                   developer asks for and the operator had no
                                   way of seeing was missing. */}
                               <Td kind="text" nowrap>
-                                {v.spec ? (
-                                  <a href={v.spec.file_path} download
+                                {v.spec && safeAppPath(v.spec.file_path, '/specs/') ? (
+                                  <a href={safeAppPath(v.spec.file_path, '/specs/') ?? undefined} download
                                      style={{ color: 'var(--info)', textDecoration: 'none' }}>
                                     {v.spec.tmf} {v.spec.declared_version}
                                     <span style={{ color: 'var(--text-tertiary)' }}>

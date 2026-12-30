@@ -14,7 +14,7 @@ import { CONNECTION_STATUS_TEXT, connectionTone, recentCounts, marketsWithoutReg
 import type { AuthorityConnection } from '../../lib/taxAuthority'
 import {
   regimeFor, regimeLine, outstanding, coverage, canIssue, faceOfDocument,
-  cancellable, scannable, STATUS_LABEL, STATUS_TONE,
+  cancellable, scannable, authorityLink, STATUS_LABEL, STATUS_TONE,
 } from '../../lib/einvoice'
 import type { Regime } from '../../lib/einvoice'
 import { useMarket } from '../../lib/MarketContext'
@@ -275,7 +275,10 @@ function Registered({ book }: { book: ClearanceBook }) {
                         ? <span className="c-sub">—</span>
                         : scan === 'signed'
                           ? <StatusBadge tone="success">Signed QR</StatusBadge>
-                          : <a href={scan} target="_blank" rel="noreferrer">Authority page</a>}
+                          : authorityLink(scan)
+                            ? <a href={authorityLink(scan) ?? undefined} target="_blank" rel="noopener noreferrer">Authority page</a>
+                            /* Not https on a tax authority's own host (spec 38 part 9). */
+                            : <span className="c-sub">Link not shown</span>}
                     </Td>
                     <Td kind="text">
                       <span className={cancel.ok ? undefined : 'c-sub'}>

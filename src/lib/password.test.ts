@@ -3,6 +3,7 @@ import {
   checkNewPassword, strengthOf, isDemoAccount, looksLikeEmail,
   MIN_LENGTH, RESET_SENT_MESSAGE,
 } from './password'
+import { DEMO_ACCOUNT_EMAILS } from '../demo/accounts'
 
 describe('checkNewPassword', () => {
   it('insists on the current password, so a stolen session cannot change it blind', () => {
@@ -60,17 +61,24 @@ describe('isDemoAccount', () => {
      cards print the credentials. One change would lock everyone out, the integration
      suite included. */
   it('recognises all four seeded personas', () => {
-    expect(isDemoAccount('priya.raman@example.com')).toBe(true)
-    expect(isDemoAccount('anika.sharma@aventa.com')).toBe(true)
-    expect(isDemoAccount('rajesh.kumar@nimbussensors.com')).toBe(true)
-    expect(isDemoAccount('vikram.shah@smartbuild.in')).toBe(true)
+    expect(isDemoAccount('priya.raman@example.com', DEMO_ACCOUNT_EMAILS)).toBe(true)
+    expect(isDemoAccount('anika.sharma@aventa.com', DEMO_ACCOUNT_EMAILS)).toBe(true)
+    expect(isDemoAccount('rajesh.kumar@nimbussensors.com', DEMO_ACCOUNT_EMAILS)).toBe(true)
+    expect(isDemoAccount('vikram.shah@smartbuild.in', DEMO_ACCOUNT_EMAILS)).toBe(true)
   })
 
   it('is not fooled by casing or padding', () => {
-    expect(isDemoAccount('  PRIYA.RAMAN@example.com ')).toBe(true)
+    expect(isDemoAccount('  PRIYA.RAMAN@example.com ', DEMO_ACCOUNT_EMAILS)).toBe(true)
   })
 
   it('leaves a real account alone', () => {
+    expect(isDemoAccount('someone@elsewhere.test', DEMO_ACCOUNT_EMAILS)).toBe(false)
+  })
+
+  /* Spec 38 part 9, fix I5: refused whatever the flag, by the hashes. */
+  it('refuses every seeded account without the demo module loaded', () => {
+    for (const e of DEMO_ACCOUNT_EMAILS) expect(isDemoAccount(e), e).toBe(true)
+    expect(isDemoAccount('  PRIYA.RAMAN@example.com ')).toBe(true)
     expect(isDemoAccount('someone@elsewhere.test')).toBe(false)
   })
 })

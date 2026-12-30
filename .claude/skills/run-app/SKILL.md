@@ -16,6 +16,7 @@ baked into the bundle — changing them needs a restart, not a page refresh):
 ```
 VITE_SUPABASE_URL       https://<ref>.supabase.co
 VITE_SUPABASE_ANON_KEY  <the project anon key>
+VITE_DEMO_LOGINS        true   (the persona cards; without it there are none)
 ```
 
 `src/lib/supabase.ts` throws on startup if either is missing, so a blank white page
@@ -46,7 +47,7 @@ misdiagnose:
 That is not a bug in the app. Do not go looking for one. Use the bundled proxy:
 
 ```bash
-VITE_SUPABASE_URL="http://127.0.0.1:4180/sb" npm run build
+VITE_DEMO_LOGINS=true VITE_SUPABASE_URL="http://127.0.0.1:4180/sb" npm run build
 SUPABASE_UPSTREAM="https://<ref>.supabase.co" node scripts/dev-proxy.mjs
 # -> http://127.0.0.1:4180
 ```
@@ -72,7 +73,10 @@ Sign in through the login screen rather than faking a session — the app derive
 persona from the JWT, and every table is behind RLS keyed to it. Click **Demo
 sign-in** in the header (not the footer, which has no sign-in), then the persona
 card, then **Sign In**. Credentials are pre-filled; they are in
-`src/components/LoginScreen.tsx`.
+`src/demo/accounts.ts`. The persona cards exist only when the dev server (or
+build) has `VITE_DEMO_LOGINS=true` in its environment or `.env` (spec 38 part
+9); without it, "Sign in" opens the real form with empty boxes, and you type
+the credentials from that file yourself.
 
 Selectors that hold up:
 

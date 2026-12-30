@@ -23,6 +23,7 @@ import {
   revokeCredential, sandboxCall, loadSpec,
 } from '../../lib/devPortalRepo'
 import type { DeveloperWorkspace, IssuedCredential, SandboxResult } from '../../lib/devPortalRepo'
+import { safeAppPath } from '../../lib/url'
 
 /* The seller's half of the developer portal.
  *
@@ -939,9 +940,12 @@ function RevokeModal({ credential, onClose, onDone }: {
    is not the specification a developer came for, and calling it "OpenAPI" made
    the difference invisible. */
 function downloadSpec(spec: Spec) {
+  /* A same-site /specs/ file only (spec 38 part 9, review I6). */
+  const href = safeAppPath(spec.file_path, '/specs/')
+  if (!href) { toast('That specification file cannot be opened.', 'error'); return }
   const a = document.createElement('a')
-  a.href = spec.file_path
-  a.download = spec.file_path.split('/').pop() ?? 'specification'
+  a.href = href
+  a.download = href.split('/').pop() ?? 'specification'
   a.click()
   toast(`${spec.tmf} ${spec.declared_version} — ${spec.source_file}`)
 }

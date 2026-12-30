@@ -56,7 +56,7 @@ function confirmDialog(w, typeWord){
 /* ------------------------------------------------------- DOWNLOADS ------ */
 head('DOWNLOADS — every one of them produces a real file');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); await wait(200);
   /* Intercept the download rather than write to disk. */
   w.eval("window.__cap=null; downloadFile=function(n,d,m){window.__cap={name:n,len:(d.length||0),"+
@@ -87,7 +87,7 @@ head('DOWNLOADS — every one of them produces a real file');
 }
 head('BILL — a document somebody would recognise as a bill');
 {
-  const { w, G } = await load('enterprise.html');
+  const { w, G } = await load('docs/prototype/enterprise.html');
   w.App = G('App'); w.App.go('billing'); await wait(240);
   w.eval("window.__cap=null; window.__pdf=null;"+
          "downloadFile=function(n,d,m){window.__cap={name:n,len:d.length,mime:m};"+
@@ -121,7 +121,7 @@ head('BILL — a document somebody would recognise as a bill');
 /* --------------------------------------------------- BILL TEMPLATES ----- */
 head('BILL TEMPLATES — a bill is configuration, not a hard-coded layout');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('billing'); await wait(270);
   const t = w.document.getElementById('main').textContent;
 
@@ -169,9 +169,9 @@ head('BILL TEMPLATES — a bill is configuration, not a hard-coded layout');
 head('BILLS — a PDF in every persona, not a CSV');
 {
   const cases=[
-    ['consumer.html','consumer','downloadConsumerBill(MY_BILLS[0])',       true,  true],
-    ['enterprise.html','enterprise','downloadEnterpriseBill(entInvoices()[0])', true,  false],
-    ['partner.html','partner','downloadSellerBill(partnerBills(ME_P.id)[0].id)', false, false]
+    ['docs/prototype/consumer.html','consumer','downloadConsumerBill(MY_BILLS[0])',       true,  true],
+    ['docs/prototype/enterprise.html','enterprise','downloadEnterpriseBill(entInvoices()[0])', true,  false],
+    ['docs/prototype/partner.html','partner','downloadSellerBill(partnerBills(ME_P.id)[0].id)', false, false]
   ];
   for (const [file, aud, call, wantSlip, wantAd] of cases){
     const { w, G } = await load(file);
@@ -196,7 +196,7 @@ head('BILLS — a PDF in every persona, not a CSV');
 }
 head('BILLS — tax is a percentage, and an advert knows when to stay away');
 {
-  const { w, G } = await load('consumer.html');
+  const { w, G } = await load('docs/prototype/consumer.html');
   w.App = G('App'); await wait(210);
   w.eval("window.__b=null; downloadFile=function(nm,d){window.__b=String.fromCharCode.apply(null,d.slice(0,d.length));return true;}");
   w.eval("downloadConsumerBill(MY_BILLS[0])"); await wait(330);
@@ -221,7 +221,7 @@ head('BILLS — tax is a percentage, and an advert knows when to stay away');
 /* --------------------------------------------------- DUNNING LADDERS ---- */
 head('DUNNING — a ladder per customer type, resolved from the account');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('collections'); await wait(280);
   const t = w.document.getElementById('main').textContent;
 
@@ -254,7 +254,7 @@ head('DUNNING — a ladder per customer type, resolved from the account');
 }
 head('DUNNING — the editor refuses the mistakes that cost money or customers');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('collections'); await wait(260);
 
   w.eval("ladderDialog('DL-CON')"); await wait(250);
@@ -319,7 +319,7 @@ head('DUNNING — the editor refuses the mistakes that cost money or customers')
 /* ------------------------------------------------------ GENERAL LEDGER -- */
 head('LEDGER — most of the money passing through is not revenue');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('ledger'); await wait(290);
   const t = w.document.getElementById('main').textContent;
 
@@ -351,7 +351,7 @@ head('LEDGER — most of the money passing through is not revenue');
 }
 head('LEDGER — the mapping is defensible, and a closed period stays closed');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('ledger'); await wait(270);
 
   w.eval("glMappingDialog('order.commission')"); await wait(240);
@@ -390,7 +390,7 @@ head('LEDGER — the mapping is defensible, and a closed period stays closed');
 
 head('CHART OF ACCOUNTS — a code can be added, and the traps are enforced');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('ledger'); await wait(280);
   ok('the chart can be extended', /Add an account/.test(w.document.getElementById('main').textContent));
   ok('and it says an unmapped account never receives a posting',

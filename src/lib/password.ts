@@ -2,31 +2,34 @@
    without a network — and so there is one place that decides what "strong enough"
    means rather than a chain of ifs inside a modal. */
 
-/* The seeded demo accounts — four personas, and two shoppers under the consumer
-   one because the marketplace trades in more than one country. Their credentials are printed on the sign-in cards and
-   re-seeded by scripts/seed-auth-users.mjs, and they are *shared* — every visitor to
-   the demo signs in as the same Priya. One person changing her password locks
-   everybody else out of the demo, including the integration suite.
+/* The seeded demo accounts are *shared*: every visitor to the demo signs in as
+   the same Priya, so one person changing her password locks everybody else out,
+   the integration suite included. The change is refused for those accounts, and
+   the refusal says why. Everything else about the flow is real.
 
-   So the change is refused for these accounts specifically, and the refusal says why.
-   Everything else about the flow is real: the current password is genuinely verified
-   against Supabase Auth and a real account's password genuinely changes. Delete this
-   list to enable it everywhere. */
-const DEMO_ACCOUNTS = new Set([
-  'priya.raman@example.com',
-  'wanjiru.kamau@example.com',
-  'anika.sharma@aventa.com',
-  'rajesh.kumar@nimbussensors.com',
-  'vikram.shah@smartbuild.in',
-  /* The Kenyan seller and buyer. Every persona that has a demo account has one
-     in two markets now, so a demo of Kenya is a demo of the whole marketplace
-     rather than of its storefront. */
-  'amara.okonkwo@example.com',
-  'grace.wanjiru@harbourpoint.co.ke',
+   Always on, whatever VITE_DEMO_LOGINS says (spec 38 part 9, fix I5): a hosted
+   demo built without the flag still has the seeded accounts and their
+   published passwords. The addresses are not secret, but they are kept here as
+   FNV-1a hashes so a production bundle names no demo account (`check:demo`).
+   `src/demo/accounts.ts` holds the addresses, and a test keeps the two in step. */
+const DEMO_ACCOUNT_HASHES: ReadonlySet<string> = new Set([
+  '7927fed0', '4254add7', '38e09a29', '8614c7fe', '1f180a41', '34becc06', '5a65c3d0',
 ])
 
-export function isDemoAccount(email: string): boolean {
-  return DEMO_ACCOUNTS.has(email.trim().toLowerCase())
+/** FNV-1a, 32 bits, over the UTF-8 bytes, as 8 hex digits. Not for secrets: a lookup key. */
+export function fnv1a32(text: string): string {
+  let h = 0x811c9dc5
+  for (const c of new TextEncoder().encode(text)) {
+    h ^= c
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return h.toString(16).padStart(8, '0')
+}
+
+/** `accounts` (plain addresses) is for the tests; by default the hashes decide. */
+export function isDemoAccount(email: string, accounts?: ReadonlySet<string>): boolean {
+  const e = email.trim().toLowerCase()
+  return accounts ? accounts.has(e) : DEMO_ACCOUNT_HASHES.has(fnv1a32(e))
 }
 
 export interface PasswordCheck {

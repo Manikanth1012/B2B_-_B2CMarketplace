@@ -56,7 +56,7 @@ function confirmDialog(w, typeWord){
 /* ------------------------------------------------------- DEVELOPER PORTAL */
 head('DEVELOPER PORTAL — the marketplace publishes its own APIs');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('devportal'); await wait(240);
   const t = w.document.getElementById('main').textContent;
 
@@ -107,7 +107,7 @@ head('DEVELOPER PORTAL — the marketplace publishes its own APIs');
 /* ---------------------------------------------------- REVENUE PROJECTION */
 head('PROJECTION — a forecast that carries its method and its error');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); await wait(210);
 
   const f = G('forecastFrom(HISTORY)');
@@ -133,7 +133,7 @@ head('PROJECTION — a forecast that carries its method and its error');
 }
 head('PROJECTION — each persona is shown its own');
 {
-  const { w: wp, G: Gp } = await load('partner.html');
+  const { w: wp, G: Gp } = await load('docs/prototype/partner.html');
   wp.App = Gp('App'); wp.App.go('home'); await wait(240);
   ok('the seller sees a settlement projection',
      /Settlement projection/.test(wp.document.getElementById('main').textContent));
@@ -143,7 +143,7 @@ head('PROJECTION — each persona is shown its own');
   ok('and it says the projection is not a payment schedule',
      /not a payment schedule/.test(wp.document.getElementById('main').textContent));
 
-  const { w: we, G: Ge } = await load('enterprise.html');
+  const { w: we, G: Ge } = await load('docs/prototype/enterprise.html');
   we.App = Ge('App'); we.App.go('home'); await wait(240);
   ok('the buyer sees a spend projection, not a revenue one',
      /Spend projection/.test(we.document.getElementById('main').textContent));
@@ -152,7 +152,7 @@ head('PROJECTION — each persona is shown its own');
   ok('with the annual budget stated against it',
      /Budget is/.test(we.document.getElementById('main').textContent));
 
-  const { w: wc, G: Gc } = await load('consumer.html');
+  const { w: wc, G: Gc } = await load('docs/prototype/consumer.html');
   wc.App = Gc('App'); wc.App.go('subs'); await wait(240);
   ok('the consumer sees what their commitments will cost',
      /What this will cost you/.test(wc.document.getElementById('main').textContent));
@@ -163,7 +163,7 @@ head('PROJECTION — each persona is shown its own');
 /* ------------------------------------------------------------- DUNNING */
 head('DUNNING — a collections ladder that does not cut people off on day three');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('collections'); await wait(240);
   const t = w.document.getElementById('main').textContent;
 
@@ -205,7 +205,7 @@ head('DUNNING — a collections ladder that does not cut people off on day three
   }
 }
 {
-  const { w, G } = await load('consumer.html');
+  const { w, G } = await load('docs/prototype/consumer.html');
   w.App = G('App'); w.App.go('account'); await wait(240);
   ok('a consumer with a failed payment is told on their own account',
      /payment of/.test(w.document.getElementById('main').textContent) || G('myDunning().length') === 0);
@@ -219,7 +219,7 @@ head('DUNNING — a collections ladder that does not cut people off on day three
 /* --------------------------------------------------------- WMS AND SEALING */
 head('WMS — the ledger is ours, the warehouse is not');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('inventory'); await wait(250);
   const t = w.document.getElementById('main').textContent;
 
@@ -234,7 +234,7 @@ head('WMS — the ledger is ours, the warehouse is not');
 }
 head('AUDIT — tamper-evidence and export beyond our own control');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('audit'); await wait(250);
   const t = w.document.getElementById('main').textContent;
 
@@ -257,7 +257,7 @@ head('AUDIT — tamper-evidence and export beyond our own control');
 /* -------------------------------------- VERSIONS, CONTRACTS, COMPARISON */
 head('CATALOGUE — versions, contract prices and comparison');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('listings'); await wait(230);
 
   const sku = G("Object.keys(LISTING_VERSIONS).filter(function(k){return SKUMAP[k]&&SKUMAP[k].partner===ME_P.id})[0]");
@@ -282,7 +282,7 @@ head('CATALOGUE — versions, contract prices and comparison');
      G("AUDIT_LOG.partner.some(function(e){return /Rolled back/.test(e.detail||'')})"));
 }
 {
-  const { w, G } = await load('enterprise.html');
+  const { w, G } = await load('docs/prototype/enterprise.html');
   w.App = G('App'); w.App.go('contracts'); await wait(240);
   const t = w.document.getElementById('main').textContent;
 
@@ -299,7 +299,7 @@ head('CATALOGUE — versions, contract prices and comparison');
      G("contractPriceFor('SKU-5001','Harbourpoint Retail')") === null);
 }
 {
-  const { w, G } = await load('consumer.html');
+  const { w, G } = await load('docs/prototype/consumer.html');
   w.App = G('App');
   w.eval("BROWSE.v='device'"); w.App.go('browse'); await wait(240);
   const skus = G("browseResults().slice(0,4).map(function(p){return p.id})");
@@ -323,7 +323,7 @@ head('CATALOGUE — versions, contract prices and comparison');
 
 head('DATA — the operational surface has enough in it to look real');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); await wait(200);
   const min={TICKETS:25,REVIEWS:35,DISPUTES:12,LISTING_QUEUE:12,SHIPMENTS:12,
              CONTRACT_PRICES:12,DUNNING_CASES:10,API_CONSUMERS:10,BANNERS:14,
@@ -352,7 +352,7 @@ head('DATA — the operational surface has enough in it to look real');
 /* -------------------------------------------- PARTNER API REGISTRY ------ */
 head('PARTNER APIs — the inbound side, and who hears about what');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('partnerapis'); await wait(260);
   const t = w.document.getElementById('main').textContent;
 
@@ -392,7 +392,7 @@ head('PARTNER APIs — the inbound side, and who hears about what');
 }
 head('DEVELOPER PORTAL — access, not a product line');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('integrations'); await wait(250);
   const t = w.document.getElementById('main').textContent;
   ok('the seller sees its own API access', /Your API access/.test(t));
@@ -404,7 +404,7 @@ head('DEVELOPER PORTAL — access, not a product line');
 /* ------------------------------------------- INTEGRATION MILESTONE ------ */
 head('ONBOARDING — the integration is a tested milestone, not a promise');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); await wait(210);
 
   ok('the milestone has four verifiable checks', G('TECH_CHECKS.length') === 4);
@@ -447,7 +447,7 @@ head('ONBOARDING — the integration is a tested milestone, not a promise');
 }
 head('ONBOARDING — the desk can do it, but cannot skip anything');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('onboardq'); await wait(240);
   ok('the desk can onboard a partner itself',
      /Onboard one yourself/.test(w.document.getElementById('main').textContent));
@@ -497,7 +497,7 @@ head('ONBOARDING — the desk can do it, but cannot skip anything');
 
 head('EVENTS — the catalogue is configuration, not a property of the platform');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('partnerapis'); await wait(270);
   const t = w.document.getElementById('main').textContent;
 
@@ -568,7 +568,7 @@ head('EVENTS — the catalogue is configuration, not a property of the platform'
 
 head('APIs — publishing, versioning, and who is on which version');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('devportal'); await wait(280);
   const t = w.document.getElementById('main').textContent;
 
