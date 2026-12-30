@@ -1,4 +1,6 @@
 // Spec 38 part 9, I2: a test call the browser refuses records nothing.
+// A DOM test, like the screens: it mocks ./supabase, which the unit suite
+// may not import (pureModules.test.ts).
 import { describe, it, expect, vi, afterEach } from 'vitest'
 
 const h = vi.hoisted(() => ({ insert: vi.fn(async () => ({ error: null })) }))
