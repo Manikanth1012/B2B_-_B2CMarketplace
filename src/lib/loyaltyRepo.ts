@@ -92,7 +92,7 @@ export async function loadMyRewards(): Promise<RewardsBook> {
  */
 export async function redeemPoints(
   { book, optionId, points }: { book: RewardsBook; optionId: string; points: number },
-): Promise<Result & { worth?: number; balance?: number }> {
+): Promise<Result & { worth?: number; balance?: number; ledgerId?: string }> {
   const option = book.options.find(o => o.id === optionId)
   const check = validateRedemption({
     member: book.member, option, programme: book.programme, points,
@@ -113,6 +113,7 @@ export async function redeemPoints(
     note: `${Math.round(points).toLocaleString('en-US')} pts redeemed for $${Number(row.worth).toFixed(2)} of ${option!.name.toLowerCase()}.`,
     worth: Number(row.worth),
     balance: Number(row.new_balance),
+    ledgerId: row.ledger_id,
   }
 }
 
