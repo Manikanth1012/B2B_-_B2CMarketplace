@@ -16,8 +16,8 @@ import {
   financingQuote, declineText, referralText, pollDelay, applicationStatus, financierLink,
 } from '../../lib/financing'
 import type { RateCardRow } from '../../lib/financing'
-import { apply, acceptOffer, loadApplication } from '../../lib/financingRepo'
-import type { FinancingApplication } from '../../lib/financingRepo'
+import { apply, acceptOffer, loadApplication, loadProvider } from '../../lib/financingRepo'
+import type { FinancingApplication, Provider } from '../../lib/financingRepo'
 import { settle } from '../../lib/gatewayRepo'
 import type { PaymentAttempt } from '../../lib/gateway'
 
@@ -41,7 +41,16 @@ export function FinancingGateway({ attempt, term, money, onSettled }: {
   const [app, setApp] = useState<FinancingApplication | null>(null)
   const started = useRef<number>(0)
   const quote = financingQuote(attempt.amount, term)
-  const redirect = financierLink(app?.redirect_url, term)
+  /* The provider's own row, so the browser derives its hosts from manage_url
+     and complaints_url as the Edge Functions do (spec 38 part 9, M2). Until it
+     loads, the rate card's complaints_url stands in. */
+  const [providerRow, setProviderRow] = useState<Provider | null>(null)
+  useEffect(() => {
+    let live = true
+    void loadProvider(term.provider_id).then(p => { if (live) setProviderRow(p) }).catch(() => {})
+    return () => { live = false }
+  }, [term.provider_id])
+  const redirect = financierLink(app?.redirect_url, providerRow ?? term)
 
   const refresh = useCallback(async (id: string) => {
     const a = await loadApplication(id)
