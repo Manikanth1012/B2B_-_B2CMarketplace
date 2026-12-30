@@ -783,6 +783,14 @@ begin
                or (v_line.account_id is not null and v_line.account_id = v_acct and public.account_member_may('raise'))) then
       raise exception using errcode = '42501', message = 'That line is not yours to refund.';
     end if;
+    /* Fix round 1 (C1): a business's goods are refunded against the paid
+       invoice line that billed them, never against the order line too, so
+       the same goods have one cap and one lock, and goods on account are
+       not refunded before the invoice is paid. */
+    if v_line.account_id is not null then
+      raise exception using errcode = '22023',
+        message = 'A business asks for a refund against its paid invoice line, under Billing, not against the order.';
+    end if;
     if v_line.status in ('awaiting_payment', 'failed') then
       raise exception 'Nothing has been paid on % yet, so there is nothing to refund.', v_line.order_ref;
     end if;
@@ -2051,6 +2059,14 @@ declare
   v_srate    numeric;
   v_fx       numeric;
   v_fxon     date;
+  v_boid     uuid := gen_random_uuid();
+  v_biid     uuid := gen_random_uuid();
+  v_bprod    text;
+  v_bname    text;
+  v_bseller  text;
+  v_bpartner text;
+  v_lid      text := 'INV-ZZ999-P3-L1';
+  v_bok      boolean := false;
 begin
   /* ---- 1. grants and policies: this migration's own objects ---- */
   foreach v_sig in array v_client || v_service || v_internal loop
@@ -2494,6 +2510,55 @@ begin
         exception when insufficient_privilege then reset role;
         end;
 
+        /* C1: a business's goods are refunded once, through the paid invoice
+           line. The order line of an account order is refused (also before
+           its invoice is paid), and an open invoice's line is refused. */
+        select x.id, x.name, x.seller, x.partner_id into v_bprod, v_bname, v_bseller, v_bpartner
+          from public.products x where x.partner_id is not null and x.seller is not null order by x.id limit 1;
+        if v_bprod is not null then
+          begin
+            insert into public.orders (id, order_ref, status, user_id, account_id, currency, market, tax_rate,
+                                       total, subtotal, tax, discount)
+            values (v_boid, 'ORD-ZZ999-P3B', 'placed', v_biz, v_acct, v_icur, v_imkt, 0, 100, 100, 0, 0);
+            insert into public.order_items (id, order_id, product_id, product_name, price, quantity, fulfil, status, user_id)
+            values (v_biid, v_boid, v_bprod, v_bname, 100, 1, 'instant', 'placed', v_biz);
+            insert into public.enterprise_invoice_lines (id, invoice_id, kind, description, seller, partner_id, quantity, unit_price, amount)
+            values (v_lid, v_inv, 'oneoff', v_bname, v_bseller, v_bpartner, 1, 100, 100);
+            v_bok := true;
+          exception
+            when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+            when others then
+              raise notice 'SPEC 38 PART 3 SELF-CHECK: a business order line could not be written on live data (%), so the C1 cases were skipped.', sqlerrm;
+              v_skipped := v_skipped + 1;
+          end;
+        end if;
+        if v_bok then
+          perform set_config('request.jwt.claims',
+            json_build_object('sub', v_biz, 'role', 'authenticated', 'aud', 'authenticated')::text, true);
+          begin
+            set local role authenticated;
+            v_res2 := public.request_refund(v_biid::text, 'faulty', 'ZZ999 the self check line arrived broken today');
+            reset role;
+            v_bad := v_bad || 'a business refunded an order line on account (C1)'::text;
+          exception when others then
+            reset role;
+            if sqlerrm not like 'A business asks for a refund against its paid invoice line%' then
+              v_bad := v_bad || ('C1 order line: ' || sqlerrm);
+            end if;
+          end;
+          begin
+            set local role authenticated;
+            v_res2 := public.request_refund(v_lid, 'faulty', 'ZZ999 the self check line arrived broken today');
+            reset role;
+            v_bad := v_bad || 'a business refunded a line of an invoice it has not paid (C1)'::text;
+          exception when others then
+            reset role;
+            if sqlerrm not like 'Invoice % is not paid%' then
+              v_bad := v_bad || ('C1 open invoice line: ' || sqlerrm);
+            end if;
+          end;
+        end if;
+
         /* in the sandbox, the payment pays it, once */
         if public.payment_mode_now() = 'sandbox' then
           perform set_config('request.jwt.claims',
@@ -2522,6 +2587,33 @@ begin
               v_bad := v_bad || 'a paid invoice took another payment'::text;
             exception when others then reset role;
             end;
+            /* C1: the paid line refunds once, and never again by the order line */
+            if v_bok then
+              begin
+                set local role authenticated;
+                v_res2 := public.request_refund(v_lid, 'faulty', 'ZZ999 the self check line arrived broken today');
+                reset role;
+              exception
+                when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+                when others then
+                  reset role;
+                  v_bad := v_bad || ('C1: the paid invoice line could not be refunded: ' || sqlerrm);
+              end;
+              begin
+                set local role authenticated;
+                v_res2 := public.request_refund(v_biid::text, 'faulty', 'ZZ999 the self check line arrived broken today');
+                reset role;
+                v_bad := v_bad || 'the same goods were refunded through the order line after the invoice line (C1)'::text;
+              exception when others then reset role;
+              end;
+              begin
+                set local role authenticated;
+                v_res2 := public.request_refund(v_lid, 'faulty', 'ZZ999 the self check line arrived broken today');
+                reset role;
+                v_bad := v_bad || 'a paid invoice line was refunded in full twice (C1)'::text;
+              exception when others then reset role;
+              end;
+            end if;
             select pr.id into v_op from public.profiles pr where pr.persona = 'operator' order by pr.id limit 1;
             if v_op is not null then
               perform set_config('request.jwt.claims',
