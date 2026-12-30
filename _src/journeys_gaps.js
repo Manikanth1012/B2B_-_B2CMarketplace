@@ -25,7 +25,7 @@ function confirmDialog(w,typeWord){
 
 head('ARREARS — the party being chased can see what happens next');
 {
- const {w,G}=await load('consumer.html');
+ const {w,G}=await load('docs/prototype/consumer.html');
  w.App=G('App'); w.App.go('bills'); await wait(320);
  const t=w.document.getElementById('main').textContent.replace(/\s+/g,' ');
  ok('a customer in arrears is told', /A payment did not go through/.test(t));
@@ -64,7 +64,7 @@ head('ARREARS — the party being chased can see what happens next');
  ok('and it drops out of their arrears', G("myArrears('consumer').some(function(d){return d.id==='"+id+"'})")===false);
 }
 {
- const {w,G}=await load('enterprise.html');
+ const {w,G}=await load('docs/prototype/enterprise.html');
  w.App=G('App'); w.App.go('billing'); await wait(320);
  const t=w.document.getElementById('main').textContent.replace(/\s+/g,' ');
  ok('a buyer in arrears sees the schedule, not just "overdue"', /Overdue invoices/.test(t));
@@ -79,7 +79,7 @@ head('ARREARS — the party being chased can see what happens next');
 
 head('REVIEWS — the person who wrote it can see it');
 {
- const {w,G}=await load('consumer.html');
+ const {w,G}=await load('docs/prototype/consumer.html');
  w.App=G('App'); w.App.go('account'); await wait(320);
  const t=w.document.getElementById('main').textContent;
  ok('a reviewer can see their own reviews', /Reviews you have written/.test(t));
@@ -116,7 +116,7 @@ head('REVIEWS — the person who wrote it can see it');
  ok('and it goes back into the queue', G("REVIEWS.filter(function(r){return r.id==='"+rid+"'})[0].state")==='pending');
 }
 {
- const {w,G}=await load('enterprise.html');
+ const {w,G}=await load('docs/prototype/enterprise.html');
  w.App=G('App'); w.App.go('orders'); await wait(320);
  ok('a buyer sees their own reviews too',
     /Reviews you have written/.test(w.document.getElementById('main').textContent));
@@ -125,7 +125,7 @@ head('REVIEWS — the person who wrote it can see it');
 
 head('BUYER INTEGRATION — an audience with a door');
 {
- const {w,G}=await load('enterprise.html');
+ const {w,G}=await load('docs/prototype/enterprise.html');
  w.App=G('App'); w.App.go('integration'); await wait(320);
  const t=w.document.getElementById('main').textContent.replace(/\s+/g,' ');
  ok('the buyer has an integration screen at all', /Reach the marketplace from your own systems/.test(t));
@@ -162,7 +162,7 @@ head('BUYER INTEGRATION — an audience with a door');
 
 head('SELLER GUIDANCE — the screens with a clock and money on them');
 {
- const {w,G}=await load('partner.html');
+ const {w,G}=await load('docs/prototype/partner.html');
  const titles=G("(KB_ARTICLES.partner||[]).map(function(a){return a.title}).join(' | ')");
  ok('refunds are documented', /refund/i.test(titles));
  ok('credit and debit notes are documented', /note/i.test(titles));

@@ -1,0 +1,23 @@
+# Security headers for Netlify and Cloudflare Pages (spec 38 part 9, SEC-18).
+# vercel.json carries the same headers for Vercel. Keep the two in step.
+#
+# Before deploying, replace:
+#   <ref>          the Supabase project ref (VITE_SUPABASE_URL is https://<ref>.supabase.co)
+#   <psp-origin>   the payment provider's hosted-fields origin, e.g. https://js.psp.example
+#                  (until a PSP is chosen, delete the placeholder from each directive)
+#   <csp-report-endpoint>  where CSP reports go (any collector that takes the Reporting API)
+#
+# Interim, until the fonts are self-hosted under public/fonts (deferred):
+#   style-src and font-src allow fonts.googleapis.com and fonts.gstatic.com,
+#   because index.html still loads Poppins from Google Fonts. Remove both then.
+# img-src allows images.pexels.com because the demo catalogue's product
+# images are hosted there; remove it once they move to storage.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' <psp-origin>; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://<ref>.supabase.co https://images.pexels.com; connect-src 'self' https://<ref>.supabase.co wss://<ref>.supabase.co; frame-src https://www.youtube.com https://player.vimeo.com <psp-origin>; frame-ancestors 'none'; base-uri 'self'; form-action 'self' <psp-origin>; object-src 'none'; report-to csp
+  Reporting-Endpoints: csp="<csp-report-endpoint>"
+  Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(self "<psp-origin>")
+  Cross-Origin-Opener-Policy: same-origin
+  X-Frame-Options: DENY

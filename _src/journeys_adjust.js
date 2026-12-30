@@ -49,7 +49,7 @@ function confirmDialog(w, typeWord){
 /* ---------------------------------------------------------------- CHANNELS */
 head('CHANNELS — a channel is managed, not hard-coded');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('delivery'); await wait(230);
 
   ok('every ladder step names channel ids rather than a prose combination',
@@ -109,7 +109,7 @@ head('CHANNELS — a channel is managed, not hard-coded');
 /* ------------------------------------------------------- LADDER GOVERNANCE */
 head('COLLECTIONS — who sets the pacing');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('collections'); await wait(240);
   const t = w.document.getElementById('main').textContent;
 
@@ -149,7 +149,7 @@ head('COLLECTIONS — who sets the pacing');
 /* ------------------------------------------------------ LADDER VALIDATION */
 head('LADDER VALIDATION — a step can be well sequenced and still reach nobody');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('collections'); await wait(240);
   ok('the operator can see what sellers did with the default',
      /Seller ladders/.test(w.document.getElementById('main').textContent));
@@ -169,7 +169,7 @@ head('LADDER VALIDATION — a step can be well sequenced and still reach nobody'
 /* ---------------------------------------------------------------- NOTES */
 head('CREDIT AND DEBIT NOTES — between the marketplace and a seller only');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('notes'); await wait(240);
   const n0 = G('CREDIT_NOTES.length');
 
@@ -236,7 +236,7 @@ head('CREDIT AND DEBIT NOTES — between the marketplace and a seller only');
 /* --------------------------------------------------------- NOTE DISPUTE */
 head('NOTE DISPUTE — a challenged note does not quietly settle');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('notes'); await wait(240);
   const mine = G("CREDIT_NOTES.filter(function(n){return n.partnerId===ME_P.id&&n.state==='issued'})[0]");
   if (mine){
@@ -254,7 +254,7 @@ head('NOTE DISPUTE — a challenged note does not quietly settle');
 /* -------------------------------------------------------------- REFUNDS */
 head('REFUNDS — the party who sold it decides');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('refunds'); await wait(240);
   const t = w.document.getElementById('main').textContent;
 
@@ -295,7 +295,7 @@ head('REFUNDS — the party who sold it decides');
 /* --------------------------------------------------- REFUND ESCALATION */
 head('REFUND ESCALATION — the clock does it, not the customer');
 {
-  const { w, G } = await load('consumer.html');
+  const { w, G } = await load('docs/prototype/consumer.html');
   w.App = G('App'); w.App.go('refunds'); await wait(240);
 
   ok('the customer is never offered an Escalate control',
@@ -345,7 +345,7 @@ head('REFUND ESCALATION — the clock does it, not the customer');
 /* ------------------------------------------------------------ REFUND SLA */
 head('REFUND POLICY — the marketplace cannot take over before the seller’s time is up');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('refunds'); await wait(240);
   w.eval("refundPolicyDialog()"); await wait(140);
   const before = G('REFUND_POLICY.sellerSlaHours');

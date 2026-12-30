@@ -20,7 +20,7 @@ function head(t){console.log('\n'+t);}
 
 head('CONSUMER — a customer decides what they are told, not how it is administered');
 {
- const {w,G}=await load('consumer.html');
+ const {w,G}=await load('docs/prototype/consumer.html');
  w.App=G('App'); w.App.go('notifications'); await wait(300);
  const t=w.document.getElementById('main').textContent;
 
@@ -52,7 +52,7 @@ head('CONSUMER — a customer decides what they are told, not how it is administ
 
 head('ENTERPRISE — an organisation administers, but does not author our documents');
 {
- const {w,G}=await load('enterprise.html');
+ const {w,G}=await load('docs/prototype/enterprise.html');
  w.App=G('App'); w.App.go('notifications'); await wait(300);
  const t=w.document.getElementById('main').textContent;
 
@@ -77,7 +77,7 @@ head('ENTERPRISE — an organisation administers, but does not author our docume
 
 head('SEND A TEST — a test that only says "sent" proves nothing');
 {
- const {w,G}=await load('operator.html');
+ const {w,G}=await load('docs/prototype/operator.html');
  w.App=G('App'); w.App.go('notifications'); await wait(300);
  const n0=G('DELIVERIES.length');
  w.eval("sendTestNotif('operator')"); await wait(280);
@@ -101,7 +101,7 @@ head('SEND A TEST — a test that only says "sent" proves nothing');
 
 head('SAVE FOR LATER — a basket decision, made where the decision happens');
 {
- const {w,G}=await load('consumer.html');
+ const {w,G}=await load('docs/prototype/consumer.html');
  w.App=G('App'); w.App.go('browse'); await wait(280);
  const sku=G("LIVE_PRODUCTS.filter(function(p){return p.stock!=='out'&&p.price>0})[0].id");
  w.eval("addToCart('"+sku+"',2)"); await wait(120);

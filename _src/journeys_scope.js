@@ -18,7 +18,7 @@ function head(t){console.log('\n'+t);}
 (async()=>{
 head('CATEGORY LADDERS — the narrowest scope that matches wins');
 {
- const {w,G}=await load('operator.html');
+ const {w,G}=await load('docs/prototype/operator.html');
  w.App=G('App'); w.App.go('collections'); await wait(260);
  const t=w.document.getElementById('main').textContent;
  ok('three scopes are defined, narrowest first',
@@ -89,7 +89,7 @@ head('CATEGORY LADDERS — the narrowest scope that matches wins');
 
 head('BANNER ARTWORK — drawn, never a filename');
 {
- const {w,G}=await load('consumer.html');
+ const {w,G}=await load('docs/prototype/consumer.html');
  w.App=G('App'); w.App.go('home'); await wait(300);
  const ads=w.document.querySelectorAll('.adbanner');
  ok('banners render', ads.length>0);
@@ -105,7 +105,7 @@ head('BANNER ARTWORK — drawn, never a filename');
  ok('no banner record still carries a filename', G("BANNERS.every(function(b){return !b.image})"));
 }
 {
- const {w,G}=await load('operator.html');
+ const {w,G}=await load('docs/prototype/operator.html');
  w.App=G('App'); w.App.go('banners'); await wait(280);
  w.eval("newBannerDialog()"); await wait(180);
  ok('the operator picks artwork rather than typing a path',
@@ -122,7 +122,7 @@ head('BANNER ARTWORK — drawn, never a filename');
 
 head('SELLER REVIEWS — real records, not a fixed distribution');
 {
- const {w,G}=await load('partner.html');
+ const {w,G}=await load('docs/prototype/partner.html');
  w.App=G('App'); w.App.go('reviews'); await wait(280);
  const t=w.document.getElementById('main').textContent;
  ok('the seller has a reviews screen', /Reviews/.test(t));
@@ -157,7 +157,7 @@ head('SELLER REVIEWS — real records, not a fixed distribution');
 }
 head('MODERATION QUEUE — one bordered unit per decision');
 {
- const {w,G}=await load('operator.html');
+ const {w,G}=await load('docs/prototype/operator.html');
  w.App=G('App'); w.App.go('reviews'); await wait(300);
  const cards=w.document.querySelectorAll('.modcard');
  ok('every pending review is its own card',

@@ -5,7 +5,10 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
-    host: true,
+    /* Localhost only (spec 38 part 9, SEC-19): a dev server on every
+       interface serves the source and .env to the whole network. Opt in
+       with `npm run dev -- --host` when a phone on the LAN needs it. */
+    host: false,
   },
   build: {
     rollupOptions: {

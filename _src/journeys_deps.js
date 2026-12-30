@@ -38,7 +38,7 @@ function head(t){ console.log('\n' + t); }
 /* ------------------------------------------------- THE RULES THEMSELVES --- */
 head('RULES — every rule points at something real and says why');
 {
-  const { w, G, errs } = await load('consumer.html');
+  const { w, G, errs } = await load('docs/prototype/consumer.html');
   ok('the page loads with the rules in it', errs.length === 0, errs[0]);
 
   ok('there are rules to check', G("Object.keys(PROD_RULES).length") >= 15);
@@ -108,7 +108,7 @@ head('RULES — every rule points at something real and says why');
 /* ---------------------------------------------- REFUSAL AT THE BASKET ----- */
 head('BASKET — a dependency that is not met stops the order');
 {
-  const { w, G, errs } = await load('consumer.html');
+  const { w, G, errs } = await load('docs/prototype/consumer.html');
   w.App = G('App'); w.App.go('catalogue'); await wait(420);
   ok('the storefront renders', errs.length === 0, errs[0]);
 
@@ -178,7 +178,7 @@ head('BASKET — a dependency that is not met stops the order');
 /* --------------------------------------------------------- A SWITCH ------ */
 head('SWITCH — changing plan is not the same as holding two');
 {
-  const { w, G, errs } = await load('consumer.html');
+  const { w, G, errs } = await load('docs/prototype/consumer.html');
   w.App = G('App'); w.App.go('catalogue'); await wait(420);
   ok('the storefront renders', errs.length === 0, errs[0]);
 
@@ -246,7 +246,7 @@ head('SWITCH — changing plan is not the same as holding two');
 /* ------------------------------------------------------- ON THE SCREEN --- */
 head('STOREFRONT — the rule is visible before the buyer commits to it');
 {
-  const { w, G, errs } = await load('consumer.html');
+  const { w, G, errs } = await load('docs/prototype/consumer.html');
   w.App = G('App'); w.App.go('catalogue'); await wait(460);
   ok('the catalogue renders', errs.length === 0, errs[0]);
 
@@ -284,7 +284,7 @@ head('STOREFRONT — the rule is visible before the buyer commits to it');
 /* ------------------------------------------------------ THE BUY SIDE B2B - */
 head('ENTERPRISE — the same rules, read against what the company holds');
 {
-  const { w, G, errs } = await load('enterprise.html');
+  const { w, G, errs } = await load('docs/prototype/enterprise.html');
   ok('the buyer portal loads', errs.length === 0, errs[0]);
   ok('it reads the company holdings, not a shopper\'s',
      G("BUY_CTX") === 'enterprise');
@@ -313,8 +313,8 @@ head('ENTERPRISE — the same rules, read against what the company holds');
 /* ------------------------------------------------- OUT OF STOCK ---------- */
 head('OUT OF STOCK — the one action left is to ask to be told');
 {
-  for(const [file, view, label] of [['consumer.html','browse','Add'],
-                                    ['enterprise.html','browse','Add to requisition']]){
+  for(const [file, view, label] of [['docs/prototype/consumer.html','browse','Add'],
+                                    ['docs/prototype/enterprise.html','browse','Add to requisition']]){
     const { w, G, errs } = await load(file);
     w.App = G('App'); w.App.go(view); await wait(460);
     ok(file+': the catalogue renders', errs.length === 0, errs[0]);
@@ -353,7 +353,7 @@ head('OUT OF STOCK — the one action left is to ask to be told');
     ok(file+': the record carries a channel and an address',
        G(`(function(){var w=RESTOCK_WATCH[RESTOCK_WATCH.length-1];
           return !!w.channel && !!w.to && w.to!=='—'})()`) === true);
-    const bucket = file === 'consumer.html' ? 'consumer' : 'buyer';
+    const bucket = file === 'docs/prototype/consumer.html' ? 'consumer' : 'buyer';
     ok(file+': and it is audited',
        G("AUDIT_LOG."+bucket+".filter(function(a){return a.action==='stock.watched'}).length") > 0);
 
@@ -372,7 +372,7 @@ head('OUT OF STOCK — the one action left is to ask to be told');
        !again.querySelector('.pfoot button'));
 
     /* It is visible somewhere the buyer can manage it. */
-    w.App.go(file === 'consumer.html' ? 'account' : 'browse'); await wait(460);
+    w.App.go(file === 'docs/prototype/consumer.html' ? 'account' : 'browse'); await wait(460);
     const main = w.document.getElementById('main');
     ok(file+': the buyer can see what they are waiting for',
        /Waiting for stock/.test(main.textContent));
@@ -396,7 +396,7 @@ head('OUT OF STOCK — the one action left is to ask to be told');
 /* ------------------------------------------------------------- OPERATOR -- */
 head('OPERATOR — the rules are governed, not buried in a data file');
 {
-  const { w, G, errs } = await load('operator.html');
+  const { w, G, errs } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('catalogue'); await wait(480);
   ok('the catalogue screen renders', errs.length === 0, errs[0]);
 

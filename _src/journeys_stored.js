@@ -42,7 +42,7 @@ const set = (w, id, v) => { const e = w.document.getElementById(id); if (e) { e.
 /* ------------------------------------------------------------------ ROLES */
 head('ROLES — the operator has a role for every job the console can do');
 {
-  const { w, G, errs } = await load('operator.html');
+  const { w, G, errs } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('roles'); await wait(480);
   ok('the roles screen renders', errs.length === 0, errs[0]);
 
@@ -108,7 +108,7 @@ head('ROLES — the operator has a role for every job the console can do');
 /* ---------------------------------------------------------------- WALLETS */
 head('WALLETS — stored value is somebody else’s money, and the operator can see it');
 {
-  const { w, G, errs } = await load('operator.html');
+  const { w, G, errs } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('wallets'); await wait(520);
   const txt = w.document.getElementById('main').textContent.replace(/\s+/g, ' ');
   ok('the operator has a wallet screen at all', errs.length === 0 && /wallet/i.test(txt), errs[0]);
@@ -173,7 +173,7 @@ head('WALLETS — stored value is somebody else’s money, and the operator can 
 
 head('WALLETS — the customer and the operator are looking at one balance');
 {
-  const { G } = await load('consumer.html');
+  const { G } = await load('docs/prototype/consumer.html');
   ok('the shopper balance comes from the same record',
      G('SHOPPER.wallet') === G('WALMAP[SHOPPER.id].balance'));
   ok('and so does their statement',
@@ -185,7 +185,7 @@ head('WALLETS — the customer and the operator are looking at one balance');
 
 head('WALLETS — the policy cannot be set to something incoherent');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('wallets'); await wait(480);
   w.eval('walletPolicyDialog()'); await wait(240);
   ok('the policy dialog opens', !!w.document.getElementById('modalHost'));
@@ -215,7 +215,7 @@ head('WALLETS — the policy cannot be set to something incoherent');
 /* ------------------------------------------------------------------ MEDIA */
 head('MEDIA — every item can be opened and taken away');
 {
-  const { w, G, errs } = await load('consumer.html');
+  const { w, G, errs } = await load('docs/prototype/consumer.html');
   w.URL.createObjectURL = () => 'blob:x';
   w.URL.revokeObjectURL = () => {};
   const sku = G("PRODUCTS.filter(function(p){return (PRODUCT_MEDIA[p.id]||[]).length>2})[0].id");
@@ -272,7 +272,7 @@ head('MEDIA — every item can be opened and taken away');
 
 head('MEDIA — inside a console the same download is recorded');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.URL.createObjectURL = () => 'blob:x';
   w.URL.revokeObjectURL = () => {};
   w.App = G('App'); w.App.go('listings'); await wait(360);
@@ -291,7 +291,7 @@ head('MEDIA — inside a console the same download is recorded');
 
 head('CATALOGUE — an out-of-stock tile recedes, and says why');
 {
-  const { w, G, errs } = await load('consumer.html');
+  const { w, G, errs } = await load('docs/prototype/consumer.html');
   w.App = G('App'); w.App.go('browse'); await wait(480);
   const m = w.document.getElementById('main');
   ok('the storefront renders', errs.length === 0, errs[0]);

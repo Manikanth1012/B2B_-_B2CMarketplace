@@ -57,10 +57,10 @@ function confirmDialog(w, typeWord){
 head('AUDIT — every persona has a trail, reachable from the rail');
 {
   for (const [file, ctx, label] of [
-    ['operator.html','operator','Audit log'],
-    ['partner.html','partner','Audit log'],
-    ['enterprise.html','buyer','Audit log'],
-    ['consumer.html','consumer','Account activity']
+    ['docs/prototype/operator.html','operator','Audit log'],
+    ['docs/prototype/partner.html','partner','Audit log'],
+    ['docs/prototype/enterprise.html','buyer','Audit log'],
+    ['docs/prototype/consumer.html','consumer','Account activity']
   ]){
     const { w, G } = await load(file);
     w.App = G('App');
@@ -78,7 +78,7 @@ head('AUDIT — every persona has a trail, reachable from the rail');
 /* --------------------------------------------------- AUDIT — SCOPING */
 head('AUDIT — what you can read depends on your role, not your seniority');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('audit'); await wait(190);
 
   const total = G("AUDIT_LOG.operator.length");
@@ -118,7 +118,7 @@ head('AUDIT — what you can read depends on your role, not your seniority');
 }
 head('AUDIT — a role with no audit access is refused, not shown an empty table');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App');
   w.eval("orgUsers('operator').filter(u=>u.you)[0].role='XX-NOTHING'");
   w.App.go('audit'); await wait(180);
@@ -133,7 +133,7 @@ head('AUDIT — a role with no audit access is refused, not shown an empty table
 /* --------------------------------------------------- AUDIT — REDACTION */
 head('AUDIT — personal data is redacted, not hidden');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App');
   w.eval("orgUsers('operator').filter(u=>u.you)[0].role='OR-CAT'");
   w.App.go('audit'); await wait(190);
@@ -185,7 +185,7 @@ head('AUDIT — personal data is redacted, not hidden');
 /* --------------------------------------------------- AUDIT — APPEND ONLY */
 head('AUDIT — append-only, and the actions that write to it');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('audit'); await wait(190);
 
   ok('there is no update path in the API surface', G("typeof window.updateAuditEntry") === 'undefined');
@@ -234,7 +234,7 @@ head('AUDIT — append-only, and the actions that write to it');
 /* --------------------------------------------------- AUDIT — THE ENTRY */
 head('AUDIT — an entry answers who, what, before, after and from where');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('audit'); await wait(190);
 
   const id = G("AUDIT_LOG.operator.find(function(e){return e.before!=null}).id");
@@ -268,7 +268,7 @@ head('AUDIT — an entry answers who, what, before, after and from where');
 /* --------------------------------------------------- AUDIT — VISIBILITY MAP */
 head('AUDIT — the visibility model is explained, not assumed');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('audit'); await wait(190);
   w.eval("auditScopeDialog('operator')"); await wait(160);
   const m = w.document.getElementById('modalHost');
@@ -287,7 +287,7 @@ head('AUDIT — the visibility model is explained, not assumed');
 /* --------------------------------------------------- AUDIT — PER PERSONA */
 head('AUDIT — each portal sees only its own trail');
 {
-  const { w: wp, G: Gp } = await load('partner.html');
+  const { w: wp, G: Gp } = await load('docs/prototype/partner.html');
   wp.App = Gp('App'); wp.App.go('audit'); await wait(190);
   ok('the seller sees its own account only',
      /Your account only/.test(wp.document.getElementById('main').textContent));
@@ -298,7 +298,7 @@ head('AUDIT — each portal sees only its own trail');
      return Gp("auditRows('partner').every(function(e){return e.cat==='Orders'})");
   })());
 
-  const { w: we, G: Ge } = await load('enterprise.html');
+  const { w: we, G: Ge } = await load('docs/prototype/enterprise.html');
   we.App = Ge('App'); we.App.go('audit'); await wait(190);
   ok('the buyer sees approvals as evidence',
      Ge("AUDIT_LOG.buyer.some(function(e){return e.action==='requisition.approved'})"));
@@ -307,7 +307,7 @@ head('AUDIT — each portal sees only its own trail');
      return Ge("auditRows('buyer').every(function(e){return e.cat==='Orders'})");
   })());
 
-  const { w: wc, G: Gc } = await load('consumer.html');
+  const { w: wc, G: Gc } = await load('docs/prototype/consumer.html');
   wc.App = Gc('App'); wc.App.go('audit'); await wait(190);
   ok('the household owner sees everything on the account',
      Gc("auditRows('consumer').length") === Gc("AUDIT_LOG.consumer.length"));
@@ -322,8 +322,8 @@ head('AUDIT — each portal sees only its own trail');
 /* --------------------------------------------------- AUDIT — PERMISSION ROW */
 head('AUDIT — reading the log is itself a permission in the roles matrix');
 {
-  for (const [file, ctx] of [['operator.html','operator'],['partner.html','partner'],
-                             ['enterprise.html','buyer'],['consumer.html','consumer']]){
+  for (const [file, ctx] of [['docs/prototype/operator.html','operator'],['docs/prototype/partner.html','partner'],
+                             ['docs/prototype/enterprise.html','buyer'],['docs/prototype/consumer.html','consumer']]){
     const { w, G } = await load(file);
     w.App = G('App'); w.App.go('roles'); await wait(180);
     ok(file + ' — the matrix carries an audit-read capability',
@@ -337,7 +337,7 @@ head('AUDIT — reading the log is itself a permission in the roles matrix');
 /* --------------------------------------------------- BANNERS (PRD 4.3) */
 head('BANNERS — operator-managed storefront advertising');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('banners'); await wait(220);
   const t = w.document.getElementById('main').textContent;
 
@@ -362,7 +362,7 @@ head('BANNERS — operator-managed storefront advertising');
 }
 head('BANNERS — creating one, with the rules enforced');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('banners'); await wait(210);
 
   const before = G('BANNERS.length');
@@ -405,7 +405,7 @@ head('BANNERS — creating one, with the rules enforced');
 }
 head('BANNERS — eligibility is a real selection, not a fixed image');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); await wait(160);
 
   const out = G("bnEligible('login',{signedIn:false}).length");
@@ -439,7 +439,7 @@ head('BANNERS — eligibility is a real selection, not a fixed image');
 }
 head('BANNERS — the buyer sees them, and is told why');
 {
-  const { w, G } = await load('consumer.html');
+  const { w, G } = await load('docs/prototype/consumer.html');
   w.App = G('App'); await wait(200);
 
   ok('the storefront carries a banner', w.document.querySelectorAll('#main .adbanner').length > 0);
@@ -464,7 +464,7 @@ head('BANNERS — the buyer sees them, and is told why');
      G("BANNERS.every(function(b){return String(b.alt||'').trim().length>0})"));
 }
 {
-  const { w, G } = await load('enterprise.html');
+  const { w, G } = await load('docs/prototype/enterprise.html');
   w.App = G('App'); await wait(200);
   ok('the enterprise portal carries its own banner', w.document.querySelectorAll('#main .adbanner').length > 0);
   ok('and it is not a consumer banner',

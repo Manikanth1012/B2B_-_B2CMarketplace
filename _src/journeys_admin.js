@@ -54,10 +54,10 @@ function confirmDialog(w, typeWord){
 head('ADMINISTRATION — every persona can manage users, roles and notifications');
 {
   const cases = [
-    ['operator.html',   'operator', 'users',         'notifications'],
-    ['partner.html',    'partner',  'team',          'notifications'],
-    ['enterprise.html', 'buyer',    'users',         'notifications'],
-    ['consumer.html',   'consumer', 'access',        'notifications']
+    ['docs/prototype/operator.html',   'operator', 'users',         'notifications'],
+    ['docs/prototype/partner.html',    'partner',  'team',          'notifications'],
+    ['docs/prototype/enterprise.html', 'buyer',    'users',         'notifications'],
+    ['docs/prototype/consumer.html',   'consumer', 'access',        'notifications']
   ];
   for (const [file, ctx, userView, notifView] of cases){
     const { w, G } = await load(file);
@@ -151,7 +151,7 @@ head('ADMINISTRATION — every persona can manage users, roles and notifications
 
 head('ADMINISTRATION — the consumer account carries spend caps');
 {
-  const { w, G } = await load('consumer.html');
+  const { w, G } = await load('docs/prototype/consumer.html');
   w.App = G('App'); w.App.go('access'); await wait(105);
   ok('household members have caps', G("orgUsers('consumer').some(function(u){return u.cap!=null})"));
   const capped = G("orgUsers('consumer').filter(function(u){return u.cap && !u.you})[0].id");
@@ -166,7 +166,7 @@ head('ADMINISTRATION — the consumer account carries spend caps');
 /* --------------------------------------------------- CONSUMER MY DETAILS */
 head('CONSUMER — every control on My details does something');
 {
-  const { w, G } = await load('consumer.html');
+  const { w, G } = await load('docs/prototype/consumer.html');
   w.App = G('App'); w.App.go('account'); await wait(105);
   const main = () => w.document.getElementById('main').textContent;
   const set = (id,v)=>{ const e=w.document.getElementById(id); e.value=v; };
@@ -290,7 +290,7 @@ head('CONSUMER — every control on My details does something');
 
 head('CONSUMER — storefront tools are real, not placeholders');
 {
-  const { w, G } = await load('consumer.html');
+  const { w, G } = await load('docs/prototype/consumer.html');
   w.App = G('App');
 
   /* coverage */
@@ -373,7 +373,7 @@ head('CONSUMER — storefront tools are real, not placeholders');
 head('PRESENTATION — no missing-glyph boxes, and the right brand on the right portal');
 {
   const DING = /[\u2190-\u21FF\u2300-\u23FF\u25A0-\u25FF\u2600-\u27BF\u0900-\u097F]/;
-  for (const [file, brand] of [['consumer.html','6d'],['partner.html','6d'],['operator.html','6d'],['enterprise.html','neutral']]){
+  for (const [file, brand] of [['docs/prototype/consumer.html','6d'],['docs/prototype/partner.html','6d'],['docs/prototype/operator.html','6d'],['docs/prototype/enterprise.html','neutral']]){
     const { w, G } = await load(file);
     w.App = G('App');
     let dings = 0, noShape = 0, screens = 0;
@@ -397,7 +397,7 @@ head('PRESENTATION — no missing-glyph boxes, and the right brand on the right 
 
 head('PRESENTATION — tiers are a category, not a state');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('partners'); await wait(105);
   const chips = Array.from(w.document.querySelectorAll('#main .tier'));
   ok('tier chips render', chips.length > 0);

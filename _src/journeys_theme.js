@@ -140,7 +140,7 @@ head('CONTRAST — the AI accent stays legible without becoming a CTA');
 
 head('SWITCH — it is where a person would look, and it remembers');
 {
-  for (const f of ['consumer.html','partner.html','enterprise.html']){
+  for (const f of ['docs/prototype/consumer.html','docs/prototype/partner.html','docs/prototype/enterprise.html']){
     const { w, G, errs } = await load(f);
     ok(f+' renders with the theme layer in place', errs.length === 0, errs[0]);
 
@@ -173,7 +173,7 @@ head('SWITCH — it is where a person would look, and it remembers');
 
 head('SWITCH — a console with no control does not drift into the dark');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   ok('the operator console has no theme control',
      !w.document.getElementById('themeBtn'));
   ok('and it is pinned to light rather than following the operating system',
@@ -197,7 +197,7 @@ head('PAPER — a document preview is a light island in either theme');
 
 head('SCREENS — the theme does not break a page it was not designed against');
 {
-  const { w, errs } = await load('consumer.html');
+  const { w, errs } = await load('docs/prototype/consumer.html');
   w.eval("THEME.set('dark')"); await wait(150);
   for (const v of ['home','orders','rewards','refunds','subs','bills']){
     w.eval('App.go("'+v+'")'); await wait(180);

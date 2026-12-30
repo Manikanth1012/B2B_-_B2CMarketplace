@@ -65,7 +65,7 @@ function confirmDialog(w, typeWord){
 /* --------------------------------------------------------------- THE GATE */
 head('SIGN IN — a gate, not a decoration');
 {
-  const { w, G } = await loadRaw('operator.html');
+  const { w, G } = await loadRaw('docs/prototype/operator.html');
   ok('nothing behind the gate is rendered', !w.document.querySelector('.rail'));
   ok('the sign-in card is', !!w.document.querySelector('.logincard'));
   ok('and no record is sitting in the DOM for anyone who opens the inspector',
@@ -108,7 +108,7 @@ head('SIGN IN — a gate, not a decoration');
 }
 head('SSO — enforced means enforced');
 {
-  const { w, G } = await loadRaw('enterprise.html');
+  const { w, G } = await loadRaw('docs/prototype/enterprise.html');
   ok('an enforced domain offers no password box', !w.document.getElementById('lgPass'));
   ok('and says why', /no local password on this domain/i.test(w.document.body.textContent));
   ok('no credentials are printed on the card',
@@ -125,7 +125,7 @@ head('SSO — enforced means enforced');
 }
 head('SSO — not enforced is honestly labelled as a gap');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('auth'); await wait(240);
   const t = w.document.getElementById('main').textContent;
   ok('the operator SSO is shown as available but not enforced', /not enforced/.test(t));
@@ -137,7 +137,7 @@ head('SSO — not enforced is honestly labelled as a gap');
 }
 head('STEP-UP — a signed-in screen cannot move money by itself');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); await wait(200);
   let ran = false; w.__ran = () => { ran = true; };
   w.eval("stepUp('Approve a settlement run', function(){ window.__ran(); })"); await wait(200);
@@ -153,7 +153,7 @@ head('STEP-UP — a signed-in screen cannot move money by itself');
 }
 head('SIGN OUT — returns to the gate and drops this session only');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); await wait(200);
   const others = G("SESSIONS.partner.filter(function(s){return !s.current}).length");
   w.eval('App.signOut()'); await wait(200); confirmDialog(w); await wait(300);
@@ -166,7 +166,7 @@ head('SIGN OUT — returns to the gate and drops this session only');
 /* ------------------------------------------------- NUMBER MANAGEMENT */
 head('NUMBERS — the BSS owns them, we hold a reference');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('numbers'); await wait(260);
   const t = w.document.getElementById('main').textContent;
 
@@ -186,7 +186,7 @@ head('NUMBERS — the BSS owns them, we hold a reference');
 }
 head('NUMBERS — assignment goes through TMF652');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('numbers'); await wait(240);
   const av = G("ICCIDS.filter(function(i){return i.state==='available' && i.type==='eSIM'})[0].iccid");
 
@@ -218,7 +218,7 @@ head('NUMBERS — assignment goes through TMF652');
 }
 head('NUMBERS — where we disagree with the BSS, we are the ones who change');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('numbers'); await wait(240);
   ok('disagreements exist and are surfaced', G('iccidDrift().length') > 0);
   ok('the reconciliation rule is stated', /never the other way round/.test(w.document.getElementById('main').textContent));
@@ -239,7 +239,7 @@ head('NUMBERS — where we disagree with the BSS, we are the ones who change');
 }
 head('NUMBERS — a seller sees allocations, not the pool');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('numbers'); await wait(250);
   const t = w.document.getElementById('main').textContent;
   ok('the seller has SIMs to look at', G('MY_ICCIDS().length') > 0);
@@ -252,7 +252,7 @@ head('NUMBERS — a seller sees allocations, not the pool');
 /* ---------------------------------------------------- CHANNEL DELIVERY */
 head('DELIVERY — what left, who carried it, what came back');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('delivery'); await wait(260);
   const t = w.document.getElementById('main').textContent;
 
@@ -270,7 +270,7 @@ head('DELIVERY — what left, who carried it, what came back');
 }
 head('DELIVERY — a hard rejection is not retried into a bill');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('delivery'); await wait(240);
 
   w.eval('retryPolicyDialog()'); await wait(200);
@@ -299,7 +299,7 @@ head('DELIVERY — a hard rejection is not retried into a bill');
 }
 head('DELIVERY — a soft failure retries, and fails over');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('delivery'); await wait(240);
   const soft = G("DELIVERIES.filter(function(d){return d.state==='expired'})[0]");
   const p0 = soft.provider, a0 = soft.attempts;
@@ -315,7 +315,7 @@ head('DELIVERY — a soft failure retries, and fails over');
 }
 head('DELIVERY — each persona sees only its own messages');
 {
-  for (const [file, ctx] of [['partner.html','partner'],['enterprise.html','buyer'],['consumer.html','consumer']]){
+  for (const [file, ctx] of [['docs/prototype/partner.html','partner'],['docs/prototype/enterprise.html','buyer'],['docs/prototype/consumer.html','consumer']]){
     const { w, G } = await load(file);
     w.App = G('App'); w.App.go('delivery'); await wait(230);
     ok(ctx + ' sees only its own traffic',
@@ -331,7 +331,7 @@ head('DELIVERY — each persona sees only its own messages');
 /* ------------------------------------------------------------- SESSIONS */
 head('SESSIONS — ending one is not the same as changing a password');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('auth'); await wait(250);
   const t = w.document.getElementById('main').textContent;
   ok('sessions are listed with device, place and method', /Signed in with/.test(t));
@@ -354,7 +354,7 @@ head('SESSIONS — ending one is not the same as changing a password');
 /* ---------------------------------------------------------- BULK UPDATE */
 head('BULK — updates only, and never before a dry run');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('bulk'); await wait(250);
   const t = w.document.getElementById('main').textContent;
 
@@ -402,7 +402,7 @@ head('BULK — updates only, and never before a dry run');
 }
 head('BULK — the guards that make it safe to hand to somebody');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('bulk'); await wait(240);
 
   /* you cannot remove your own access by spreadsheet */
@@ -440,7 +440,7 @@ head('BULK — the guards that make it safe to hand to somebody');
 }
 head('BULK — the common-update door shares the validator');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('bulk'); await wait(240);
   w.eval("commonUpdateDialog('bulk-banner')"); await wait(240);
   ok('it opens on a picker', !!w.document.getElementById('cuPick'));
@@ -463,7 +463,7 @@ head('BULK — the common-update door shares the validator');
 }
 head('BULK — scoped to the persona, and thin where it should be');
 {
-  const { w: wp, G: Gp } = await load('partner.html');
+  const { w: wp, G: Gp } = await load('docs/prototype/partner.html');
   wp.App = Gp('App'); wp.App.go('bulk'); await wait(240);
   ok('a seller gets its own sets', Gp('bulkSets().length') > 0);
   ok('scoped to its own listings only',
@@ -479,7 +479,7 @@ head('BULK — scoped to the persona, and thin where it should be');
        /already reserved against orders/.test(JSON.stringify(Gp('BULK.report.bad'))));
   }
 
-  const { w: wc, G: Gc } = await load('consumer.html');
+  const { w: wc, G: Gc } = await load('docs/prototype/consumer.html');
   wc.App = Gc('App'); wc.App.go('bulk'); await wait(240);
   ok('a retail account gets one narrow set', Gc('bulkSets().length') === 1);
   ok('and bulk cancel is deliberately not among the fields',
@@ -487,7 +487,7 @@ head('BULK — scoped to the persona, and thin where it should be');
   ok('with the reason stated rather than left as an omission',
      /deliberately thin/.test(Gc("bulkSet('bulk-sub').caution")));
 
-  const { w: we, G: Ge } = await load('enterprise.html');
+  const { w: we, G: Ge } = await load('docs/prototype/enterprise.html');
   we.App = Ge('App'); we.App.go('bulk'); await wait(240);
   ok('the buyer can bulk-manage its own users',
      Ge("bulkSets().some(function(s){return s.id==='bulk-buyer-user'})"));

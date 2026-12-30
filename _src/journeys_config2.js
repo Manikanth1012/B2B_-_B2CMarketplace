@@ -59,7 +59,7 @@ function confirmDialog(w, typeWord){
 /* ---------------------------------------- MARKETPLACES, POLICY AND TAX */
 head('MARKETPLACE — defining one, and its policy');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('verticals'); await wait(150);
 
   const before = G('VERTICALS.length');
@@ -95,7 +95,7 @@ head('MARKETPLACE — defining one, and its policy');
 }
 head('POLICY — the catalogue rules behind an approve or reject');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('verticals'); await wait(150);
 
   w.eval("openPolicy('content')"); await wait(130);
@@ -117,7 +117,7 @@ head('POLICY — the catalogue rules behind an approve or reject');
 }
 head('POLICY — the buyer approval policy');
 {
-  const { w, G } = await load('enterprise.html');
+  const { w, G } = await load('docs/prototype/enterprise.html');
   w.App = G('App'); w.App.go('approvals'); await wait(160);
 
   /* A money field that a person types into must carry its unit. A bare 2000 is
@@ -145,7 +145,7 @@ head('POLICY — the buyer approval policy');
 }
 head('GATE POLICY — the onboarding gates are configurable, within limits');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('onboardq'); await wait(150);
 
   w.eval('gatePolicyDialog()'); await wait(130);
@@ -168,7 +168,7 @@ head('GATE POLICY — the onboarding gates are configurable, within limits');
 /* --------------------------------------------------------- ASK THE PARTNER */
 head('CATALOGUE — asking the seller a question is a real query');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('catalogue'); await wait(170);
 
   const qid = G('LISTING_QUEUE[1].id');
@@ -204,7 +204,7 @@ head('CATALOGUE — asking the seller a question is a real query');
 /* --------------------------------------------------------------------- TAX */
 head('TAX — merchant of record, rates and withholding');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   w.App = G('App'); w.App.go('tax'); await wait(180);
   const main = w.document.getElementById('main').textContent;
   ok('the tax screen exists', /Tax configuration/.test(main));
@@ -239,7 +239,7 @@ head('TAX — merchant of record, rates and withholding');
 }
 head('TAX — the maths a buyer actually sees');
 {
-  const { w, G } = await load('consumer.html');
+  const { w, G } = await load('docs/prototype/consumer.html');
   w.App = G('App');
   w.eval("CART.length=0; addToCart('SKU-4001'); addToCart('SKU-4001')"); await wait(110);
 
@@ -260,7 +260,7 @@ head('TAX — the maths a buyer actually sees');
 }
 head('TAX — the buyer and the seller each see their own side');
 {
-  const { w, G } = await load('enterprise.html');
+  const { w, G } = await load('docs/prototype/enterprise.html');
   w.App = G('App'); w.App.go('billing'); await wait(200);
   ok('the buyer can state its registration', /Tax and registration/.test(w.document.getElementById('main').textContent));
   w.eval("BUYER_TAX.registration=''"); w.App.go('billing'); await wait(180);
@@ -270,7 +270,7 @@ head('TAX — the buyer and the seller each see their own side');
      /Not claimable/.test(w.document.getElementById('main').textContent));
 }
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('plan'); await wait(200);
   const t = w.document.getElementById('main').textContent;
   ok('the seller sees the tax on its own payouts', /Tax on your payouts/.test(t));
@@ -280,7 +280,7 @@ head('TAX — the buyer and the seller each see their own side');
 /* ------------------------------------------- AI CONFIDENCE PRESENTATION */
 head('AI — confidence reads as a level, not an empty box');
 {
-  for (const file of ['operator.html','partner.html','enterprise.html','consumer.html']){
+  for (const file of ['docs/prototype/operator.html','docs/prototype/partner.html','docs/prototype/enterprise.html','docs/prototype/consumer.html']){
     const { w, G } = await load(file);
     w.App = G('App'); await wait(120);
     const chips = Array.from(w.document.querySelectorAll('#main .ai-conf'));

@@ -54,7 +54,7 @@ function confirmDialog(w, typeWord){
 /* ------------------------------------------------------------------ PARTNER */
 head('PARTNER — onboarding a second marketplace, end to end');
 {
-  const { w, G, errs } = await load('partner.html');
+  const { w, G, errs } = await load('docs/prototype/partner.html');
   if (errs.length) { ok('loads without error', false, errs[0]); }
 
   const gateName = () => { const g = G('onbCurrentGate(MY_ONB_NEW.state)'); return g ? g.id : null; };
@@ -126,7 +126,7 @@ head('PARTNER — onboarding a second marketplace, end to end');
 /* ----------------------------------------------------------------- CONSUMER */
 head('CONSUMER — basket to order to subscription');
 {
-  const { w, G, errs } = await load('consumer.html');
+  const { w, G, errs } = await load('docs/prototype/consumer.html');
   if (errs.length) ok('loads without error', false, errs[0]);
 
   const ordBefore = G('ORDERS.length'), subBefore = G('MY_SUBS.length');
@@ -165,7 +165,7 @@ head('CONSUMER — basket to order to subscription');
 /* --------------------------------------------------------------- ENTERPRISE */
 head('ENTERPRISE — requisition to approval to order');
 {
-  const { w, G, errs } = await load('enterprise.html');
+  const { w, G, errs } = await load('docs/prototype/enterprise.html');
   if (errs.length) ok('loads without error', false, errs[0]);
 
   const aprBefore = G('APPROVALS.length'), ordBefore = G('ORDERS.length');
@@ -212,7 +212,7 @@ head('ENTERPRISE — requisition to approval to order');
 /* ----------------------------------------------------------------- OPERATOR */
 head('OPERATOR — clearing gates takes a partner live');
 {
-  const { w, G, errs } = await load('operator.html');
+  const { w, G, errs } = await load('docs/prototype/operator.html');
   if (errs.length) ok('loads without error', false, errs[0]);
 
   const pid = 'PTR-1012';                          // Northwind Mobility, mid-journey
@@ -290,7 +290,7 @@ head('OPERATOR — clearing gates takes a partner live');
 /* --------------------------------------------------- SECONDARY ACTIONS */
 head('CONSUMER — restarting a cancelled subscription, and rebooking a failed delivery');
 {
-  const { w, G } = await load('consumer.html');
+  const { w, G } = await load('docs/prototype/consumer.html');
   const cid = G("MY_SUBS.filter(function(s){return s.status==='cancelled'})[0].id");
   w.eval("reactivateSub('"+cid+"')"); await wait(80);
   confirmDialog(w); await wait(105);
@@ -307,7 +307,7 @@ head('CONSUMER — restarting a cancelled subscription, and rebooking a failed d
 
 head('ENTERPRISE — assigning and changing licence seats');
 {
-  const { w, G } = await load('enterprise.html');
+  const { w, G } = await load('docs/prototype/enterprise.html');
   const sid = G("ENT_SUBS.filter(function(s){return s.status==='active' && s.seatsTotal>s.seatsUsed})[0].id");
   const used = G("ENT_SUBS.find(function(s){return s.id==='"+sid+"'}).seatsUsed");
   w.eval("assignSeats('"+sid+"')"); await wait(80);
@@ -327,7 +327,7 @@ head('ENTERPRISE — assigning and changing licence seats');
 
 head('OPERATOR — intervening on a failed order');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   const fid = G('ORD_FAIL[0].id');
   w.eval("intervene('"+fid+"')"); await wait(80);
   confirmDialog(w); await wait(105);
@@ -338,7 +338,7 @@ head('OPERATOR — intervening on a failed order');
 /* ------------------------------------------------------ INTERACTION DETAILS */
 head('INTERACTION — typing must not lose focus or characters');
 {
-  const { w, G } = await load('consumer.html');
+  const { w, G } = await load('docs/prototype/consumer.html');
   w.App = G('App'); w.App.go('browse'); await wait(105);
   const box = w.document.getElementById('browseQ');
   ok('the browse search box exists', !!box);
@@ -357,7 +357,7 @@ head('INTERACTION — typing must not lose focus or characters');
 
 head('INTERACTION — the product wizard keeps what you typed');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App'); w.App.go('newlisting'); await wait(105);
   w.eval('NL.step=1'); w.App.go('newlisting'); await wait(105);
   const name = w.document.getElementById('nlName');
@@ -380,7 +380,7 @@ head('INTERACTION — the product wizard keeps what you typed');
 
 head('SAFEGUARD — an incomplete listing cannot be submitted');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App');
   const before = G('PRODUCTS.length');
   w.eval("NL.name=''; NL.price=''; NL.step=5;");
@@ -391,7 +391,7 @@ head('SAFEGUARD — an incomplete listing cannot be submitted');
 
 head('OPERATOR — inviting a partner names a recipient and creates a record');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   const before = G('PARTNERS.length'), qBefore = G('ONB_TASKS.length');
 
   w.eval('invitePartnerDialog()'); await wait(105);
@@ -471,7 +471,7 @@ head('OPERATOR — inviting a partner names a recipient and creates a record');
 
 head('PARTNER — applying to add another marketplace');
 {
-  const { w, G } = await load('partner.html');
+  const { w, G } = await load('docs/prototype/partner.html');
   w.App = G('App');
   w.eval('addMarketplaceDialog()'); await wait(105);
   ok('an open application blocks a second one',
@@ -503,7 +503,7 @@ head('PARTNER — applying to add another marketplace');
 
 head('SAFEGUARD — cancelling a dialog changes nothing');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   const before = JSON.stringify({
     q:G('LISTING_QUEUE.length'), p:G('LIVE_PRODUCTS.length'), s:G('SET_PENDING.length'),
     d:G("DISPUTES.filter(function(d){return d.status!=='resolved'}).length")
@@ -525,7 +525,7 @@ head('SAFEGUARD — cancelling a dialog changes nothing');
 
 head('SAFEGUARD — a high-risk action needs the confirmation word typed');
 {
-  const { w, G } = await load('operator.html');
+  const { w, G } = await load('docs/prototype/operator.html');
   const pend = G('SET_PENDING.length');
   w.eval('approveRun()'); await wait(105);
   const go = w.document.querySelector('#cfmGo');
