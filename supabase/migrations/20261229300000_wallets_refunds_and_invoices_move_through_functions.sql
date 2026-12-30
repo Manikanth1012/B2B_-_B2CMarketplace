@@ -41,7 +41,7 @@
  *      line's refunds not declined), takes the seller, item, currency and
  *      customer from the server, and routes the decision by the published
  *      policy. apply_refund_to_settlement (latest copy) caps at the same
- *      figure (refund_line_cap).
+ *      line's gross, less what the other refunds applied (fix round 1).
  *   3. Business invoices. account_settle_enterprise_invoices is dropped. The
  *      buyer queries through dispute_enterprise_invoice (the update that
  *      fires dispute_from_invoice, as before) and pays through
@@ -947,9 +947,11 @@ revoke all on function public.request_refund(text, text, text, numeric, text) fr
 grant execute on function public.request_refund(text, text, text, numeric, text) to authenticated;
 
 /* Latest copy: 20261216100000_sales_reach_settlement_and_ledger.sql. Changed:
-   the wanted amount is capped at refund_line_cap (what the line was paid,
-   less the line's other refunds not declined), so a refund can never take
-   more off a seller's settlement than the buyer paid. */
+   the wanted amount is capped at what the line was paid less what the
+   line's other refunds have applied to settlement (fix round 1, I2: by
+   what they applied, not what they ask), and the cap never takes back what
+   this refund already applied. A refund can never take more off a seller's
+   settlement than the buyer paid, and two refunds never cancel out. */
 create or replace function public.apply_refund_to_settlement(p_refund text)
 returns integer language plpgsql security definer set search_path = public as $$
 <<arf>>
@@ -968,6 +970,8 @@ declare
   v_date     record;
   v_id       text;
   v_cap      numeric;
+  v_gross    numeric;
+  v_other    numeric;
 begin
   select * into v_r from public.refunds r where r.id = p_refund;
   if not found or v_r.first_party or v_r.partner_id is null then return 0; end if;
@@ -989,16 +993,28 @@ begin
   v_want := case when v_r.state = 'approved' then v_r.amount
                  when v_r.state in ('partial', 'refunded') then coalesce(v_r.refunded, v_r.amount)
                  else 0 end;
-  /* Spec 38 part 3 (defence in depth): never more than the line was paid,
-     less what the line's other refunds already take. */
-  v_cap := public.refund_line_cap(v_r.order_ref, v_r.product_id, v_r.id);
-  if v_cap is not null and v_want > v_cap then
-    v_want := greatest(v_cap, 0);
-  end if;
   v_want_usd := round(v_want / v_line.fx_rate, 2);
   select coalesce(sum(a.orig_amount), 0), coalesce(sum(a.amount_usd), 0), count(*)
     into v_has, v_has_usd, v_seq
     from public.settlement_refund_applied a where a.refund_id = p_refund;
+  /* Spec 38 part 3 (defence in depth, fix round 1 I2): never more than the
+     line was paid, less what the line's other refunds have actually applied
+     to settlement (not what they ask for), and the cap never takes back
+     what this refund has already applied. */
+  select sum(i.price * i.quantity) into v_gross
+    from public.order_items i join public.orders o on o.id = i.order_id
+   where o.order_ref = v_r.order_ref and i.product_id = v_r.product_id;
+  if v_gross is not null then
+    select coalesce(sum(a.orig_amount), 0) into v_other
+      from public.settlement_refund_applied a
+      join public.refunds r on r.id = a.refund_id
+     where r.order_ref = v_r.order_ref and r.product_id = v_r.product_id and r.id <> p_refund;
+    v_cap := round(v_gross - v_other, 2);
+    if v_want > v_cap then
+      v_want := greatest(greatest(v_cap, 0), least(v_want, v_has));
+    end if;
+  end if;
+  v_want_usd := round(v_want / v_line.fx_rate, 2);
   v_d := v_want - v_has;
   v_d_usd := v_want_usd - v_has_usd;
   if v_d = 0 and v_d_usd = 0 then return 0; end if;
@@ -2086,6 +2102,8 @@ declare
   v_lid      text := 'INV-ZZ999-P3-L1';
   v_bok      boolean := false;
   v_split    numeric := 0;
+  v_t2       numeric;
+  v_t3       numeric;
 begin
   /* ---- 1. grants and policies: this migration's own objects ---- */
   foreach v_sig in array v_client || v_service || v_internal loop
@@ -2430,7 +2448,13 @@ begin
       raise notice 'SPEC 38 PART 3 SELF-CHECK: no unsettled seller line with something left to refund, so the settlement cap case was skipped.';
       v_skipped := v_skipped + 1;
     else
-      v_cap := public.refund_line_cap(v_line.order_ref, v_line.product_id);
+      select round(coalesce(sum(oi.price * oi.quantity), 0)
+                   - coalesce((select sum(a.orig_amount) from public.settlement_refund_applied a
+                                 join public.refunds r on r.id = a.refund_id
+                                where r.order_ref = v_line.order_ref and r.product_id = v_line.product_id), 0), 2)
+        into v_cap
+        from public.order_items oi join public.orders od on od.id = oi.order_id
+       where od.order_ref = v_line.order_ref and oi.product_id = v_line.product_id;
       begin
         insert into public.refunds (id, order_ref, product_id, item, partner_id, seller, first_party, customer,
                                     buyer_type, amount, currency, reason, requested, decider, sla_due, state,
@@ -2442,6 +2466,24 @@ begin
          where sra.refund_id = 'RFN-ZZ999-P3S';
         if v_t > v_cap then
           v_bad := v_bad || format('a refund applied %s to a settlement line with %s left to refund', v_t, v_cap);
+        end if;
+        /* I2: a second, overlapping refund written by a definer path applies
+           nothing, and when the first is later refunded it keeps what it
+           applied: the two never cancel each other out. */
+        insert into public.refunds (id, order_ref, product_id, item, partner_id, seller, first_party, customer,
+                                    buyer_type, amount, currency, reason, requested, decider, sla_due, state,
+                                    decided_on, decided_by, decision_note)
+        values ('RFN-ZZ999-P3T', v_line.order_ref, v_line.product_id, 'ZZ999', v_line.partner_id, 'ZZ999', false,
+                'ZZ999', 'consumer', least(round(v_cap * 10 + 100, 2), 99999999), v_line.orig_currency, 'faulty',
+                current_date, 'seller', current_date, 'approved', current_date, 'ZZ999', 'ZZ999 self-check');
+        update public.refunds r set state = 'refunded', refunded = r.amount where r.id = 'RFN-ZZ999-P3S';
+        select coalesce(sum(sra.orig_amount), 0) into v_t2 from public.settlement_refund_applied sra
+         where sra.refund_id = 'RFN-ZZ999-P3S';
+        select coalesce(sum(sra.orig_amount), 0) into v_t3 from public.settlement_refund_applied sra
+         where sra.refund_id = 'RFN-ZZ999-P3T';
+        if v_t2 <> v_t or v_t3 <> 0 or v_t2 + v_t3 > greatest(v_cap, 0) then
+          v_bad := v_bad || format('overlapping refunds applied %s and %s (first applied %s) against %s left (I2)',
+                                   v_t2, v_t3, v_t, v_cap);
         end if;
       exception
         when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;

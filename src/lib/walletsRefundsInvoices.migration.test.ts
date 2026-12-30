@@ -138,7 +138,11 @@ describe('wallets, refunds and invoices move through functions, as a migration',
     expect(was.file).toBe('20261216100000_sales_reach_settlement_and_ledger.sql')
     const now = fnIn(sql, 'apply_refund_to_settlement')!
     expect(keepsEveryLine(was.body, now)).toEqual([])
-    expect(now).toContain('v_cap := public.refund_line_cap(v_r.order_ref, v_r.product_id, v_r.id);')
+    /* Fix round 1 (I2): capped by what the other refunds applied, never
+       taking back what this one applied. */
+    expect(now).toContain('v_cap := round(v_gross - v_other, 2);')
+    expect(now).toContain('v_want := greatest(greatest(v_cap, 0), least(v_want, v_has));')
+    expect(now).not.toContain('refund_line_cap(')
     expect(raw).toContain('Latest copy: 20261216100000_sales_reach_settlement_and_ledger.sql.')
   })
 
