@@ -6,6 +6,7 @@ import {
   passwordProblems, passwordStrength, validatePassword,
   validateDelegate, delegateOptions, creditPosition, creditReview,
   onboardingProgress, auditTrail, maskAccount, maskTail, maskTaxId, when,
+  mayPayInvoices, mayQueryInvoices,
 } from './enterpriseAdmin'
 import type { EnterpriseRole, Person, Billing, OnboardingCheck, RoleDraft } from './enterpriseAdmin'
 
@@ -34,6 +35,23 @@ const IT = role({ id: 'it-approver', name: 'IT sign-off', approves_it: true, mfa
 const BUYER = role()
 const VIEWER = role({ id: 'viewer', name: 'Viewer', can_raise: false, can_view_billing: true, sort_order: 5 })
 const ROLES = [LEAD, FIN, IT, BUYER, VIEWER]
+
+describe('who pays and queries an invoice (spec 38 part 3, fix round 1 I4)', () => {
+  const as = (role: string) => ({ role })
+  it('the lead (the demo login, an account admin) and the finance approver pay; nobody else does', () => {
+    expect(mayPayInvoices(as('procurement-lead'), ROLES)).toBe(true)
+    expect(mayPayInvoices(as('finance-approver'), ROLES)).toBe(true)
+    expect(mayPayInvoices(as('buyer'), ROLES)).toBe(false)
+    expect(mayPayInvoices(as('viewer'), ROLES)).toBe(false)
+    expect(mayPayInvoices(as('it-approver'), ROLES)).toBe(false)
+    expect(mayPayInvoices(null, ROLES)).toBe(false)
+  })
+  it('a member who sees billing queries, as do those who pay', () => {
+    expect(mayQueryInvoices(as('viewer'), ROLES)).toBe(true)
+    expect(mayQueryInvoices(as('procurement-lead'), ROLES)).toBe(true)
+    expect(mayQueryInvoices(as('buyer'), ROLES)).toBe(false)
+  })
+})
 
 function person(over: Partial<Person> = {}): Person {
   return {

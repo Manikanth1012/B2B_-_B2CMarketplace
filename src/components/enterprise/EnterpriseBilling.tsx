@@ -9,6 +9,7 @@ import { byCurrency, money as asMoney, formatGroups, rankingIn } from '../../lib
 import { Callout } from '../OnboardingJourney'
 import { useAccountMoney } from './money'
 import { loadAccount, startInvoicePayment, disputeInvoice, invoiceCsv } from '../../lib/enterpriseRepo'
+import { mayPayInvoices, mayQueryInvoices, ASK_TO_PAY } from '../../lib/enterpriseAdmin'
 import { loadPaymentCatalogue } from '../../lib/gatewayRepo'
 import type { PaymentCatalogue } from '../../lib/gatewayRepo'
 import { offersIn, describe as describeAttempt } from '../../lib/gateway'
@@ -151,6 +152,10 @@ export function EnterpriseBilling() {
     toast(`${invoice.id} exported with every line behind it`)
   }
 
+  const canPay = mayPayInvoices(book.me, book.roles)
+  const canQuery = mayQueryInvoices(book.me, book.roles)
+  const anyUnpaid = book.invoices.some(i => i.status !== 'paid')
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
       <PageHeader title="Billing"
@@ -210,6 +215,7 @@ export function EnterpriseBilling() {
       <UsageThisMonth subscriptions={book.subscriptions.filter(s => s.status !== 'cancelled').map(s => ({ id: s.id, name: s.name, seller: s.seller }))} />
 
       <SectionCard title="Invoices" subtitle="Click a row to see every line behind the total">
+        {!canPay && anyUnpaid && <Callout tone="info" title="Paying is for your finance approver or account admin">{ASK_TO_PAY}</Callout>}
         {book.invoices.length === 0 ? <EmptyState message="No invoices have been issued yet" /> : (
           <Table headers={['Invoice', 'Issued', 'Due', 'Subscriptions', 'One-off', 'Tax', 'Total', 'State', 'Actions']}>
             {page.rows.map(i => {
@@ -237,8 +243,8 @@ export function EnterpriseBilling() {
                     </Td>
                     <Td>
                       <RowActions label={i.id} actions={[
-                        i.status !== 'paid' && { id: 'pay', label: 'Pay', variant: 'primary' as const, srOnly: i.id, onClick: () => setPaying(i) },
-                        i.status !== 'paid' && { id: 'query', label: 'Query', variant: 'secondary' as const, srOnly: i.id, onClick: () => { setDisputeText(''); setDisputing(i) } },
+                        canPay && i.status !== 'paid' && { id: 'pay', label: 'Pay', variant: 'primary' as const, srOnly: i.id, onClick: () => setPaying(i) },
+                        canQuery && i.status !== 'paid' && { id: 'query', label: 'Query', variant: 'secondary' as const, srOnly: i.id, onClick: () => { setDisputeText(''); setDisputing(i) } },
                         { id: 'pdf', label: 'PDF', variant: 'secondary' as const, srOnly: i.id, icon: <Download size={12} aria-hidden="true" />, onClick: () => { void download(i) } },
                         { id: 'csv', label: 'CSV', variant: 'secondary' as const, srOnly: i.id, onClick: () => downloadCsv(i) },
                       ]} />

@@ -116,9 +116,11 @@ end pre $$;
 /* ============================================ 1. who may move money === */
 
 /* A member of the caller's own account whose role allows it: 'pay' (spend
-   the company's wallet, pay its invoices) is a role that approves finance;
+   the company's wallet, pay its invoices) is a role that approves finance
+   or administers the account (can_manage_users, fix round 1 I4);
    'raise' (ask for a refund) is one that raises or approves finance;
-   'billing' (query an invoice) is one that sees billing. Used inside the
+   'billing' (query an invoice) is one that sees billing, approves finance
+   or administers the account. Used inside the
    definer functions below only. */
 create or replace function public.account_member_may(p_what text)
 returns boolean language sql stable security definer set search_path = public as $$
@@ -129,9 +131,9 @@ returns boolean language sql stable security definer set search_path = public as
      where u.user_id = auth.uid()
        and u.account_id = public.current_account_id()
        and case p_what
-             when 'pay'     then r.approves_finance
+             when 'pay'     then (r.approves_finance or r.can_manage_users)
              when 'raise'   then (r.can_raise or r.approves_finance)
-             when 'billing' then (r.can_view_billing or r.approves_finance)
+             when 'billing' then (r.can_view_billing or r.approves_finance or r.can_manage_users)
              else false
            end), false)
 $$;
@@ -1172,9 +1174,12 @@ begin
     raise exception using errcode = '42501', message = 'Sign in to query an invoice.';
   end if;
   select * into inv from public.enterprise_invoices x where x.id = p_invoice for update;
-  if not found or inv.account_id is distinct from public.current_account_id()
-     or not public.account_member_may('billing') then
+  if not found or inv.account_id is distinct from public.current_account_id() then
     raise exception using errcode = '42501', message = 'That invoice is not yours to query.';
+  end if;
+  if not public.account_member_may('billing') then
+    raise exception using errcode = '42501',
+      message = 'Your role does not see billing. Ask your finance approver or account admin to query this invoice.';
   end if;
   if not public.money_note_ok(v_note, 1000) then
     raise exception using errcode = '22023',
@@ -1360,9 +1365,12 @@ begin
        whose role pays (approves finance). The amount is the invoice's open
        amount, read here. */
     select * into inv from public.enterprise_invoices ei where ei.id = p_ref for update;
-    if not found or inv.account_id is distinct from public.current_account_id()
-       or not public.account_member_may('pay') then
+    if not found or inv.account_id is distinct from public.current_account_id() then
       raise exception using errcode = '42501', message = 'That invoice is not yours to pay.';
+    end if;
+    if not public.account_member_may('pay') then
+      raise exception using errcode = '42501',
+        message = 'Your role does not pay invoices. Ask your finance approver or account admin to pay this invoice.';
     end if;
     if inv.status = 'paid' then
       raise exception 'Invoice % was already paid on %.', inv.id, to_char(inv.paid_on, 'DD Mon YYYY');
@@ -2172,6 +2180,7 @@ declare
   v_seller_u uuid;
   v_fp       boolean;
   v_sname    text;
+  v_nopay    uuid;
 begin
   /* ---- 1. grants and policies: this migration's own objects ---- */
   foreach v_sig in array v_client || v_service || v_internal loop
@@ -2691,6 +2700,30 @@ begin
           v_bad := v_bad || 'somebody outside the account queried its invoice'::text;
         exception when insufficient_privilege then reset role;
         end;
+
+        /* I4: a member of the account whose role neither approves finance
+           nor administers the account does not pay its invoices */
+        select u.user_id into v_nopay
+          from public.enterprise_users u
+          join public.enterprise_roles r on r.id = u.role
+          join public.profiles pr on pr.id = u.user_id
+         where u.account_id = v_acct and not r.approves_finance and not r.can_manage_users
+           and pr.persona = 'enterprise' and pr.account_id = u.account_id
+         order by u.id limit 1;
+        if v_nopay is null then
+          raise notice 'SPEC 38 PART 3 SELF-CHECK: no signed-in member of % without a paying role, so that case was skipped.', v_acct;
+          v_skipped := v_skipped + 1;
+        else
+          perform set_config('request.jwt.claims',
+            json_build_object('sub', v_nopay, 'role', 'authenticated', 'aud', 'authenticated')::text, true);
+          begin
+            set local role authenticated;
+            v_res2 := public.start_payment('invoice', v_inv, v_meth, v_total);
+            reset role;
+            v_bad := v_bad || 'a member whose role does not pay started an invoice payment (I4)'::text;
+          exception when insufficient_privilege then reset role;
+          end;
+        end if;
 
         /* C1: a business's goods are refunded once, through the paid invoice
            line. The order line of an account order is refused (also before
