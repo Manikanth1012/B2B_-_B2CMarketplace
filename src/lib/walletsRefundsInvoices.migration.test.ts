@@ -146,6 +146,19 @@ describe('wallets, refunds and invoices move through functions, as a migration',
     expect(raw).toContain('Latest copy: 20261216100000_sales_reach_settlement_and_ledger.sql.')
   })
 
+  it('guard_refund is the latest copy, pinning who pays and the server auto-approval (fix round 1, I3)', () => {
+    const was = latestBefore('guard_refund')
+    expect(was.file).toBe('20260731190000_refunds.sql')
+    const now = fnIn(sql, 'guard_refund')!
+    expect(keepsEveryLine(was.body, now)).toEqual([])
+    for (const col of ['first_party', 'seller', 'account_id', 'buyer_type', 'category_id']) {
+      expect(now).toMatch(new RegExp(`new\.${col} +:= old\.${col};`))
+    }
+    expect(now).toContain("if not public.has_capability('billing', 'full') then")
+    expect(now).toContain("old.decider = 'auto' and old.state = 'approved'")
+    expect(sql).toContain('revoke all on function public.guard_refund() from public, anon, authenticated;')
+  })
+
   it('start_payment is the latest copy, taking invoices and the wallet', () => {
     const was = latestBefore('start_payment')
     expect(was.file).toBe('20261229200000_payments_are_decided_by_the_server.sql')

@@ -946,6 +946,69 @@ comment on function public.request_refund(text, text, text, numeric, text) is
 revoke all on function public.request_refund(text, text, text, numeric, text) from public, anon;
 grant execute on function public.request_refund(text, text, text, numeric, text) to authenticated;
 
+/* Latest copy: 20260731190000_refunds.sql. Changed (fix round 1, I3): who
+   pays for a refund is not a decider's to change. first_party, seller,
+   account_id, buyer_type and category_id are pinned for every application
+   user without billing at full (refunds are money; there is no separate
+   refunds capability), and an auto-approved refund (decider 'auto', the
+   server's decision) keeps its state unless billing at full changes it;
+   an operator may still mark it refunded. A null persona (a migration, the
+   service role, a job) is untouched, as before. */
+create or replace function public.guard_refund() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if current_persona() is null then
+    return new;
+  end if;
+  if not public.has_capability('billing', 'full') then
+    new.first_party := old.first_party;
+    new.seller      := old.seller;
+    new.account_id  := old.account_id;
+    new.buyer_type  := old.buyer_type;
+    new.category_id := old.category_id;
+    if old.decider = 'auto' and old.state = 'approved' and new.state is distinct from old.state
+       and not (current_persona() = 'operator' and new.state = 'refunded') then
+      raise exception using errcode = '42501',
+        message = 'This refund approved itself under the published policy. Only billing can change that decision.';
+    end if;
+  end if;
+  /* The seller specifically. A null persona is a migration or a service role,
+     not an application user, and silently reverting its writes makes the schema
+     lie to whoever is maintaining it — which is exactly what happened when a
+     later migration tried to correct an order reference here and the row came
+     back unchanged with no error. */
+  if current_persona() is distinct from 'partner' then
+    return new;
+  end if;
+  /* What the customer asked for, and against what. Not the seller's to edit. */
+  new.order_ref  := old.order_ref;
+  new.product_id := old.product_id;
+  new.item       := old.item;
+  new.partner_id := old.partner_id;
+  new.customer   := old.customer;
+  new.user_id    := old.user_id;
+  new.amount     := old.amount;
+  new.reason     := old.reason;
+  new.detail     := old.detail;
+  new.requested  := old.requested;
+  new.sla_due    := old.sla_due;
+  /* Ownership and escalation belong to the clock and to the marketplace. */
+  new.decider       := old.decider;
+  new.escalated_on  := old.escalated_on;
+  new.escalated_why := old.escalated_why;
+  /* Once it has escalated it is not the seller's to decide any more. */
+  if old.state = 'escalated' then
+    return old;
+  end if;
+  return new;
+end $$;
+
+revoke all on function public.guard_refund() from public, anon, authenticated; -- internal: no client role
+
+drop trigger if exists refunds_guard on public.refunds;
+create trigger refunds_guard before update on public.refunds
+  for each row execute function public.guard_refund();
+
 /* Latest copy: 20261216100000_sales_reach_settlement_and_ledger.sql. Changed:
    the wanted amount is capped at what the line was paid less what the
    line's other refunds have applied to settlement (fix round 1, I2: by
@@ -2038,6 +2101,7 @@ declare
     'public.refund_line_cap(text,text,text,numeric)',
     'public.money_note_ok(text,integer)',
     'public.guard_invoice_paid()',
+    'public.guard_refund()',
     'public.apply_refund_to_settlement(text)',
     'public.settle_payment_attempt_core(text,text,text,text,text,integer,numeric,text)'];
   v_anon_calls text[] := array[
@@ -2104,6 +2168,10 @@ declare
   v_split    numeric := 0;
   v_t2       numeric;
   v_t3       numeric;
+  v_arid     text;
+  v_seller_u uuid;
+  v_fp       boolean;
+  v_sname    text;
 begin
   /* ---- 1. grants and policies: this migration's own objects ---- */
   foreach v_sig in array v_client || v_service || v_internal loop
@@ -2383,6 +2451,7 @@ begin
             v_res := public.request_refund(v_iid::text, 'faulty', 'ZZ999 the self check line arrived broken today', v_split);
             v_res2 := public.request_refund(v_iid::text, 'faulty', 'ZZ999 the self check line arrived broken today', v_split);
             reset role;
+            v_arid := v_res ->> 'id';
             if v_res ->> 'state' is distinct from 'approved' or v_res2 ->> 'state' is distinct from 'requested' then
               v_bad := v_bad || format('split claims of %s under a %s threshold were %s then %s, not approved then requested',
                                        v_split, v_below, v_res ->> 'state', v_res2 ->> 'state');
@@ -2423,6 +2492,34 @@ begin
             v_bad := v_bad || 'request_refund refunded the whole line twice'::text;
           exception when others then reset role;
           end;
+          /* I3: the seller cannot change who pays, nor undo the server's
+             auto-approval */
+          select pr.id into v_seller_u from public.profiles pr
+           where pr.persona = 'partner' and pr.partner_id = v_partner order by pr.id limit 1;
+          if v_arid is null or v_seller_u is null then
+            raise notice 'SPEC 38 PART 3 SELF-CHECK: no auto-approved refund or no seller login for %, so the I3 cases were skipped.', v_partner;
+            v_skipped := v_skipped + 1;
+          else
+            perform set_config('request.jwt.claims',
+              json_build_object('sub', v_seller_u, 'role', 'authenticated', 'aud', 'authenticated')::text, true);
+            begin
+              set local role authenticated;
+              update public.refunds r set state = 'declined', decided_by = 'ZZ999', decision_note = 'ZZ999 self-check'
+               where r.id = v_arid;
+              reset role;
+            exception when insufficient_privilege then reset role;
+            end;
+            set local role authenticated;
+            update public.refunds r set first_party = true, seller = 'ZZ999', buyer_type = 'enterprise' where r.id = v_arid;
+            reset role;
+            select rf.state, rf.first_party, rf.seller into v_state, v_fp, v_sname from public.refunds rf where rf.id = v_arid;
+            if v_state is distinct from 'approved' or v_fp is distinct from false or v_sname = 'ZZ999' then
+              v_bad := v_bad || format('a seller left an auto-approved refund %s, first party %s, seller %s (I3)',
+                                       v_state, v_fp, v_sname);
+            end if;
+            perform set_config('request.jwt.claims',
+              json_build_object('sub', v_who, 'role', 'authenticated', 'aud', 'authenticated')::text, true);
+          end if;
           /* another shopper's line */
           perform set_config('request.jwt.claims',
             json_build_object('sub', v_other, 'role', 'authenticated', 'aud', 'authenticated')::text, true);
