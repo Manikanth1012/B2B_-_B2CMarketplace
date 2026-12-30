@@ -65,9 +65,10 @@ function Block({ block, compact }: { block: KbBlock; compact: boolean }) {
             border: '1px solid var(--border-light)', background: 'var(--bg-alt)',
           }}>
             {/* Sandboxed (spec 38 part 9, SEC-35): the player may run its own
-                scripts on its own origin, and nothing else. */}
+                scripts on its own origin and open its own links in a new tab
+                (review M5), and nothing else. */}
             <iframe src={src} title={block.heading} loading="lazy" allowFullScreen
-              sandbox="allow-scripts allow-same-origin allow-presentation"
+              sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox"
               referrerPolicy="strict-origin-when-cross-origin"
               style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0 }} />
           </div>
