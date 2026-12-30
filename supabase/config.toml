@@ -1,11 +1,17 @@
 # Supabase CLI settings for the Edge Functions this repo deploys by hand.
 # Only what differs from the defaults is written here.
+#
+# Every function is declared with an explicit verify_jwt (spec 38 part 9,
+# SEC-20), and every one resolves its imports through functions/deno.json,
+# which pins exact versions. Deploy with the lockfile frozen; see the README,
+# "Edge Functions: imports and the lockfile".
 
 # tmf-api checks its own opaque TMF bearer tokens (spec 34), so the platform
 # must not demand a Supabase JWT in front of it. Deploy it with
 # `supabase functions deploy tmf-api --no-verify-jwt` as well.
 [functions.tmf-api]
 verify_jwt = false
+import_map = "./functions/deno.json"
 
 # tmf-hub-dispatch authenticates its caller itself: the x-dispatch-secret
 # header, compared in constant time with TMF_DISPATCH_SECRET (16+ chars). The
@@ -14,6 +20,7 @@ verify_jwt = false
 # belong in a cron header). Deploy with --no-verify-jwt.
 [functions.tmf-hub-dispatch]
 verify_jwt = false
+import_map = "./functions/deno.json"
 
 # payment-webhook (spec 38 part 2) is called by the payment provider, which
 # signs each event (HMAC over the raw body, checked in constant time with a
@@ -22,3 +29,35 @@ verify_jwt = false
 # `supabase functions deploy payment-webhook --no-verify-jwt`.
 [functions.payment-webhook]
 verify_jwt = false
+import_map = "./functions/deno.json"
+
+# financing-webhook (spec 36) is called by the financier, which signs each
+# event; the adapter checks it in constant time with the connection's Vault
+# secret. A financier carries no Supabase JWT. Deploy with --no-verify-jwt.
+[functions.financing-webhook]
+verify_jwt = false
+import_map = "./functions/deno.json"
+
+# financing-dispatch (spec 36) runs from a cron job that sends the anon key as
+# its bearer plus x-dispatch-secret (FINANCING_DISPATCH_SECRET, constant time).
+# The platform JWT check stays on.
+[functions.financing-dispatch]
+verify_jwt = true
+import_map = "./functions/deno.json"
+
+# notify-dispatch (spec 37) is called by the cron job (anon key as bearer plus
+# x-dispatch-secret) or by an operator's session (Test send). The platform JWT
+# check stays on.
+[functions.notify-dispatch]
+verify_jwt = true
+import_map = "./functions/deno.json"
+
+# notify-webhook (spec 37) is called by the message providers, which sign
+# their receipts (checked in constant time). They carry no Supabase JWT.
+# Deploy with --no-verify-jwt.
+[functions.notify-webhook]
+verify_jwt = false
+import_map = "./functions/deno.json"
+
+# sso-exchange is named by spec 38 (verify_jwt false) but does not exist in
+# this repo yet; declare it here, with verify_jwt = false, when it is added.

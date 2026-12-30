@@ -5,7 +5,7 @@
 // SUPABASE_DB_URL Supabase provides. `prepare: false` because the
 // transaction pooler cannot hold prepared statements.
 // deno-lint-ignore-file no-explicit-any
-import postgres from 'npm:postgres@3.4.4'
+import postgres from 'postgres'
 
 let pool: any = null
 

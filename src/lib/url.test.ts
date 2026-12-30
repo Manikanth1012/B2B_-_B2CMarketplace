@@ -110,3 +110,12 @@ describe('safeAppPath', () => {
     ['/specs\\..\\x', false],
   ])('%s', (p, kept) => { expect(safeAppPath(p, '/specs/') !== null).toBe(kept) })
 })
+
+/* The Edge Functions' copy is the same rule: the same table (spec 38 part 9). */
+describe('the Edge Functions copy of safeExternalUrl', () => {
+  it.each(CASES)('%s', async (_why, url, kept) => {
+    const edge = await import('../../supabase/functions/_shared/url')
+    expect(edge.safeExternalUrl(url, ALLOWED) !== null).toBe(kept)
+    expect(edge.safeExternalUrl(url, ALLOWED)).toBe(safeExternalUrl(url, ALLOWED))
+  })
+})

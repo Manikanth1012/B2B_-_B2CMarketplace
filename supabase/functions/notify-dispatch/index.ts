@@ -12,7 +12,8 @@
 // recorded can arrive twice. Payloads are built at
 // send time and never logged; keys come from Vault. The logic is in
 // _shared/notify/handlers.ts, where it is tested.
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4'
+import { createClient } from '@supabase/supabase-js'
+import { newRequestId, serverError } from '../_shared/errors.ts'
 import { authorizeDispatch, runDispatch, json, DISPATCH_LIMIT } from '../_shared/notify/handlers.ts'
 import type { DueMessage, DuePing } from '../_shared/notify/handlers.ts'
 import type { Payload } from '../_shared/notify/adapter.ts'
@@ -32,7 +33,8 @@ Deno.serve(async (req: Request) => {
 
   const db = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } })
   const { data: due, error } = await db.rpc('notify_due', { p_limit: DISPATCH_LIMIT, p_only: auth.only })
-  if (error) return json(500, { error: error.message })
+  /* Generic to the caller, detail to the log (spec 38 part 9, SEC-25). */
+  if (error) return serverError('notify-dispatch', newRequestId(), error)
   const messages = ((due as { messages?: DueMessage[] })?.messages ?? [])
   const pings = ((due as { pings?: DuePing[] })?.pings ?? [])
 

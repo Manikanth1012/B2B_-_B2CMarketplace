@@ -8,7 +8,7 @@
 // sandbox (payment_sandbox_simulate, sandbox mode) decide a payment.
 // Answers are generic with a request id; the detail is in the function log.
 // The logic is in _shared/payments/handler.ts, where it is tested.
-import { createClient } from 'npm:@supabase/supabase-js@2.110.9'
+import { createClient } from '@supabase/supabase-js'
 import { handlePaymentWebhook } from '../_shared/payments/handler.ts'
 
 Deno.serve(async (req: Request) => {
