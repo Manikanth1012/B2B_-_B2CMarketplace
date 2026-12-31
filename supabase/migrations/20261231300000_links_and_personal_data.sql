@@ -1259,9 +1259,17 @@ create policy operator_read_retention_policies on public.retention_policies for 
 revoke all on public.retention_policies from public, anon, authenticated;
 grant select on public.retention_policies to authenticated;
 
-insert into public.retention_policies (id, table_name, column_name, action, after, why, sort_order) values
+/* The API call log policy is seeded switched off on this demo project
+   (the controller's decision, fix round 1): its history dates from July and
+   August 2026, so the first night would empty the developer portal. Switching
+   it on is compliance at full (save_retention_policy). The others are on. */
+insert into public.retention_policies (id, table_name, column_name, action, after, why, enabled, sort_order) values
   ('api_call_log', 'api_call_log', null, 'delete_row', interval '90 days',
-   'Who called which API and when: kept for support and abuse review, then deleted.', 10),
+   'Who called which API and when: kept for support and abuse review, then deleted. Off on the demo project, whose API history (July and August 2026) the developer portal shows; switch it on for production.',
+   false, 10)
+on conflict (id) do nothing;
+
+insert into public.retention_policies (id, table_name, column_name, action, after, why, sort_order) values
   ('notification_log.body', 'notification_log', 'body', 'null_column', interval '180 days',
    'What a message said: cleared once a delivery question is unlikely. The row stays as the record it was sent.', 20),
   ('notification_log.recipient', 'notification_log', 'recipient', 'null_column', interval '180 days',

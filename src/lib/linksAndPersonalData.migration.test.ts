@@ -190,6 +190,8 @@ describe('links and personal data, as a migration', () => {
     expect(run).toContain("'not a column the retention job clears.'")
     expect(run).toContain("raise exception using errcode = '42501', message = 'retention runs only on the schedule.'")
     expect(fnIn(sql, 'save_retention_policy')).toContain("perform public.require_capability('compliance', 'full');")
+    /* The controller's decision: the API call log policy is seeded off on the demo project. */
+    expect(sql).toMatch(/\('api_call_log', 'api_call_log', null, 'delete_row', interval '90 days',[\s\S]*?false, 10\)/)
     expect(sql).not.toMatch(/grant (insert|update|delete)[^;]*retention_policies[^;]*to authenticated/)
   })
 
