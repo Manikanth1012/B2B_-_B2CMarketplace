@@ -920,6 +920,53 @@ end $$;
 
 revoke all on function public.z_price_notification() from public, anon, authenticated; -- internal: no client role
 
+/* ============================================ 5b. unit events name nobody === */
+
+/* log_stock_unit: 20260807140000 (its latest definition). Changed only: a
+   delivery and a return say "the customer" and the order, never the buyer's
+   name, because every holder of the unit (its supplier among them) reads
+   stock_unit_event and the name is masked on the unit itself (review I1). */
+create or replace function public.log_stock_unit()
+returns trigger language plpgsql as $$
+begin
+  if tg_op = 'UPDATE' and new.state is not distinct from old.state then
+    return new;
+  end if;
+  insert into public.stock_unit_event (serial, actor, from_state, to_state, detail, order_ref)
+  values (
+    new.serial,
+    coalesce(current_setting('request.jwt.claim.email', true), 'Warehouse'),
+    case when tg_op = 'UPDATE' then old.state end,
+    new.state,
+    case new.state
+      when 'in_stock'    then 'Received into ' || new.warehouse_id
+                              || coalesce(' on ' || new.grn_ref, '')
+      when 'reserved'    then case new.hold_reason
+                                when 'order' then 'Allocated to ' || coalesce(new.order_ref, 'an order')
+                                when 'quarantine' then 'Held in quarantine'
+                                when 'allocation' then 'Held against a channel allocation'
+                                when 'demo' then 'Held for the demo pool'
+                                else 'Held for engineering' end
+      when 'despatched'  then 'Picked and despatched on ' || coalesce(new.order_ref, 'an order')
+      when 'delivered'   then 'Delivered to the customer' || coalesce(' on ' || new.order_ref, '')
+      when 'returned'    then 'Came back from the customer' || coalesce(' on ' || new.order_ref, '')
+      when 'faulty'      then coalesce(new.note, 'Failed inspection')
+      when 'written_off' then coalesce(new.note, 'Written off')
+      else new.state end,
+    new.order_ref);
+  return new;
+end $$;
+
+revoke all on function public.log_stock_unit() from public, anon, authenticated; -- internal: no client role
+
+/* The events written before, once: the name goes, the event and its order
+   stay. */
+update public.stock_unit_event e
+   set detail = substring(e.detail from '^(Delivered to|Came back from) ') || ' the customer'
+                || coalesce(' on ' || e.order_ref, '')
+ where e.detail ~ '^(Delivered to|Came back from) '
+   and e.detail !~ '^(Delivered to|Came back from) the customer( on |$)';
+
 /* ======================================================= 6. erasure === */
 
 /* Erase one shopper (section 10): compliance at full, and an approved
@@ -1048,6 +1095,16 @@ begin
      and su.order_id in (select o.id from public.orders o where o.user_id = p_user and o.account_id is null);
   get diagnostics v_c = row_count;
   v_n := v_n || jsonb_build_object('units', v_c);
+
+  update public.stock_unit_event e
+     set detail = substring(e.detail from '^(Delivered to|Came back from) ') || ' the customer'
+                  || coalesce(' on ' || e.order_ref, '')
+   where e.detail ~ '^(Delivered to|Came back from) '
+     and e.detail !~ '^(Delivered to|Came back from) the customer( on |$)'
+     and e.serial in (select su.serial from public.stock_unit su
+                       where su.order_id in (select o.id from public.orders o where o.user_id = p_user and o.account_id is null));
+  get diagnostics v_c = row_count;
+  v_n := v_n || jsonb_build_object('unit_events', v_c);
 
   update public.notification_log l
      set recipient = v_tag, body = '[erased]', address_hint = null, address_hash = null,
@@ -1488,7 +1545,8 @@ declare
     'public.financing_provider_hosts(text)',
     'public.financing_ingest_core(text,text,jsonb,bigint)',
     'public.financing_mark_sent_core(uuid,boolean,integer,text,jsonb)',
-    'public.z_price_notification()'];
+    'public.z_price_notification()',
+    'public.log_stock_unit()'];
   v_anon_calls text[] := array[
     'select public.erase_customer(gen_random_uuid(), ''DSR-ZZ999'')',
     'select public.erase_customer_auth(gen_random_uuid(), ''DSR-ZZ999'')',
@@ -1823,6 +1881,31 @@ begin
         end if;
       end if;
       perform set_config('request.jwt.claims', null, true);
+    end if;
+
+    /* 4a2. Unit events name nobody (review I1): none written before does, and
+       a delivery written now says "the customer". */
+    select count(*)::integer into v_n from public.stock_unit_event e
+     where e.detail ~ '^(Delivered to|Came back from) '
+       and e.detail !~ '^(Delivered to|Came back from) the customer( on |$)';
+    if v_n > 0 then
+      v_bad := v_bad || format('%s unit events still name the buyer', v_n);
+    end if;
+    select su.serial into v_s2 from public.stock_unit su
+     where su.state = 'despatched' and su.order_id is not null and su.despatched_on is not null
+     order by su.serial limit 1;
+    if v_s2 is null then
+      raise notice 'SPEC 38 PART 8 SELF-CHECK: no despatched unit, so the new delivery event was not checked.';
+      v_skipped := v_skipped + 1;
+    else
+      update public.stock_unit su
+         set state = 'delivered', delivered_on = current_date, customer = 'ZZ999 Named Buyer'
+       where su.serial = v_s2;
+      select e.detail into v_s from public.stock_unit_event e
+       where e.serial = v_s2 and e.to_state = 'delivered' order by e.at desc, e.id desc limit 1;
+      if v_s is null or v_s like '%ZZ999 Named%' or v_s not like 'Delivered to the customer%' then
+        v_bad := v_bad || format('a delivery event reads %s', coalesce(v_s, 'nothing'));
+      end if;
     end if;
 
     /* 4b. Retention policies: statutory rows can never clear or delete, and

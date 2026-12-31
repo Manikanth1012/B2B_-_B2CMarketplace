@@ -164,6 +164,18 @@ describe('links and personal data, as a migration', () => {
     expect(sql).toContain("revoke all on function public.run_nightly(date) from public, anon, authenticated;")
   })
 
+  it('copies log_stock_unit with only the name taken out, and rewrites the events written before (review I1)', () => {
+    const now = fnIn(sql, 'log_stock_unit')
+    const was = fnIn(strip(read('20260807140000_four_thousand_units_on_hand_and_not_one_of_them_identifiable.sql')), 'log_stock_unit')
+    expect(undo(now, [], [
+      ["'delivered to the customer' || coalesce(' on ' || new.order_ref, '')", "'delivered to ' || coalesce(new.customer, 'the customer')"],
+      ["'came back from the customer' || coalesce(' on ' || new.order_ref, '')", "'came back from ' || coalesce(new.customer, 'the customer')"],
+    ])).toBe(norm(was))
+    expect(now).not.toContain('new.customer')
+    expect(sql).toContain("update public.stock_unit_event e\n   set detail = substring(e.detail from '^(delivered to|came back from) ') || ' the customer'")
+    expect(fnIn(sql, 'erase_customer')).toContain("'unit_events'")
+  })
+
   it('never lets a retention policy touch a statutory record', () => {
     const table = sql.slice(sql.indexOf('create table if not exists public.retention_policies'),
       sql.indexOf(');', sql.indexOf('retention_policies_statutory_check')))
