@@ -336,6 +336,15 @@ describe('fix round 1', () => {
       if (n === 'decide_protection_dispute' || n === 'tmf_delete_hub') {
         expect(d.added.filter(l => !want.includes(l) && !handler.includes(l)), n).toEqual([])
         expect(d.missing, n).toEqual(n === 'tmf_delete_hub' ? ['exception when others then'] : ['exception when others then'])
+      } else if (n === 'decide_production_access') {
+        /* Re-review I3: its search_path is the one 20260806400000 set by
+           alter function (public, extensions), which create or replace would
+           otherwise drop. That header line is the one other documented change. */
+        const header = ') returns jsonb language plpgsql security definer set search_path = public, extensions as $fn$'
+        const oldHeader = ') returns jsonb language plpgsql security definer set search_path = public as $fn$'
+        expect(d.added.filter(l => l !== header), n).toEqual(want)
+        expect(d.missing.filter(l => l !== oldHeader), n).toEqual([])
+        expect(now, n).toContain('set search_path = public, extensions')
       } else {
         expect(d.added, n).toEqual(want)
         expect(d.missing, n).toEqual([])

@@ -1916,7 +1916,7 @@ end $fn$;
 revoke all on function public.issue_credential(text, text, text) from public, anon;
 grant execute on function public.issue_credential(text, text, text) to authenticated;
 
-/* Latest copy: 20260806360000_issuing_a_secret_you_can_only_read_once.sql, with the search_path that 20260806400000 set on it by alter function (public, extensions: it calls crypt and gen_salt). Changed (spec 38 part 5, fix round 1 I1): the operator also needs developer_portal in full (require_capability, after the persona check). */
+/* Latest copy: 20260806360000_issuing_a_secret_you_can_only_read_once.sql. Changed (spec 38 part 5, fix round 1 I1): the operator also needs developer_portal in full (require_capability, after the persona check). Its search_path is public, extensions, as 20260806400000 set it by alter function (it calls crypt and gen_salt; re-review I3). */
 create or replace function public.decide_production_access(
   p_subscription_id text, p_approve boolean, p_note text
 ) returns jsonb language plpgsql security definer set search_path = public, extensions as $fn$
