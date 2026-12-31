@@ -495,6 +495,10 @@ otherwise. `README.md` "What changed recently" has one paragraph per item.
   - spec 38 part 9, client and supply-chain hardening (no migration) on `security-hardening-9`;
   - spec 38 part 6 (SEC-14): built on `security-hardening-6`, migration `20261231200000` (after
     part 4's `20261231100000`). The audit log is written and hash-chained by the server;
+  - spec 38 part 4 (SEC-07, 09, 22) built on `security-hardening-4`, `20261231100000` to apply: the owner
+    tables are updated by column from a pinned list (`owner_pinned_columns`), status, price, market,
+    closure and a seller's or application's status move through definer functions, and checkout's
+    subscriptions are priced from the order line;
   - then spec 38 parts 4, 7, 5, 6 and 8, and spec 37 phases 2 and 3.
 
 Open follow-ups for each spec are in `docs/superpowers/backlog.md`. Among them:

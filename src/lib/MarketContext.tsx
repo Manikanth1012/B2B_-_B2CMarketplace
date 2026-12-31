@@ -13,7 +13,7 @@
  * Persisted, because a shopper who picks Kenya and then reloads into Indian
  * prices has not been given a choice, they have been given a flicker.
  */
-import { createContext, useContext, useEffect, useState, useMemo } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState, useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { loadMoneyBook, loadHome, EMPTY_BOOK } from './moneyRepo'
 import { supabase } from './supabase'
@@ -68,6 +68,9 @@ export interface MarketState {
    * reject.
    */
   home: string | null
+  /** Re-read where the signed-in buyer is registered: after change_my_market
+      (spec 38 part 4) moved them, so the shelf and prices follow at once. */
+  refreshHome: () => Promise<void>
 }
 
 const FALLBACK: MarketState = {
@@ -77,6 +80,7 @@ const FALLBACK: MarketState = {
   fmt: n => n.toFixed(2),
   fmtIn: (n, c) => `${c} ${n.toFixed(2)}`,
   home: null,
+  refreshHome: async () => {},
   account: null,
 }
 
@@ -108,6 +112,12 @@ export function MarketProvider({ children }: { children: ReactNode }) {
      changes — signing in pins the market, signing out releases it. A visitor
      browsing before they log in keeps a free choice, which is the honest state:
      the marketplace does not know who they are yet. */
+  const refreshHome = useCallback(async () => {
+    const where = await loadHome()
+    setHome(where.market)
+    setAccount(where.currency)
+  }, [])
+
   useEffect(() => {
     let live = true
     const read = async () => {
@@ -190,13 +200,14 @@ export function MarketProvider({ children }: { children: ReactNode }) {
          nothing. */
       setMarket: home ? () => {} : setMarket,
       setCurrency,
+      refreshHome,
       /* The chosen currency, not the market's default — that is the whole point
          of letting somebody choose. */
       fmt: (amount, opts) => fmtIn(amount, active ?? 'USD', opts),
       fmtIn,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [book, code, wanted, ready, home, account])
+  }, [book, code, wanted, ready, home, account, refreshHome])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

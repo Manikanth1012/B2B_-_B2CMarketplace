@@ -8,6 +8,7 @@ import { StatusBadge } from './ui'
 import { Spinner } from './ui/Spinner'
 import { AccountPage } from './account/AccountPage'
 import { statusTone } from '../lib/consoleTone'
+import { cancelMySubscription, resumeMySubscription } from '../lib/ownFieldsRepo'
 
 export function SubscriptionsView() {
   const [subs, setSubs] = useState<Subscription[]>([])
@@ -24,22 +25,38 @@ export function SubscriptionsView() {
     })
   }, [])
 
-  /* Every mutation writes, then mirrors the same change locally rather than
-     refetching — the row is small and the screen should not flicker. */
-  const patch = async (id: string, change: Partial<Subscription>) => {
-    await supabase.from('subscriptions').update(change).eq('id', id)
-    setSubs(subs.map(s => s.id === id ? { ...s, ...change } : s))
+  const [error, setError] = useState('')
+
+  /* Every change asks the server, then mirrors what the server answered
+     rather than refetching: the row is small and the screen should not
+     flicker. Since spec 38 part 4 the only column a shopper writes is
+     auto_renew; status and dates move through the subscription functions,
+     which work them out. */
+  const mirror = (id: string, change: Partial<Subscription>) =>
+    setSubs(prev => prev.map(s => s.id === id ? { ...s, ...change } : s))
+
+  const toggleAutoRenew = async (s: Subscription) => {
+    setError('')
+    const { error: e } = await supabase.from('subscriptions').update({ auto_renew: !s.auto_renew }).eq('id', s.id)
+    if (e) { setError(`Auto-renew could not be changed: ${e.message}`); return }
+    mirror(s.id, { auto_renew: !s.auto_renew })
   }
 
-  const toggleAutoRenew = (s: Subscription) => patch(s.id, { auto_renew: !s.auto_renew })
+  /* Cancelling keeps the access already paid for rather than cutting it off
+     today: the server ends it on the renewal date that will now not happen. */
+  const cancel = async (s: Subscription) => {
+    setError('')
+    const r = await cancelMySubscription(s.id)
+    if (!r.ok) { setError(r.reason); return }
+    mirror(s.id, r.value as Partial<Subscription>)
+  }
 
-  /* Cancelling keeps the access already paid for rather than cutting it off today:
-     `ends_at` becomes the renewal date that will now not happen. */
-  const cancel = (s: Subscription) =>
-    patch(s.id, { status: 'cancelled', auto_renew: false, ends_at: s.next_renewal, next_renewal: null })
-
-  const resume = (s: Subscription) =>
-    patch(s.id, { status: 'active', auto_renew: true, next_renewal: s.resumes_at, resumes_at: null })
+  const resume = async (s: Subscription) => {
+    setError('')
+    const r = await resumeMySubscription(s.id)
+    if (!r.ok) { setError(r.reason); return }
+    mirror(s.id, r.value as Partial<Subscription>)
+  }
 
   if (loading) {
     return (
@@ -83,6 +100,8 @@ export function SubscriptionsView() {
           </strong>/mo
         </span>
       </div>
+
+      {error && <p role="alert" className="av-error av-error--md">{error}</p>}
 
       <div className="sub-list">
         {subs.map((sub) => {

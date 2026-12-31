@@ -106,19 +106,31 @@ describe('the call sites go through log_event', () => {
     expect(hits).toEqual([])
   })
 
-  it('every former writer imports logEvent (17 call sites in 13 files; the assessment counted 18)', () => {
+  it('every former writer goes through logEvent, counted from the source rather than a fixed number', () => {
     const files = ['lib/bannerRepo.ts', 'lib/billTemplateRepo.ts', 'lib/catalogueRepo.ts', 'lib/dunningRepo.ts',
       'lib/kbAdminRepo.ts', 'lib/ledgerRepo.ts', 'lib/onboardingRepo.ts', 'lib/partnerDetailsRepo.ts',
       'lib/partnerRepo.ts', 'lib/refundRepo.ts', 'lib/rewardsRepo.ts', 'components/AccountView.tsx',
       'components/PrivacyCard.tsx']
-    let n = 0
     for (const f of files) {
       const text = readFileSync(join(__dirname, '..', f), 'utf8')
       expect(text, f).toContain("import { logEvent } from '")
-      n += (text.match(/logEvent\(\{/g) ?? []).length
+      expect((text.match(/logEvent\(\{/g) ?? []).length, f).toBeGreaterThan(0)
     }
-    /* 12 helpers or inline calls on the operator side and 5 on the customer's. */
-    expect(n).toBe(17)
+    /* Every logEvent call in src/ is in one of these files: a new audit
+       writer joins the list rather than slipping past it. */
+    const root = join(__dirname, '..')
+    const elsewhere: string[] = []
+    const walk = (d: string) => {
+      for (const f of readdirSync(d)) {
+        const p = join(d, f)
+        if (statSync(p).isDirectory()) { walk(p); continue }
+        if (!/\.(ts|tsx)$/.test(f) || /\.test\.tsx?$/.test(f)) continue
+        const rel = p.slice(root.length + 1).replace(/\\/g, '/')
+        if (/logEvent\(\{/.test(readFileSync(p, 'utf8')) && !files.includes(rel)) elsewhere.push(rel)
+      }
+    }
+    walk(root)
+    expect(elsewhere).toEqual([])
   })
 
   it('files a partner status change under Partners, the category that exists', () => {

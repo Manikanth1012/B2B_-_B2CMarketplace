@@ -280,6 +280,9 @@ export interface ConsumerProfile {
      in rupees who switches the storefront to Kenya has not thereby been
      refunded in shillings. */
   currency: string
+  /* The market the shopper is registered in. Moved only by change_my_market
+     (spec 38 part 4), which works the currency out with it. */
+  market?: string | null
   payment_method: string
   email: string
   /* Date of birth, and where it came from. Nullable — "not given" is a real
