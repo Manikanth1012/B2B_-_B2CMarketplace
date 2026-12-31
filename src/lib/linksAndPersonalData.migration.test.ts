@@ -98,7 +98,7 @@ describe('links and personal data, as a migration', () => {
     const rule = fnIn(sql, 'is_safe_external_url')
     expect(rule).toContain("v_url !~* '^https://'")
     for (const r of ['10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16',
-      '0.0.0.0/8', '::/96', '::ffff:0:0/96', '64:ff9b::/96', 'fc00::/7', 'fe80::/10', 'ff00::/8']) expect(rule, r).toContain(`'${r}'`)
+      '0.0.0.0/8', '::/96', '::ffff:0:0/96', '64:ff9b::/32', '2001::/32', '2002::/16', 'fc00::/7', 'fe80::/10', 'fec0::/10', 'ff00::/8']) expect(rule, r).toContain(`'${r}'`)
     expect(rule).toContain("v_a[1] ~ '\\.(localhost|local|internal)$'")
     /* An IP literal matches only exactly; a name, exactly or as a subdomain. */
     expect(rule).toContain("if v_a[3] = 'name' and v_e[3] = 'name' and right(v_a[1], char_length(v_e[1]) + 1) = '.' || v_e[1] then")

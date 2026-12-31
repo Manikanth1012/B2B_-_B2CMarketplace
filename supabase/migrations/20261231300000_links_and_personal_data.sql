@@ -117,6 +117,15 @@ begin
      or to_regrole('service_role') is null then
     raise exception 'Spec 38 part 8: the auth schema or the service_role role is missing. This migration is for a Supabase project.';
   end if;
+  /* Review M1: erase_customer_auth writes the auth schema as this migration's
+     owner. Without these privileges every Erase closes no login (502). */
+  if not (has_table_privilege(current_user, 'auth.sessions', 'delete')
+          and has_table_privilege(current_user, 'auth.refresh_tokens', 'delete')
+          and has_table_privilege(current_user, 'auth.mfa_factors', 'delete')
+          and has_table_privilege(current_user, 'auth.users', 'update')
+          and has_table_privilege(current_user, 'auth.identities', 'update')) then
+    raise warning 'SPEC 38 PART 8: % cannot delete auth sessions, refresh tokens or factors, or update auth users and identities, so erase_customer_auth will fail and Erase will not close a login. Grant them, or run this migration as a role that holds them.', current_user;
+  end if;
 end pre $$;
 
 /* ==================================================== 1. the URL rule === */
@@ -228,8 +237,8 @@ begin
         <<= any (array['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12',
                        '192.0.0.0/24', '192.0.2.0/24', '192.168.0.0/16', '198.18.0.0/15', '198.51.100.0/24',
                        '203.0.113.0/24', '224.0.0.0/3',
-                       '::/96', '::ffff:0:0/96', '64:ff9b::/96', '64:ff9b:1::/48', '100::/64', '2001:db8::/32',
-                       'fc00::/7', 'fe80::/10', 'ff00::/8']::inet[]) then
+                       '::/96', '::ffff:0:0/96', '64:ff9b::/32', '100::/64', '2001::/32', '2001:db8::/32',
+                       '2002::/16', 'fc00::/7', 'fe80::/10', 'fec0::/10', 'ff00::/8']::inet[]) then
     return false;
   end if;
 
@@ -806,6 +815,16 @@ revoke insert, update, delete, truncate on public.consumer_data_requests from au
 grant select on public.consumer_data_requests to authenticated;
 grant insert (id, kind, raised, due, status) on public.consumer_data_requests to authenticated;
 
+/* Who decided, as the shopper may see it (review M5): the operator's role,
+   never their name. The name is in the audit (pii_audit). */
+create or replace function public.data_request_desk()
+returns text language sql stable security definer set search_path = public as $$
+  select coalesce((select r.name from public.operator_roles r where r.id = public.current_operator_role_id()),
+                  'The marketplace')
+$$;
+
+revoke all on function public.data_request_desk() from public, anon, authenticated; -- internal: no client role
+
 /* Approve or refuse a request: compliance at full. A refusal says why. */
 create or replace function public.decide_data_request(p_request text, p_decision text, p_note text default null)
 returns jsonb language plpgsql security definer set search_path = public as $$
@@ -831,7 +850,7 @@ begin
   end if;
   v_to := case p_decision when 'approve' then 'approved' else 'refused' end;
   update public.consumer_data_requests r
-     set status = v_to, decided_by = public.requirement_actor(), decided_at = now(), decision_note = v_note
+     set status = v_to, decided_by = public.data_request_desk(), decided_at = now(), decision_note = v_note
    where r.id = v_r.id;
   perform public.pii_audit(case p_decision when 'approve' then 'Data request approved' else 'Data request refused' end,
     'consumer_data_requests:' || v_r.id, 'open', format('%s (%s)%s', v_to, v_r.kind, coalesce(': ' || v_note, '')),
@@ -1157,7 +1176,7 @@ begin
 
   v_sum := jsonb_build_object('erased_as', v_tag, 'counts', v_n, 'kept', v_kept, 'erased_at', now());
   update public.consumer_data_requests r
-     set status = 'completed', completed_at = now(), completed_by = public.requirement_actor(), erasure_summary = v_sum
+     set status = 'completed', completed_at = now(), completed_by = public.data_request_desk(), erasure_summary = v_sum
    where r.id = v_r.id;
 
   perform public.pii_audit('Customer erased', 'consumer_data_requests:' || v_r.id, 'approved',
@@ -1206,8 +1225,15 @@ begin
   get diagnostics v_s = row_count;
   delete from auth.mfa_factors f where f.user_id = p_user;
   get diagnostics v_f = row_count;
+  /* Review M2: one-time tokens (they carry the old address) go too, and a
+     pending address change is blanked. auth.audit_log_entries is Auth's own
+     append-only log and is kept. */
+  if to_regclass('auth.one_time_tokens') is not null then
+    execute 'delete from auth.one_time_tokens t where t.user_id = $1' using p_user;
+  end if;
   update auth.users u
      set email = v_mail, phone = null, raw_user_meta_data = '{}'::jsonb,
+         email_change = '', phone_change = '', email_change_token_new = '',
          banned_until = now() + interval '100 years', updated_at = now()
    where u.id = p_user;
   update auth.identities i
@@ -1276,6 +1302,8 @@ insert into public.retention_policies (id, table_name, column_name, action, afte
    'Who a message went to, by name, e-mail or number: cleared with the body. (The spec''s "destination" is the recipient''s market, not an address, and is kept for the cost report.)', 21),
   ('notification_log.address_hint', 'notification_log', 'address_hint', 'null_column', interval '180 days',
    'The masked address a message went to: cleared with the body.', 22),
+  ('notification_log.address_hash', 'notification_log', 'address_hash', 'null_column', interval '180 days',
+   'The hash of the address a message went to: cleared with the body (an opt-out keeps its own hash).', 22),
   ('notification_log', 'notification_log', null, 'delete_row', interval '2 years',
    'The record that a message was sent: deleted after two years. A message still queued or sending is never touched.', 23),
   ('pii_access_log', 'pii_access_log', null, 'delete_row', interval '3 years',
@@ -1413,7 +1441,8 @@ begin
     /* Only the columns a policy may clear, never a key or a date. */
     if v_p.action = 'null_column'
        and (v_p.table_name, v_p.column_name) not in (('notification_log', 'body'), ('notification_log', 'recipient'),
-                                                    ('notification_log', 'address_hint'), ('notification_log', 'subject')) then
+                                                    ('notification_log', 'address_hint'), ('notification_log', 'address_hash'),
+                                                    ('notification_log', 'subject')) then
       v_out := v_out || jsonb_build_object('policy', v_p.id, 'table', v_p.table_name, 'skipped',
         'Not a column the retention job clears.');
       continue;
@@ -1579,7 +1608,8 @@ declare
     'public.financing_ingest_core(text,text,jsonb,bigint)',
     'public.financing_mark_sent_core(uuid,boolean,integer,text,jsonb)',
     'public.z_price_notification()',
-    'public.log_stock_unit()'];
+    'public.log_stock_unit()',
+    'public.data_request_desk()'];
   v_anon_calls text[] := array[
     'select public.erase_customer(gen_random_uuid(), ''DSR-ZZ999'')',
     'select public.erase_customer_auth(gen_random_uuid(), ''DSR-ZZ999'')',
@@ -1778,6 +1808,10 @@ begin
     ('IPv4-compatible loopback'::text, 'https://[::127.0.0.1]/'::text, false),
     ('NAT64 of loopback'::text, 'https://[64:ff9b::7f00:1]/'::text, false),
     ('an IPv4 address in brackets'::text, 'https://[127.0.0.1]/'::text, false),
+    ('6to4 of loopback'::text, 'https://[2002:7f00:1::1]/'::text, false),
+    ('Teredo'::text, 'https://[2001:0:4136:e378::1]/'::text, false),
+    ('IPv6 documentation'::text, 'https://[2001:db8::1]/'::text, false),
+    ('IPv6 site-local'::text, 'https://[fec0::1]/'::text, false),
     ('not a URL'::text, 'not a url'::text, false),
     ('relative'::text, '/apply'::text, false),
     ('empty'::text, ''::text, false),
@@ -2258,7 +2292,8 @@ begin
                               when 'telco_identities' then interval '1 year'
                               else interval '180 days' end
      where rp.id in ('api_call_log', 'notification_log', 'pii_access_log', 'scheduled_job_log', 'telco_identities',
-                     'notification_log.body', 'notification_log.recipient', 'notification_log.address_hint');
+                     'notification_log.body', 'notification_log.recipient', 'notification_log.address_hint',
+                     'notification_log.address_hash');
     insert into public.api_call_log (environment, method, path, status_code, called_at) values
       ('sandbox', 'GET', '/zz999/old', 200, '1990-01-01'), ('sandbox', 'GET', '/zz999/recent', 200, '1994-12-20');
     insert into public.scheduled_job_log (job, ran_on, started_at, ok) values

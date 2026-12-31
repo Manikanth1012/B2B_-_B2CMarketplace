@@ -194,7 +194,9 @@ export async function decideRefund(
 
   await writeAudit(by, `refund.${decision}d`, refund.id,
     decision === 'decline' ? 'warn' : 'notice',
-    `${refund.customer} · ${refund.item} · ${mny(refund.amount, refund.currency)} — ${note.trim()}`)
+    /* No buyer's name in the audit (spec 38 part 8, review M9): the log is
+       append-only and an erasure cannot reach it. The refund id is the object. */
+    `${refund.item} · ${mny(refund.amount, refund.currency)} — ${note.trim()}`)
 
   if (decision === 'approve') {
     return { ok: true, note: `Agreed. ${mny(refund.amount, refund.currency)} is queued back to the instrument that paid, and it comes off ${as === 'marketplace' && refund.first_party ? 'the marketplace' : 'your'} next settlement.` }
@@ -244,7 +246,7 @@ export async function escalateRefund(
   if (error) return { ok: false, reason: `That did not save: ${error.message}` }
 
   await writeAudit(by, 'refund.escalated', refund.id, 'warn',
-    `${refund.seller} · ${refund.customer} · ${mny(refund.amount, refund.currency)} — ${reason}`)
+    `${refund.seller} · ${mny(refund.amount, refund.currency)} — ${reason}`)
   return { ok: true, note: `The marketplace decides this now. ${refund.seller} has been told why.` }
 }
 
@@ -262,7 +264,7 @@ export async function markRefundPaid(refund: Refund, by: string): Promise<Result
   }).eq('id', refund.id)
   if (error) return { ok: false, reason: `That did not save: ${error.message}` }
   await writeAudit(by, 'refund.paid', refund.id, 'notice',
-    `${mny(refund.amount, refund.currency)} returned to ${refund.customer}`)
+    `${mny(refund.amount, refund.currency)} returned to the buyer`)
   return { ok: true, note: `${mny(refund.amount, refund.currency)} returned to the instrument that paid.` }
 }
 

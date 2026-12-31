@@ -143,7 +143,9 @@ describe('a seller reading refunds against their own products', () => {
   it('cannot rewrite what the customer asked for', async () => {
     const before = (await loadSellerRefunds(DEMO)).refunds.find(r => r.state === 'requested')!
     await supabase.from('refunds').update({
-      amount: 1, reason: 'duplicate', customer: 'Somebody else', sla_due: '2027-01-01',
+      /* A name whose initials differ from the buyer's, so the masked read the
+         seller gets (spec 38 part 8) would still show a rewrite. */
+      amount: 1, reason: 'duplicate', customer: before.customer.startsWith('Q') ? 'Xavier Xu' : 'Quentin Quill', sla_due: '2027-01-01',
     }).eq('id', before.id)
     const after = (await loadSellerRefunds(DEMO)).refunds.find(r => r.id === before.id)!
     expect(Number(after.amount), 'a seller reduced the amount claimed').toBe(Number(before.amount))

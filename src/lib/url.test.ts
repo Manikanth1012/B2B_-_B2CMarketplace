@@ -38,6 +38,10 @@ describe('safeExternalUrl', () => {
     expect(safeExternalUrl('https://[::a9fe:a9fe]/', 'public')).toBeNull()
     expect(safeExternalUrl('https://[64:ff9b::a9fe:a9fe]/', 'public')).toBeNull()
     expect(safeExternalUrl('https://[100::1]/', 'public')).toBeNull()
+    expect(safeExternalUrl('https://[2002:7f00:1::1]/', 'public')).toBeNull()
+    expect(safeExternalUrl('https://[2001:0:4136:e378::1]/', 'public')).toBeNull()
+    expect(safeExternalUrl('https://[fec0::1]/', 'public')).toBeNull()
+    expect(safeExternalUrl('https://[64:ff9b:1::a9fe:a9fe]/', 'public')).toBeNull()
     expect(safeExternalUrl('https://[2001:4860:4860::8888]/', 'public')).not.toBeNull()
   })
 
