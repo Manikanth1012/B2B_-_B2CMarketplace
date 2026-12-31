@@ -93,6 +93,14 @@ describe('NotYetSettled', () => {
     expect(within(row).getByText(/No ledger mapping/)).toBeTruthy()
   })
 
+  it('names a refund kept back on an untaxed line (ledger follow-ups, I3)', async () => {
+    seed({ faults: [{ id: 'refund_untaxed:RFN-9', kind: 'refund_untaxed', ref: 'RFN-9', partner_id: 'PTR-1001',
+                      fault: 'Refund RFN-9 asks for 118 AED. The operator decides.', last_at: '2026-12-31T10:00:00Z' }] })
+    render(<NotYetSettled />)
+    const row = (await screen.findByText('RFN-9')).closest('tr')!
+    expect(within(row).getByText('Refund over the untaxed gross (reverse charge or exempt)')).toBeTruthy()
+  })
+
   it('retries and reloads', async () => {
     seed()
     render(<NotYetSettled />)

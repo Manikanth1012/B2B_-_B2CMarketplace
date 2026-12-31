@@ -24,6 +24,7 @@ const day = (iso: string | null) => (iso ? fmtDate(`${iso}T00:00:00`) : '—')
 const KIND_LABEL: Record<string, string> = {
   part: 'Delivered part', order: 'Order', invoice_line: 'Subscription invoice line',
   refund: 'Refund', posting: 'Ledger posting', retax: 'Tax basis (reverse charge or exempt)',
+  refund_untaxed: 'Refund over the untaxed gross (reverse charge or exempt)', reseller: 'Reseller commission',
 }
 
 export function NotYetSettled({ onOpenProtection }: { onOpenProtection?: () => void } = {}) {
