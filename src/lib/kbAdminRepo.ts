@@ -6,6 +6,7 @@
  * questions people actually ask.
  */
 import { supabase } from './supabase'
+import { logEvent } from './auditRepo'
 import { piiSource } from './piiRepo'
 import { validateArticle, validateFaq, canLink, publishedTo } from './kb'
 import type { KbArticle, KbFaq, KbAsset, KbStatus } from './kb'
@@ -286,12 +287,8 @@ async function writeAudit(
   actor: string, action: string, object: string, before: string | null,
   after: string, detail: string, severity = 'info',
 ): Promise<void> {
-  await supabase.from('operator_audit_log').insert({
-    id: `AUD-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    actor, role: 'Marketplace operations', action, object,
-    category: 'Support', severity, outcome: 'success',
-    before_val: before, after_val: `${after} — ${detail}`,
-  })
+  /* The server names the actor and stamps the time (spec 38 part 6); `actor` is no longer sent. */
+  await logEvent({ category: 'Support', action, target: object, severity, before, after: `${after} — ${detail}` })
 }
 
 function friendly(message: string): string {

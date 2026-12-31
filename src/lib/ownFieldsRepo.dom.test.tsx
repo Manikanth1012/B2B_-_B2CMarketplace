@@ -87,7 +87,9 @@ describe('the operator call sites', () => {
     hoisted.answers.push({ data: { partner: 'PTR-1', from: 'live', to: 'suspended', changed: true }, error: null })
     const res = await movePartner({ partnerId: 'PTR-1', to: 'suspended', reason: 'SLA breaches', actor: 'Desk' })
     expect(res.ok).toBe(true)
-    expect(hoisted.rpcs).toEqual([{ fn: 'set_partner_status', args: { p_partner: 'PTR-1', p_status: 'suspended', p_reason: 'SLA breaches' } }])
+    /* The audit entry is log_event since spec 38 part 6. */
+    expect(hoisted.rpcs.filter(r => r.fn !== 'log_event')).toEqual([{ fn: 'set_partner_status', args: { p_partner: 'PTR-1', p_status: 'suspended', p_reason: 'SLA breaches' } }])
+    expect(hoisted.rpcs.filter(r => r.fn === 'log_event').length).toBe(1)
     expect(hoisted.tables.filter(t => t.table === 'partners')).toEqual([])
   })
 

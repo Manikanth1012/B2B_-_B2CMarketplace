@@ -192,12 +192,24 @@ describe('the same rule, evaluated in the browser and in the database', () => {
   })
   afterAll(async () => { await signOut() })
 
+  /* Since spec 38 part 6 approve_note names the approver from the sign-in,
+     not from p_actor, so the database half can only be asked as the person
+     who raised (or first approved) the note. Calling it on anybody else's
+     note would approve it for real. */
+  let me = ''
+  beforeAll(async () => {
+    const { data } = await supabase.rpc('requirement_actor')
+    me = String(data ?? '')
+  })
+
   it('refuses a self-approval in both places', async () => {
     const n = book.notes.find(x => x.state === 'draft')!
     const verdict = canApprove(n, n.raised_by, book.policy!)
     expect(verdict.ok, 'the screen would offer a self-approval').toBe(false)
 
-    const { data, error } = await supabase.rpc('approve_note', { p_id: n.id, p_actor: n.raised_by })
+    const mineToApprove = book.notes.find(x => x.state === 'draft' && x.raised_by === me)
+    if (!mineToApprove) { console.warn('skipped the database half: no draft note raised by ' + me); return }
+    const { data, error } = await supabase.rpc('approve_note', { p_id: mineToApprove.id, p_actor: mineToApprove.raised_by })
     /* A refusal either way is agreement; what would be wrong is the write
        succeeding after the screen said it could not. */
     const ok = !error && (data as { ok?: boolean })?.ok === true
@@ -205,10 +217,12 @@ describe('the same rule, evaluated in the browser and in the database', () => {
   })
 
   it('refuses the first approver as the second in both places', async () => {
-    const n = book.notes.find(x => x.state === 'pending' && x.approved_by)!
-    const verdict = canApprove(n, n.approved_by!, book.policy!)
+    const first = book.notes.find(x => x.state === 'pending' && x.approved_by)!
+    const verdict = canApprove(first, first.approved_by!, book.policy!)
     expect(verdict.ok).toBe(false)
 
+    const n = book.notes.find(x => x.state === 'pending' && x.approved_by === me)
+    if (!n) { console.warn('skipped the database half: no pending note first approved by ' + me); return }
     const { data, error } = await supabase.rpc('approve_note', { p_id: n.id, p_actor: n.approved_by })
     const ok = !error && (data as { ok?: boolean })?.ok === true
     expect(ok, 'the same person signed twice').toBe(false)

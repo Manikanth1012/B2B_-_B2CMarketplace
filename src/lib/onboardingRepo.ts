@@ -2,6 +2,7 @@
    never the client directly, so the rules in onboarding.ts sit on exactly one
    read path and one write path. */
 import { supabase } from './supabase'
+import { logEvent } from './auditRepo'
 import { piiSource } from './piiRepo'
 import { setPartnerStatus } from './ownFieldsRepo'
 import { techStatus, canClearGate, nextGate, gateIdFor, buildJourney } from './onboarding'
@@ -141,14 +142,13 @@ export async function clearGate(
      to roll it back with. Returning ok:false here would tell the caller the
      clear didn't happen when it did — a worse lie than surfacing a warning
      alongside the success it actually is. */
-  const { error: auditErr } = await supabase.from('operator_audit_log').insert({
-    id: `AUD-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    actor, role: 'Marketplace operations',
-    action: 'onboarding.gate.cleared',
-    object: `${partnerId} · ${gate.gate_name}`,
-    category: 'Onboarding', severity: 'info', outcome: 'success',
-    before_val: gate.status, after_val: 'cleared',
+  /* The server names the actor and stamps the time (spec 38 part 6). */
+  const audit = await logEvent({
+    category: 'Onboarding', action: 'onboarding.gate.cleared',
+    target: `${partnerId} · ${gate.gate_name}`, severity: 'info',
+    before: gate.status, after: 'cleared',
   })
+  const auditErr = audit.ok ? null : { message: audit.reason }
 
   const snapshot = await loadOnboarding(partnerId)
   if (auditErr) {

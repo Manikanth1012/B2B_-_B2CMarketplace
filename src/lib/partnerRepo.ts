@@ -4,6 +4,7 @@
    read path and the one write path they sit on. */
 
 import { supabase } from './supabase'
+import { logEvent } from './auditRepo'
 import { piiSource } from './piiRepo'
 import { setPartnerStatus } from './ownFieldsRepo'
 import { canMove } from './partnerLifecycle'
@@ -28,12 +29,8 @@ async function writeAudit(
   actor: string, action: string, object: string,
   before: string | null, after: string, severity: string, detail: string,
 ): Promise<void> {
-  await supabase.from('operator_audit_log').insert({
-    id: `AUD-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    actor, role: 'Marketplace operations', action, object,
-    category: 'Partners', severity, outcome: 'success',
-    before_val: before, after_val: `${after} — ${detail}`,
-  })
+  /* The server names the actor and stamps the time (spec 38 part 6); `actor` is no longer sent. */
+  await logEvent({ category: 'Partners', action, target: object, severity, before, after: `${after} — ${detail}` })
 }
 
 function todayLabel(): string {
@@ -411,14 +408,15 @@ export async function movePartner(
     partner_id: partnerId, from_status: from, to_status: to, reason, actor, at: now,
   })
 
-  const { error: auditErr } = await supabase.from('operator_audit_log').insert({
-    id: `AUD-${Date.now()}-${suffix}`,
-    actor, role: 'Marketplace operations',
-    action: 'partner.status.changed',
-    object: `${partnerId} · ${pRes.data.name}`,
-    category: 'Partner', severity: to === 'suspended' || to === 'rejected' ? 'warning' : 'info',
-    outcome: 'success', before_val: from, after_val: to,
+  /* The server names the actor (spec 38 part 6). `Partners`, the category
+     that exists: `Partner` was never one. */
+  const audit = await logEvent({
+    category: 'Partners', action: 'partner.status.changed',
+    target: `${partnerId} · ${pRes.data.name}`,
+    severity: to === 'suspended' || to === 'rejected' ? 'warning' : 'info',
+    before: from, after: to,
   })
+  const auditErr = audit.ok ? null : { message: audit.reason }
 
   /* By this point the change is durable and there is no transaction to roll it
      back with. Returning a failure here would tell the caller the move did not

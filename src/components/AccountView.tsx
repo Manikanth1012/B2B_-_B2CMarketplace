@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useId, Children, cloneElement, isValidElement } from 'react'
 import { User, Bell, History, Users, RotateCcw, Check, Plus, CircleAlert as AlertCircle, Info, Shield, Wallet, Star, Phone, Mail, MapPin, CreditCard, Clock, ChevronRight, Lock, Trash2, FileText, LifeBuoy, CalendarClock, MessageSquare, Send, Download, Globe, Eye, FolderOpen, KeyRound, ShieldCheck, Cake } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { logEvent } from '../lib/auditRepo'
 import { piiSource } from '../lib/piiRepo'
 import { changePassword, currentEmail, signOutEverywhere, SignInError } from '../lib/authRepo'
 import { myLink } from '../lib/ssoRepo'
@@ -112,7 +113,8 @@ export function AccountView({ initialTab, onWatchesChanged }: {
       /* RLS scopes this to the signed-in shopper. Filtering on the demo row's
          id meant a registered customer opened an empty account screen. */
       supabase.from(profileSrc).select('*').maybeSingle(),
-      supabase.from('consumer_audit_log').select('*').order('when_date', { ascending: false }),
+      /* when_ts first (spec 38 part 6 stamps it); older rows carry only the text date. */
+      supabase.from('consumer_audit_log').select('*').order('when_ts', { ascending: false, nullsFirst: false }).order('when_date', { ascending: false }),
       supabase.from(householdSrc).select('*').order('joined'),
       supabase.from('consumer_bills').select('*').order('id', { ascending: false }),
       supabase.from(ticketsSrc).select('*').order('opened_at', { ascending: false }),
@@ -280,14 +282,10 @@ function ProfileTab({ profile, showToast, onWatchesChanged, onChanged }: {
     /* Language and time zone change what the customer is sent and when, so an agent
        looking at a "why did I get this in English" complaint needs the date. */
     if (isAuditable(field)) {
-      const now = new Date()
-      await supabase.from('consumer_audit_log').insert({
-        id: 'AUD-CU-' + Date.now(),
-        when_date: now.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ' ' +
-                   now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
-        action: field === 'language' ? 'preference.language' : 'preference.timezone',
-        label: `${label} changed`, category: 'Preferences', severity: 'info',
-        detail: `Set to ${value}`,
+      /* The server stamps who and when (spec 38 part 6). */
+      await logEvent({
+        category: 'Preferences', action: field === 'language' ? 'preference.language' : 'preference.timezone',
+        label: `${label} changed`, severity: 'info', detail: `Set to ${value}`,
       })
     }
     showToast(`${label} updated`)
@@ -547,9 +545,8 @@ function PasswordModal({ profile, onClose, showToast }: { profile: ConsumerProfi
 
     const today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
     await supabase.from('consumer_profile').update({ pwd_changed: today }).eq('user_id', profile.user_id)
-    await supabase.from('consumer_audit_log').insert({
-      id: 'AUD-CU-' + Date.now(), when_date: today + ' ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
-      action: 'password.changed', label: 'Password changed', category: 'Security', severity: 'warning',
+    await logEvent({
+      category: 'Security', action: 'password.changed', label: 'Password changed', severity: 'warning',
       detail: 'Changed by the account holder',
     })
     setSaving(false)
@@ -793,10 +790,8 @@ function SessionsModal({ profile, onClose, showToast }: { profile: ConsumerProfi
      out. The audit row goes first, while this browser is still signed in. */
   const signOutAll = async () => {
     setSaving(true)
-    const today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
-    await supabase.from('consumer_audit_log').insert({
-      id: 'AUD-CU-' + Date.now(), when_date: today + ' ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
-      action: 'sessions.revoked', label: 'All sessions signed out', category: 'Security', severity: 'warning',
+    await logEvent({
+      category: 'Security', action: 'sessions.revoked', label: 'All sessions signed out', severity: 'warning',
       detail: 'All devices signed out by the account holder',
     })
     try {

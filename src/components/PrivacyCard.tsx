@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { ShieldCheck, Download, TriangleAlert } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { logEvent } from '../lib/auditRepo'
 import { requestWalletReturn, cancelWalletReturn } from '../lib/walletRepo'
 import { requestAccountClosure, cancelAccountClosure } from '../lib/ownFieldsRepo'
 import type { ConsumerProfile } from '../types'
@@ -43,14 +44,9 @@ export function PrivacyCard({ profile, showToast }: {
 
   useEffect(() => { load() }, [load])
 
+  /* The server stamps who and when (spec 38 part 6). */
   const audit = async (action: string, label: string, detail: string, severity = 'notice') => {
-    const now = new Date()
-    await supabase.from('consumer_audit_log').insert({
-      id: 'AUD-CU-' + Date.now(),
-      when_date: now.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ' ' +
-                 now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
-      action, label, category: 'Privacy', severity, detail,
-    })
+    await logEvent({ category: 'Privacy', action, label, severity, detail })
   }
 
   const raiseRequest = async () => {

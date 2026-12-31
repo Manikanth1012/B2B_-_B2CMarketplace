@@ -3,6 +3,7 @@
    applies them. */
 
 import { supabase } from './supabase'
+import { logEvent } from './auditRepo'
 import { canApprove, canReject, checkBundlePrice, bundleView } from './catalogue'
 import { checkBundleLines } from './pricing'
 import { round2 } from './money'
@@ -597,12 +598,8 @@ async function writeAudit(
   actor: string, action: string, object: string,
   before: string | null, after: string, severity: string,
 ): Promise<void> {
-  await supabase.from('operator_audit_log').insert({
-    id: `AUD-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    actor, role: 'Marketplace operations', action, object,
-    category: 'Catalogue', severity, outcome: 'success',
-    before_val: before, after_val: after,
-  })
+  /* The server names the actor and stamps the time (spec 38 part 6); `actor` is no longer sent. */
+  await logEvent({ category: 'Catalogue', action, target: object, severity, before, after })
 }
 
 function todayLabel(): string {
