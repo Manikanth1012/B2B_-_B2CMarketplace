@@ -230,7 +230,12 @@ export function Checkout({ cartItems, onClearCart, onComplete, onAcceptFlag, onR
      it has removed both already, and this finds nothing left to delete. */
   const undo = async (rows: { id: string; ref: string }[]) => {
     const refs = rows.map(o => o.ref)
-    if (refs.length) await discardUnpaidSubscriptions(refs)
+    /* If the discard fails, deleting the orders still removes their pending
+       subscriptions (subscriptions_follow_their_order, fix round 1). */
+    if (refs.length) {
+      const gone = await discardUnpaidSubscriptions(refs)
+      if (!gone.ok) console.warn('Checkout: pending subscriptions left to go with their orders:', gone.reason)
+    }
     for (const o of rows) await supabase.from('orders').delete().eq('id', o.id)
   }
 

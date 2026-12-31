@@ -108,7 +108,9 @@ export function PrivacyCard({ profile, showToast }: {
     const { data: card } = await supabase.from('consumer_payment_methods')
       .select('detail').order('is_primary', { ascending: false }).limit(1)
     let walletNote = ''
-    if (w) {
+    /* A closure already scheduled already registered its wallet return
+       (review M12): asking again does not register it twice. */
+    if (w && !asked.value.already) {
       const res = await requestWalletReturn({
         walletId: w.id,
         instrument: (card ?? [])[0]?.detail ?? null,

@@ -34,6 +34,13 @@ export function isPaused(s: { status: string }): boolean {
   return s.status.toLowerCase() === 'paused'
 }
 
+/* Written by checkout, not yet paid for (spec 38 part 4, fix round 1): it
+   becomes active when its order's payment settles, and goes with an order
+   that is never paid. */
+export function isPending(s: { status: string }): boolean {
+  return s.status.toLowerCase() === 'pending'
+}
+
 export function isCancelled(s: { status: string }): boolean {
   return s.status.toLowerCase() === 'cancelled'
 }
@@ -48,6 +55,7 @@ export function isCancelled(s: { status: string }): boolean {
  * runs to its next date and stops there, which is worth saying plainly.
  */
 export function statusLine(s: SubscriptionRow): string {
+  if (isPending(s)) return 'Waiting for payment'
   if (isPaused(s)) {
     return s.resumes_at ? `Paused · resumes ${formatDateOnly(s.resumes_at)}` : 'Paused'
   }

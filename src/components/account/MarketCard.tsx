@@ -70,7 +70,8 @@ export function MarketCard({ market, currency, showToast, onChanged }: {
         </div>
         <p className="av-hint">
           Your market sets your prices, your tax and the currency you are billed in. Subscriptions billed in a
-          currency the new market does not take, and open bills, have to be settled first.
+          different currency from the one you would be billed in there, and open bills, have to be settled first.
+          Money in your wallet stays in the currency it was paid in.
         </p>
         {error && <p role="alert" className="av-error av-error--md">{error}</p>}
         <Btn className="av-self-start" variant="secondary" onClick={() => setConfirming(true)} disabled={unchanged || saving}>

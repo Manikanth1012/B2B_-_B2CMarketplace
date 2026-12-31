@@ -125,7 +125,7 @@ describe('owners edit only their own fields, as a migration', () => {
   it('creates only new functions, so no latest copy is replaced', () => {
     const earlier = readdirSync(dir).filter(f => f.endsWith('.sql') && f < FILE).map(f => strip(read(f))).join('\n')
     const created = [...sql.matchAll(/create or replace function public\.([a-z_]+)\(/g)].map(m => m[1])
-    expect(created.length).toBe(13)
+    expect(created.length).toBe(16)
     for (const n of created) expect(earlier, n).not.toMatch(new RegExp(`function (public\\.)?${n}\\(`))
   })
 
@@ -137,7 +137,8 @@ describe('owners edit only their own fields, as a migration', () => {
     for (const f of client) {
       expect(sql).toContain(`revoke all on function public.${f} from public, anon;\ngrant execute on function public.${f} to authenticated;`)
     }
-    for (const f of ['checkout_subscription_terms()', 'my_subscription_for_update(uuid)', 'dob_source_from_client()', 'guard_partner_commercials()']) {
+    for (const f of ['checkout_subscription_terms()', 'my_subscription_for_update(uuid)', 'dob_source_from_client()', 'guard_partner_commercials()',
+      'subscriptions_follow_their_order()', 'guard_mandatory_notification()', 'guard_onboarding_gate_decision()']) {
       expect(raw.toLowerCase()).toContain(`revoke all on function public.${f} from public, anon, authenticated; -- internal: no client role`)
     }
   })
@@ -177,7 +178,7 @@ describe('owners edit only their own fields, as a migration', () => {
     expect(f).toContain("o.account_id is null and o.status = 'awaiting_payment'")
     expect(f).toContain('new.price := v_line.price;')
     expect(f).toContain('new.currency := v_o.currency;')
-    expect(f).toContain("new.status := 'active';")
+    expect(f).toContain("new.status := 'pending';")
     expect(f).toContain("new.bundle_price_until := case when v_line.bundle_selection_id is not null")
     expect(f).toContain("errcode = '42501'")
     expect(f).toContain('if v_have >= v_lines then')
@@ -199,6 +200,41 @@ describe('owners edit only their own fields, as a migration', () => {
     expect(f).toContain("q.state = 'accepted'")
     for (const c of ['tier', 'tier_id', 'status', 'rating', 'market', 'requirement_version_id']) expect(f).toContain(`new.${c} is distinct from old.${c}`)
     expect(sql).toContain('create trigger guard_partner_commercials\n  before update on public.partners')
+  })
+
+  it('fix round 1: a subscription is pending until its order is paid, and goes with an unpaid order (I1)', () => {
+    const f = fnIn(sql, 'subscriptions_follow_their_order')!
+    expect(f).toContain("if old.status = 'awaiting_payment' and old.order_ref is not null and old.account_id is null then")
+    expect(f).toContain("if new.status in ('failed', 'cancelled') then")
+    expect(f).toContain("set status = 'active', started_at = now()")
+    expect(f.match(/sb\.status = 'pending'/g)?.length).toBe(3)
+    expect(f.match(/not exists \(select 1 from public\.subscription_charge sc/g)?.length).toBe(2)
+    expect(sql).toContain('create trigger zz_subscriptions_follow_their_order\n  after update of status or delete on public.orders')
+    expect(fnIn(sql, 'discard_unpaid_subscriptions')!).toContain("and sb.status = 'pending'")
+    /* Existing subscriptions are not rewritten: no UPDATE outside functions and the self-check. */
+    const outside = sql.slice(0, sql.indexOf('<<chk>>')).replace(/\$\$[\s\S]*?\$\$/g, '')
+    expect(outside).not.toMatch(/update public\.subscriptions/)
+  })
+
+  it('fix round 1: a gate is cleared only by onboarding at full (I2)', () => {
+    const f = fnIn(sql, 'guard_onboarding_gate_decision')!
+    expect(f).toMatch(/begin\s+if auth\.uid\(\) is null or public\.has_capability\('onboarding', 'full'\) then/)
+    expect(f).toContain("if tg_op = 'delete' then")
+    expect(f).toContain("new.status = 'cleared' or new.reviewed_by is not null")
+    expect(f).toContain('new.status is distinct from old.status or new.reviewed_by is distinct from old.reviewed_by')
+    expect(sql).toContain('create trigger a_guard_onboarding_gate_decision\n  before insert or update or delete on public.onboarding_gates')
+  })
+
+  it('fix round 1: the minors', () => {
+    const p = pinned()
+    for (const c of ['is_you', 'status', 'spent']) expect(p.consumer_household).toContain(c)
+    expect(p.partners).toContain('country')
+    expect(fnIn(sql, 'guard_mandatory_notification')!).toContain('coalesce(old.mandatory, false)')
+    expect(fnIn(sql, 'change_my_market')!).toContain("string_agg(distinct s.currency, ', ')")
+    expect(fnIn(sql, 'change_my_market')!).toContain('you would be billed in %s')
+    expect(fnIn(sql, 'set_application_status')!).toContain("case when v_a.status = 'suspended' then coalesce(v_a.suspended_at, now()) else now() end")
+    const chk = sql.slice(sql.lastIndexOf('<<chk>>'))
+    expect(chk).toContain('s.currency is distinct from v_land')
   })
 
   it('never writes ANY over a subquery', () => {
@@ -245,7 +281,9 @@ describe('owners edit only their own fields, as a migration', () => {
       "guard_partner_commercials let a seller''s path change its plan", 'a seller set an application status',
       'an operator changed partners.status around set_partner_status', "checkout''s subscription carried",
       'a shopper wrote a subscription with no order', 'a shopper wrote two subscriptions for one order line', "a shopper wrote a subscription on another shopper''s order",
-      "a seller edited another seller''s row", 'the owner marked a bill paid directly']) {
+"a seller edited another seller''s row", "a deleted basket order left", 'a paid order left its subscription',
+      "checkout''s subscription is %s before its order is paid", 'a seller cleared (or reopened) its own onboarding gate',
+      'a seller removed its own onboarding gate', 'the owner switched off a mandatory notification', 'the owner marked a bill paid directly']) {
       expect(chk, s).toContain(s)
     }
   })
