@@ -602,3 +602,10 @@ Data pass also (decided 2026-12-22 with spec 30's review): settle the stale over
   - The operator gets "There is no partner" for an unknown id.
   - No pending subscriptions, 20 active; no ZZ999 leftovers.
 - [ ] Spec 38 part 6 re-review N3: a seeded issued or applied credit note with no approver could not be put back to issued by a signed-in operator (resolving a dispute, or a settlement run started by an operator). None exists today; future seeds must give every non-draft note an approver.
+- **Spec 38 part 6 migration applied 2026-12-31** (`20261231200000`, first attempt). Verified read-only:
+  - verify_audit_chain reports both chains intact: operator log 4,579 rows, consumer log 25.
+  - Anon is refused log_event and reading the logs; the storefront still reads products.
+  - The operator is refused direct inserts and updates. The shopper is refused direct inserts and verifying; the seller is refused verifying.
+  - The last rows are stamped by the server with their place in the chain.
+  - No ZZ999 audit rows or notes are left.
+  - [ ] Consumer audit rows from before part 6 have no actor (the column is new); the history screen may show it blank. Fill it as a label on the screen, or leave it as it is.
