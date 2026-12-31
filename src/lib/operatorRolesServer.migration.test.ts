@@ -177,15 +177,15 @@ describe('operator roles bind on the server, as a migration', () => {
     expect(rw).toContain("!~* 'has_capability'")
     expect(rw).toContain("format('((select public.current_persona()) is distinct from %l or (select public.has_capability(%l, %l)))'")
     /* ALL: the read half keeps the name, roles and USING; the write halves carry the gate. */
-    expect(rw).toContain("'create policy %i on public.%i as %s for select to %s using (%s)'")
-    expect(rw).toContain("'create policy %i on public.%i as %s for insert to %s with check ((%s) and %s)'")
-    expect(rw).toContain("'create policy %i on public.%i as %s for update to %s using ((%s) and %s) with check ((%s) and %s)'")
-    expect(rw).toContain("'create policy %i on public.%i as %s for delete to %s using ((%s) and %s)'")
+    expect(rw).toContain("'create policy %i on %i.%i as %s for select to %s using (%s)'")
+    expect(rw).toContain("'create policy %i on %i.%i as %s for insert to %s with check ((%s) and %s)'")
+    expect(rw).toContain("'create policy %i on %i.%i as %s for update to %s using ((%s) and %s) with check ((%s) and %s)'")
+    expect(rw).toContain("'create policy %i on %i.%i as %s for delete to %s using ((%s) and %s)'")
     /* PUBLIC and anon become authenticated, only for a policy that is the operator test alone. */
-    expect(rw).toContain("case when o = 0 then 'authenticated' else quote_ident(o::regrole::text) end")
+    expect(rw).toContain("case when o = 0 then 'authenticated' else o::regrole::text end")
     expect(rw).toContain("where o = 0 or o <> 'anon'::regrole::oid")
     expect(rw).toContain("applies to signed-out callers and admits more than an operator")
-    expect(rw).toContain("perform set_config('aventa.p5_reads', v_reads, true);")
+    expect(rw).toContain("perform set_config('aventa.p5_reads', md5(v_reads), true);")
   })
 
   it('the self-check asserts the spec\'s three points, and the negative cases', () => {
@@ -238,7 +238,11 @@ describe('operator roles bind on the server, as a migration', () => {
 
   it('keeps the house rules', () => {
     expect(sql).not.toMatch(/=\s*any\s*\(\s*\(\s*select/)
-    expect(sql).not.toMatch(/when others/)
+    /* Every when others re-raises the schema errors first. */
+    const ls = sql.split(/\n/).map(l => l.trim())
+    ls.forEach((l, i) => {
+      if (/when others/.test(l)) expect(ls[i - 1], `line ${i}`).toBe('when undefined_column or undefined_function or undefined_table or datatype_mismatch or ambiguous_column then raise;')
+    })
     /* has_capability is defined (part 1) before the functions that call it; this file defines no sql function that calls one it defines later. */
     expect(sql.indexOf('create or replace function public.policy_lets_operator(')).toBeLessThan(sql.indexOf('<<rw>>'))
   })
@@ -253,5 +257,144 @@ describe('operator roles bind on the server, as a migration', () => {
         }
       }
     }
+  })
+})
+
+/* Fix round 1 (I1): any definer function, latest copy across every
+   migration, from its create to its closing dollar tag. */
+function anyFnIn(text: string, name: string): string | null {
+  let last: RegExpExecArray | null = null
+  const re = new RegExp(`create (or replace )?function (public\\.)?${name}\\s*\\(`, 'g')
+  for (let m = re.exec(text); m; m = re.exec(text)) last = m
+  if (!last) return null
+  const tag = /\bas\s+(\$[a-z_]*\$)/.exec(text.slice(last.index))!
+  const open = last.index + tag.index + tag[0].length
+  const close = text.indexOf(tag[1] + ';', open)
+  return text.slice(last.index, close + tag[1].length + 1)
+}
+function latestAnyBefore(name: string): { file: string; body: string } {
+  const files = readdirSync(dir).filter(f => f.endsWith('.sql') && f < FILE).sort().reverse()
+  for (const f of files) {
+    const body = anyFnIn(strip(read(f)), name)
+    if (body) return { file: f, body }
+  }
+  throw new Error(`no earlier definition of ${name}`)
+}
+
+const GATED: Record<string, string> = {
+    approve_note: 'settlement',
+    cancel_partner_purchase: 'settlement',
+    carry_shortfall: 'settlement',
+    save_commission_plan: 'settlement',
+    retire_commission_plan: 'settlement',
+    withdraw_category_plan: 'settlement',
+    waive_category_plans: 'settlement',
+    confirm_commission_waiver: 'settlement',
+    revoke_commission_waiver: 'settlement',
+    withdraw_reseller_plan: 'settlement',
+    move_bill_section: 'billing',
+    save_bill_section: 'billing',
+    save_template: 'billing',
+    mark_provider_refund_done: 'billing',
+    decide_protection_dispute: 'billing',
+    release_credit_hold: 'billing',
+    decide_held_order: 'billing',
+    set_renewal_date: 'billing',
+    reverse_movement: 'promotions',
+    set_account_price: 'catalogue',
+    issue_credential: 'developer_portal',
+    decide_production_access: 'developer_portal',
+    publish_event: 'developer_portal',
+    subscribe_application: 'developer_portal',
+    register_operator_application: 'developer_portal',
+    save_channel_integration: 'integrations',
+    save_gateway_enabled: 'integrations',
+    save_notify_mode: 'integrations',
+    save_notify_keyword: 'integrations',
+    notify_test_send: 'integrations',
+    retry_notification: 'integrations',
+    tmf_delete_hub: 'integrations',
+    tmf_retry_outbox: 'integrations',
+    link_operator_login: 'access',
+}
+const MIXED = new Set(['cancel_partner_purchase', 'subscribe_application', 'tmf_delete_hub'])
+/* Part 5b: the persona-only definer writers left. This list may shrink; it may not grow. */
+const DEFERRED = 'accept_application activate_partner_role apply_settlement_adjustments assign_reseller_customer attach_subscription_meter auto_renew_contracts bill_account_orders bill_account_subscriptions close_open_statements close_unanswered_tickets create_requirement_draft decide_attribution_dispute decide_partner_role_step delete_unused_bundle_selections end_partner_role lapse_expired_documents mark_overdue_invoices open_application_by_desk open_pii_grant place_requisition_order publish_requirement_version purge_usage_record rate_usage reassign_enquiry refresh_account_risk remind_basket_owner renew_contract renew_subscriptions request_pii_unmask restore_risk_rule retire_requirement_version retire_risk_rule retry_settlement_holds run_baskets_night run_nightly run_reminders run_settlements_core save_notification_placeholder save_protection_terms save_risk_rule set_risk_bands update_risk_rule withdraw_application'.split(' ')
+
+describe('fix round 1', () => {
+  it('I1: section 7\'s definer functions are their latest copies with require_capability added, granted by signature', () => {
+    expect(Object.keys(GATED).length).toBe(34)
+    for (const [n, cap] of Object.entries(GATED)) {
+      const was = latestAnyBefore(n)
+      const now = anyFnIn(sql, n)
+      expect(now, n).not.toBeNull()
+      const d = diff(was.body, now!)
+      const want = MIXED.has(n)
+        ? ["if coalesce(current_persona(), '') = 'operator' then", `perform require_capability('${cap}', 'full');`, 'end if;']
+        : [`perform require_capability('${cap}', 'full');`]
+      const handler = ['exception', 'when undefined_column or undefined_function or undefined_table or datatype_mismatch or ambiguous_column then raise;', 'when others then']
+      if (n === 'decide_protection_dispute' || n === 'tmf_delete_hub') {
+        expect(d.added.filter(l => !want.includes(l) && !handler.includes(l)), n).toEqual([])
+        expect(d.missing, n).toEqual(n === 'tmf_delete_hub' ? ['exception when others then'] : ['exception when others then'])
+      } else {
+        expect(d.added, n).toEqual(want)
+        expect(d.missing, n).toEqual([])
+      }
+      expect(raw, n).toContain(`Latest copy: ${was.file}. Changed (spec 38 part 5, fix round 1 I1): the operator also needs ${cap} in full`)
+      expect(sql, n).toMatch(new RegExp(`revoke all on function public\\.${n}\\([^)]*\\) from public, anon;\\ngrant execute on function public\\.${n}\\([^)]*\\) to authenticated;`))
+    }
+  })
+
+  it('I1: the persona-only definer writers do not grow beyond the part 5b list', () => {
+    const files = readdirSync(dir).filter(f => f.endsWith('.sql')).sort()
+    const latest = new Map<string, { definer: boolean; body: string }>()
+    const re = /create\s+(?:or\s+replace\s+)?function\s+(?:public\.)?"?(\w+)"?\s*\(([\s\S]*?)\)\s*returns([\s\S]*?)as\s+(\$[a-z_]*\$)([\s\S]*?)\4([\s\S]{0,200})/gi
+    for (const f of files) {
+      const s = read(f)
+      for (const m of s.matchAll(re)) {
+        const hdr = m[3] + ' ' + m[6].split(';')[0]
+        latest.set(m[1].toLowerCase(), { definer: /security\s+definer/i.test(hdr), body: m[5] })
+      }
+    }
+    const found = [...latest].filter(([, v]) => v.definer
+      && /\b(insert\s+into|update\s+\w|delete\s+from)/i.test(v.body)
+      && /current_persona\(\)[^;\n]{0,30}'operator'|notify_is_operator\(\)/.test(v.body)
+      && !/has_capability|require_capability|operator_capability_level|operator_can\(|financing_is_operator\(\)/.test(v.body))
+      .map(([n]) => n).sort()
+    const grown = found.filter(n => !DEFERRED.includes(n))
+    expect(grown, 'a new definer writer checks only the operator persona; give it require_capability').toEqual([])
+    expect(found.length).toBeLessThanOrEqual(DEFERRED.length)
+    for (const n of Object.keys(GATED)) expect(found, n).not.toContain(n)
+  })
+
+  it('I1: the self-check refuses the Analyst one function of each group and passes Operator Admin', () => {
+    const chk = sql.slice(sql.lastIndexOf('<<chk>>'))
+    for (const f of ['save_commission_plan', 'move_bill_section', 'reverse_movement', 'set_account_price', 'publish_event', 'save_gateway_enabled', 'link_operator_login'])
+      expect(chk, f).toContain(`'select public.${f}(`)
+    expect(chk).toContain("'read-only analyst ran: '")
+    expect(chk).toContain("'operator admin was refused: '")
+    expect(chk).toContain("if sqlerrm not like 'your role does not allow this%' then")
+  })
+
+  it('I2: storage.objects is mapped by bucket, rewritten and checked', () => {
+    for (const [b, c] of [['evidence', 'compliance'], ['kb-assets', 'support'], ['listing-media', 'catalogue'], ['ticket-attachments', 'tickets']])
+      expect(sql, b).toContain(`('storage.objects/${b}', '${c}', 'full', false,`)
+    expect(sql).toContain("create or replace function public.policy_map_key(p_schema text, p_table text, p_expr text)")
+    expect(raw).toContain('revoke all on function public.policy_map_key(text, text, text) from public, anon, authenticated; -- internal: no client role')
+    const scope = "(n.nspname = 'public' or (n.nspname = 'storage' and c.relname = 'objects'))"
+    expect(sql.split(scope).length - 1).toBeGreaterThanOrEqual(6)
+    expect(sql).not.toMatch(/where n\.nspname = 'public'/)
+    expect(sql).toContain("execute format('drop policy %i on %i.%i', r.polname, r.nspname, r.relname);")
+    expect(raw).toContain('storage.objects is covered too (fix round 1, I2)')
+  })
+
+  it('minors: M1 cross-check, M3 differing lines, M4 role names, M5 split delete, M9 map delete', () => {
+    const chk = sql.slice(sql.lastIndexOf('<<chk>>'))
+    expect(chk).toContain('write policies that mention operator but are not read as an operator test')
+    expect(chk).toContain('before, and not after: %')
+    expect(sql).not.toContain('quote_ident(o::regrole::text)')
+    expect(chk).toContain("'read-only analyst deleted a note reason'")
+    expect(chk).toContain("'operator admin could not delete a note reason'")
+    expect(chk).toContain("has_table_privilege('authenticated', 'public.operator_write_capability', 'delete')")
   })
 })
