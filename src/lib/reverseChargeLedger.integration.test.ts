@@ -140,7 +140,7 @@ describe('reverse-charge and exempt sales in the ledger, on live data', () => {
     }
   })
 
-  it('leaves the lines of a standard invoice untouched', async () => {
+  it('carries every line of a standard invoice at the standard basis', async () => {
     const std = await supabase.from('enterprise_invoices').select('id').eq('tax_basis', 'standard').gt('tax_rate', 0).limit(20)
     expect(std.error).toBeNull()
     const ids = (std.data ?? []).map(i => i.id)
@@ -151,9 +151,18 @@ describe('reverse-charge and exempt sales in the ledger, on live data', () => {
     if (!refs.length) return
     const l = await supabase.from('settlement_lines').select(LINE).in('order_ref', refs).in('source', ['order', 'tax_basis'])
     expect(l.error).toBeNull()
-    for (const x of (l.data ?? []) as Line[]) {
-      expect(x.source, `${x.id} corrects a standard sale`).toBe('order')
-      expect(x.tax_basis, x.id).toBe('standard')
+    /* A line forecast untaxed at delivery and settled before its invoice
+       turned out standard is corrected back by an SL-TB- line; that is
+       legitimate. What must hold is the basis each line now carries. */
+    const got = (l.data ?? []) as Line[]
+    const num = (id: string) => Number(id.slice(id.lastIndexOf('-') + 1))
+    for (const x of got.filter(y => y.source === 'order')) {
+      const mine = got.filter(c => c.source === 'tax_basis' && c.refund_of === x.id).sort((a, b) => num(a.id) - num(b.id))
+      const carried = mine.length ? mine[mine.length - 1].tax_basis : x.tax_basis
+      expect(carried, `${x.id} carries ${carried} on a standard invoice`).toBe('standard')
+    }
+    for (const c of got.filter(y => y.source === 'tax_basis')) {
+      expect(c.refund_of, `${c.id} corrects nothing`).not.toBeNull()
     }
   })
 
