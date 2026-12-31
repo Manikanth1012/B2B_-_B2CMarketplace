@@ -209,6 +209,17 @@ and the wallet-return functions, each locking the wallet first. Refunds are rais
 line only). A business invoice is paid by its payment
 (`start_payment('invoice', …)`) or by billing (`mark_enterprise_invoice_paid`), never edited to paid.
 
+**Links and personal data** (spec 38 part 8, `20261231300000`, on `security-hardening-8`). A
+financier's endpoint, `redirect_url` and `manage_url` are kept only when `is_safe_external_url`
+passes them against the provider's `allowed_hosts` (the same case table as the client's
+`safeExternalUrl`, `src/lib/urlCases.json`). Refunds (`customer`, `detail`, `evidence`), units
+(`customer`) and message bodies are tagged personal data: screens read `refunds_protected`,
+`stock_unit_protected` and `notification_log_protected`, and a seller sees the buyer's initials. A
+shopper asks to be erased on the Privacy card; an operator with compliance at full approves it and
+presses Erase (Operator › Data protection › Requests), which calls the `erase-customer` Edge
+Function: `erase_customer` as the operator, then `erase_customer_auth` with the service role.
+Retention policies and last night's counts are on the Retention tab.
+
 **Risk** (specs 13, 17, 22). Each shopper order is scored when its payment settles. Every account
 is scored nightly. A score at or above Hold holds the order until the operator releases it or
 cancels it with a refund. Business orders are never held. Operators manage the rules: turn them on
@@ -324,8 +335,8 @@ resolved address at send time (DNS rebinding between the check and the send is a
 
 ## The nightly run
 
-pg_cron runs `public.run_nightly()` at 00:30 UTC. It has fifteen jobs since `20261221100000`, each
-run separately so one failure does not stop the rest, in this order:
+pg_cron runs `public.run_nightly()` at 00:30 UTC. It has sixteen jobs since `20261231300000` (spec 38
+part 8 adds `retention`, last), each run separately so one failure does not stop the rest, in this order:
 
 1. `reminders`
 2. `agreements`
@@ -342,12 +353,17 @@ run separately so one failure does not stop the rest, in this order:
 13. `protection`
 14. `financing`
 15. `settlements`
+16. `retention`
 
 The ordering rules:
 - `reminders` runs first, so no other job has moved a date it reads.
 - `tax-rules` and `usage` run before `invoices`.
 - `protection` and `financing` run before `settlements`, so a sale released tonight is settled
   tonight.
+- `retention` runs last and only on the schedule (a night run from a session logs it as skipped). It
+  clears or deletes only what a `retention_policies` row says is due, on the tables written in
+  `run_retention`; statutory records (orders, invoices, the ledger, settlement, refunds, payments,
+  the audit logs) are `keep` rows it never acts on.
 
 The README table says what each job does. Outcomes go to `scheduled_job_log`, which the operator
 reads on Platform › Scheduled jobs. To run the night by hand, call `select public.run_nightly();`
@@ -484,7 +500,10 @@ otherwise. `README.md` "What changed recently" has one paragraph per item.
   - spec 38 part 3 (SEC-02, 05, 08): merged and `20261229300000` applied 2026-12-30. Wallets, refunds and invoices
     move through definer functions; late-captured top-ups and invoice payments are refunds due;
   - spec 38 part 9, client and supply-chain hardening (no migration) on `security-hardening-9`;
-  - then spec 38 parts 4, 7, 5, 6 and 8, and spec 37 phases 2 and 3.
+  - spec 38 part 8 (SEC-15, 16, 17) built on `security-hardening-8`: migration `20261231300000`
+    (links, masking, retention, erasure; sixteen nightly jobs) and the `erase-customer` Edge
+    Function, neither applied nor deployed;
+  - then spec 38 parts 4, 7, 5 and 6, and spec 37 phases 2 and 3.
 
 Open follow-ups for each spec are in `docs/superpowers/backlog.md`. Among them:
 - show controls on a few masked screens;
