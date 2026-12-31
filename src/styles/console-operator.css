@@ -406,3 +406,7 @@
 .op-report__item-text { display: flex; flex-direction: column; gap: var(--space-1); flex: 1; min-width: 0; }
 .op-report__item-title { font-weight: 600; font-size: var(--text-sm); }
 .op-report__item-desc { font-size: var(--text-sm); color: var(--text-secondary); }
+
+/* Spec 38 part 5: the notice above a screen whose changes the role cannot make. */
+.op-readonly { margin-bottom: var(--space-4); }
+.op-readonly p { margin: 0; }

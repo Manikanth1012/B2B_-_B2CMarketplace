@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useCan } from './CapabilityContext'
 import { Drawer } from '../ui/Drawer'
 import { Tabs } from '../ui/Tabs'
 import { Toggle } from '../ui/Toggle'
@@ -63,6 +64,8 @@ function RulesTab({ regime, pending, onChanged }: { regime: Regime; pending: Reg
   const [form, setForm] = useState<RegimeForm>(formOfRegime(regime))
   const [eff, setEff] = useState(today())
   const [busy, setBusy] = useState(false)
+  /* Spec 38 part 5: tax_authority_writer() is tax in full. */
+  const mayTax = useCan('tax')
   const changed = rulesChanged(regime, form)
   const dateError = changed ? effectiveDateError(eff, today()) : null
   const set = <K extends keyof RegimeForm>(k: K, v: RegimeForm[K]) => setForm(f => ({ ...f, [k]: v }))
@@ -126,7 +129,8 @@ function RulesTab({ regime, pending, onChanged }: { regime: Regime; pending: Reg
         </FormField>
       )}
       <div className="c-action-bar">
-        <Btn onClick={() => void save()} loading={busy} disabled={(!changed && !described) || !!dateError}>Save rules</Btn>
+        <Btn onClick={() => void save()} loading={busy} disabled={!mayTax || (!changed && !described) || !!dateError}
+             title={mayTax ? undefined : 'Changing tax rules needs Tax in full.'}>Save rules</Btn>
       </div>
     </div>
   )
@@ -137,6 +141,7 @@ function ConnectionTab({ regime, conn, onChanged }: { regime: Regime; conn: Auth
   const [form, setForm] = useState<ConnectionForm>(formOfConn(conn))
   const [secret, setSecret] = useState('')
   const [busy, setBusy] = useState<null | 'save' | 'test' | 'mode' | 'pause'>(null)
+  const mayTax = useCan('tax')
   const [checks, setChecks] = useState<string[]>([])
   const [pausing, setPausing] = useState(false)
   const [confirmPause, setConfirmPause] = useState(false)
@@ -207,7 +212,8 @@ function ConnectionTab({ regime, conn, onChanged }: { regime: Regime; conn: Auth
       </FormField>
 
       <div className="c-action-bar">
-        <Btn onClick={() => void save('sandbox')} loading={busy === 'save'} disabled={!dirty}>Save</Btn>
+        <Btn onClick={() => void save('sandbox')} loading={busy === 'save'} disabled={!mayTax || !dirty}
+             title={mayTax ? undefined : 'Changing the connection needs Tax in full.'}>Save</Btn>
         <StatusBadge tone={live ? 'success' : 'neutral'}>{live ? 'Live' : 'Sandbox'}</StatusBadge>
         <Btn variant="secondary" onClick={() => void runTest()} loading={busy === 'test'} disabled={dirty || !conn?.endpoint}>Test connection</Btn>
         {live

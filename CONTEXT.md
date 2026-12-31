@@ -229,6 +229,17 @@ presses Erase (Operator › Data protection › Requests), which calls the `eras
 Function: `erase_customer` as the operator, then `erase_customer_auth` with the service role.
 Retention policies and last night's counts are on the Retention tab.
 
+**Operator roles bind on the server** (spec 38 part 5, `20261231400000`, on
+`security-hardening-5`). `operator_write_capability` names the capability (all at full) each
+table's operator writes need; every operator INSERT, UPDATE, DELETE and ALL policy on those 179
+tables requires `has_capability`, ALL policies split so reads are unchanged, and a policy shared
+with a seller or a buyer keeps them. `financing_is_operator()`, `tax_authority_writer()` and
+`run_settlements` need integrations, tax and settlement at full. `src/lib/capability.ts` mirrors the
+ranks; the operator shell reads the role once (`CapabilityProvider`), shows `ReadOnlyNotice` on a
+screen the role cannot change, and screens disable what `useCan` says the role may not do.
+34 definer functions of the same groups require the capability too, and storage.objects is gated by
+bucket; 43 definer functions that check only the persona are the follow-up (part 5b).
+
 **Risk** (specs 13, 17, 22). Each shopper order is scored when its payment settles. Every account
 is scored nightly. A score at or above Hold holds the order until the operator releases it or
 cancels it with a refund. Business orders are never held. Operators manage the rules: turn them on
@@ -518,7 +529,9 @@ otherwise. `README.md` "What changed recently" has one paragraph per item.
   - spec 38 part 8 (SEC-15, 16, 17) built on `security-hardening-8`: migration `20261231300000`
     (links, masking, retention, erasure; sixteen nightly jobs) and the `erase-customer` Edge
     Function, neither applied nor deployed;
-  - then spec 38 parts 7, 5 and 6, and spec 37 phases 2 and 3.
+  - spec 38 part 5 (SEC-10) built on `security-hardening-5`: migration `20261231400000` (the
+    operator write map and every operator write policy gated by `has_capability`), not applied;
+  - then spec 38 part 7, part 5b (definer functions by capability), and spec 37 phases 2 and 3.
 
 Open follow-ups for each spec are in `docs/superpowers/backlog.md`. Among them:
 - show controls on a few masked screens;
