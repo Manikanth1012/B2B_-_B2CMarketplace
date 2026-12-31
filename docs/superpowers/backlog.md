@@ -627,3 +627,8 @@ Data pass also (decided 2026-12-22 with spec 30's review): settle the stale over
   - No ZZ999 leftovers.
   - The erase-customer Edge Function is not deployed yet (deploy it with APP_ORIGIN when needed).
 - [ ] Spec 38 part 5 re-review follow-up: the latest-copy migration test ignores later `alter function ... set search_path` statements. That is how decide_production_access nearly lost `extensions`; it was fixed at merge (bd996e6) with a self-check on proconfig. Teach the latest-copy test to apply later alters.
+- **Spec 38 part 5 migration applied 2026-12-31** (`20261231400000`, second attempt; the first stopped on its own check because four seller-application tables are mapped by their names before 20260803040000 renamed them, fixed in 9be9c7b and c139b14). Verified read-only:
+  - Anika holds settlement at full, and her gated functions pass the role check (save_gateway_enabled, link_operator_login, publish_event and set_renewal_date answer "no such …" for unknown ids).
+  - The operator still reads products, statements, applications and note reasons. The map has 183 rows, with anon refused.
+  - The shopper has no capability and is refused gateway writes. The seller is refused note_reason writes by RLS, and the business user is refused set_account_price. All three still read their own data.
+  - The Read-Only Analyst refusals were proven by the migration's self-check, since the demo has no Analyst login.
