@@ -283,6 +283,9 @@ clearance stamps (spec 27).
   predate these specs.
 - *Untaxed sales.* Reverse-charge and exempt sales on account are settled at the untaxed price.
   A settled line is corrected only by an `SL-TB-` line, never rewritten (ledger gap).
+  A refund reaching such a line is stated in the money the invoice billed (untaxed), so it is
+  applied as stated and capped at the untaxed gross; what the cap keeps back beyond a cent is a
+  `refund_untaxed` fault on Not yet settled (ledger follow-ups, `20261231500000`).
 - *The ledger.* Every line posts a balanced entry. The main accounts are 1010 bank, 1100 business
   receivable, 1150 due from financiers, 2010 seller payable, 4010 commission and 5050 financing
   discount.
