@@ -61,11 +61,15 @@ describe('ledger follow-ups, as a migration', () => {
     const was = latestBefore('apply_refund_to_settlement')
     expect(was.file).toBe('20261229300000_wallets_refunds_and_invoices_move_through_functions.sql')
     const body = now('apply_refund_to_settlement')
-    expect(keepsEveryLine(was.body, body, ['v_r refunds%rowtype', 'select * into v_r from'])).toEqual([])
+    expect(keepsEveryLine(was.body, body, ['v_r refunds%rowtype', 'select * into v_r from', 'if not found or v_r.first_party'])).toEqual([])
+    expect(body).toContain('if v_r.first_party or v_r.partner_id is null then return 0; end if;')
     expect(body).not.toContain('select * into v_r')
     expect(body).not.toMatch(/\b(r\.customer|r\.detail|r\.evidence)\b/)
     expect(body).toContain('v_basis := settlement_line_carried_basis(v_line.id)'.replace('settlement', 'public.settlement'))
-    expect(body).toContain('v_want := round(v_want / (1 + v_rt / 100.0), 2);')
+    /* C1 (fix round 1): applied as stated, never scaled; a cent over is absorbed */
+    expect(body).not.toContain('v_want := round(v_want / (1 +')
+    expect(body).toContain('v_stated := v_want;')
+    expect(body).toContain('if v_excess > 0.01 then')
     expect(body).toContain('select sum(round(i.price * i.quantity / (1 + v_rt / 100.0), 2)) into v_gross')
     expect(body).toContain("perform public.settlement_fault('refund_untaxed', p_refund, v_r.partner_id,")
     expect(body).toContain("where f.id = 'refund_untaxed:' || p_refund and f.resolved_at is null;")
@@ -79,8 +83,11 @@ describe('ledger follow-ups, as a migration', () => {
     expect(was.file).toBe('20261220100000_reverse_charge_and_exempt_in_the_ledger.sql')
     const body = now('settlement_try')
     expect(keepsEveryLine(was.body, body,
-      ["elsif p_kind = 'refund' then", 'where f.id = p_kind', 'exception when others then'])).toEqual([])
-    expect(body.match(/when sqlstate '42703' or sqlstate '42883' or sqlstate '42p01' or sqlstate '42804' or sqlstate '42702' then raise;\s*when others then/g)?.length).toBe(2)
+      ["elsif p_kind = 'refund' then", 'where f.id = p_kind'])).toEqual([])
+    /* I1 (fix round 1): the catch-all is kept; schema errors re-raised only under the self-check's flag */
+    expect(body).toContain("if coalesce(current_setting('settlement.strict', true), '') = 'on'")
+    expect(body).toContain("and sqlstate in ('42703', '42883', '42p01', '42804', '42702') then")
+    expect(body).not.toMatch(/when sqlstate '42703'/)
     expect(body).toContain("and p_kind <> 'refund_untaxed';")
     expect(body).toContain("elsif p_kind in ('refund', 'refund_untaxed') then")
     expect(sql).toMatch(/check \(kind in \('part', 'order', 'invoice_line', 'refund', 'posting', 'retax', 'reseller', 'refund_untaxed'\)\)/)
@@ -93,11 +100,12 @@ describe('ledger follow-ups, as a migration', () => {
     const missing = keepsEveryLine(was.body, body, [
       'order_is_billable(o, bl.v_before)', 'select l.id', 'from settlement_lines l',
       "where l.source = 'order'", 'and l.order_ref in', 'order by coalesce(l.late_from',
-      'if settlement_line_carried_basis(v_rl.id)', "perform settlement_try('retax'", 'end if;'])
+      'if settlement_line_carried_basis(v_rl.id)', "perform settlement_try('retax'", 'end if;', 'end loop;'])
     expect(missing).toEqual([])
     expect(body).not.toContain('order_is_billable(o,')
     expect(body.match(/order_is_billable_cols\(o\.account_id, o\.invoice_id, o\.created_at, o\.failed, o\.status, o\.stages, o\.stage, bl\.v_before\)/g)?.length).toBe(4)
     expect(body).toContain("and not (v_rl.statement_id is not null and v_cb <> 'standard' and v_wb <> 'standard')")
+    expect(body).toContain("where f.id = 'retax:' || v_rl.id and f.resolved_at is null;")
     expect(body).toContain("errcode = '42501'")
   })
 
@@ -130,15 +138,19 @@ describe('ledger follow-ups, as a migration', () => {
 
   it('never writes ANY over a subquery, and re-raises the schema errors first', () => {
     expect(sql).not.toMatch(/=\s*any\s*\(\s*\(\s*select/)
-    for (const h of sql.split('when others then').slice(1)) {
-      const before = sql.slice(0, sql.indexOf(h)).slice(-400)
+    /* settlement_try is the one documented exception (I1): its job is to turn any failure into a fault. */
+    const st = now('settlement_try')
+    const rest = sql.replace(st, '')
+    for (const h of rest.split('when others then').slice(1)) {
+      const before = rest.slice(0, rest.indexOf(h)).slice(-400)
       expect(before).toContain("sqlstate '42703' or sqlstate '42883' or sqlstate '42p01' or sqlstate '42804' or sqlstate '42702' then raise;")
     }
   })
 
   it('checks itself: the untaxed refund, its fault and retry, the standard case, the invoice run and the report counts', () => {
     const last = sql.slice(sql.lastIndexOf('<<chk>>'))
-    for (const s of ["'rfn-zz999-lfa'", "'rfn-zz999-lfb'", "'rfn-zz999-lfd'",
+    for (const s of ["'rfn-zz999-lfa'", "'rfn-zz999-lfb'", "'rfn-zz999-lfd'", "'rfn-zz999-lfe'",
+      "perform set_config('settlement.strict', 'on', true);", "public.settlement_line_carried_basis(l.id) <> 'standard'",
       "public.settlement_try('refund_untaxed', 'rfn-zz999-lfb')", "set local role anon;",
       "v_res := public.bill_account_orders(current_date);",
       "public.report_commission_by_seller('{}'::jsonb)", "public.report_sales_by_category('{}'::jsonb)",

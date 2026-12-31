@@ -11,28 +11,33 @@
  * lock and the applied-amount cap). It does not need 20261231400000 (part 5)
  * and touches none of its functions' capability guards.
  *
- *   I3. A refund that reaches a seller line names the order, so it is stated
- *       at the order's price, which includes tax. On a line carried untaxed
- *       (reverse charge or exempt, by the line or its latest correction),
- *       apply_refund_to_settlement now scales it by 1 / (1 + r/100) to the
- *       untaxed price the invoice charged (r as the line was priced: the
- *       order's rate, else the account's market's, else 0), caps it at the
- *       untaxed gross less what other refunds applied, and records what the
- *       cap keeps back as a `refund_untaxed` fault (Not yet settled; cleared
- *       when it no longer applies). The receivable (1100) is then never
- *       credited by more than the invoice billed. A standard line is applied
- *       exactly as before. request_refund is unchanged: its invoice-line cap
- *       is the invoice line's amount, which on these invoices is the untaxed
- *       gross, so it agrees (and those refunds do not reach a seller line
- *       yet: backlog N2).
+ *   I3. On a line carried untaxed (reverse charge or exempt, by the line or
+ *       its latest correction), apply_refund_to_settlement applies a refund
+ *       as stated and caps it at the untaxed gross (priced as the line was:
+ *       the order's rate, else the account's market's, else 0) less what
+ *       other refunds applied. Refunds are stated in the money the invoice
+ *       billed: decide_protection_dispute refunds the untaxed total, and an
+ *       invoice-line refund (N2) is the invoice line's untaxed amount, so
+ *       none is scaled (fix round 1, C1). What the cap keeps back beyond
+ *       0.01 (rounding, absorbed) is a `refund_untaxed` fault (Not yet
+ *       settled; cleared when it no longer applies). The receivable (1100)
+ *       is then never credited by more than the invoice billed. A standard
+ *       line is applied exactly as before. request_refund is unchanged: its
+ *       invoice-line cap is the invoice line's amount, the untaxed gross on
+ *       these invoices, so it agrees.
+ *   I1 (fix round 1). settlement_try keeps its catch-all: every failure is
+ *       a fault, as before, and no night's job is rolled back. Schema errors
+ *       are re-raised only under the transaction-local flag
+ *       settlement.strict, which only this self-check sets: the one
+ *       documented exception to the re-raise rule.
  *   M3. bill_account_orders tests an order with order_is_billable_cols, on
  *       the columns it reads, rather than passing the whole orders row
  *       (spec 25 columns) to order_is_billable. order_is_billable is kept,
  *       unchanged and uncalled.
  *   M4. bill_account_orders no longer sends a settled line moving between
  *       two untaxed bases to settlement_try('retax'): it could only do
- *       nothing. Its label stays as it was settled (a raised statement is
- *       never changed); documented.
+ *       nothing, so an open retax fault on it is resolved instead. Its label
+ *       stays as it was settled (a raised statement is never changed).
  *   M5. report_commission_by_seller and report_sales_by_category count a
  *       tax correction (source tax_basis) as no line; its amounts still count.
  *   M1, M6. Not changed (live data checked; see the spec's follow-ups). The
@@ -101,11 +106,14 @@ revoke all on function public.order_is_billable_cols(text, text, timestamptz, bo
    Changed only:
      - the refund is read by the columns it uses, not `select *` (refunds
        carries spec 25 columns since 20261231300000);
+     - the first guard checks `not found` on its own (v_r is a record),
+       and the copied guard after it drops its now redundant `not found or`;
      - I3: on a line carried untaxed (settlement_line_carried_basis is
-       reverse_charge or exempt), the refund, stated at the order's
-       tax-inclusive price, is scaled by 1 / (1 + r/100) to the untaxed
-       price, the cap is the untaxed gross, and whatever the cap keeps back
-       is a `refund_untaxed` fault (cleared when it no longer applies).
+       reverse_charge or exempt), the refund is applied as stated (its
+       writers state the untaxed amount the invoice billed), capped at the
+       untaxed gross less what other refunds applied; whatever the cap keeps
+       back beyond 0.01 is a `refund_untaxed` fault (cleared when it no
+       longer applies).
    A standard line is applied exactly as before. */
 create or replace function public.apply_refund_to_settlement(p_refund text)
 returns integer language plpgsql security definer set search_path = public as $$
@@ -132,8 +140,7 @@ declare
   v_acct     text;
   v_mrate    numeric;
   v_rt       numeric;
-  v_asked    numeric;
-  v_scaled   numeric;
+  v_stated   numeric;
   v_excess   numeric;
 begin
   /* Only the columns used: refunds.customer, detail and evidence are
@@ -143,7 +150,7 @@ begin
     into v_r
     from public.refunds r where r.id = p_refund;
   if not found then return 0; end if;
-  if not found or v_r.first_party or v_r.partner_id is null then return 0; end if;
+  if v_r.first_party or v_r.partner_id is null then return 0; end if;
   /* The same line lock request_refund takes (re-review N1): two decisions on
      one line applied at once must not both read the other's applied amount
      as nothing and both apply up to the cap. */
@@ -166,13 +173,15 @@ begin
   v_want := case when v_r.state = 'approved' then v_r.amount
                  when v_r.state in ('partial', 'refunded') then coalesce(v_r.refunded, v_r.amount)
                  else 0 end;
-  /* Ledger follow-ups (I3): a refund that reaches a line names the order,
-     so it is stated at the order's price, which includes tax. On a line
-     carried untaxed (reverse charge or exempt: the line, or its latest
-     correction) it is scaled to the untaxed price the invoice charged,
-     round(x / (1 + r/100), 2) with r as the line was priced
-     (settlement_line_retax_figures: the order's rate, else the account's
-     market's, else 0), and the cap below is the untaxed gross. */
+  /* Ledger follow-ups (I3, fix round 1): a refund is stated in the money
+     the invoice billed. Every writer of a refund that reaches a line carried
+     untaxed (reverse charge or exempt: the line, or its latest correction)
+     states the untaxed amount: decide_protection_dispute refunds
+     protection_order_items' untaxed total, and an invoice-line refund (N2)
+     is the invoice line's untaxed amount. So it is applied as stated, never
+     scaled, and the cap below is the untaxed gross, priced as the line was
+     (settlement_line_retax_figures: r is the order's rate, else the account's
+     market's, else 0). */
   v_basis := public.settlement_line_carried_basis(v_line.id);
   if v_basis is distinct from 'standard' then
     select o.tax_rate, o.account_id into v_otax, v_acct
@@ -182,9 +191,7 @@ begin
       from public.enterprise_accounts ea join public.markets mk on mk.code = ea.market
      where ea.id = v_acct;
     v_rt := coalesce(v_otax, v_mrate, 0);
-    v_asked := v_want;
-    v_want := round(v_want / (1 + v_rt / 100.0), 2);
-    v_scaled := v_want;
+    v_stated := v_want;
   end if;
   v_want_usd := round(v_want / v_line.fx_rate, 2);
   select coalesce(sum(a.orig_amount), 0), coalesce(sum(a.amount_usd), 0), count(*)
@@ -217,14 +224,16 @@ begin
   /* What the cap kept off the seller's settlement on an untaxed line is a
      fault the operator decides (Not yet settled), never a credit to the
      receivable beyond what the invoice billed. Kept or cleared on every
-     application, so it is open exactly while the refund is over. */
+     application, so it is open exactly while the refund is over. A
+     difference of at most 0.01 is rounding (a writer's single rounding
+     against the per-item untaxed gross) and is absorbed: capped, no fault. */
   if v_rt is not null then
-    v_excess := round(v_scaled - v_want, 2);
-    if v_excess > 0 then
+    v_excess := round(v_stated - v_want, 2);
+    if v_excess > 0.01 then
       perform public.settlement_fault('refund_untaxed', p_refund, v_r.partner_id,
-        format('Refund %s asks for %s %s. On this %s line that is %s untaxed, but %s is left of the untaxed gross, so %s is not taken off the seller''s settlement. The operator decides.',
-               p_refund, v_asked, v_r.currency, replace(v_basis, '_', ' '), v_scaled,
-               greatest(coalesce(v_cap, v_scaled), 0), v_excess));
+        format('Refund %s asks for %s %s, but this %s line has %s left of its untaxed gross, so %s is not taken off the seller''s settlement. The operator decides.',
+               p_refund, v_stated, v_r.currency, replace(v_basis, '_', ' '),
+               greatest(coalesce(v_cap, v_stated), 0), v_excess));
     else
       update public.settlement_line_faults f set resolved_at = now()
        where f.id = 'refund_untaxed:' || p_refund and f.resolved_at is null;
@@ -282,10 +291,11 @@ revoke all on function public.apply_refund_to_settlement(text) from public, anon
    Changed only: the kind `refund_untaxed` (I3), retried through
    apply_refund_to_settlement, which keeps or clears that fault itself, so
    it is not cleared here and a retry that leaves it open counts as not
-   cleared (-1). Its seller is found as a refund's is. Both handlers
-   re-raise the schema errors (42703, 42883, 42P01, 42804, 42702) first:
-   those are defects in the code, not in a sale, and are not filed as a
-   fault. */
+   cleared (-1). Its seller is found as a refund's is. Fix round 1 (I1):
+   the catch-all is kept, so every failure is filed as a fault as before
+   and no caller's night is rolled back; schema errors are re-raised only
+   when the transaction-local flag settlement.strict is 'on', which only a
+   self-check sets (the one documented exception to the re-raise rule). */
 create or replace function public.settlement_try(p_kind text, p_ref text)
 returns integer language plpgsql security definer set search_path = public as $$
 <<st>>
@@ -325,9 +335,15 @@ begin
       end if;
     end if;
     return v_n;
-  exception
-    when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
-    when others then
+  exception when others then
+    /* The one documented exception to the re-raise rule: settlement_try
+       exists to turn any failure into a fault, so a night's job is
+       never aborted. Only a self-check, which sets the transaction-local
+       flag settlement.strict, has schema errors raised. */
+    if coalesce(current_setting('settlement.strict', true), '') = 'on'
+       and sqlstate in ('42703', '42883', '42P01', '42804', '42702') then
+      raise;
+    end if;
     begin
       if p_kind = 'part' then
         select pt.partner_id into v_partner from public.order_part pt where pt.id = p_ref;
@@ -338,9 +354,7 @@ begin
       elsif p_kind in ('posting', 'retax') then
         select coalesce(l.partner_id, l.held_for) into v_partner from public.settlement_lines l where l.id = p_ref;
       end if;
-    exception
-      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
-      when others then
+    exception when others then
       v_partner := null;
     end;
     raise warning 'Settlement could not record % %: %', p_kind, p_ref, sqlerrm;
@@ -358,7 +372,8 @@ revoke all on function public.settlement_try(text, text) from public, anon, auth
        columns) to order_is_billable;
      - M4: a settled line moving between two untaxed bases is not sent to
        settlement_try('retax'): its figures are the same and a raised
-       statement is never changed, so the call could only do nothing. The
+       statement is never changed, so the call could only do nothing; an
+       open retax fault on it is resolved, as that call would have. The
        loop reads the line's statement_id for that, under the alias sl. */
 create or replace function public.bill_account_orders(p_as_of date default current_date)
 returns jsonb language plpgsql security definer set search_path = public as $$
@@ -521,6 +536,10 @@ begin
       if v_cb is distinct from v_wb
          and not (v_rl.statement_id is not null and v_cb <> 'standard' and v_wb <> 'standard') then
         perform public.settlement_try('retax', v_rl.id);
+      elsif v_cb is distinct from v_wb then
+        /* Skipped: what a retax would have done (nothing) clears an old fault too. */
+        update public.settlement_line_faults f set resolved_at = now()
+         where f.id = 'retax:' || v_rl.id and f.resolved_at is null;
       end if;
     end loop;
   end loop;
@@ -638,9 +657,7 @@ declare
   v_acct     text;
   v_mrate    numeric;
   v_rt       numeric;
-  v_ig       numeric;
   v_ug       numeric;
-  v_want     numeric;
   v_a        numeric;
   v_b        numeric;
   v_d        numeric;
@@ -658,7 +675,13 @@ declare
   v_rep      bigint;
   v_exp      bigint;
   v_row      record;
+  v_flip     boolean;
+  v_refunds0 numeric;
+  v_posted0  numeric;
 begin
+  /* The self-checks run settlement_try strictly: a schema error in a callee
+     is raised, not filed as a fault (fix round 1, I1). Transaction-local. */
+  perform set_config('settlement.strict', 'on', true);
   /* ---- 1. the shape ---- */
   select pg_get_constraintdef(pgc.oid) into v_def from pg_constraint pgc
    where pgc.conrelid = 'public.settlement_line_faults'::regclass and pgc.conname = 'settlement_line_faults_kind_check';
@@ -671,11 +694,13 @@ begin
      or strpos(v_def, '''refund_untaxed''') = 0
      or strpos(v_def, 'refund_line:') = 0
      or strpos(v_def, 'v_cap := round(v_gross - v_other, 2)') = 0
-     or strpos(v_def, 'select * into v_r') > 0 then
+     or strpos(v_def, 'select * into v_r') > 0
+     or strpos(v_def, 'v_want := round(v_want / (1 +') > 0 then
     v_bad := v_bad || 'apply_refund_to_settlement is not the latest copy with the untaxed rule, or reads refunds by select *'::text;
   end if;
   v_def := pg_get_functiondef('public.settlement_try(text,text)'::regprocedure);
   if strpos(v_def, 'refund_untaxed') = 0 or strpos(v_def, 'v_n := public.settlement_line_retax') = 0
+     or strpos(v_def, 'settlement.strict') = 0
      or strpos(v_def, 'v_n := public.write_subscription_settlement_line') = 0 then
     v_bad := v_bad || 'settlement_try is not the latest copy with refund_untaxed'::text;
   end if;
@@ -720,15 +745,18 @@ begin
     raise exception 'LEDGER FOLLOW-UPS SELF-CHECK: %', array_to_string(v_bad, '; ');
   end if;
 
-  /* ---- 2. I3: a refund on a line carried untaxed (rolled back) ---- */
+  /* ---- 2. I3: a refund on a line carried untaxed (rolled back) ----
+     A live line carried untaxed is used as it is (settled ones write an
+     SL-RF- line and post order.refund.account); only when there is none is
+     an unsettled standard line on a taxed order flipped in place. Refunds
+     are stated untaxed, as their writers state them. Everything written
+     here is rolled back with ZZ999. */
+  v_flip := false;
   select l.* into v_line
     from public.settlement_lines l
-    join public.order_items i on i.id = l.order_item_id
-    join public.orders o on o.id = i.order_id
-   where l.source = 'order' and l.statement_id is null and l.held_reason is null
-     and l.partner_id is not null and l.fx_rate > 0 and l.tax_basis = 'standard'
-     and coalesce(o.tax_rate, 0) > 0
-     and not exists (select 1 from public.settlement_lines c where c.refund_of = l.id)
+   where l.source = 'order' and l.held_reason is null and l.partner_id is not null and l.fx_rate > 0
+     and l.order_item_id is not null
+     and public.settlement_line_carried_basis(l.id) <> 'standard'
      and not exists (select 1 from public.refunds r where r.order_ref = l.order_ref and r.product_id = l.product_id)
      and l.id = (select l2.id from public.settlement_lines l2
                    join public.order_items i2 on i2.id = l2.order_item_id
@@ -738,7 +766,26 @@ begin
                   order by l2.occurred_on, l2.id limit 1)
    order by l.id limit 1;
   if v_line.id is null then
-    raise notice 'LEDGER FOLLOW-UPS SELF-CHECK: no unsettled seller line on a taxed order without refunds, so the untaxed refund case was skipped.';
+    select l.* into v_line
+      from public.settlement_lines l
+      join public.order_items i on i.id = l.order_item_id
+      join public.orders o on o.id = i.order_id
+     where l.source = 'order' and l.statement_id is null and l.held_reason is null
+       and l.partner_id is not null and l.fx_rate > 0 and l.tax_basis = 'standard'
+       and coalesce(o.tax_rate, 0) > 0
+       and not exists (select 1 from public.settlement_lines c where c.refund_of = l.id)
+       and not exists (select 1 from public.refunds r where r.order_ref = l.order_ref and r.product_id = l.product_id)
+       and l.id = (select l2.id from public.settlement_lines l2
+                     join public.order_items i2 on i2.id = l2.order_item_id
+                     join public.orders o2 on o2.id = i2.order_id
+                    where o2.order_ref = l.order_ref and i2.product_id = l.product_id
+                      and coalesce(l2.partner_id, l2.held_for) = l.partner_id and l2.source = 'order'
+                    order by l2.occurred_on, l2.id limit 1)
+     order by l.id limit 1;
+    v_flip := v_line.id is not null;
+  end if;
+  if v_line.id is null then
+    raise notice 'LEDGER FOLLOW-UPS SELF-CHECK: no seller line carried untaxed and none to flip, so the untaxed refund case was skipped.';
     v_skipped := v_skipped + 1;
   else
     begin
@@ -749,39 +796,43 @@ begin
         from public.enterprise_accounts ea join public.markets mk on mk.code = ea.market
        where ea.id = v_acct;
       v_rt := coalesce(v_otax, v_mrate, 0);
-      select sum(i.price * i.quantity), sum(round(i.price * i.quantity / (1 + v_rt / 100.0), 2))
-        into v_ig, v_ug
+      select sum(round(i.price * i.quantity / (1 + v_rt / 100.0), 2)) into v_ug
         from public.order_items i join public.orders o on o.id = i.order_id
        where o.order_ref = v_line.order_ref and i.product_id = v_line.product_id;
       v_buyer := case when v_acct is null then 'consumer' else 'enterprise' end;
+      if v_flip then
+        update public.settlement_lines l set tax_basis = 'reverse_charge' where l.id = v_line.id;
+      end if;
+      select coalesce(sum(x.refunds), 0) into v_refunds0 from public.settlement_lines x
+       where x.id = v_line.id or (x.refund_of = v_line.id and x.source = 'refund');
+      select coalesce(sum(p.line_sign * p.amount), 0) into v_posted0 from public.gl_postings p
+        join public.settlement_lines x on x.id = p.settlement_line_id
+       where (x.id = v_line.id or (x.refund_of = v_line.id and x.source = 'refund'))
+         and p.charge_id in ('order.refund', 'order.refund.account');
 
-      /* The line is carried untaxed (as a line on a reverse-charge invoice is). */
-      update public.settlement_lines l set tax_basis = 'reverse_charge' where l.id = v_line.id;
-
-      /* A. A full refund at the order's (tax-inclusive) price applies the untaxed price. */
+      /* A. A full refund stated at the untaxed price is applied as stated, never scaled again (C1). */
       insert into public.refunds (id, order_ref, product_id, item, partner_id, seller, first_party, customer,
                                   buyer_type, amount, currency, reason, requested, decider, sla_due, state,
                                   decided_on, decided_by, decision_note)
       values ('RFN-ZZ999-LFA', v_line.order_ref, v_line.product_id, 'ZZ999', v_line.partner_id, 'ZZ999', false,
-              'ZZ999', v_buyer, v_ig, v_line.orig_currency, 'faulty', current_date, 'seller', current_date,
+              'ZZ999', v_buyer, v_ug, v_line.orig_currency, 'faulty', current_date, 'seller', current_date,
               'approved', current_date, 'ZZ999', 'ZZ999 self-check');
       select coalesce(sum(a.orig_amount), 0) into v_a from public.settlement_refund_applied a
        where a.refund_id = 'RFN-ZZ999-LFA';
-      v_want := least(round(v_ig / (1 + v_rt / 100.0), 2), v_ug);
-      if v_a <> v_want then
-        v_bad := v_bad || format('a full refund of %s on an untaxed line applied %s, not the untaxed %s', v_ig, v_a, v_want);
+      select count(*)::integer into v_open from public.settlement_line_faults f
+       where f.id = 'refund_untaxed:RFN-ZZ999-LFA' and f.resolved_at is null;
+      if v_a <> v_ug or v_open <> 0 then
+        v_bad := v_bad || format('a full untaxed refund of %s on %s applied %s with %s faults', v_ug, v_line.id, v_a, v_open);
       end if;
 
-      /* B. An overlapping refund (written by a definer path, past request_refund's
-            cap) applies nothing more and is a refund_untaxed fault naming the seller. */
+      /* B. An overlapping refund (a definer path, past request_refund's cap)
+            applies nothing more and is a refund_untaxed fault naming the seller. */
       insert into public.refunds (id, order_ref, product_id, item, partner_id, seller, first_party, customer,
                                   buyer_type, amount, currency, reason, requested, decider, sla_due, state,
                                   decided_on, decided_by, decision_note)
       values ('RFN-ZZ999-LFB', v_line.order_ref, v_line.product_id, 'ZZ999', v_line.partner_id, 'ZZ999', false,
-              'ZZ999', v_buyer, v_ig, v_line.orig_currency, 'faulty', current_date, 'seller', current_date,
+              'ZZ999', v_buyer, v_ug, v_line.orig_currency, 'faulty', current_date, 'seller', current_date,
               'approved', current_date, 'ZZ999', 'ZZ999 self-check');
-      select coalesce(sum(a.orig_amount), 0) into v_b from public.settlement_refund_applied a
-       where a.refund_id = 'RFN-ZZ999-LFB';
       select coalesce(sum(a.orig_amount), 0) into v_tot from public.settlement_refund_applied a
        where a.refund_id in ('RFN-ZZ999-LFA', 'RFN-ZZ999-LFB');
       if v_tot > v_ug then
@@ -793,15 +844,22 @@ begin
         v_bad := v_bad || format('the refund over the untaxed gross left %s open faults for %s', v_open, coalesce(v_fpart, 'nobody'));
       end if;
 
-      /* The receivable and the line follow what was applied, and still balance. */
-      select l.refunds into v_refunds from public.settlement_lines l where l.id = v_line.id;
+      /* The line or its SL-RF- line and the receivable follow what was applied, and balance. */
+      select coalesce(sum(x.refunds), 0) into v_refunds from public.settlement_lines x
+       where x.id = v_line.id or (x.refund_of = v_line.id and x.source = 'refund');
       select coalesce(sum(p.line_sign * p.amount), 0) into v_posted from public.gl_postings p
-       where p.settlement_line_id = v_line.id and p.charge_id in ('order.refund', 'order.refund.account');
-      v_gap := public.settlement_line_unbalanced(v_line.id);
-      if v_posted <> v_refunds or v_gap is not null
-         or v_refunds - v_line.refunds <> (select coalesce(sum(a.amount_usd), 0) from public.settlement_refund_applied a
-                                            where a.refund_id in ('RFN-ZZ999-LFA', 'RFN-ZZ999-LFB')) then
-        v_bad := v_bad || format('the line holds refunds %s, posted %s (%s)', v_refunds, v_posted, coalesce(v_gap, 'balanced'));
+        join public.settlement_lines x on x.id = p.settlement_line_id
+       where (x.id = v_line.id or (x.refund_of = v_line.id and x.source = 'refund'))
+         and p.charge_id in ('order.refund', 'order.refund.account');
+      select coalesce(sum(a.amount_usd), 0) into v_d from public.settlement_refund_applied a
+       where a.refund_id in ('RFN-ZZ999-LFA', 'RFN-ZZ999-LFB');
+      select string_agg(x.id || ': ' || g.gap, '; ') into v_gap
+        from public.settlement_lines x
+        cross join lateral (select public.settlement_line_unbalanced(x.id) as gap) g
+       where (x.id = v_line.id or (x.refund_of = v_line.id and x.source = 'refund')) and g.gap is not null;
+      if v_refunds - v_refunds0 <> v_d or v_posted - v_posted0 <> v_d or v_gap is not null then
+        v_bad := v_bad || format('refunds moved %s and postings %s for %s applied (%s)',
+                                 v_refunds - v_refunds0, v_posted - v_posted0, v_d, coalesce(v_gap, 'balanced'));
       end if;
 
       /* A retry while it is still over does not clear it. */
@@ -820,26 +878,19 @@ begin
         v_bad := v_bad || 'a declined refund kept its refund_untaxed fault open'::text;
       end if;
 
-      /* D. Negative: on a standard line a refund is applied as stated, unscaled, with no fault. */
-      update public.settlement_lines l set tax_basis = 'standard' where l.id = v_line.id;
-      v_d := round((v_ig - v_a) / 2, 2);
-      if v_d <= 0 then
-        raise notice 'LEDGER FOLLOW-UPS SELF-CHECK: nothing left on % at the standard rate, so the standard refund case was skipped.', v_line.id;
-        v_skipped := v_skipped + 1;
-      else
-        insert into public.refunds (id, order_ref, product_id, item, partner_id, seller, first_party, customer,
-                                    buyer_type, amount, currency, reason, requested, decider, sla_due, state,
-                                    decided_on, decided_by, decision_note)
-        values ('RFN-ZZ999-LFD', v_line.order_ref, v_line.product_id, 'ZZ999', v_line.partner_id, 'ZZ999', false,
-                'ZZ999', v_buyer, v_d, v_line.orig_currency, 'faulty', current_date, 'seller', current_date,
-                'approved', current_date, 'ZZ999', 'ZZ999 self-check');
-        select coalesce(sum(a.orig_amount), 0) into v_tot from public.settlement_refund_applied a
-         where a.refund_id = 'RFN-ZZ999-LFD';
-        select count(*)::integer into v_open from public.settlement_line_faults f
-         where f.id = 'refund_untaxed:RFN-ZZ999-LFD';
-        if v_tot <> v_d or v_open <> 0 then
-          v_bad := v_bad || format('a standard refund of %s applied %s with %s untaxed faults', v_d, v_tot, v_open);
-        end if;
+      /* E. A cent over (rounding) is absorbed: nothing more applied, no fault. */
+      insert into public.refunds (id, order_ref, product_id, item, partner_id, seller, first_party, customer,
+                                  buyer_type, amount, currency, reason, requested, decider, sla_due, state,
+                                  decided_on, decided_by, decision_note)
+      values ('RFN-ZZ999-LFE', v_line.order_ref, v_line.product_id, 'ZZ999', v_line.partner_id, 'ZZ999', false,
+              'ZZ999', v_buyer, 0.01, v_line.orig_currency, 'faulty', current_date, 'seller', current_date,
+              'approved', current_date, 'ZZ999', 'ZZ999 self-check');
+      select coalesce(sum(a.orig_amount), 0) into v_tot from public.settlement_refund_applied a
+       where a.refund_id = 'RFN-ZZ999-LFE';
+      select count(*)::integer into v_open from public.settlement_line_faults f
+       where f.id = 'refund_untaxed:RFN-ZZ999-LFE' and f.resolved_at is null;
+      if v_tot <> 0 or v_open <> 0 then
+        v_bad := v_bad || format('a cent over the untaxed gross applied %s with %s faults', v_tot, v_open);
       end if;
 
       if array_length(v_bad, 1) is not null then
@@ -851,7 +902,54 @@ begin
       when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
       when others then
         if sqlerrm like 'LEDGER FOLLOW-UPS SELF-CHECK:%' then raise; end if;
-        raise notice 'LEDGER FOLLOW-UPS SELF-CHECK: the untaxed refund case stopped on live data (%), so it was skipped.', sqlerrm;
+        raise notice 'LEDGER FOLLOW-UPS SELF-CHECK: the untaxed refund case on % stopped on live data (%), so it was skipped.', v_line.id, sqlerrm;
+        v_skipped := v_skipped + 1;
+    end;
+    if not v_flip then
+      raise notice 'LEDGER FOLLOW-UPS SELF-CHECK: the untaxed refund case ran on the live line % (rolled back).', v_line.id;
+    end if;
+  end if;
+
+  /* D. Negative: on a standard line a refund is applied as stated, with no fault (rolled back). */
+  select l.* into v_line
+    from public.settlement_lines l
+   where l.source = 'order' and l.held_reason is null and l.partner_id is not null and l.fx_rate > 0
+     and l.order_item_id is not null and coalesce(l.orig_gross, 0) >= 2
+     and public.settlement_line_carried_basis(l.id) = 'standard'
+     and not exists (select 1 from public.refunds r where r.order_ref = l.order_ref and r.product_id = l.product_id)
+     and l.id = (select l2.id from public.settlement_lines l2
+                   join public.order_items i2 on i2.id = l2.order_item_id
+                   join public.orders o2 on o2.id = i2.order_id
+                  where o2.order_ref = l.order_ref and i2.product_id = l.product_id
+                    and coalesce(l2.partner_id, l2.held_for) = l.partner_id and l2.source = 'order'
+                  order by l2.occurred_on, l2.id limit 1)
+   order by l.id limit 1;
+  if v_line.id is null then
+    raise notice 'LEDGER FOLLOW-UPS SELF-CHECK: no standard seller line without refunds, so the standard refund case was skipped.';
+    v_skipped := v_skipped + 1;
+  else
+    begin
+      insert into public.refunds (id, order_ref, product_id, item, partner_id, seller, first_party, customer,
+                                  buyer_type, amount, currency, reason, requested, decider, sla_due, state,
+                                  decided_on, decided_by, decision_note)
+      values ('RFN-ZZ999-LFD', v_line.order_ref, v_line.product_id, 'ZZ999', v_line.partner_id, 'ZZ999', false,
+              'ZZ999', 'consumer', 1.00, v_line.orig_currency, 'faulty', current_date, 'seller', current_date,
+              'approved', current_date, 'ZZ999', 'ZZ999 self-check');
+      select coalesce(sum(a.orig_amount), 0) into v_tot from public.settlement_refund_applied a
+       where a.refund_id = 'RFN-ZZ999-LFD';
+      select count(*)::integer into v_open from public.settlement_line_faults f
+       where f.id = 'refund_untaxed:RFN-ZZ999-LFD';
+      if v_tot <> 1.00 or v_open <> 0 then
+        raise exception 'LEDGER FOLLOW-UPS SELF-CHECK: a standard refund of 1.00 on % applied % with % untaxed faults',
+          v_line.id, v_tot, v_open;
+      end if;
+      raise exception using errcode = 'ZZ999', message = 'rolling the standard refund case back';
+    exception
+      when sqlstate 'ZZ999' then null;
+      when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+      when others then
+        if sqlerrm like 'LEDGER FOLLOW-UPS SELF-CHECK:%' then raise; end if;
+        raise notice 'LEDGER FOLLOW-UPS SELF-CHECK: the standard refund case on % stopped on live data (%), so it was skipped.', v_line.id, sqlerrm;
         v_skipped := v_skipped + 1;
     end;
   end if;
@@ -933,16 +1031,20 @@ begin
         v_row.id, v_row.partner_id, v_row.refunded, v_row.untaxed;
     end if;
   end loop;
-  /* N2: business refunds against an invoice line do not reach a seller line yet. */
+  /* N2: business refunds name a requisition, subscription or invoice, so they
+     reach no seller line yet. They are stated in the invoice's money (untaxed
+     on a reverse-charge or exempt invoice), so when N2 maps them to seller
+     lines they are applied as stated, never scaled. */
   select count(*)::integer into v_n
     from public.refunds r
    where r.buyer_type = 'enterprise' and not r.first_party and r.partner_id is not null
      and r.state in ('approved', 'partial', 'refunded')
      and not exists (select 1 from public.orders o where o.order_ref = r.order_ref);
   if v_n > 0 then
-    raise notice 'LEDGER FOLLOW-UPS: % business refunds name an invoice line rather than an order and are not on any seller line yet (backlog N2).', v_n;
+    raise notice 'LEDGER FOLLOW-UPS: % business refunds name a requisition, subscription or invoice rather than an order, so they are on no seller line yet (backlog N2; stated in invoice money, they must be applied unscaled when mapped).', v_n;
   end if;
 
+  perform set_config('settlement.strict', '', true);
   raise notice 'LEDGER FOLLOW-UPS SELF-CHECK: passed (% cases skipped on live data).', v_skipped;
 end chk $$;
 
