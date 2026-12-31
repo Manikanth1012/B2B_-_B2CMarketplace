@@ -595,3 +595,4 @@ Data pass also (decided 2026-12-22 with spec 30's review): settle the stale over
 - Open after it:
   - [ ] SmartBuild is still over its credit limit (owed 760k + committed 487k against 990k), so its pay-on-account hold stays. Paying the October invoice was not enough, and the limit raise was skipped (no amendment function). Decide on an operator function for credit-limit changes, or a data fix.
   - [ ] The failed and cancelled baskets (ORD-D3012-P02, W02) stay `awaiting_payment`, as after any failed checkout. This is the orphaned-basket clean-up already on the backlog from spec 38 part 2.
+- [ ] Spec 38 part 6 re-review N3: a seeded issued or applied credit note with no approver could not be put back to issued by a signed-in operator (resolving a dispute, or a settlement run started by an operator). None exists today; future seeds must give every non-draft note an approver.
