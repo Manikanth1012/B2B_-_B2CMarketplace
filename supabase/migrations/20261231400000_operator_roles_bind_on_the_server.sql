@@ -39,7 +39,7 @@
  *      the map; reads are as they were; "Read-Only Analyst" is refused a
  *      write that "Operator Admin" makes; a shopper and anon are refused.
  *
- * Mapped: 179 tables (all at full). Unmapped and waived: none. Every operator
+ * Mapped: 179 tables (all at full). Unmapped and waived: none. The seller applications are mapped by their current names (applications, application_fields, application_answers, application_documents: 20260803040000 renamed them from partner_application*), found when the first apply stopped on them. Every operator
  * write policy the migrations create was found offline and mapped; one found
  * live that is not in the map stops the migration (self-check 2), so none is
  * left silent. storage.objects is covered too (fix round 1, I2): its four
@@ -232,10 +232,10 @@ insert into public.operator_write_capability (table_name, capability, level, wai
   ('onboarding_requirement_versions', 'onboarding', 'full', false, 'Seller and business applications, gates, requirements and the records they create.'),
   ('onboarding_submissions', 'onboarding', 'full', false, 'Seller and business applications, gates, requirements and the records they create.'),
   ('onboarding_tasks', 'onboarding', 'full', false, 'Seller and business applications, gates, requirements and the records they create.'),
-  ('partner_application_answers', 'onboarding', 'full', false, 'Seller and business applications, gates, requirements and the records they create.'),
-  ('partner_application_documents', 'onboarding', 'full', false, 'Seller and business applications, gates, requirements and the records they create.'),
-  ('partner_application_fields', 'onboarding', 'full', false, 'Seller and business applications, gates, requirements and the records they create.'),
-  ('partner_applications', 'onboarding', 'full', false, 'Seller and business applications, gates, requirements and the records they create.'),
+  ('application_answers', 'onboarding', 'full', false, 'Seller and business applications, gates, requirements and the records they create.'),
+  ('application_documents', 'onboarding', 'full', false, 'Seller and business applications, gates, requirements and the records they create.'),
+  ('application_fields', 'onboarding', 'full', false, 'Seller and business applications, gates, requirements and the records they create.'),
+  ('applications', 'onboarding', 'full', false, 'Seller and business applications, gates, requirements and the records they create.'),
   ('partner_categories', 'onboarding', 'full', false, 'Seller and business applications, gates, requirements and the records they create.'),
   ('partner_contacts', 'onboarding', 'full', false, 'Seller and business applications, gates, requirements and the records they create.'),
   ('partner_golive', 'onboarding', 'full', false, 'Seller and business applications, gates, requirements and the records they create.'),
