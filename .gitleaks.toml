@@ -1,6 +1,7 @@
 # gitleaks configuration (spec 38 part 9, SEC-34). The default rules, plus an
 # allow-list of the named test fixtures and documented dummy values. Nothing
-# here is a live secret: each entry says what it is.
+# here is a live secret: each entry says what it is. Paths match either slash,
+# so a scan on Windows reads the same as CI's.
 
 title = "Aventa marketplace"
 
@@ -8,22 +9,32 @@ title = "Aventa marketplace"
 useDefault = true
 
 [allowlist]
-description = "Named test fixtures and documented dummies"
+description = "Named test fixtures, documented dummies, and values that are not secrets"
 paths = [
   # A throwaway certificate and key, generated for the SNS signature tests.
-  '''src/lib/__fixtures__/snsTestCert\.ts''',
+  '''src[/\\]lib[/\\]__fixtures__[/\\]snsTestCert\.ts''',
   # sk_live_-shaped dummy, to test how a stored key's last four are shown.
-  '''src/lib/notify\.test\.ts''',
+  '''src[/\\]lib[/\\]notify\.test\.ts''',
   # A JWT-shaped dummy signed QR (header only, no key).
-  '''src/lib/einvoice\.test\.ts''',
+  '''src[/\\]lib[/\\]einvoice\.test\.ts''',
   # Migrations that build a JWT-shaped dummy IRN signature in SQL, and the
   # spec 37 self-check's dummy channel key.
-  '''supabase/migrations/20260807440000_a_tax_invoice_nobody_had_registered_with_anybody\.sql''',
-  '''supabase/migrations/20261214300000_tax_authorities_the_operator_manages\.sql''',
-  '''supabase/migrations/20261224100000_notifications_are_delivered\.sql''',
+  '''supabase[/\\]migrations[/\\]20260807440000_a_tax_invoice_nobody_had_registered_with_anybody\.sql''',
+  '''supabase[/\\]migrations[/\\]20261214300000_tax_authorities_the_operator_manages\.sql''',
+  '''supabase[/\\]migrations[/\\]20261224100000_notifications_are_delivered\.sql''',
   # The assessment quotes the shapes it found.
-  '''docs/security/2026-12-29-security-assessment\.md''',
+  '''docs[/\\]security[/\\]2026-12-29-security-assessment\.md''',
   # Dependencies and build output are not ours to scan.
-  '''node_modules/''',
-  '''dist/''',
+  '''node_modules[/\\]''',
+  '''dist[/\\]''',
+]
+# Values that look like keys to the generic rule but are not secrets. Matched
+# against the flagged secret itself, so a real key beside them is still caught.
+regexes = [
+  # The NAME of a Vault secret (notify_<channel>_api, financing_<id>_webhook,
+  # payment_webhook_<psp>): where a secret is kept, never the secret.
+  '''^(notify|financing|payment)_[A-Za-z0-9_-]+_(api|webhook|verify)[.,;:]?$''',
+  '''^payment_webhook_[a-z][a-z0-9_]*$''',
+  # A UUID: a user, row or demo id, not a credential.
+  '''^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$''',
 ]
