@@ -58,7 +58,7 @@ function operatorWriteTables(): Set<string> {
   const files = readdirSync(dir).filter(f => f.endsWith('.sql') && f < FILE).sort()
   for (const f of files) {
     const s = strip(read(f))
-    const ev: { at: number; kind: 'c' | 'd' | 'all' | 'audit' | 'table'; table?: string; name?: string; body?: string }[] = []
+    const ev: { at: number; kind: 'c' | 'd' | 'all' | 'audit' | 'table' | 'rename'; table?: string; name?: string; body?: string }[] = []
     const loops: [number, number][] = []
     for (const m of s.matchAll(/foreach\s+\w+\s+in\s+array\s+array\s*\[([\s\S]*?)\]\s*loop([\s\S]*?)end\s+loop/g)) {
       loops.push([m.index!, m.index! + m[0].length])
@@ -85,6 +85,12 @@ function operatorWriteTables(): Set<string> {
     for (const m of s.matchAll(/drop\s+table\s+(?:if\s+exists\s+)?([\w.,\s]+?)(?:\s+cascade|\s+restrict)?;/g)) {
       for (const t of m[1].split(',')) ev.push({ at: m.index!, kind: 'table', table: t.trim().replace(/^public\./, '') })
     }
+    /* A renamed table carries its policies with it (20260803040000 renamed
+       partner_application* to application*; the first live apply stopped on
+       the new names because this scan did not follow the rename). */
+    for (const m of s.matchAll(/alter\s+table\s+(?:if\s+exists\s+)?(?:public\.)?(\w+)\s+rename\s+to\s+(\w+)\s*;/g)) {
+      ev.push({ at: m.index!, kind: 'rename', table: m[1], name: m[2] })
+    }
     if (f.startsWith('20260729130200')) ev.push({ at: s.indexOf('from pg_policies'), kind: 'all' })
     if (f.startsWith('20261231200000')) ev.push({ at: s.indexOf("cmd in ('insert'"), kind: 'audit' })
     ev.sort((a, b) => a.at - b.at)
@@ -95,6 +101,14 @@ function operatorWriteTables(): Set<string> {
         continue
       }
       if (e.kind === 'table') { for (const k of [...pol.keys()]) if (k.split('.')[0] === e.table) pol.delete(k); continue }
+      if (e.kind === 'rename') {
+        for (const [k, v] of [...pol]) {
+          if (k.split('.')[0] !== e.table) continue
+          pol.delete(k)
+          pol.set(`${e.name}.${k.split('.').slice(1).join('.')}`, v)
+        }
+        continue
+      }
       const key = `${e.table}.${e.name}`
       if (e.kind === 'd') { pol.delete(key); continue }
       const cmd = /\bfor\s+(all|select|insert|update|delete)\b/.exec(e.body!)?.[1] ?? 'all'
