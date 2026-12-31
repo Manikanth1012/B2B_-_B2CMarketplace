@@ -209,6 +209,15 @@ and the wallet-return functions, each locking the wallet first. Refunds are rais
 line only). A business invoice is paid by its payment
 (`start_payment('invoice', …)`) or by billing (`mark_enterprise_invoice_paid`), never edited to paid.
 
+**Audit** (spec 38 part 6, `20261231200000`, built, not yet applied). No client writes
+`operator_audit_log` or `consumer_audit_log`. The browser asks `log_event` (`src/lib/auditRepo.ts`),
+and a BEFORE INSERT trigger (`audit_stamp`) stamps every row from the server: actor and role from
+the signed-in persona (`server_actor`), `actor_id`, the time, and a SHA-256 hash chain (`seq`,
+`prev_hash`, `hash`) under an advisory lock; the logs are append-only. Each persona files only its
+own categories. `verify_audit_chain` (Audit at read) backs Operator › Audit's Verify chain.
+Functions that took an actor name from their caller (`run_settlements`, `approve_note`, …) now
+use the signed-in operator's.
+
 **Risk** (specs 13, 17, 22). Each shopper order is scored when its payment settles. Every account
 is scored nightly. A score at or above Hold holds the order until the operator releases it or
 cancels it with a refund. Business orders are never held. Operators manage the rules: turn them on
@@ -484,6 +493,8 @@ otherwise. `README.md` "What changed recently" has one paragraph per item.
   - spec 38 part 3 (SEC-02, 05, 08): merged and `20261229300000` applied 2026-12-30. Wallets, refunds and invoices
     move through definer functions; late-captured top-ups and invoice payments are refunds due;
   - spec 38 part 9, client and supply-chain hardening (no migration) on `security-hardening-9`;
+  - spec 38 part 6 (SEC-14): built on `security-hardening-6`, migration `20261231200000` (after
+    part 4's `20261231100000`). The audit log is written and hash-chained by the server;
   - then spec 38 parts 4, 7, 5, 6 and 8, and spec 37 phases 2 and 3.
 
 Open follow-ups for each spec are in `docs/superpowers/backlog.md`. Among them:
