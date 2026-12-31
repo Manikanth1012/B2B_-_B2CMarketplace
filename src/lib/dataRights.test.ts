@@ -3,8 +3,7 @@
 // the login closed only after the data is erased).
 import { describe, it, expect, vi } from 'vitest'
 
-vi.mock('./supabase', () => ({ supabase: {} }))
-import { intervalDays, keptFor, retentionNight } from './dataRightsRepo'
+import { intervalDays, keptFor, retentionNight } from './dataRights'
 import { REFUSED, corsHeaders, handleErase } from '../../supabase/functions/_shared/erase/handler'
 import { GENERIC_ERROR } from '../../supabase/functions/_shared/errors'
 import { ERASURE_KIND, requestLabel } from './privacy'

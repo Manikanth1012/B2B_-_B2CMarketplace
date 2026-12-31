@@ -3,10 +3,10 @@ import { ShieldCheck } from 'lucide-react'
 import { StatusBadge } from '../ui/StatusBadge'
 import { Btn, EmptyState, FormField, Modal, RowActions, Select, Table, Td, TextInput, fmtDateTime } from './shared'
 import { Callout } from '../OnboardingJourney'
-import {
-  ERASURE_KIND, decideRequest, eraseCustomer, intervalDays, keptFor, loadRequests, loadRetention, saveRetentionPolicy,
-} from '../../lib/dataRightsRepo'
-import type { DataRequest, RequestStatus, RequestsBook, RetentionBook, RetentionPolicy } from '../../lib/dataRightsRepo'
+import { decideRequest, eraseCustomer, loadRequests, loadRetention, saveRetentionPolicy } from '../../lib/dataRightsRepo'
+import type { RequestsBook, RetentionBook } from '../../lib/dataRightsRepo'
+import { ERASURE_KIND, intervalDays, keptFor } from '../../lib/dataRights'
+import type { DataRequest, RequestStatus, RetentionPolicy } from '../../lib/dataRights'
 
 /* Governance › Data protection, spec 38 part 8: the shoppers' requests
    (approve, refuse, and Erase on an approved erasure) and Retention (the

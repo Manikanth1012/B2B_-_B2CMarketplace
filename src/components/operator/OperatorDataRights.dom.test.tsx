@@ -7,11 +7,8 @@ import userEvent from '@testing-library/user-event'
 
 vi.mock('../../lib/supabase', () => ({ supabase: {} }))
 const repo = vi.hoisted(() => ({
-  ERASURE_KIND: 'erasure',
   loadRequests: vi.fn(), decideRequest: vi.fn(), eraseCustomer: vi.fn(),
   loadRetention: vi.fn(), saveRetentionPolicy: vi.fn(),
-  intervalDays: (a: string) => (/(\d+) year/.test(a) ? Number(/(\d+) year/.exec(a)![1]) * 365 : Number(/(\d+)/.exec(a)?.[1] ?? 0)),
-  keptFor: (a: string) => a,
 }))
 vi.mock('../../lib/dataRightsRepo', () => repo)
 
