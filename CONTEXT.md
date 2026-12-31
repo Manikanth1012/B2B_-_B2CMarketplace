@@ -237,7 +237,8 @@ with a seller or a buyer keeps them. `financing_is_operator()`, `tax_authority_w
 `run_settlements` need integrations, tax and settlement at full. `src/lib/capability.ts` mirrors the
 ranks; the operator shell reads the role once (`CapabilityProvider`), shows `ReadOnlyNotice` on a
 screen the role cannot change, and screens disable what `useCan` says the role may not do.
-Definer functions that check only the persona are the follow-up (part 5b).
+34 definer functions of the same groups require the capability too, and storage.objects is gated by
+bucket; 43 definer functions that check only the persona are the follow-up (part 5b).
 
 **Risk** (specs 13, 17, 22). Each shopper order is scored when its payment settles. Every account
 is scored nightly. A score at or above Hold holds the order until the operator releases it or
