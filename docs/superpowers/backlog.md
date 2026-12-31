@@ -611,3 +611,11 @@ Data pass also (decided 2026-12-22 with spec 30's review): settle the stale over
   - The last rows are stamped by the server with their place in the chain.
   - No ZZ999 audit rows or notes are left.
   - [ ] Consumer audit rows from before part 6 have no actor (the column is new); the history screen may show it blank. Fill it as a label on the screen, or leave it as it is.
+- **Spec 38 part 8 migration applied 2026-12-31** (`20261231300000`, first attempt). Verified read-only:
+  - The seller reads masked customers ("B. F.", "P. R.") in refunds_protected and stock_unit_protected, and is refused the refunds base column. Unit events now read "Delivered to the customer on ORD-…".
+  - The operator sees full names. 21 retention rows, with api_call_log seeded off, so its 1,545 rows are kept.
+  - erase_customer refuses without an approved request (operator), and refuses a shopper (compliance at full).
+  - The sandbox financier's allowed_hosts are set.
+  - Anon is refused refunds_protected and retention_policies; the storefront still reads products.
+  - No ZZ999 leftovers.
+  - The erase-customer Edge Function is not deployed yet (deploy it with APP_ORIGIN when needed).
