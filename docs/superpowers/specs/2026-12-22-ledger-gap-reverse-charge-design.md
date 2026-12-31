@@ -166,7 +166,13 @@ This is one function, used both by the backfill and by the invoice path. It work
 
 Migration `20261231500000_ledger_follow_ups.sql` (backlog: "apply_refund_to_settlement on an untaxed line" and "Ledger gap: deferred minors").
 
-- **Refunds on an untaxed line (review I3).** "Not changing: `apply_refund_to_settlement`" above no longer holds. A refund that reaches a seller line names the order, so it is stated at the order's tax-inclusive price. On a line carried untaxed (the line's basis, or its latest correction's), it is scaled by 1/(1+r/100) to the untaxed price, with r as the line was priced, and capped at the untaxed gross less what other refunds applied. Whatever the cap keeps back is a `refund_untaxed` fault for the operator. The receivable is then never credited past what the invoice billed. Standard lines are unchanged. `request_refund`'s invoice-line cap is the invoice line's amount, which is already untaxed on these invoices.
+- **Refunds on an untaxed line (review I3).** "Not changing: `apply_refund_to_settlement`" above no longer holds.
+  - Refunds are stated in the money the invoice billed. Every writer of a refund that reaches a line carried untaxed already states the untaxed amount: `decide_protection_dispute` refunds the protection's untaxed total, and an invoice-line refund (N2, later) is the invoice line's amount.
+  - So on such a line the refund is applied as stated. It is capped at the untaxed gross (priced as the line was) less what other refunds applied.
+  - Whatever the cap keeps back beyond a cent of rounding is a `refund_untaxed` fault for the operator. The receivable is then never credited past what the invoice billed.
+  - An earlier build scaled refunds by 1/(1+r/100), which double-scaled the untaxed protection refunds. Fix round 1 removed that.
+  - Standard lines are unchanged. `request_refund`'s invoice-line cap is the invoice line's amount, which is already untaxed on these invoices.
+- **`settlement_try`** files every failure as a fault, as before, so a night's job is never rolled back. Only a self-check, through the transaction-local flag `settlement.strict`, makes it raise schema errors.
 - **M3.** `bill_account_orders` tests orders with `order_is_billable_cols`, on columns only.
 - **M4.** A settled line moving between reverse charge and exempt is not re-taxed at invoicing (nothing would change), and it keeps the label it was settled with.
 - **M5.** The commission and category reports do not count a correction as a line.
