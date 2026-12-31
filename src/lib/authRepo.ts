@@ -58,6 +58,15 @@ export async function signOut(): Promise<void> {
   await supabase.auth.signOut({ scope: 'local' })
 }
 
+/* Signs out of every browser and device, this one included: every refresh
+   token the person holds is revoked. The account screen's "Sign out all
+   devices" (spec 38 part 4: the session count it used to zero is no longer
+   the shopper's to write). */
+export async function signOutEverywhere(): Promise<void> {
+  const { error } = await supabase.auth.signOut({ scope: 'global' })
+  if (error) throw error
+}
+
 /** The address the session is actually authenticated as. Not the same thing as
     `consumer_profile.email`, which is display text — Priya signs in as
     priya.raman@example.com and her profile reads priya.raman@6dtech.co.in. Anything

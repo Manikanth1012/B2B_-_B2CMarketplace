@@ -500,10 +500,14 @@ otherwise. `README.md` "What changed recently" has one paragraph per item.
   - spec 38 part 3 (SEC-02, 05, 08): merged and `20261229300000` applied 2026-12-30. Wallets, refunds and invoices
     move through definer functions; late-captured top-ups and invoice payments are refunds due;
   - spec 38 part 9, client and supply-chain hardening (no migration) on `security-hardening-9`;
+  - spec 38 part 4 (SEC-07, 09, 22) built on `security-hardening-4`, `20261231100000` to apply: the owner
+    tables are updated by column from a pinned list (`owner_pinned_columns`), status, price, market,
+    closure and a seller's or application's status move through definer functions, and checkout's
+    subscriptions are priced from the order line;
   - spec 38 part 8 (SEC-15, 16, 17) built on `security-hardening-8`: migration `20261231300000`
     (links, masking, retention, erasure; sixteen nightly jobs) and the `erase-customer` Edge
     Function, neither applied nor deployed;
-  - then spec 38 parts 4, 7, 5 and 6, and spec 37 phases 2 and 3.
+  - then spec 38 parts 7, 5 and 6, and spec 37 phases 2 and 3.
 
 Open follow-ups for each spec are in `docs/superpowers/backlog.md`. Among them:
 - show controls on a few masked screens;

@@ -5,6 +5,7 @@
 
 import { supabase } from './supabase'
 import { piiSource } from './piiRepo'
+import { setPartnerStatus } from './ownFieldsRepo'
 import { canMove } from './partnerLifecycle'
 import type { PartnerStatus, LifecycleEvent, Transition } from './partnerLifecycle'
 import type { PartnerCategory, CommissionPlan, ListingRow } from './partnerCommerce'
@@ -384,15 +385,11 @@ export async function movePartner(
   })
   if (!verdict.ok) return verdict
 
-  /* PostgREST reports an UPDATE matching zero rows as success — RLS denial and
-     "no such row" both come back as `error: null, data: []`. A state change has
-     to check what it actually changed. */
-  const { data: updated, error: upErr } = await supabase
-    .from('partners').update({ status: to }).eq('id', partnerId).select('id')
-  if (upErr) return { ok: false, reason: `Could not change the status: ${upErr.message}` }
-  if (!updated || updated.length === 0) {
-    return { ok: false, reason: 'No row was updated. Check that the partner exists and that write access is permitted.' }
-  }
+  /* Since spec 38 part 4 the status is not a column an operator writes:
+     set_partner_status checks the role (onboarding at full), the move and the
+     gates again on the server, and refuses in words. */
+  const moved = await setPartnerStatus(partnerId, to, reason)
+  if (!moved.ok) return { ok: false, reason: `Could not change the status: ${moved.reason}` }
 
   /* Taking listings down is part of the move, not a follow-up somebody might
      forget: a suspended seller whose stock is still on sale is not suspended. */

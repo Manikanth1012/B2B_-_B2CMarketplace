@@ -39,6 +39,12 @@ describe('status predicates', () => {
 })
 
 describe('statusLine', () => {
+  it('a pending subscription waits for its payment (spec 38 part 4, fix round 1)', () => {
+    expect(statusLine(sub({ status: 'pending' }))).toBe('Waiting for payment')
+    expect(actionsFor(sub({ status: 'pending' }))).toEqual({ canToggleRenew: false, canCancel: false, canResume: false })
+    expect(monthlyTotal([sub({ status: 'pending' })])).toBe(0)
+  })
+
   it('tells an active subscription when it next takes money', () => {
     expect(statusLine(sub())).toBe('Renews 14 Aug 2026')
   })
