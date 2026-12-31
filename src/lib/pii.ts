@@ -42,6 +42,18 @@ export const PII_TAGGED: Record<string, readonly string[]> = {
   telco_identities: ['name', 'email', 'msisdn', 'line1', 'pin', 'dob', 'kyc_id_masked'],
 }
 
+/**
+ * Tags added by later migrations, which the guardrail also holds src/ to:
+ * spec 37's notification_log.recipient (20261224100000) and spec 38 part 8's
+ * refunds, units and message bodies (20261231300000). pii.test.ts holds the
+ * part 8 entries to that migration's seed.
+ */
+export const PII_TAGGED_LATER: Record<string, readonly string[]> = {
+  notification_log: ['recipient', 'body'],
+  refunds: ['customer', 'detail', 'evidence'],
+  stock_unit: ['customer'],
+}
+
 /** The defaults for an audience a field's grid does not name (pii_default_visibility). */
 export function defaultVisibility(audience: string, cls: PiiClass, kind: PiiKind): Visibility {
   if (audience === 'business_colleague') return 'full'

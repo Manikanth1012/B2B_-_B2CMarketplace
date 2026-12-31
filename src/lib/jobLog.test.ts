@@ -142,8 +142,9 @@ describe('filterNights', () => {
   ]
   const all = { from: '', to: '', job: 'all', status: 'all' as const }
 
-  it('lists the fifteen jobs run_nightly runs, reminders first, tax-rules then usage before invoices, protection after risk, financing before settlements', () => {
-    expect(JOB_NAMES).toHaveLength(15)
+  it('lists the sixteen jobs run_nightly runs, reminders first, tax-rules then usage before invoices, protection after risk, financing before settlements, retention last', () => {
+    expect(JOB_NAMES).toHaveLength(16)
+    expect(JOB_NAMES[15]).toBe('retention')
     expect(JOB_NAMES[0]).toBe('reminders')
     expect(JOB_NAMES[1]).toBe('agreements')
     expect(JOB_NAMES.indexOf('tax-rules')).toBe(JOB_NAMES.indexOf('usage') - 1)
@@ -151,6 +152,11 @@ describe('filterNights', () => {
     expect(JOB_NAMES[14]).toBe('settlements')
     expect(JOB_NAMES.indexOf('financing')).toBe(JOB_NAMES.indexOf('settlements') - 1)
     expect(JOB_NAMES.indexOf('risk')).toBe(JOB_NAMES.indexOf('protection') - 1)
+  })
+  it('retention', () => {
+    expect(summarise('retention', { deleted: 12, cleared: 1, policies: [] })).toBe('12 rows deleted, 1 value cleared')
+    expect(summarise('retention', { deleted: 0, cleared: 0, policies: [] })).toBe('Nothing was due')
+    expect(summarise('retention', { skipped: 'Retention runs only on the schedule.' })).toBe('Skipped: runs only on the schedule')
   })
   it('protection', () => {
     expect(summarise('protection', { released: 3, closed: 1, reminded: 0, faults: 0 })).toBe('3 protections released, 1 closed')

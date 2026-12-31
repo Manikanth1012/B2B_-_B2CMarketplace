@@ -10,6 +10,7 @@
 import { supabase } from './supabase'
 import type { StockUnit, UnitEvent, UnitRollup, Drift, UnitState, HoldReason } from './serials'
 import { canMove } from './serials'
+import { isMissingObject } from './piiRepo'
 
 export type Result = { ok: true; note?: string } | { ok: false; reason: string }
 
@@ -17,6 +18,17 @@ const UNIT_COLS =
   'serial,product_id,warehouse_id,state,hold_reason,received_on,grn_ref,supplier_id,'
   + 'batch_ref,order_id,order_item_id,order_ref,customer,despatched_on,delivered_on,'
   + 'returned_on,note'
+
+/* Spec 38 part 8 (SEC-16): who a unit went to is tagged, so units are read
+   through `stock_unit_protected` (the same rows, the name masked by role: a
+   seller sees initials). Before 20261231300000 the base table. Moves stay on
+   the base table. */
+type Read = { data: unknown; error: { message: string; code?: string } | null }
+async function readUnits(q: (src: string) => PromiseLike<Read>): Promise<Read> {
+  const p = await q('stock_unit_protected')
+  if (p.error && isMissingObject(p.error)) return q('stock_unit')
+  return p
+}
 
 /** Every line's counts in one read. Cheap — it is one row per stock line, not
     one per unit. */
@@ -37,13 +49,15 @@ export async function loadRollups(): Promise<{ rollups: UnitRollup[]; drift: Dri
 export async function loadLineUnits(
   productId: string, warehouseId: string, opts?: { state?: UnitState | 'all'; limit?: number },
 ): Promise<StockUnit[]> {
-  let q = supabase.from('stock_unit').select(UNIT_COLS)
-    .eq('product_id', productId).eq('warehouse_id', warehouseId)
-  if (opts?.state && opts.state !== 'all') q = q.eq('state', opts.state)
-  const { data } = await q
-    .order('despatched_on', { ascending: false, nullsFirst: false })
-    .order('received_on')
-    .limit(opts?.limit ?? 200)
+  const { data } = await readUnits(src => {
+    let q = supabase.from(src).select(UNIT_COLS)
+      .eq('product_id', productId).eq('warehouse_id', warehouseId)
+    if (opts?.state && opts.state !== 'all') q = q.eq('state', opts.state)
+    return q
+      .order('despatched_on', { ascending: false, nullsFirst: false })
+      .order('received_on')
+      .limit(opts?.limit ?? 200)
+  })
   return (data ?? []) as unknown as StockUnit[]
 }
 
@@ -52,11 +66,11 @@ export async function loadLineUnits(
 export async function loadLineDespatches(
   productId: string, warehouseId: string,
 ): Promise<StockUnit[]> {
-  const { data } = await supabase.from('stock_unit').select(UNIT_COLS)
+  const { data } = await readUnits(src => supabase.from(src).select(UNIT_COLS)
     .eq('product_id', productId).eq('warehouse_id', warehouseId)
     .not('order_ref', 'is', null)
     .order('despatched_on', { ascending: false })
-    .limit(300)
+    .limit(300))
   return (data ?? []) as unknown as StockUnit[]
 }
 
@@ -70,7 +84,9 @@ export async function findUnits(query: string, limit = 60): Promise<StockUnit[]>
      break the filter, so anything exotic is stripped rather than escaped. */
   const safe = q.replace(/[,()*]/g, ' ').trim()
   if (!safe) return []
-  const { data } = await supabase.from('stock_unit').select(UNIT_COLS)
+  /* On the protected view the customer filter matches what the reader is
+     shown: a masked name matches its initials, never the hidden name. */
+  const { data } = await readUnits(src => supabase.from(src).select(UNIT_COLS)
     .or([
       `serial.ilike.%${safe}%`,
       `order_ref.ilike.%${safe}%`,
@@ -79,22 +95,22 @@ export async function findUnits(query: string, limit = 60): Promise<StockUnit[]>
       `grn_ref.ilike.%${safe}%`,
     ].join(','))
     .order('received_on', { ascending: false })
-    .limit(limit)
+    .limit(limit))
   return (data ?? []) as unknown as StockUnit[]
 }
 
 /** Which units went out on one order. The question the operator actually asks
     when a customer rings about a handset. */
 export async function loadOrderUnits(orderRef: string): Promise<StockUnit[]> {
-  const { data } = await supabase.from('stock_unit').select(UNIT_COLS)
-    .eq('order_ref', orderRef).order('serial')
+  const { data } = await readUnits(src => supabase.from(src).select(UNIT_COLS)
+    .eq('order_ref', orderRef).order('serial'))
   return (data ?? []) as unknown as StockUnit[]
 }
 
 /** Every unit from a batch, for the recall question. */
 export async function loadBatch(batch: string): Promise<StockUnit[]> {
-  const { data } = await supabase.from('stock_unit').select(UNIT_COLS)
-    .eq('batch_ref', batch).order('serial').limit(500)
+  const { data } = await readUnits(src => supabase.from(src).select(UNIT_COLS)
+    .eq('batch_ref', batch).order('serial').limit(500))
   return (data ?? []) as unknown as StockUnit[]
 }
 

@@ -49,7 +49,9 @@ describe('the night', () => {
     const ran = [...latest.keys()].sort()
     const eight = ['agreements', 'baskets', 'bundle selections', 'documents', 'enterprise subscriptions',
                    'payments', 'settlements', 'subscriptions']
-    expect(ran.filter(j => j !== 'invoices' && j !== 'risk' && j !== 'tax-rules' && j !== 'usage'), 'the night has not run, or ran only some of its jobs').toEqual(eight)
+    /* Later nights add jobs (sixteen once spec 38 part 8 adds `retention`, last);
+       the eight are always among them. */
+    expect(eight.filter(j => !ran.includes(j)), 'the night has not run, or ran only some of its jobs').toEqual([])
     for (const [job, r] of latest) expect(r.ok, `${job} failed: ${r.error}`).toBe(true)
   })
 

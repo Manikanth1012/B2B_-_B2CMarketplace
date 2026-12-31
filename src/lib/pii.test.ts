@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import {
-  PII_TAGGED, defaultVisibility, grantState, isMasked, maskValue, md5Hex, needsApproval, roleVisibility, unmaskProblem,
+  PII_TAGGED, PII_TAGGED_LATER, defaultVisibility, grantState, isMasked, maskValue, md5Hex, needsApproval, roleVisibility, unmaskProblem,
 } from './pii'
 
 describe('md5, as Postgres computes it', () => {
@@ -44,6 +44,16 @@ describe('the tagged-column list', () => {
     const pairs = [...seed.matchAll(/\('([a-z_]+)',\s*'([a-z_0-9]+)',\s*'pii?'/g)].map(m => `${m[1]}.${m[2]}`).sort()
     const mine = Object.entries(PII_TAGGED).flatMap(([t, cs]) => cs.map(c => `${t}.${c}`)).sort()
     expect(mine).toEqual(pairs)
+  })
+  it('holds the later tags to their migrations: spec 37 and spec 38 part 8', () => {
+    const p8 = readFileSync(new URL('../../supabase/migrations/20261231300000_links_and_personal_data.sql', import.meta.url), 'utf8')
+    const seed = p8.slice(p8.indexOf('insert into public.pii_columns (table_name, column_name, class, kind, rule, note, tagged_by)'),
+      p8.indexOf(') as v(t, c, cls, k, r, n)'))
+    const pairs = [...seed.matchAll(/\('([a-z_]+)',\s*'([a-z_0-9]+)',\s*'pii?'/g)].map(m => `${m[1]}.${m[2]}`)
+    const s37 = readFileSync(new URL('../../supabase/migrations/20261224100000_notifications_are_delivered.sql', import.meta.url), 'utf8')
+    expect(s37).toContain("values ('notification_log', 'recipient', 'pi', 'free_text', 'redact',")
+    const mine = Object.entries(PII_TAGGED_LATER).flatMap(([t, cs]) => cs.map(c => `${t}.${c}`)).sort()
+    expect(mine).toEqual([...pairs, 'notification_log.recipient'].sort())
   })
 })
 

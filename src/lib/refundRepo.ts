@@ -7,6 +7,7 @@ import {
 } from './refunds'
 import type { Refund, RefundPolicy, RefundReason, Decision, RefundThreshold } from './refunds'
 import { format as formatMoney, money as asMoney } from './money'
+import { isMissingObject } from './piiRepo'
 
 export type Result = { ok: true; note?: string } | { ok: false; reason: string }
 
@@ -43,6 +44,18 @@ export interface RefundBook {
   loadError?: string
 }
 
+/* Spec 38 part 8 (SEC-16): the buyer's name, what they wrote and what they
+   offered as evidence are tagged, so every read goes through
+   `refunds_protected` (the same rows, masked by role: a seller sees the
+   buyer's initials). Before 20261231300000 the view is not there and the
+   base table is read, as it always was. Writes stay on the base table. */
+type Read = { data: unknown; error: { message: string; code?: string } | null }
+async function readRefunds(q: (src: string) => PromiseLike<Read>): Promise<Read> {
+  const p = await q('refunds_protected')
+  if (p.error && isMissingObject(p.error)) return q('refunds')
+  return p
+}
+
 /* The policy is the same for everybody, so it is fetched with every view rather
    than passed around — a screen that reasons about an SLA it has not read is a
    screen that will one day quote the wrong one. */
@@ -74,7 +87,7 @@ async function loadRules(): Promise<{
     the decided ones would hide what the marketplace decided for them. */
 export async function loadSellerRefunds(partnerId: string): Promise<RefundBook> {
   const [res, rules] = await Promise.all([
-    supabase.from('refunds').select('*').eq('partner_id', partnerId).order('sort_order'),
+    readRefunds(src => supabase.from(src).select('*').eq('partner_id', partnerId).order('sort_order')),
     loadRules(),
   ])
   const errors = [...rules.errors]
@@ -91,7 +104,7 @@ export async function loadSellerRefunds(partnerId: string): Promise<RefundBook> 
 /** The whole book, for the marketplace. */
 export async function loadAllRefunds(): Promise<RefundBook> {
   const [res, rules] = await Promise.all([
-    supabase.from('refunds').select('*').order('sort_order'),
+    readRefunds(src => supabase.from(src).select('*').order('sort_order')),
     loadRules(),
   ])
   const errors = [...rules.errors]
@@ -111,7 +124,7 @@ export async function loadMyRefunds(): Promise<RefundBook> {
   const uid = session.session?.user.id
   if (!uid) return { refunds: [], policy: null, windows: [], thresholds: [] }
   const [res, rules] = await Promise.all([
-    supabase.from('refunds').select('*').eq('user_id', uid).order('requested', { ascending: false }),
+    readRefunds(src => supabase.from(src).select('*').eq('user_id', uid).order('requested', { ascending: false })),
     loadRules(),
   ])
   const errors = [...rules.errors]
@@ -136,7 +149,7 @@ export async function loadMyRefunds(): Promise<RefundBook> {
     the filter here only keeps the query small. */
 export async function loadAccountRefunds(accountId: string): Promise<RefundBook> {
   const [res, rules] = await Promise.all([
-    supabase.from('refunds').select('*').eq('account_id', accountId).order('requested', { ascending: false }),
+    readRefunds(src => supabase.from(src).select('*').eq('account_id', accountId).order('requested', { ascending: false })),
     loadRules(),
   ])
   const errors = [...rules.errors]
