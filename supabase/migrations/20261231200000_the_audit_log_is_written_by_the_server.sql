@@ -58,6 +58,12 @@
  *      renew_subscriptions, test_channel (latest copies, one line each).
  *      run_settlements_core is no longer executable by authenticated: only
  *      run_settlements and the scheduler call it.
+ *   7b. Credit notes (fix round 1, I1): guard_note_approval stamps
+ *      settlement_note.raised_by and raised_on for a signed-in caller, pins
+ *      them, and refuses any change to the approval fields (or a move into
+ *      pending or issued from draft or pending) unless approve_note makes it
+ *      under aventa.approve_note. With approve_note naming the approver, the
+ *      four-eyes rule in guard_settlement_note now compares names nobody chose.
  *   8. The categories the server's own writers already use (Commercial,
  *      Finance, Notifications) are added to operator_audit_categories.
  *
@@ -707,7 +713,7 @@ end rs $$;
 revoke all on function public.run_settlements(date, text, text, text) from public, anon;
 grant execute on function public.run_settlements(date, text, text, text) to authenticated;
 
-/* Latest copy: 20260808150000_the_only_way_to_pay_a_seller_differently_was_to_misstate_the_sale.sql. Changed (spec 38 part 6): p_actor is ignored: the approver is the signed-in operator (server_actor), so the four-eyes rule in guard_settlement_note compares real names, not names the browser chose. */
+/* Latest copy: 20260808150000_the_only_way_to_pay_a_seller_differently_was_to_misstate_the_sale.sql. Changed (spec 38 part 6): p_actor is ignored: the approver is the signed-in operator (server_actor), so the four-eyes rule in guard_settlement_note compares real names, not names the browser chose; and (fix round 1, I1) each approval update runs under aventa.approve_note = the note's id, cleared after, which guard_note_approval requires of any client change to who approved a note. */
 create or replace function public.approve_note(p_id text, p_actor text)
 returns jsonb language plpgsql security definer set search_path to 'public' as $$
 declare n public.settlement_note; pol public.note_policy;
@@ -729,17 +735,20 @@ begin
   end if;
 
   if n.approved_by is null then
+    perform set_config('aventa.approve_note', p_id, true);
     update public.settlement_note set
       approved_by = p_actor, approved_on = current_date,
       state = case when amount >= pol.second_approval_above then 'pending' else 'issued' end
      where id = p_id;
   elsif n.second_approved_by is null and n.amount >= pol.second_approval_above then
+    perform set_config('aventa.approve_note', p_id, true);
     update public.settlement_note set
       second_approved_by = p_actor, second_approved_on = current_date, state = 'issued'
      where id = p_id;
   else
     return jsonb_build_object('ok', false, 'why', format('%s is already approved.', p_id));
   end if;
+  perform set_config('aventa.approve_note', '', true);
 
   select * into n from public.settlement_note where id = p_id;
   return jsonb_build_object('ok', true, 'state', n.state,
@@ -1086,6 +1095,64 @@ end $$;
 revoke all on function public.test_channel(text, text) from public, anon;
 grant execute on function public.test_channel(text, text) to authenticated;
 
+/* =========== 10b. a credit note is approved only through approve_note === */
+
+/* Fix round 1 (I1). guard_settlement_note compares the names in raised_by,
+   approved_by and second_approved_by, and a signed-in client could write all
+   three: patch a note straight to issued under two invented approvers, or
+   raise it under somebody else's name and approve it itself. For a signed-in
+   caller this trigger stamps who raised a note and when (the server's name,
+   today), pins both on every update, starts every note as an unapproved
+   draft, and refuses any change to the approval fields, or a move into
+   pending or issued from draft or pending, unless approve_note is making it
+   (aventa.approve_note = that note's id). A dispute resolved back to issued
+   (release_source_on_resolution, the desk's resolve) and a statement re-run
+   putting an applied note back to issued (apply_settlement_adjustments) are
+   not approvals and pass. Jobs, migrations and the service role (no login)
+   are the database itself and pass. Named to run before
+   z_guard_settlement_note, so its name checks read the stamped raiser. */
+create or replace function public.guard_note_approval()
+returns trigger language plpgsql security definer set search_path = public as $$
+<<na>>
+begin
+  if auth.uid() is null then
+    return new;
+  end if;
+  if tg_op = 'INSERT' then
+    new.raised_by := public.server_actor(new.raised_by);
+    new.raised_on := current_date;
+    if new.state is distinct from 'draft' or new.approved_by is not null or new.approved_on is not null
+       or new.second_approved_by is not null or new.second_approved_on is not null then
+      raise exception using errcode = '42501',
+        message = 'A note starts as a draft with no approval. It is approved through approve_note.';
+    end if;
+    return new;
+  end if;
+  new.raised_by := old.raised_by;
+  new.raised_on := old.raised_on;
+  if coalesce(current_setting('aventa.approve_note', true), '') = new.id then
+    return new;
+  end if;
+  if new.approved_by is distinct from old.approved_by or new.approved_on is distinct from old.approved_on
+     or new.second_approved_by is distinct from old.second_approved_by
+     or new.second_approved_on is distinct from old.second_approved_on
+     or (new.state is distinct from old.state and new.state in ('pending', 'issued')
+         and old.state not in ('disputed', 'applied')) then
+    raise exception using errcode = '42501',
+      message = 'A note is approved only through approve_note, which names the approver from the sign-in.';
+  end if;
+  return new;
+end na $$;
+
+comment on function public.guard_note_approval() is
+  'Spec 38 part 6, fix round 1: for a signed-in caller, settlement_note.raised_by and raised_on come from the server and never change, and the approval fields change only inside approve_note.';
+
+revoke all on function public.guard_note_approval() from public, anon, authenticated; -- internal: no client role
+
+drop trigger if exists z_guard_note_approval on public.settlement_note;
+create trigger z_guard_note_approval before insert or update on public.settlement_note
+  for each row execute function public.guard_note_approval();
+
 /* ==================================================== 11. self-check === */
 
 /* Static checks always raise on a defect. The behaviour checks run inside a
@@ -1111,6 +1178,11 @@ declare
   v_seq     bigint;
   v_fn      text;
   v_verify  boolean := true;
+  v_reason  text;
+  v_kind    text;
+  v_partner text;
+  v_cur     text;
+  v_txt     text;
 begin
   /* --------------------------------------------------- static checks -- */
   if exists (select 1 from pg_policies p
@@ -1164,6 +1236,11 @@ begin
        where t.tgrelid in ('public.operator_audit_log'::regclass, 'public.consumer_audit_log'::regclass)
          and t.tgname in ('zzz_audit_stamp', 'audit_append_only') and not t.tgisinternal and t.tgenabled <> 'D') <> 4 then
     v_bad := v_bad || 'audit_stamp or audit_append_only is not on both logs'::text;
+  end if;
+  if not exists (select 1 from pg_trigger t
+                  where t.tgrelid = 'public.settlement_note'::regclass and t.tgname = 'z_guard_note_approval'
+                    and not t.tgisinternal and t.tgenabled <> 'D') then
+    v_bad := v_bad || 'guard_note_approval is not on settlement_note'::text;
   end if;
   if exists (select 1 from public.operator_audit_log a where a.seq is null)
      or exists (select 1 from public.consumer_audit_log a where a.seq is null) then
@@ -1371,6 +1448,73 @@ begin
         v_res := public.verify_audit_chain('consumer_audit_log', null);
         if coalesce((v_res ->> 'intact')::boolean, false) is not true then
           v_bad := v_bad || ('the consumer chain does not verify: ' || coalesce(v_res -> 'broken' ->> 'reason', '?'));
+        end if;
+      end if;
+
+      /* Fix round 1 (I1): a note raised under another name is raised under
+         the operator's own, and a direct patch to issued under two invented
+         approvers is refused. */
+      select r.id, r.kind into v_reason, v_kind from public.note_reason r where r.active order by r.id limit 1;
+      v_partner := (select n.partner_id from public.settlement_note n order by n.id limit 1);
+      v_cur := (select p.currency from public.note_policy p where p.id = 'standard');
+      if v_reason is null or v_partner is null or v_cur is null then
+        v_skipped := v_skipped + 1;
+        raise notice 'SPEC 38 PART 6 SELF-CHECK: no note reason, seller or note policy; the credit-note cases are skipped.';
+      else
+        begin
+          set local role authenticated;
+          insert into public.settlement_note (id, partner_id, kind, reason_id, amount, currency, ref, detail, state, raised_by, raised_on)
+          values ('CN-ZZ999-P6', v_partner, v_kind, v_reason, 1, v_cur, 'ZZ999', 'ZZ999 self-check note', 'draft',
+                  'Forged raiser', date '2000-01-01');
+          reset role;
+        exception
+          when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+          when others then
+            reset role;
+            v_skipped := v_skipped + 1;
+            raise notice 'SPEC 38 PART 6 SELF-CHECK: live data refused the self-check note (%); the credit-note cases are skipped.', sqlerrm;
+        end;
+        v_txt := (select n.raised_by from public.settlement_note n where n.id = 'CN-ZZ999-P6');
+        if v_txt is not null and v_txt is distinct from v_name then
+          v_bad := v_bad || 'a forged raised_by survived on a credit note'::text;
+        end if;
+        if v_txt is not null then
+          begin
+            set local role authenticated;
+            update public.settlement_note
+               set approved_by = 'ZZ999 A', approved_on = current_date, second_approved_by = 'ZZ999 B',
+                   second_approved_on = current_date, state = 'issued'
+             where id = 'CN-ZZ999-P6';
+            reset role;
+            v_bad := v_bad || 'a direct patch issued a credit note under invented approvers'::text;
+          exception
+            when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+            when others then reset role;
+          end;
+          begin
+            set local role authenticated;
+            update public.settlement_note set state = 'issued' where id = 'CN-ZZ999-P6';
+            reset role;
+            v_bad := v_bad || 'a direct patch moved a draft note to issued'::text;
+          exception
+            when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+            when others then reset role;
+          end;
+          /* Its raiser cannot approve it through approve_note either. */
+          begin
+            set local role authenticated;
+            v_res := public.approve_note('CN-ZZ999-P6', 'Somebody else');
+            reset role;
+            if coalesce((v_res ->> 'ok')::boolean, false) then
+              v_bad := v_bad || 'a note was approved by the operator who raised it'::text;
+            end if;
+          exception
+            when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+            when others then reset role;
+          end;
+          if (select n.state from public.settlement_note n where n.id = 'CN-ZZ999-P6') is distinct from 'draft' then
+            v_bad := v_bad || 'the self-check note left draft'::text;
+          end if;
         end if;
       end if;
 

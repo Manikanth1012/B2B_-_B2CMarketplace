@@ -186,9 +186,12 @@ describe('the audit log is written by the server, as a migration', () => {
   })
 
   it('the replaced functions are their latest copies with the actor line alone changed', () => {
-    const cases: { name: string; file: string; added: string; removed?: string }[] = [
+    const cases: { name: string; file: string; added: string | string[]; removed?: string }[] = [
       { name: 'run_settlements', file: '20261217200000_settlement_run_never_stops_for_one_seller.sql', added: 'p_actor := server_actor(p_actor);' },
-      { name: 'approve_note', file: '20260808150000_the_only_way_to_pay_a_seller_differently_was_to_misstate_the_sale.sql', added: 'p_actor := server_actor(p_actor);' },
+      /* Fix round 1 (I1): the approval updates run under aventa.approve_note. */
+      { name: 'approve_note', file: '20260808150000_the_only_way_to_pay_a_seller_differently_was_to_misstate_the_sale.sql',
+        added: ['p_actor := server_actor(p_actor);', "perform set_config('aventa.approve_note', p_id, true);",
+          "perform set_config('aventa.approve_note', p_id, true);", "perform set_config('aventa.approve_note', '', true);"] },
       { name: 'confirm_partner_bank_change', file: '20261215100000_personal_data_masked_by_role.sql', added: 'v_by := server_actor(p_by);',
         removed: "v_by := coalesce(nullif(btrim(coalesce(p_by, '')), ''), risk_operator_name());" },
       { name: 'release_credit_hold', file: '20260808530000_a_hold_that_did_not_stop_the_order.sql', added: 'p_who := server_actor(p_who);' },
@@ -199,7 +202,7 @@ describe('the audit log is written by the server, as a migration', () => {
       const was = latestBefore(c.name)
       expect(was.file, c.name).toBe(c.file)
       const d = diff(was.body, fnIn(sql, c.name)!)
-      expect(d.added, c.name).toEqual([c.added])
+      expect(d.added, c.name).toEqual(Array.isArray(c.added) ? c.added : [c.added])
       expect(d.missing, c.name).toEqual(c.removed ? [c.removed] : [])
       expect(raw, c.name).toContain(`Latest copy: ${c.file}. Changed (spec 38 part 6):`)
     }
@@ -213,6 +216,25 @@ describe('the audit log is written by the server, as a migration', () => {
       const body = fnIn(raw.toLowerCase(), n)!
       expect(body.slice(body.indexOf('$$')), n).toContain('.server_actor(p_')
     }
+  })
+
+  it('a credit note is raised under the server name and approved only through approve_note (fix round 1, I1)', () => {
+    const g = fnIn(sql, 'guard_note_approval')!
+    expect(g).toContain('if auth.uid() is null then\n    return new;')
+    expect(g).toContain('new.raised_by := public.server_actor(new.raised_by);')
+    expect(g).toContain('new.raised_by := old.raised_by;')
+    expect(g).toContain("if coalesce(current_setting('aventa.approve_note', true), '') = new.id then")
+    for (const c of ['approved_by', 'approved_on', 'second_approved_by', 'second_approved_on']) {
+      expect(g).toContain(`new.${c} is distinct from old.${c}`)
+    }
+    expect(g).toContain("and new.state in ('pending', 'issued')\n         and old.state not in ('disputed', 'applied'))")
+    expect(sql).toContain('create trigger z_guard_note_approval before insert or update on public.settlement_note')
+    /* It runs before z_guard_settlement_note, so the name checks read the stamped raiser. */
+    expect('z_guard_note_approval' < 'z_guard_settlement_note').toBe(true)
+    expect(raw.toLowerCase()).toContain('revoke all on function public.guard_note_approval() from public, anon, authenticated; -- internal: no client role')
+    const chk = sql.slice(sql.lastIndexOf('<<chk>>'))
+    for (const s of ['a forged raised_by survived on a credit note', 'a direct patch issued a credit note under invented approvers',
+      'a direct patch moved a draft note to issued', 'a note was approved by the operator who raised it']) expect(chk).toContain(s)
   })
 
   it('never writes ANY over a subquery', () => {
