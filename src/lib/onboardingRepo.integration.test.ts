@@ -32,11 +32,12 @@ async function teardown() {
 beforeAll(async () => {
   await signIn(OPERATOR.email, OPERATOR.password)
   await teardown()
-  /* Upsert instead of insert so a second run doesn't 23505 on the primary key, and
-     reset status so a prior run ending at 'live' doesn't leak into this one's
-     assertions. */
+  /* An insert: teardown() above has removed any row a prior run left, so a
+     second run does not 23505 and a prior 'live' does not leak in. Not an
+     upsert, because since spec 38 part 4 nobody updates partners.status
+     directly (set_partner_status), and an upsert asks for UPDATE on it. */
   const { error: partnerErr } = await supabase.from('partners')
-    .upsert({ id: PID, name: 'Integration Test Co', type: 'IoT hardware', status: 'onboarding' })
+    .insert({ id: PID, name: 'Integration Test Co', type: 'IoT hardware', status: 'onboarding' })
   if (partnerErr) throw new Error(`Could not seed PTR-TEST partner: ${partnerErr.message}`)
   const { error: gatesErr } = await supabase.from('onboarding_gates').insert(GATES.map(g => ({
     id: `og-${PID}-${g.order}`, partner_id: PID, gate_name: g.name, gate_order: g.order,

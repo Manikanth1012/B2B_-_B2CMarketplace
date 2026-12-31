@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { ShieldCheck, Download, TriangleAlert } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { requestWalletReturn, cancelWalletReturn } from '../lib/walletRepo'
+import { requestAccountClosure, cancelAccountClosure } from '../lib/ownFieldsRepo'
 import type { ConsumerProfile } from '../types'
 import {
   SHARING, REQUEST_KINDS, REQUEST_IMPACT, dueDate, toIsoDate,
@@ -94,19 +95,22 @@ export function PrivacyCard({ profile, showToast }: {
     setClosing(true)
   }
 
+  /* The notice is worked out by the database (request_account_closure, spec
+     38 part 4): the closure dates are not the shopper's to write. The date it
+     answers is the one the wallet return is registered for. */
   const scheduleClosure = async () => {
-    const requested = new Date()
-    const effective = toIsoDate(closureEffective(requested))
-    await supabase.from('consumer_profile').update({
-      closure_requested_at: toIsoDate(requested), closure_effective: effective, closure_reason: reason,
-    }).eq('user_id', profile.user_id)
+    const asked = await requestAccountClosure(reason)
+    if (!asked.ok) { showToast(asked.reason); return }
+    const effective = asked.value.effective
     /* The wallet is frozen and the return is registered now, but no money moves
        until the closure actually completes — they can still change their mind. */
     const { data: w } = await supabase.from('wallets').select('id, currency').maybeSingle()
     const { data: card } = await supabase.from('consumer_payment_methods')
       .select('detail').order('is_primary', { ascending: false }).limit(1)
     let walletNote = ''
-    if (w) {
+    /* A closure already scheduled already registered its wallet return
+       (review M12): asking again does not register it twice. */
+    if (w && !asked.value.already) {
       const res = await requestWalletReturn({
         walletId: w.id,
         instrument: (card ?? [])[0]?.detail ?? null,
@@ -128,9 +132,8 @@ export function PrivacyCard({ profile, showToast }: {
   }
 
   const cancelClosure = async () => {
-    await supabase.from('consumer_profile').update({
-      closure_requested_at: null, closure_effective: null, closure_reason: null,
-    }).eq('user_id', profile.user_id)
+    const kept = await cancelAccountClosure()
+    if (!kept.ok) { showToast(kept.reason); return }
     const { data: w } = await supabase.from('wallets').select('id, currency').maybeSingle()
     if (w) await cancelWalletReturn(w.id)
     await audit('account.closure_cancelled', 'Account closure withdrawn', 'Account stays open')

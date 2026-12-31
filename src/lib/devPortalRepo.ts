@@ -8,6 +8,8 @@
  * live credential by calling the same endpoint with a different partner id.
  */
 import { supabase } from './supabase'
+import { BEFORE_PART_4 } from './ownFieldsRepo'
+import { reasonOf } from './payments/paymentsRepo'
 import type {
   Application, Credential, Version, Endpoint, Subscription, CallRecord, Rollup, Spec,
   Topic, Subscriber, Delivery, Environment, TmfStandard,
@@ -305,12 +307,14 @@ export async function setLifecycle(
 export async function setApplicationStatus(
   appId: string, status: 'active' | 'suspended', why: string,
 ): Promise<Outcome<null>> {
-  const { error } = await supabase.from('api_applications').update({
-    status,
-    suspended_at: status === 'suspended' ? new Date().toISOString() : null,
-    suspended_why: status === 'suspended' ? why : null,
-  }).eq('id', appId)
-  return error ? { ok: false, reason: error.message } : { ok: true, data: null }
+  /* Spec 38 part 4: the status is the marketplace's (developer_portal at
+     full), and the suspension's time is the server's. */
+  const { error } = await supabase.rpc('set_application_status', { p_id: appId, p_status: status, p_why: why })
+  if (error) {
+    const why2 = reasonOf(error)
+    return { ok: false, reason: /could not find the function|schema cache/i.test(why2) ? BEFORE_PART_4 : why2 }
+  }
+  return { ok: true, data: null }
 }
 
 /* ---- The inbound side: what partners registered, and what we sent them ---- */

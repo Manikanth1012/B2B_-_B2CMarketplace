@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useId, Children, cloneElement, isVali
 import { User, Bell, History, Users, RotateCcw, Check, Plus, CircleAlert as AlertCircle, Info, Shield, Wallet, Star, Phone, Mail, MapPin, CreditCard, Clock, ChevronRight, Lock, Trash2, FileText, LifeBuoy, CalendarClock, MessageSquare, Send, Download, Globe, Eye, FolderOpen, KeyRound, ShieldCheck, Cake } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { piiSource } from '../lib/piiRepo'
-import { changePassword, currentEmail, SignInError } from '../lib/authRepo'
+import { changePassword, currentEmail, signOutEverywhere, SignInError } from '../lib/authRepo'
 import { myLink } from '../lib/ssoRepo'
 import { securityOptions } from '../lib/sso'
 import { WalletCard } from './WalletCard'
@@ -45,6 +45,7 @@ import { STATES, REASONS, REASON_LIST, sla, ownership, autoApproves, thresholdFo
 import type { RefundPolicy, RefundReason, RefundThreshold } from '../lib/refunds'
 import { AccountPage } from './account/AccountPage'
 import { AccountTabs } from './account/AccountTabs'
+import { MarketCard } from './account/MarketCard'
 import { BentoCard, Dialog, StatusBadge } from './ui'
 import { Btn } from './ui/Btn'
 import { ConfirmDialog } from './ui/ConfirmDialog'
@@ -174,7 +175,7 @@ export function AccountView({ initialTab, onWatchesChanged }: {
         onChange={(id) => { if (isTab(id)) setTab(id) }}
       >
         {/* Tab content */}
-        {tab === 'profile' && <ProfileTab profile={profile} showToast={showToast} onWatchesChanged={onWatchesChanged} />}
+        {tab === 'profile' && <ProfileTab profile={profile} showToast={showToast} onWatchesChanged={onWatchesChanged} onChanged={loadData} />}
         {tab === 'security' && (
           <div className="av-stack">
             <SecurityTab profile={profile} showToast={showToast} />
@@ -202,10 +203,12 @@ export function AccountView({ initialTab, onWatchesChanged }: {
 }
 
 /* ============================== PROFILE TAB ============================== */
-function ProfileTab({ profile, showToast, onWatchesChanged }: {
+function ProfileTab({ profile, showToast, onWatchesChanged, onChanged }: {
   profile: ConsumerProfile
   showToast: (m: string) => void
   onWatchesChanged?: () => void
+  /* The profile moved on the server (a market change): read it again. */
+  onChanged?: () => void
 }) {
   const { fmtIn } = useMarket()
   const [name, setName] = useState(profile.name)
@@ -252,14 +255,15 @@ function ProfileTab({ profile, showToast, onWatchesChanged }: {
     const check = validateDob(dob)
     if (!check.ok) { setSaving(false); showToast(check.reason); return }
 
-    await supabase.from('consumer_profile').update({
+    /* Only the columns a shopper may write (spec 38 part 4). A date typed in
+       here is self-declared: the database marks it so (dob_source_from_client),
+       since only a KYC check may claim more and this screen is not one. */
+    const { error } = await supabase.from('consumer_profile').update({
       name, email, msisdn: phone, city,
       dob: dob || null,
-      /* Typed in here means self-declared. Only a KYC check may claim more,
-         and this screen is not one. */
-      ...(dob && dob !== profile.dob ? { dob_source: 'self' } : {}),
     }).eq('user_id', profile.user_id)
     setSaving(false)
+    if (error) { showToast(`Your details could not be saved: ${error.message}`); return }
     showToast(check.note ?? 'Your details have been saved')
   }
 
@@ -352,6 +356,10 @@ function ProfileTab({ profile, showToast, onWatchesChanged }: {
             </p>
           </div>
         </BentoCard>
+
+        {/* Where the shopper is registered: moved only through change_my_market. */}
+        <MarketCard market={profile.market ?? null} currency={profile.currency ?? null}
+                    showToast={showToast} onChanged={onChanged} />
 
         {/* The MSISDN above this card has been a display string since the
             screen was written. This is the allocation behind it — the SIM it
@@ -595,75 +603,33 @@ function PasswordModal({ profile, onClose, showToast }: { profile: ConsumerProfi
   )
 }
 
-function MfaModal({ profile, onClose, showToast }: { profile: ConsumerProfile; onClose: () => void; showToast: (m: string) => void }) {
-  const [enabled, setEnabled] = useState(profile.mfa_enabled)
-  const [code, setCode] = useState('')
-  const [step, setStep] = useState<'manage' | 'verify'>(profile.mfa_enabled ? 'manage' : 'verify')
-  const [saving, setSaving] = useState(false)
-
-  const toggle = async () => {
-    setSaving(true)
-    const newState = !enabled
-    await supabase.from('consumer_profile').update({ mfa_enabled: newState }).eq('user_id', profile.user_id)
-    const today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
-    await supabase.from('consumer_audit_log').insert({
-      id: 'AUD-CU-' + Date.now(), when_date: today + ' ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
-      action: newState ? 'mfa.enabled' : 'mfa.disabled',
-      label: newState ? 'Two-factor auth enabled' : 'Two-factor auth disabled',
-      category: 'Security', severity: 'warning',
-      detail: 'Changed by the account holder',
-    })
-    setEnabled(newState)
-    setSaving(false)
-    showToast(newState ? 'Two-factor auth is now on' : 'Two-factor auth is now off')
-    if (newState) onClose()
-  }
-
-  const verify = async () => {
-    if (code.length !== 6) { showToast('Enter the 6-digit code from your authenticator app'); return }
-    await toggle()
-  }
-
+/* Two-factor sign-in, as it stands. Spec 38 part 4 pinned `mfa_enabled`: it
+   was a flag this dialog set after any six characters, which is not a second
+   factor. Real enrolment (an authenticator app verified by Supabase Auth, the
+   flag synced from the factors) is spec 38 part 7; until then the dialog says
+   where the account stands and changes nothing. */
+function MfaModal({ profile, onClose }: { profile: ConsumerProfile; onClose: () => void; showToast?: (m: string) => void }) {
+  const on = profile.mfa_enabled
   return (
     <Dialog open title="Two-factor authentication" onClose={onClose}>
-      {step === 'manage' ? (
-        <div className="av-col">
-          <div className="av-callout av-callout--success av-callout--row">
-            <Shield size={24} className="av-ok" />
-            <div>
-              <div className="av-strong">Two-factor auth is on</div>
-              <div className="av-sub">
-                You need a code from your authenticator app to sign in.
-              </div>
+      <div className="av-col">
+        <div className={`av-callout ${on ? 'av-callout--success' : 'av-callout--neutral'} av-callout--row`}>
+          <Shield size={24} className={on ? 'av-ok' : 'av-accent'} />
+          <div>
+            <div className="av-strong">{on ? 'Two-factor auth is on' : 'Two-factor auth is off'}</div>
+            <div className="av-sub">
+              {on ? 'You need a code from your authenticator app to sign in.' : 'You sign in with your password.'}
             </div>
           </div>
-          <div className="av-body">
-            Turning it off means anyone with your password can sign in. We recommend keeping it on.
-          </div>
-          <div className="av-actions-end">
-            <Btn variant="secondary" onClick={onClose}>Close</Btn>
-            <Btn variant="danger" onClick={toggle} disabled={saving}>
-              {saving ? 'Working…' : 'Turn off 2FA'}
-            </Btn>
-          </div>
         </div>
-      ) : (
-        <div className="av-col">
-          <div className="av-body">
-            Scan the QR code in your authenticator app (Google Authenticator, Authy, etc.) and enter the 6-digit code it shows.
-          </div>
-          <div className="av-qr">
-            <Shield size={48} className="av-accent" />
-          </div>
-          <Field label="6-digit code" icon={<Lock size={14} />}>
-            <input className="c-input" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" maxLength={6} />
-          </Field>
-          <div className="av-actions-end">
-            <Btn variant="secondary" onClick={onClose}>Cancel</Btn>
-            <Btn onClick={verify} disabled={saving}>{saving ? 'Verifying…' : 'Verify and enable'}</Btn>
-          </div>
+        <div className="av-body">
+          Setting up an authenticator app moves to the sign-in upgrade, where the code is checked by the sign-in
+          service itself. Until then this setting cannot be changed here.
         </div>
-      )}
+        <div className="av-actions-end">
+          <Btn variant="secondary" onClick={onClose}>Close</Btn>
+        </div>
+      </div>
     </Dialog>
   )
 }
@@ -822,15 +788,24 @@ function SessionsModal({ profile, onClose, showToast }: { profile: ConsumerProfi
   const [count, setCount] = useState(profile.active_sessions)
   const [saving, setSaving] = useState(false)
 
+  /* Really signs every device out (spec 38 part 4): the session count this
+     used to zero is not the shopper's to write, and zeroing it signed nobody
+     out. The audit row goes first, while this browser is still signed in. */
   const signOutAll = async () => {
     setSaving(true)
-    await supabase.from('consumer_profile').update({ active_sessions: 0 }).eq('user_id', profile.user_id)
     const today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
     await supabase.from('consumer_audit_log').insert({
       id: 'AUD-CU-' + Date.now(), when_date: today + ' ' + new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
       action: 'sessions.revoked', label: 'All sessions signed out', category: 'Security', severity: 'warning',
       detail: 'All devices signed out by the account holder',
     })
+    try {
+      await signOutEverywhere()
+    } catch (e) {
+      setSaving(false)
+      showToast(`The devices could not be signed out: ${e instanceof Error ? e.message : 'try again'}`)
+      return
+    }
     setCount(0)
     setSaving(false)
     showToast('All devices have been signed out')
@@ -968,10 +943,13 @@ function HouseholdTab({ members: initialMembers, currency, showToast }: {
   const saveEdit = async (m: ConsumerHouseholdMember) => {
     setSaving(true)
     const newCap = editCap === '' ? null : parseFloat(editCap)
-    await supabase.from('consumer_household').update({
+    /* The role's name and the cap only: who the member is, and whose
+       household it is, are not the shopper's to write (spec 38 part 4). */
+    const { error } = await supabase.from('consumer_household').update({
       role_name: editRole,
       cap: newCap,
     }).eq('id', m.id)
+    if (error) { setSaving(false); showToast(`${m.name} could not be updated: ${error.message}`); return }
     setMembers((prev) => prev.map((x) => x.id === m.id ? { ...x, role_name: editRole, cap: newCap } : x))
     setEditingId(null)
     setSaving(false)
@@ -980,7 +958,8 @@ function HouseholdTab({ members: initialMembers, currency, showToast }: {
 
   const removeMember = async (m: ConsumerHouseholdMember) => {
     if (!confirm(`Remove ${m.name} from the account?`)) return
-    await supabase.from('consumer_household').delete().eq('id', m.id)
+    const { error } = await supabase.from('consumer_household').delete().eq('id', m.id)
+    if (error) { showToast(`${m.name} could not be removed: ${error.message}`); return }
     setMembers((prev) => prev.filter((x) => x.id !== m.id))
     showToast(`${m.name} removed from the account`)
   }
@@ -993,7 +972,6 @@ function HouseholdTab({ members: initialMembers, currency, showToast }: {
     if (!addName.trim() || !addEmail.trim()) { showToast('Name and email are required'); return }
     setSaving(true)
     const id = 'HH-' + Math.random().toString(36).slice(2, 8).toUpperCase()
-    const initials = addName.trim().split(' ').map((w: string) => w[0]).join('').slice(0, 2).toUpperCase()
     const newMember: ConsumerHouseholdMember = {
       id, name: addName.trim(), email: addEmail.trim(),
       role_id: 'CO-ADULT', role_name: addRole, status: 'invited',
@@ -1002,10 +980,10 @@ function HouseholdTab({ members: initialMembers, currency, showToast }: {
       cap: addRole === 'View only' ? null : parseFloat(addCap) || capSuggestion,
       spent: 0,
     }
-    await supabase.from('consumer_household').insert({
-      ...newMember,
-      initials,
-    })
+    /* consumer_household has no `initials` column: sending one made every
+       invite fail, and the failure was not looked at (spec 38 part 4 review). */
+    const { error } = await supabase.from('consumer_household').insert(newMember)
+    if (error) { setSaving(false); showToast(`The invite could not be sent: ${error.message}`); return }
     setMembers((prev) => [...prev, newMember])
     setAddName(''); setAddEmail(''); setAddRole('Adult member'); setAddCap('40')
     setShowAdd(false)
