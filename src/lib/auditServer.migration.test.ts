@@ -227,7 +227,7 @@ describe('the audit log is written by the server, as a migration', () => {
     for (const c of ['approved_by', 'approved_on', 'second_approved_by', 'second_approved_on']) {
       expect(g).toContain(`new.${c} is distinct from old.${c}`)
     }
-    expect(g).toContain("and new.state in ('pending', 'issued')\n         and old.state not in ('disputed', 'applied'))")
+    expect(g).toContain("and new.state in ('pending', 'issued')\n         and (old.state not in ('disputed', 'applied') or old.approved_by is null))")
     expect(sql).toContain('create trigger z_guard_note_approval before insert or update on public.settlement_note')
     /* It runs before z_guard_settlement_note, so the name checks read the stamped raiser. */
     expect('z_guard_note_approval' < 'z_guard_settlement_note').toBe(true)
@@ -254,6 +254,24 @@ describe('the audit log is written by the server, as a migration', () => {
     expect(sql).toMatch(/marked paid\.', 19\)/)
     const chk = sql.slice(sql.lastIndexOf('<<chk>>'))
     for (const s of ['an audit log was truncated', 'a customer\'\'s audit row was moved to another account']) expect(chk).toContain(s)
+  })
+
+  it('fix round 2: an approved note is not edited, a draft is not disputed, nothing is issued without an approver, the truncate case can fail', () => {
+    const g = fnIn(sql, 'guard_note_approval')!
+    expect(g).toContain("if (old.state <> 'draft' or old.approved_by is not null)")
+    for (const c of ['amount', 'tax', 'tax_rate', 'kind', 'reason_id', 'partner_id', 'currency', 'ref', 'evidence', 'detail', 'period']) {
+      expect(g).toContain(`new.${c} is distinct from old.${c}`)
+    }
+    /* The content pin comes before the approve_note flag, so it holds inside approve_note too. */
+    expect(g.indexOf('new.amount is distinct from old.amount')).toBeLessThan(g.indexOf("current_setting('aventa.approve_note', true)"))
+    expect(g).toContain("if new.state = 'disputed' and old.state in ('draft', 'pending') then")
+    expect(g).toContain("(old.state not in ('disputed', 'applied') or old.approved_by is null)")
+    const chk = sql.slice(sql.lastIndexOf('<<chk>>'))
+    for (const s of ['a draft note was moved to disputed', 'the amount of an approved note was changed',
+      'a truncate was refused, but not by audit_no_truncate']) expect(chk).toContain(s)
+    const tr = chk.slice(chk.indexOf('truncate public.operator_audit_log;'), chk.indexOf('a truncate was refused, but not by'))
+    expect(tr).not.toContain('when others')
+    expect(tr).toContain("when sqlstate '42501' then")
   })
 
   it('never writes ANY over a subquery', () => {

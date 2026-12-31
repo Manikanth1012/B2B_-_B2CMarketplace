@@ -1182,6 +1182,27 @@ begin
   end if;
   new.raised_by := old.raised_by;
   new.raised_on := old.raised_on;
+  /* Fix round 2 (I3): what was approved does not change afterwards. Once a
+     note has left draft or carries a first approval, its content is fixed
+     for a signed-in caller; the state, dispute, void and statement fields
+     still move. approve_note changes none of these. */
+  if (old.state <> 'draft' or old.approved_by is not null)
+     and (new.amount is distinct from old.amount or new.tax is distinct from old.tax
+          or new.tax_rate is distinct from old.tax_rate or new.kind is distinct from old.kind
+          or new.reason_id is distinct from old.reason_id or new.partner_id is distinct from old.partner_id
+          or new.currency is distinct from old.currency or new.ref is distinct from old.ref
+          or new.evidence is distinct from old.evidence or new.detail is distinct from old.detail
+          or new.period is distinct from old.period) then
+    raise exception using errcode = '42501',
+      message = 'A note that has left draft or been approved is not edited. Void it and raise a new one.';
+  end if;
+  /* Fix round 2 (N1): a dispute is opened on a note that was issued, not on
+     a draft or a note waiting for its second signature, so a dispute can
+     never be the way round approval. */
+  if new.state = 'disputed' and old.state in ('draft', 'pending') then
+    raise exception using errcode = '42501',
+      message = 'A dispute is raised on an issued note, not on a draft or one waiting for approval.';
+  end if;
   if coalesce(current_setting('aventa.approve_note', true), '') = new.id then
     return new;
   end if;
@@ -1189,7 +1210,7 @@ begin
      or new.second_approved_by is distinct from old.second_approved_by
      or new.second_approved_on is distinct from old.second_approved_on
      or (new.state is distinct from old.state and new.state in ('pending', 'issued')
-         and old.state not in ('disputed', 'applied')) then
+         and (old.state not in ('disputed', 'applied') or old.approved_by is null)) then
     raise exception using errcode = '42501',
       message = 'A note is approved only through approve_note, which names the approver from the sign-in.';
   end if;
@@ -1580,6 +1601,37 @@ begin
           if (select n.state from public.settlement_note n where n.id = 'CN-ZZ999-P6') is distinct from 'draft' then
             v_bad := v_bad || 'the self-check note left draft'::text;
           end if;
+          /* Fix round 2 (N1): a draft is not disputed, so a dispute cannot issue it. */
+          begin
+            set local role authenticated;
+            update public.settlement_note set state = 'disputed', dispute_note = 'ZZ999' where id = 'CN-ZZ999-P6';
+            reset role;
+            v_bad := v_bad || 'a draft note was moved to disputed'::text;
+          exception
+            when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+            when others then reset role;
+          end;
+          /* Fix round 2 (I3): a note waiting for its second signature keeps its
+             amount. It is put to pending as the database (no login), then
+             edited as the operator. */
+          perform set_config('request.jwt.claims', '', true);
+          update public.settlement_note
+             set approved_by = 'ZZ999 approver', approved_on = current_date, state = 'pending'
+           where id = 'CN-ZZ999-P6';
+          perform set_config('request.jwt.claims',
+            json_build_object('sub', v_op, 'role', 'authenticated', 'aud', 'authenticated')::text, true);
+          begin
+            set local role authenticated;
+            update public.settlement_note set amount = 2 where id = 'CN-ZZ999-P6';
+            reset role;
+            v_bad := v_bad || 'the amount of an approved note was changed'::text;
+          exception
+            when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+            when others then reset role;
+          end;
+          if (select n.amount from public.settlement_note n where n.id = 'CN-ZZ999-P6') is distinct from 1 then
+            v_bad := v_bad || 'the self-check note''s amount moved'::text;
+          end if;
         end if;
       end if;
 
@@ -1588,8 +1640,10 @@ begin
         truncate public.operator_audit_log;
         v_bad := v_bad || 'an audit log was truncated'::text;
       exception
-        when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
-        when others then null;
+        when sqlstate '42501' then
+          if sqlerrm is distinct from 'The audit log is never truncated.' then
+            v_bad := v_bad || ('a truncate was refused, but not by audit_no_truncate: ' || sqlerrm);
+          end if;
       end;
 
       /* Append-only: an UPDATE is refused, even to the owner without the flag. */
