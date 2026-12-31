@@ -1004,6 +1004,7 @@ declare
   v_sub    text := current_setting('request.jwt.claim.sub', true);
   v_tag    text;
   v_mail   text;
+  v_name   text;
   v_n      jsonb := '{}'::jsonb;
   v_c      integer;
   v_kept   jsonb;
@@ -1041,15 +1042,23 @@ begin
 
   select jsonb_build_object(
            'identity_documents', (select count(*) from public.consumer_documents d where d.user_id = p_user),
-           'device_plan_applications', (select count(*) from public.financing_applications fa where fa.user_id = p_user))
+           'device_plan_applications', (select count(*) from public.financing_applications fa where fa.user_id = p_user),
+           'audit_logs', 'kept: statutory, append-only')
     into v_kept;
+  /* The name as it was, to find it in ticket messages (review I2). */
+  select nullif(btrim(p.name), '') into v_name from public.consumer_profile p where p.user_id = p_user;
 
   perform set_config('request.jwt.claims', '', true);
   perform set_config('request.jwt.claim.sub', '', true);
   perform set_config('aventa.pii_scrub', 'on', true);
 
+  /* Review I2: everything that points at the person goes too: the saved
+     payment label (card digits), the city, and who verified them. The market,
+     currency, language and time zone stay: they price and word the account's
+     records and name nobody. */
   update public.consumer_profile p
-     set name = v_tag, email = v_mail, msisdn = '', dob = null
+     set name = v_tag, email = v_mail, msisdn = '', dob = null,
+         city = '', payment_method = '', verified_by = null, verified_at = null, identity_source = 'self'
    where p.user_id = p_user;
   get diagnostics v_c = row_count;
   v_n := v_n || jsonb_build_object('profile', v_c);
@@ -1114,9 +1123,25 @@ begin
   get diagnostics v_c = row_count;
   v_n := v_n || jsonb_build_object('messages', v_c);
 
+  /* Who raised it, and in its messages (review I2): the shopper's own
+     messages lose their text, and their name in anybody else's message is
+     replaced. */
   update public.support_tickets st
-     set opened_by = v_tag
-   where st.user_id = p_user and st.account_id is null and st.opened_by is distinct from v_tag;
+     set opened_by = v_tag,
+         messages = case when jsonb_typeof(st.messages) = 'array' then (
+           select coalesce(jsonb_agg(
+                    case
+                      when jsonb_typeof(msg.value) = 'object'
+                           and (msg.value ->> 'who' = v_name or msg.value ->> 'who' = st.opened_by)
+                        then msg.value || jsonb_build_object('who', v_tag, 'text', '[erased]')
+                      when jsonb_typeof(msg.value) = 'object' and char_length(coalesce(v_name, '')) >= 3
+                           and position(v_name in coalesce(msg.value ->> 'text', '')) > 0
+                        then msg.value || jsonb_build_object('text', replace(msg.value ->> 'text', v_name, v_tag))
+                      else msg.value
+                    end order by msg.ordinality), '[]'::jsonb)
+             from jsonb_array_elements(st.messages) with ordinality as msg(value, ordinality))
+           else st.messages end
+   where st.user_id = p_user and st.account_id is null;
   get diagnostics v_c = row_count;
   v_n := v_n || jsonb_build_object('tickets', v_c);
 
@@ -1584,6 +1609,7 @@ declare
   v_market   text;
   v_ob       uuid;
   v_cost     numeric;
+  v_oldname  text;
 begin
   /* ---- 1. grants, tables and columns: this migration's own objects ---- */
   foreach v_sig in array v_client || v_service || v_internal loop
@@ -2135,6 +2161,7 @@ begin
         from public.consumer_payment_tokens t join public.consumer_payment_methods m on m.id = t.method_id
        where m.user_id = v_shop;
 
+      select p.name into v_oldname from public.consumer_profile p where p.user_id = v_shop;
       set local role authenticated;
       v_res := public.erase_customer(v_shop, 'DSR-ZZ999-P8');
       reset role;
@@ -2145,8 +2172,18 @@ begin
       else
         if exists (select 1 from public.consumer_profile p
                     where p.user_id = v_shop
-                      and (p.name <> v_tag or p.email !~ '^erased-[0-9a-f]{12}@erased\.invalid$' or p.dob is not null or p.msisdn <> '')) then
-          v_bad := v_bad || 'the shopper''s profile still carries their name, e-mail, number or date of birth'::text;
+                      and (p.name <> v_tag or p.email !~ '^erased-[0-9a-f]{12}@erased\.invalid$' or p.dob is not null or p.msisdn <> ''
+                           or p.city <> '' or p.payment_method <> '' or p.verified_by is not null or p.verified_at is not null)) then
+          v_bad := v_bad || 'the shopper''s profile still carries their name, e-mail, number, date of birth, city, payment label or verifier'::text;
+        end if;
+        if char_length(coalesce(v_oldname, '')) >= 3 and exists (
+             select 1 from public.support_tickets st, jsonb_array_elements(st.messages) msg(value)
+              where st.user_id = v_shop and st.account_id is null and jsonb_typeof(st.messages) = 'array'
+                and (msg.value ->> 'who' = v_oldname or position(v_oldname in coalesce(msg.value ->> 'text', '')) > 0)) then
+          v_bad := v_bad || 'a ticket message still names the erased shopper'::text;
+        end if;
+        if exists (select 1 from public.support_tickets st where st.user_id = v_shop and st.account_id is null and st.opened_by <> v_tag) then
+          v_bad := v_bad || 'a ticket still says the erased shopper raised it'::text;
         end if;
         if exists (select 1 from public.consumer_addresses a where a.user_id = v_shop)
            or exists (select 1 from public.consumer_payment_methods m where m.user_id = v_shop)

@@ -201,6 +201,11 @@ describe('links and personal data, as a migration', () => {
     expect(erase).not.toMatch(/delete from (public\.)?(orders|order_items|refunds|stock_unit|payment_attempts|wallet_ledger|consumer_bills|notification_log)\b/)
     expect(erase).not.toMatch(/set[^;]*\b(total|amount|subtotal|tax|refunded|order_ref|payment_ref)\s*=/)
     expect(erase).toContain("perform set_config('request.jwt.claims', coalesce(v_claims, ''), true);")
+    /* Review I2: nothing on the profile or in a ticket still points at the person. */
+    expect(erase).toContain("city = '', payment_method = '', verified_by = null, verified_at = null, identity_source = 'self'")
+    expect(erase).toContain("then msg.value || jsonb_build_object('who', v_tag, 'text', '[erased]')")
+    expect(erase).toContain("replace(msg.value ->> 'text', v_name, v_tag)")
+    expect(erase.indexOf('into v_name from public.consumer_profile')).toBeLessThan(erase.indexOf('update public.consumer_profile'))
     const auth = fnIn(sql, 'erase_customer_auth')
     expect(auth).toContain("(v_claims::jsonb ->> 'role') = 'service_role'")
     expect(auth).toContain("v_r.status is distinct from 'completed'")
