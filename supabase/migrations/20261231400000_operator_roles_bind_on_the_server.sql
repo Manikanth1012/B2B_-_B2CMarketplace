@@ -1916,10 +1916,10 @@ end $fn$;
 revoke all on function public.issue_credential(text, text, text) from public, anon;
 grant execute on function public.issue_credential(text, text, text) to authenticated;
 
-/* Latest copy: 20260806360000_issuing_a_secret_you_can_only_read_once.sql. Changed (spec 38 part 5, fix round 1 I1): the operator also needs developer_portal in full (require_capability, after the persona check). */
+/* Latest copy: 20260806360000_issuing_a_secret_you_can_only_read_once.sql, with the search_path that 20260806400000 set on it by alter function (public, extensions: it calls crypt and gen_salt). Changed (spec 38 part 5, fix round 1 I1): the operator also needs developer_portal in full (require_capability, after the persona check). */
 create or replace function public.decide_production_access(
   p_subscription_id text, p_approve boolean, p_note text
-) returns jsonb language plpgsql security definer set search_path = public as $fn$
+) returns jsonb language plpgsql security definer set search_path = public, extensions as $fn$
 declare
   sub     record;
   secret  text;
@@ -2918,6 +2918,18 @@ begin
   end;
   perform set_config('request.jwt.claims', null, true);
 
+  /* Re-review I3: a function a later migration had given extensions on its
+     search_path (20260806400000, for crypt and gen_salt) keeps it. */
+  if not exists (select 1 from pg_proc p
+                  where p.oid = 'public.decide_production_access(text,boolean,text)'::regprocedure
+                    and exists (select 1 from unnest(coalesce(p.proconfig, '{}'::text[])) c
+                                 where c like 'search_path=%' and c like '%extensions%'))
+     or not exists (select 1 from pg_proc p
+                     where p.oid = 'public.subscribe_application(text,text,text,text[],text)'::regprocedure
+                       and exists (select 1 from unnest(coalesce(p.proconfig, '{}'::text[])) c
+                                    where c like 'search_path=%' and c like '%extensions%')) then
+    raise exception 'SPEC 38 PART 5 SELF-CHECK: decide_production_access or subscribe_application lost extensions from its search_path (crypt, gen_salt).';
+  end if;
   raise notice 'SPEC 38 PART 5 SELF-CHECK: passed.';
 end chk $$;
 
