@@ -40,7 +40,11 @@
  *          An insert whose id is already in the log chains nothing (it is
  *          about to conflict).
  *      Whatever a client sent for actor, role, time, seq or hash is
- *      overwritten. audit_append_only refuses any UPDATE (the foreign key
+ *      overwritten. The server's writers (26 definer functions, among them
+ *      part 3's wallet and invoice functions, financing, protection,
+ *      reseller, TMF, notifications, pii_audit and part 4's change_my_market,
+ *      the one server writer of consumer_audit_log) keep working: each
+ *      gives id, action, category (and label); the stamp fills the rest. audit_append_only refuses any UPDATE (the foreign key
  *      clearing a deleted account's user_id is the one change allowed).
  *   4. log_event(category, action, target, outcome, detail): the one door
  *      for client events. Operators write the categories in
