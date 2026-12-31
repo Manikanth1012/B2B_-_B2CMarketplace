@@ -644,6 +644,8 @@ export interface OperatorAuditEntry {
   /** Spec 38 part 6: the row's place in the server's hash chain, and the login that wrote it. */
   seq?: number | null
   actor_id?: string | null
+  /** 'client' when a signed-in screen reported it through log_event, 'server' when the database did it. */
+  source?: 'server' | 'client' | null
 }
 
 export interface OperatorApi {

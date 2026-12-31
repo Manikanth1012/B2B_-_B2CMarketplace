@@ -113,7 +113,8 @@ export function AccountView({ initialTab, onWatchesChanged }: {
       /* RLS scopes this to the signed-in shopper. Filtering on the demo row's
          id meant a registered customer opened an empty account screen. */
       supabase.from(profileSrc).select('*').maybeSingle(),
-      supabase.from('consumer_audit_log').select('*').order('when_date', { ascending: false }),
+      /* when_ts first (spec 38 part 6 stamps it); older rows carry only the text date. */
+      supabase.from('consumer_audit_log').select('*').order('when_ts', { ascending: false, nullsFirst: false }).order('when_date', { ascending: false }),
       supabase.from(householdSrc).select('*').order('joined'),
       supabase.from('consumer_bills').select('*').order('id', { ascending: false }),
       supabase.from(ticketsSrc).select('*').order('opened_at', { ascending: false }),

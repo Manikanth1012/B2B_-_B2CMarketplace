@@ -208,7 +208,7 @@ describe('the same rule, evaluated in the browser and in the database', () => {
     expect(verdict.ok, 'the screen would offer a self-approval').toBe(false)
 
     const mineToApprove = book.notes.find(x => x.state === 'draft' && x.raised_by === me)
-    if (!mineToApprove) return
+    if (!mineToApprove) { console.warn('skipped the database half: no draft note raised by ' + me); return }
     const { data, error } = await supabase.rpc('approve_note', { p_id: mineToApprove.id, p_actor: mineToApprove.raised_by })
     /* A refusal either way is agreement; what would be wrong is the write
        succeeding after the screen said it could not. */
@@ -222,7 +222,7 @@ describe('the same rule, evaluated in the browser and in the database', () => {
     expect(verdict.ok).toBe(false)
 
     const n = book.notes.find(x => x.state === 'pending' && x.approved_by === me)
-    if (!n) return
+    if (!n) { console.warn('skipped the database half: no pending note first approved by ' + me); return }
     const { data, error } = await supabase.rpc('approve_note', { p_id: n.id, p_actor: n.approved_by })
     const ok = !error && (data as { ok?: boolean })?.ok === true
     expect(ok, 'the same person signed twice').toBe(false)

@@ -57,10 +57,13 @@ export function logEventArgs(e: AuditEvent): {
 export async function logEvent(e: AuditEvent): Promise<LogEventResult> {
   const { data, error } = await supabase.rpc('log_event', logEventArgs(e))
   if (error) {
-    if (isMissingFunction(error, 'log_event')) {
-      return { ok: false, reason: 'The audit log is not taking entries yet: apply migration 20261231200000.' }
-    }
-    return { ok: false, reason: error.message }
+    const reason = isMissingFunction(error, 'log_event')
+      ? 'The audit log is not taking entries yet: apply migration 20261231200000.'
+      : error.message
+    /* Most callers carry on after the action itself succeeded; a refused
+       entry (rate limit, length, category) is still said somewhere. */
+    console.warn(`Audit entry ${e.category}/${e.action} not written: ${reason}`)
+    return { ok: false, reason }
   }
   return { ok: true, id: String(data ?? '') }
 }

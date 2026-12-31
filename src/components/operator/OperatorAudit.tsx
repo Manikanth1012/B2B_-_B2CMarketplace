@@ -80,7 +80,7 @@ export function OperatorAudit() {
                     column was claiming 361px of a 1000px table. `Id` adds
                     break opportunities at the dots, so it wraps where a reader
                     would expect rather than as "onboarding.gate.cle / ared". */}
-                <Td kind="id" nowrap={false} style={{ maxWidth: '150px' }}><span className="c-mono"><Id>{e.action}</Id></span></Td>
+                <Td kind="id" nowrap={false} style={{ maxWidth: '150px' }}><span className="c-mono"><Id>{e.action}</Id></span>{e.source === 'client' && <> <StatusBadge tone="neutral">Reported by a screen</StatusBadge></>}</Td>
                 <Td kind="id" nowrap={false} style={{ maxWidth: '200px' }}><span className="c-mono"><Id>{e.object || '—'}</Id></span></Td>
                 <Td kind="text" nowrap>{e.category}</Td>
                 <Td kind="status"><StatusBadge tone={severityTone(e.severity)}>{e.severity}</StatusBadge></Td>
