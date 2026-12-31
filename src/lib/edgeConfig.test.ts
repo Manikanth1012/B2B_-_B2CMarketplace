@@ -22,6 +22,7 @@ const EXPECTED: Record<string, boolean> = {
   'tmf-api': false, 'tmf-hub-dispatch': false, 'payment-webhook': false,
   'financing-webhook': false, 'financing-dispatch': true,
   'notify-dispatch': true, 'notify-webhook': false,
+  'erase-customer': true,
 }
 
 describe('supabase/config.toml', () => {

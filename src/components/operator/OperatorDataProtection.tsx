@@ -19,16 +19,19 @@ import {
   approveUnmask, loadDataProtection, openGrant, refuseUnmask, revokeUnmask, setVisibility, tagColumn, untagColumn,
 } from '../../lib/piiRepo'
 import type { DataProtectionSnapshot, PiiColumnRow, UnmaskGrant } from '../../lib/piiRepo'
+import { RequestsTab, RetentionTab } from './OperatorDataRights'
 
 /* Governance › Data protection (spec 25). Which columns hold personal data and
    how each is masked; who sees PI and PII; every request to see a masked
    value, the approvals waiting, and the reads logged under them. Before the
-   migration the screen says masking is not switched on and shows nothing else. */
+   migration the screen says masking is not switched on and shows nothing else.
+   Spec 38 part 8 adds Requests (the shoppers' data requests, and Erase on an
+   approved erasure) and Retention (the policies and last night's counts). */
 
-type Tab = 'columns' | 'access'
+type Tab = 'columns' | 'access' | 'requests' | 'retention'
 type Said = { ok: boolean; text: string } | null
 
-const TAB_LABEL: Record<Tab, string> = { columns: 'Columns', access: 'Access' }
+const TAB_LABEL: Record<Tab, string> = { columns: 'Columns', access: 'Access', requests: 'Requests', retention: 'Retention' }
 
 const classTone = (c: PiiClass) => (c === 'pii' ? 'danger' : 'info') as 'danger' | 'info'
 
@@ -98,11 +101,15 @@ export function OperatorDataProtection() {
               tabs={[
                 { id: 'columns', label: 'Columns', count: snap.columns.length },
                 { id: 'access', label: 'Access', count: pending.length || undefined },
+                { id: 'requests', label: 'Requests' },
+                { id: 'retention', label: 'Retention' },
               ]} />
             <div id={`op-dp-panel-${tab}`} role="tabpanel" aria-labelledby={`op-dp-panel-${tab}-tab`}>
               {said && <p role={said.ok ? 'status' : 'alert'} className={said.ok ? 'op-dp__said' : 'op-dp__refused'}>{said.text}</p>}
               {tab === 'columns' && <ColumnsTab snap={snap} onSaid={setSaid} onChanged={reload} />}
               {tab === 'access' && <AccessTab snap={snap} onSaid={setSaid} onChanged={reload} />}
+              {tab === 'requests' && <RequestsTab onSaid={setSaid} />}
+              {tab === 'retention' && <RetentionTab onSaid={setSaid} />}
             </div>
           </BentoCard>
         </>

@@ -32,7 +32,9 @@
 import { describe, expect, it } from 'vitest'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import { PII_TAGGED } from './pii'
+import { PII_TAGGED, PII_TAGGED_LATER } from './pii'
+
+const TAGGED: Record<string, readonly string[]> = { ...PII_TAGGED, ...PII_TAGGED_LATER }
 
 const ROOT = resolve(__dirname, '..')
 
@@ -98,7 +100,7 @@ export function problemsIn(src: string): string[] {
   let m: RegExpExecArray | null
   while ((m = re.exec(src))) {
     const table = m[2]
-    const tagged = PII_TAGGED[table]
+    const tagged = TAGGED[table]
     if (!tagged) continue
     const chain = chainAfter(src, m.index + m[0].length)
     const line = src.slice(0, m.index).split('\n').length
@@ -135,6 +137,13 @@ describe('the guard itself', () => {
     expect(problemsIn("supabase.from('consumer_profile').select('id, name')")).toHaveLength(1)
     expect(problemsIn("supabase.from('partner_users').select('id').eq('email', e)")).toHaveLength(1)
     expect(problemsIn("supabase.from('consumer_profile').select('id').order('name')")).toHaveLength(1)
+  })
+  it('holds the part 8 tags too: refunds, units and message bodies', () => {
+    expect(problemsIn("supabase.from('refunds').select('*').eq('partner_id', p)")).toHaveLength(1)
+    expect(problemsIn("supabase.from('stock_unit').select('serial,customer')")).toHaveLength(1)
+    expect(problemsIn("supabase.from('notification_log').select('id,body')")).toHaveLength(1)
+    expect(problemsIn("supabase.from('refunds').select('order_ref,product_id')")).toEqual([])
+    expect(problemsIn("supabase.from('refunds').update({ state: 'approved' }).eq('id', id)")).toEqual([])
   })
   it('follows a write over many lines, as checkout wrote its order', () => {
     const checkout = [

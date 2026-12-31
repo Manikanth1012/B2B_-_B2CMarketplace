@@ -228,7 +228,8 @@ describe('what the account got back', () => {
   afterAll(async () => { await signOut() })
 
   it('sees its own refunds and nobody else\'s', async () => {
-    const { data } = await supabase.from('refunds').select('id,account_id,customer')
+    /* The buyer's name is tagged (spec 38 part 8): read through the protected view. */
+    const { data } = await supabase.from('refunds_protected').select('id,account_id,customer')
     expect(data!.length).toBeGreaterThan(0)
     expect(data!.every(r => r.account_id === ACCOUNT)).toBe(true)
   })

@@ -435,7 +435,8 @@ describe('the gateways, from the marketplace desk', () => {
   })
 
   it('prices the log itself rather than trusting the number on it', async () => {
-    const { data } = await supabase.from('notification_log')
+    /* The body is tagged (spec 38 part 8): read through the protected view. */
+    const { data } = await supabase.from('notification_log_protected')
       .select('id,cost,cost_currency,segments,destination,channel_id,body')
       .eq('id', 'NL-K002').single()
     expect(data).toBeTruthy()

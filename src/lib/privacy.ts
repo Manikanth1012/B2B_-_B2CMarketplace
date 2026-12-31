@@ -30,6 +30,22 @@ export const REQUEST_KINDS = [
 
 export type RequestKind = typeof REQUEST_KINDS[number]
 
+/* Spec 38 part 8: asking to be erased. Stored as kind 'erasure'; the
+   marketplace approves it and carries it out (Operator › Data protection). */
+export const ERASURE_KIND = 'erasure'
+
+export const ERASURE_IMPACT: readonly string[] = [
+  'We take your name, e-mail, number, date of birth, addresses, household and saved payment methods off the marketplace.',
+  'Orders, bills and refunds stay, with their amounts and references, because the law says we keep them; your name on them is replaced.',
+  'Identity documents and any device-plan application are kept for as long as the law requires, then deleted.',
+  'Your login is closed for good. Spend or ask for any wallet balance first.',
+]
+
+/** What a request is, in words: the copy kinds are their own label. */
+export function requestLabel(kind: string): string {
+  return kind === ERASURE_KIND ? 'Erase my personal data' : kind
+}
+
 /* Thirty days is the statutory answer window. Stored on the row rather than computed
    at read time, so a request keeps the deadline it was actually given even if the
    rule changes later. */

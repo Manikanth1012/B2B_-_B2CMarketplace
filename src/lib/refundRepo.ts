@@ -8,6 +8,7 @@ import {
 } from './refunds'
 import type { Refund, RefundPolicy, RefundReason, Decision, RefundThreshold } from './refunds'
 import { format as formatMoney, money as asMoney } from './money'
+import { isMissingObject } from './piiRepo'
 
 export type Result = { ok: true; note?: string } | { ok: false; reason: string }
 
@@ -44,6 +45,18 @@ export interface RefundBook {
   loadError?: string
 }
 
+/* Spec 38 part 8 (SEC-16): the buyer's name, what they wrote and what they
+   offered as evidence are tagged, so every read goes through
+   `refunds_protected` (the same rows, masked by role: a seller sees the
+   buyer's initials). Before 20261231300000 the view is not there and the
+   base table is read, as it always was. Writes stay on the base table. */
+type Read = { data: unknown; error: { message: string; code?: string } | null }
+async function readRefunds(q: (src: string) => PromiseLike<Read>): Promise<Read> {
+  const p = await q('refunds_protected')
+  if (p.error && isMissingObject(p.error)) return q('refunds')
+  return p
+}
+
 /* The policy is the same for everybody, so it is fetched with every view rather
    than passed around — a screen that reasons about an SLA it has not read is a
    screen that will one day quote the wrong one. */
@@ -75,7 +88,7 @@ async function loadRules(): Promise<{
     the decided ones would hide what the marketplace decided for them. */
 export async function loadSellerRefunds(partnerId: string): Promise<RefundBook> {
   const [res, rules] = await Promise.all([
-    supabase.from('refunds').select('*').eq('partner_id', partnerId).order('sort_order'),
+    readRefunds(src => supabase.from(src).select('*').eq('partner_id', partnerId).order('sort_order')),
     loadRules(),
   ])
   const errors = [...rules.errors]
@@ -92,7 +105,7 @@ export async function loadSellerRefunds(partnerId: string): Promise<RefundBook> 
 /** The whole book, for the marketplace. */
 export async function loadAllRefunds(): Promise<RefundBook> {
   const [res, rules] = await Promise.all([
-    supabase.from('refunds').select('*').order('sort_order'),
+    readRefunds(src => supabase.from(src).select('*').order('sort_order')),
     loadRules(),
   ])
   const errors = [...rules.errors]
@@ -112,7 +125,7 @@ export async function loadMyRefunds(): Promise<RefundBook> {
   const uid = session.session?.user.id
   if (!uid) return { refunds: [], policy: null, windows: [], thresholds: [] }
   const [res, rules] = await Promise.all([
-    supabase.from('refunds').select('*').eq('user_id', uid).order('requested', { ascending: false }),
+    readRefunds(src => supabase.from(src).select('*').eq('user_id', uid).order('requested', { ascending: false })),
     loadRules(),
   ])
   const errors = [...rules.errors]
@@ -137,7 +150,7 @@ export async function loadMyRefunds(): Promise<RefundBook> {
     the filter here only keeps the query small. */
 export async function loadAccountRefunds(accountId: string): Promise<RefundBook> {
   const [res, rules] = await Promise.all([
-    supabase.from('refunds').select('*').eq('account_id', accountId).order('requested', { ascending: false }),
+    readRefunds(src => supabase.from(src).select('*').eq('account_id', accountId).order('requested', { ascending: false })),
     loadRules(),
   ])
   const errors = [...rules.errors]
@@ -182,7 +195,9 @@ export async function decideRefund(
 
   await writeAudit(by, `refund.${decision}d`, refund.id,
     decision === 'decline' ? 'warn' : 'notice',
-    `${refund.customer} · ${refund.item} · ${mny(refund.amount, refund.currency)} — ${note.trim()}`)
+    /* No buyer's name in the audit (spec 38 part 8, review M9): the log is
+       append-only and an erasure cannot reach it. The refund id is the object. */
+    `${refund.item} · ${mny(refund.amount, refund.currency)} — ${note.trim()}`)
 
   if (decision === 'approve') {
     return { ok: true, note: `Agreed. ${mny(refund.amount, refund.currency)} is queued back to the instrument that paid, and it comes off ${as === 'marketplace' && refund.first_party ? 'the marketplace' : 'your'} next settlement.` }
@@ -232,7 +247,7 @@ export async function escalateRefund(
   if (error) return { ok: false, reason: `That did not save: ${error.message}` }
 
   await writeAudit(by, 'refund.escalated', refund.id, 'warn',
-    `${refund.seller} · ${refund.customer} · ${mny(refund.amount, refund.currency)} — ${reason}`)
+    `${refund.seller} · ${mny(refund.amount, refund.currency)} — ${reason}`)
   return { ok: true, note: `The marketplace decides this now. ${refund.seller} has been told why.` }
 }
 
@@ -250,7 +265,7 @@ export async function markRefundPaid(refund: Refund, by: string): Promise<Result
   }).eq('id', refund.id)
   if (error) return { ok: false, reason: `That did not save: ${error.message}` }
   await writeAudit(by, 'refund.paid', refund.id, 'notice',
-    `${mny(refund.amount, refund.currency)} returned to ${refund.customer}`)
+    `${mny(refund.amount, refund.currency)} returned to the buyer`)
   return { ok: true, note: `${mny(refund.amount, refund.currency)} returned to the instrument that paid.` }
 }
 

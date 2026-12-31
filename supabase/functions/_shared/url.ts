@@ -118,7 +118,18 @@ function blockedIpv6(h: string): boolean {
     const lo = parseInt(mapped[2], 16)
     return blockedIpv4([hi >> 8, hi & 255, lo >> 8, lo & 255])
   }
-  const first = parseInt(s.split(':')[0] || '0', 16)
+  /* IPv4-compatible (::/96, e.g. ::7f00:1), NAT64 (64:ff9b::/96 and the
+     local-use 64:ff9b:1::/48) and the discard prefix (100::/64) all reach an
+     IPv4 address or nothing (spec 38 part 8, the same ranges the database
+     refuses). */
+  if (s.startsWith('::') || s.startsWith('64:ff9b:') || s.startsWith('100::')) return true
+  const [h0, h1] = s.split(':')
+  const first = parseInt(h0 || '0', 16)
+  const second = parseInt(h1 || '0', 16)
+  /* 6to4 (2002::/16), Teredo (2001::/32), documentation (2001:db8::/32) and
+     the old site-local fec0::/10: the database refuses the same (review M6). */
+  if (first === 0x2002 || (first === 0x2001 && (second === 0 || second === 0x0db8))) return true
+  if ((first & 0xffc0) === 0xfec0) return true
   return (first & 0xfe00) === 0xfc00 // fc00::/7 unique local
     || (first & 0xffc0) === 0xfe80 // fe80::/10 link-local
     || (first & 0xff00) === 0xff00 // multicast
