@@ -19,6 +19,8 @@ vi.mock('../lib/supabase', () => ({
         return { error: null }
       },
     }),
+    /* Spec 38 part 6: the card's audit entry goes through log_event. */
+    rpc: async () => ({ data: 'AUD-CU-TEST', error: null }),
   },
 }))
 vi.mock('../lib/walletRepo', () => ({ requestWalletReturn: vi.fn(), cancelWalletReturn: vi.fn() }))
