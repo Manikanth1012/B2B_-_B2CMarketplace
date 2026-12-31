@@ -1,48 +1,14 @@
 import { describe, it, expect } from 'vitest'
 import { safeExternalUrl, hostOf, safeAppPath, storageUrlFor } from './url'
 import { financierHosts, financierLink } from './financing'
+import urlCases from './urlCases.json'
 
-/* The case table for section 10's URL rule (spec 38 part 9). The database's
-   `is_safe_external_url` is to be tested against the same rows. */
-const ALLOWED = ['finance.example', 'https://apply.lender.test:8443']
-
-const CASES: Array<[string, string | null, boolean]> = [
-  // [why, url, kept]
-  ['the allowed host', 'https://finance.example/apply?id=1', true],
-  ['a subdomain of it', 'https://www.finance.example/apply', true],
-  ['upper case and a trailing dot', 'https://WWW.Finance.Example./x', true],
-  ['the allowed host and port', 'https://apply.lender.test:8443/a', true],
-  ['the right host on another port', 'https://apply.lender.test/a', false],
-  ['a port the entry does not name', 'https://finance.example:444/a', false],
-  ['http', 'http://finance.example/apply', false],
-  ['javascript:', 'javascript:alert(1)', false],
-  ['data:', 'data:text/html,<script>alert(1)</script>', false],
-  ['credentials', 'https://user:pass@finance.example/', false],
-  ['a user name alone', 'https://user@finance.example/', false],
-  ['a look-alike suffix', 'https://evilfinance.example/', false],
-  ['the allowed host as a subdomain of another', 'https://finance.example.evil.test/', false],
-  ['another host', 'https://evil.test/', false],
-  ['localhost', 'https://localhost/', false],
-  ['a .local host', 'https://printer.local/', false],
-  ['a .internal host', 'https://db.internal/', false],
-  ['loopback', 'https://127.0.0.1/', false],
-  ['loopback in hex', 'https://0x7f.1/', false],
-  ['loopback as one number', 'https://2130706433/', false],
-  ['private 10/8', 'https://10.1.2.3/', false],
-  ['private 172.16/12', 'https://172.20.0.1/', false],
-  ['private 192.168/16', 'https://192.168.1.1/', false],
-  ['link-local (cloud metadata)', 'https://169.254.169.254/latest', false],
-  ['CGNAT', 'https://100.100.1.1/', false],
-  ['0.0.0.0', 'https://0.0.0.0/', false],
-  ['IPv6 loopback', 'https://[::1]/', false],
-  ['IPv6 unique local', 'https://[fd00::1]/', false],
-  ['IPv6 link-local', 'https://[fe80::1]/', false],
-  ['IPv4-mapped loopback', 'https://[::ffff:127.0.0.1]/', false],
-  ['not a URL', 'not a url', false],
-  ['relative', '/apply', false],
-  ['empty', '', false],
-  ['null', null, false],
-]
+/* The case table for section 10's URL rule (spec 38 part 9), shared with the
+   Edge Functions' copy and with the database's `is_safe_external_url` (part 8:
+   the 20261231300000 self-check runs the same rows, and
+   linksAndPersonalData.migration.test.ts keeps it in step with this file). */
+const ALLOWED: string[] = urlCases.allowed
+const CASES = urlCases.cases as Array<[string, string | null, boolean]>
 
 describe('safeExternalUrl', () => {
   it.each(CASES)('%s', (_why, url, kept) => {
@@ -65,6 +31,14 @@ describe('safeExternalUrl', () => {
     expect(safeExternalUrl('https://169.254.169.254/', 'public')).toBeNull()
     expect(safeExternalUrl('javascript:alert(1)', 'public')).toBeNull()
     expect(safeExternalUrl('https://localhost/', 'public')).toBeNull()
+  })
+
+  it('in public mode refuses IPv4-compatible and NAT64 forms of a private address (part 8)', () => {
+    expect(safeExternalUrl('https://[::127.0.0.1]/', 'public')).toBeNull()
+    expect(safeExternalUrl('https://[::a9fe:a9fe]/', 'public')).toBeNull()
+    expect(safeExternalUrl('https://[64:ff9b::a9fe:a9fe]/', 'public')).toBeNull()
+    expect(safeExternalUrl('https://[100::1]/', 'public')).toBeNull()
+    expect(safeExternalUrl('https://[2001:4860:4860::8888]/', 'public')).not.toBeNull()
   })
 
   it('matches an IP literal entry only exactly', () => {

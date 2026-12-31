@@ -150,6 +150,11 @@ function blockedIpv6(h: string): boolean {
     const lo = parseInt(mapped[2], 16)
     return blockedIpv4([hi >> 8, hi & 255, lo >> 8, lo & 255])
   }
+  /* IPv4-compatible (::/96, e.g. ::7f00:1), NAT64 (64:ff9b::/96 and the
+     local-use 64:ff9b:1::/48) and the discard prefix (100::/64) all reach an
+     IPv4 address or nothing (spec 38 part 8, the same ranges the database
+     refuses). */
+  if (s.startsWith('::') || s.startsWith('64:ff9b:') || s.startsWith('100::')) return true
   const first = parseInt(s.split(':')[0] || '0', 16)
   return (first & 0xfe00) === 0xfc00 // fc00::/7 unique local
     || (first & 0xffc0) === 0xfe80 // fe80::/10 link-local
