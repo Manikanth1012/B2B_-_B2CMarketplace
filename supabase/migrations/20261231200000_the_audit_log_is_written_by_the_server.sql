@@ -128,6 +128,11 @@ lock table public.operator_audit_log, public.consumer_audit_log in share row exc
 
 alter table public.operator_audit_log add column if not exists seq      bigint;
 alter table public.operator_audit_log add column if not exists actor_id uuid;
+/* Fix round 1 (M5): whether the row records something the server did
+   ('server') or something a signed-in client said happened, through
+   log_event ('client'). Hashed, so it cannot be changed afterwards. */
+alter table public.operator_audit_log add column if not exists source text not null default 'server'
+  constraint operator_audit_log_source_check check (source in ('server', 'client'));
 
 alter table public.consumer_audit_log add column if not exists seq       bigint;
 alter table public.consumer_audit_log add column if not exists when_ts   timestamptz;
@@ -136,6 +141,8 @@ alter table public.consumer_audit_log add column if not exists role      text;
 alter table public.consumer_audit_log add column if not exists actor_id  uuid;
 alter table public.consumer_audit_log add column if not exists hash      text;
 alter table public.consumer_audit_log add column if not exists prev_hash text;
+alter table public.consumer_audit_log add column if not exists source    text not null default 'server'
+  constraint consumer_audit_log_source_check check (source in ('server', 'client'));
 
 comment on column public.operator_audit_log.seq is
   'Spec 38 part 6: the row''s place in the hash chain, set by audit_stamp. Never null once chained.';
@@ -169,6 +176,7 @@ comment on table public.audit_chain_head is
 
 alter table public.audit_chain_head enable row level security;
 revoke all on table public.audit_chain_head from public, anon, authenticated;
+revoke insert, update, delete, truncate, references, trigger on public.audit_chain_head from service_role;
 
 /* ================================================= 2. the categories === */
 
@@ -178,9 +186,9 @@ revoke all on table public.audit_chain_head from public, anon, authenticated;
    under Commercial). A category in use is a category that exists
    (20260806160000), and log_event checks against this table. */
 insert into public.operator_audit_categories (id, label, covers, sort_order) values
-  ('Commercial',    'Commercial',    'Refund decisions, rewards rules, the chart of accounts and money returned or marked paid.', 16),
-  ('Finance',       'Finance',       'Financing, buyer protection, usage billing, tax authorities and settlement holds.', 17),
-  ('Notifications', 'Notifications', 'Notification placeholders and what customers are sent.', 18)
+  ('Commercial',    'Commercial',    'Refund decisions, rewards rules, the chart of accounts and money returned or marked paid.', 19),
+  ('Finance',       'Finance',       'Financing, buyer protection, usage billing, tax authorities and settlement holds.', 20),
+  ('Notifications', 'Notifications', 'Notification placeholders and what customers are sent.', 21)
 on conflict (id) do nothing;
 
 /* ========================================== 3. no client writes either log === */
@@ -208,6 +216,12 @@ end pol $$;
 
 revoke insert, update, delete, truncate, references, trigger on public.operator_audit_log from public, anon, authenticated;
 revoke insert, update, delete, truncate, references, trigger on public.consumer_audit_log from public, anon, authenticated;
+/* Fix round 1 (M2, M3): nothing at run time truncates a log (no job, no Edge
+   Function), so the service role loses TRUNCATE too, and a trigger below
+   refuses it for every role. anon reads neither log (RLS gave it no row);
+   its table grant goes as well. */
+revoke truncate on public.operator_audit_log, public.consumer_audit_log from service_role;
+revoke select on public.operator_audit_log, public.consumer_audit_log from anon;
 
 /* ================================================ 4. who is writing === */
 
@@ -306,7 +320,7 @@ returns text language sql stable set search_path = public, extensions as $$
            r.id, r.seq::text,
            to_char(r.when_ts at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
            r.actor, r.actor_id::text, r.role, r.action, r.object, r.category, r.severity,
-           r.before_val, r.after_val, r.outcome, r.session_id)::text, 'sha256'), 'hex')
+           r.before_val, r.after_val, r.outcome, r.session_id, r.source)::text, 'sha256'), 'hex')
 $$;
 
 revoke all on function public.operator_audit_hash(public.operator_audit_log) from public, anon, authenticated; -- internal: no client role
@@ -317,7 +331,7 @@ returns text language sql stable set search_path = public, extensions as $$
            r.id, r.seq::text,
            to_char(r.when_ts at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
            r.when_date, r.actor, r.actor_id::text, r.role, r.action, r.label, r.category,
-           r.severity, r.detail)::text, 'sha256'), 'hex')
+           r.severity, r.detail, r.source)::text, 'sha256'), 'hex')
 $$;
 
 revoke all on function public.consumer_audit_hash(public.consumer_audit_log) from public, anon, authenticated; -- internal: no client role
@@ -449,7 +463,9 @@ revoke all on function public.audit_stamp() from public, anon, authenticated; --
 
 /* Append-only for every role but the table owner's migrations. The one
    change allowed is the foreign key clearing a deleted account's user_id on
-   the consumer log, which the hash leaves out. A migration that must rewrite
+   the consumer log (set to null, nothing else touched: fix round 1, M1, so
+   no privileged writer can move a row to another account), which the hash
+   leaves out. A migration that must rewrite
    rows sets aventa.audit_chain to on for its transaction. Deleting is left to
    retention (spec 38 part 8): verify_audit_chain reports a missing row. */
 create or replace function public.audit_append_only()
@@ -459,7 +475,9 @@ begin
   if coalesce(current_setting('aventa.audit_chain', true), '') = 'on' then
     return new;
   end if;
-  if tg_table_name = 'consumer_audit_log' and (to_jsonb(new) - 'user_id') = (to_jsonb(old) - 'user_id') then
+  if tg_table_name = 'consumer_audit_log'
+     and (to_jsonb(old) ->> 'user_id') is not null and (to_jsonb(new) ->> 'user_id') is null
+     and (to_jsonb(new) - 'user_id') = (to_jsonb(old) - 'user_id') then
     return new;
   end if;
   raise exception using errcode = '42501',
@@ -467,6 +485,20 @@ begin
 end ao $$;
 
 revoke all on function public.audit_append_only() from public, anon, authenticated; -- internal: no client role
+
+/* Fix round 1 (M2): a log is never truncated, by any role, except by a
+   migration that sets aventa.audit_chain to on (and then resets the head). */
+create or replace function public.audit_no_truncate()
+returns trigger language plpgsql set search_path = public as $$
+<<nt>>
+begin
+  if coalesce(current_setting('aventa.audit_chain', true), '') = 'on' then
+    return null;
+  end if;
+  raise exception using errcode = '42501', message = 'The audit log is never truncated.';
+end nt $$;
+
+revoke all on function public.audit_no_truncate() from public, anon, authenticated; -- internal: no client role
 
 drop trigger if exists zzz_audit_stamp on public.operator_audit_log;
 create trigger zzz_audit_stamp before insert on public.operator_audit_log
@@ -481,6 +513,13 @@ create trigger audit_append_only before update on public.operator_audit_log
 drop trigger if exists audit_append_only on public.consumer_audit_log;
 create trigger audit_append_only before update on public.consumer_audit_log
   for each row execute function public.audit_append_only();
+
+drop trigger if exists audit_no_truncate on public.operator_audit_log;
+create trigger audit_no_truncate before truncate on public.operator_audit_log
+  for each statement execute function public.audit_no_truncate();
+drop trigger if exists audit_no_truncate on public.consumer_audit_log;
+create trigger audit_no_truncate before truncate on public.consumer_audit_log
+  for each statement execute function public.audit_no_truncate();
 
 /* ====================================================== 8. log_event === */
 
@@ -538,8 +577,8 @@ begin
     end if;
     v_label := coalesce(nullif(btrim(coalesce(v_detail ->> 'label', '')), ''), v_action);
     v_id := 'AUD-CU-' || replace(gen_random_uuid()::text, '-', '');
-    insert into public.consumer_audit_log (id, when_date, action, label, category, severity, detail, user_id)
-    values (v_id, '', v_action, v_label, v_cat, v_sev, v_detail ->> 'detail', v_uid);
+    insert into public.consumer_audit_log (id, when_date, action, label, category, severity, detail, user_id, source)
+    values (v_id, '', v_action, v_label, v_cat, v_sev, v_detail ->> 'detail', v_uid, 'client');
   elsif v_persona in ('operator', 'partner') then
     if v_persona = 'operator'
        and not exists (select 1 from public.operator_audit_categories c where c.id = v_cat) then
@@ -555,9 +594,9 @@ begin
     end if;
     v_id := 'AUD-' || replace(gen_random_uuid()::text, '-', '');
     insert into public.operator_audit_log
-      (id, when_ts, actor, role, action, object, category, severity, before_val, after_val, outcome)
+      (id, when_ts, actor, role, action, object, category, severity, before_val, after_val, outcome, source)
     values
-      (v_id, now(), '', '', v_action, v_target, v_cat, v_sev, v_detail ->> 'before', v_detail ->> 'after', v_outcome);
+      (v_id, now(), '', '', v_action, v_target, v_cat, v_sev, v_detail ->> 'before', v_detail ->> 'after', v_outcome, 'client');
   else
     raise exception using errcode = '42501', message = 'This sign-in does not write to the audit log.';
   end if;
@@ -592,6 +631,7 @@ declare
   v_first_seq bigint;
   v_break     jsonb;
   v_loose     text;
+  v_from_seq  bigint;
 begin
   perform public.require_capability('audit', 'read');
   if p_table is null or p_table not in ('operator_audit_log', 'consumer_audit_log') then
@@ -612,17 +652,25 @@ begin
       'reason', 'It carries no link: it was written around the server.');
   end if;
 
+  /* Fix round 1 (M4): the chain is ordered by seq, and a migration may
+     backdate a row, so `from` picks the first link written at or after it
+     and every link from there on is checked. */
+  v_from_seq := v_head.anchor_seq;
+  if p_from is not null then
+    v_from_seq := greatest(v_head.anchor_seq, coalesce(case p_table
+      when 'operator_audit_log' then (select min(a.seq) from public.operator_audit_log a where a.when_ts >= p_from)
+      else (select min(a.seq) from public.consumer_audit_log a where a.when_ts >= p_from) end, v_head.seq + 1));
+  end if;
+
   if v_break is null then
     for r in
       select a.id, a.seq, a.when_ts, a.prev_hash, a.hash, public.operator_audit_hash(a) as calc
         from public.operator_audit_log a
-       where p_table = 'operator_audit_log' and a.seq >= v_head.anchor_seq
-         and (p_from is null or a.when_ts >= p_from)
+       where p_table = 'operator_audit_log' and a.seq >= v_from_seq
       union all
       select c.id, c.seq, c.when_ts, c.prev_hash, c.hash, public.consumer_audit_hash(c)
         from public.consumer_audit_log c
-       where p_table = 'consumer_audit_log' and c.seq >= v_head.anchor_seq
-         and (p_from is null or coalesce(c.when_ts, '-infinity'::timestamptz) >= p_from)
+       where p_table = 'consumer_audit_log' and c.seq >= v_from_seq
        order by 2
     loop
       if v_first then
@@ -1208,6 +1256,18 @@ begin
      or not has_table_privilege('authenticated', 'public.consumer_audit_log', 'select') then
     v_bad := v_bad || 'the audit logs lost their SELECT grant'::text;
   end if;
+  if has_table_privilege('service_role', 'public.operator_audit_log', 'truncate')
+     or has_table_privilege('service_role', 'public.consumer_audit_log', 'truncate')
+     or has_table_privilege('anon', 'public.operator_audit_log', 'select')
+     or has_table_privilege('anon', 'public.consumer_audit_log', 'select')
+     or has_table_privilege('service_role', 'public.audit_chain_head', 'update') then
+    v_bad := v_bad || 'the service role can truncate a log or move a chain head, or anon can read a log'::text;
+  end if;
+  if (select count(*) from pg_trigger t
+       where t.tgrelid in ('public.operator_audit_log'::regclass, 'public.consumer_audit_log'::regclass)
+         and t.tgname = 'audit_no_truncate' and not t.tgisinternal and t.tgenabled <> 'D') <> 2 then
+    v_bad := v_bad || 'audit_no_truncate is not on both logs'::text;
+  end if;
   if has_table_privilege('authenticated', 'public.audit_chain_head', 'select')
      or has_table_privilege('anon', 'public.audit_chain_head', 'select') then
     v_bad := v_bad || 'a client role can read audit_chain_head'::text;
@@ -1317,7 +1377,7 @@ begin
     /* An existing definer writer, with nobody signed in (a nightly job). */
     perform public.pii_audit('zz999.p6.nightly', 'zz999:p6', null, null, 'info');
     select * into v_row from public.operator_audit_log a where a.action = 'zz999.p6.nightly' order by a.seq desc limit 1;
-    if v_row.id is null or v_row.seq is null or v_row.actor_id is not null
+    if v_row.id is null or v_row.seq is null or v_row.actor_id is not null or v_row.source is distinct from 'server'
        or v_row.hash is distinct from public.operator_audit_hash(v_row) then
       v_bad := v_bad || 'a server writer with nobody signed in did not chain'::text;
     end if;
@@ -1399,7 +1459,8 @@ begin
         select * into v_row from public.operator_audit_log a where a.id = v_id;
         select * into v_row2 from public.operator_audit_log a where a.id = v_id2;
         if v_row.actor is distinct from v_name or v_row.actor_id is distinct from v_op
-           or v_row.before_val is distinct from 'a' or v_row.severity is distinct from 'notice' then
+           or v_row.before_val is distinct from 'a' or v_row.severity is distinct from 'notice'
+           or v_row.source is distinct from 'client' then
           v_bad := v_bad || 'log_event did not stamp the operator from the claims'::text;
         end if;
         if v_row2.prev_hash is distinct from v_row.hash or v_row2.seq is distinct from v_row.seq + 1 then
@@ -1518,6 +1579,15 @@ begin
         end if;
       end if;
 
+      /* Never truncated, by the owner either (M2). */
+      begin
+        truncate public.operator_audit_log;
+        v_bad := v_bad || 'an audit log was truncated'::text;
+      exception
+        when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+        when others then null;
+      end;
+
       /* Append-only: an UPDATE is refused, even to the owner without the flag. */
       begin
         update public.operator_audit_log a set actor = 'Rewritten' where a.id = 'AUD-ZZ999-P6-F1';
@@ -1557,9 +1627,20 @@ begin
           v_id := null;
       end;
       if v_id is not null then
+        /* M1: no privileged writer moves a customer's row to another account. */
+        if coalesce(v_op, v_pt) is not null then
+          begin
+            update public.consumer_audit_log a set user_id = coalesce(v_op, v_pt) where a.id = v_id;
+            v_bad := v_bad || 'a customer''s audit row was moved to another account'::text;
+          exception
+            when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+            when others then null;
+          end;
+        end if;
         select * into v_crow from public.consumer_audit_log a where a.id = v_id;
         if v_crow.user_id is distinct from v_co or v_crow.actor_id is distinct from v_co
            or v_crow.actor is distinct from 'Account holder' or v_crow.label is distinct from 'ZZ999 check'
+           or v_crow.source is distinct from 'client'
            or coalesce(v_crow.when_date, '') = '' or v_crow.seq is null
            or v_crow.hash is distinct from public.consumer_audit_hash(v_crow) then
           v_bad := v_bad || 'log_event did not stamp and chain a customer''s entry'::text;

@@ -237,6 +237,25 @@ describe('the audit log is written by the server, as a migration', () => {
       'a direct patch moved a draft note to issued', 'a note was approved by the operator who raised it']) expect(chk).toContain(s)
   })
 
+  it('fix round 1 minors: no truncate by anyone, anon reads nothing, only the FK clears user_id, client rows marked, from by seq', () => {
+    expect(sql).toContain('revoke truncate on public.operator_audit_log, public.consumer_audit_log from service_role;')
+    expect(sql).toContain('revoke select on public.operator_audit_log, public.consumer_audit_log from anon;')
+    expect(sql).toContain('revoke insert, update, delete, truncate, references, trigger on public.audit_chain_head from service_role;')
+    for (const t of ['operator_audit_log', 'consumer_audit_log']) {
+      expect(sql).toContain(`create trigger audit_no_truncate before truncate on public.${t}\n  for each statement execute function public.audit_no_truncate();`)
+      expect(sql).toMatch(new RegExp(`alter table public\.${t} add column if not exists source +text not null default 'server'`))
+    }
+    expect(fnIn(sql, 'audit_append_only')!).toContain("(to_jsonb(old) ->> 'user_id') is not null and (to_jsonb(new) ->> 'user_id') is null")
+    for (const f of ['operator_audit_hash', 'consumer_audit_hash']) expect(fnIn(sql, f)!).toContain('r.source)::text')
+    expect(fnIn(sql, 'log_event')!.match(/'client'\);/g)?.length).toBe(2)
+    const v = fnIn(sql, 'verify_audit_chain')!
+    expect(v).toContain('a.seq >= v_from_seq')
+    expect(v).not.toContain('(p_from is null or a.when_ts >= p_from)')
+    expect(sql).toMatch(/marked paid\.', 19\)/)
+    const chk = sql.slice(sql.lastIndexOf('<<chk>>'))
+    for (const s of ['an audit log was truncated', 'a customer\'\'s audit row was moved to another account']) expect(chk).toContain(s)
+  })
+
   it('never writes ANY over a subquery', () => {
     expect(sql).not.toMatch(/=\s*any\s*\(\s*\(\s*select/)
   })
