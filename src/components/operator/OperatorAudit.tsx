@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 import type { OperatorAuditEntry } from '../../types'
 import { SectionCard, Table, Td, Id, EmptyState, fmtDateTime, Btn, Modal, FormField, TextInput, Select, TextArea, toast, FilterBar, DateRangeFilter, PageHeader } from './shared'
-import { KpiCard, KpiRow } from '../ui/KpiCard'
+import { AuditChainCard } from './AuditChainCard'
 import { StatusBadge } from '../ui/StatusBadge'
 import { Pager, usePaging } from '../Pager'
 import { inLocalRange } from '../../lib/localDay'
@@ -50,7 +50,7 @@ export function OperatorAudit() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <PageHeader title="Audit Trail" description={`${entries.length} entries · Append-only · Hash-chained · Reading this log is itself audited`} />
+      <PageHeader title="Audit Trail" description={`${entries.length} entries · Append-only · Written and hash-chained by the server`} />
 
       <FilterBar ariaLabel="Audit filters"
         search={{ value: q, onChange: setQ, placeholder: 'Actor, action, object or outcome', ariaLabel: 'Search the audit trail' }}
@@ -92,17 +92,7 @@ export function OperatorAudit() {
         <Pager page={page} noun="entries" />
       </SectionCard>
 
-      <SectionCard title="Chain Integrity" subtitle="Hash chain anchored daily to object-locked storage">
-        <div className="c-section-pad">
-          <KpiRow>
-            <KpiCard label="Entries checked" value={String(entries.length)} tone="success" />
-            <KpiCard label="Gaps found" value="0" tone="success" />
-            <KpiCard label="Last anchor" value="28 Jul 2026" context="Anchored daily" />
-            <KpiCard label="SIEM destinations" value="3" context="Receiving the log" />
-          </KpiRow>
-          <p className="c-sub" style={{ marginTop: '12px' }}>The chain is for detection, not prevention. A permission stops people who respect permissions; a chain makes tampering detectable after the fact.</p>
-        </div>
-      </SectionCard>
+      <AuditChainCard />
     </div>
   )
 }

@@ -638,6 +638,9 @@ export interface OperatorAuditEntry {
   session_id: string | null
   hash: string | null
   prev_hash: string | null
+  /** Spec 38 part 6: the row's place in the server's hash chain, and the login that wrote it. */
+  seq?: number | null
+  actor_id?: string | null
 }
 
 export interface OperatorApi {

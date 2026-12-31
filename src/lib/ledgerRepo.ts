@@ -2,6 +2,7 @@
    Rules live in ledger.ts so the arithmetic can be tested without a network. */
 
 import { supabase } from './supabase'
+import { logEvent } from './auditRepo'
 import { isMissing } from './basketRepo'
 import { validateMapping, validateJournal, canClosePeriod, trialBalance, openPeriod } from './ledger'
 import type {
@@ -210,10 +211,6 @@ export async function addAccount(
 async function writeAudit(
   actor: string, action: string, object: string, severity: string, detail: string,
 ): Promise<void> {
-  await supabase.from('operator_audit_log').insert({
-    id: `AUD-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    actor, role: 'Finance', action, object,
-    category: 'Commercial', severity, outcome: 'success',
-    before_val: null, after_val: detail,
-  })
+  /* The server names the actor and stamps the time (spec 38 part 6); `actor` is no longer sent. */
+  await logEvent({ category: 'Commercial', action, target: object, severity, after: detail })
 }
