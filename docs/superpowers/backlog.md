@@ -157,7 +157,7 @@ Migrations `20261113400000` (billing run, ninth nightly job `invoices`) and `202
 Still open:
 - [x] Business subscriptions are not billed by the run; their recurring invoices on file stop at July 2026. Done in spec 14.
 - [x] Nothing moves an invoice from open to overdue after its due date (as before). Done in spec 14.
-- [ ] Seller settlement lines and ledger postings are not written for the new orders.
+- [x] Seller settlement lines and ledger postings are not written for the new orders. Resolved by spec 15 (see the item further down). Re-checked live 2026-12-31: every delivered December order (ORD-D3012-P01, -W01, ORD-882101-e03, ORD-882102-661, ORD-D2612-S05) has its seller settlement line. Each is held, under buyer protection until 1–6 Jan or by an open dispute, with nothing posted until it is released (spec 33, by design). Placed orders get theirs on delivery.
 
 ## Now (2026-12-05)
 
