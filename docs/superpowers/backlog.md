@@ -626,3 +626,4 @@ Data pass also (decided 2026-12-22 with spec 30's review): settle the stale over
   - Anon is refused refunds_protected and retention_policies; the storefront still reads products.
   - No ZZ999 leftovers.
   - The erase-customer Edge Function is not deployed yet (deploy it with APP_ORIGIN when needed).
+- [ ] Spec 38 part 5 re-review follow-up: the latest-copy migration test ignores later `alter function ... set search_path` statements. That is how decide_production_access nearly lost `extensions`; it was fixed at merge (bd996e6) with a self-check on proconfig. Teach the latest-copy test to apply later alters.
