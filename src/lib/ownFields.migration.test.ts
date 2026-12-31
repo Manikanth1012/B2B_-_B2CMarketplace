@@ -235,6 +235,12 @@ describe('owners edit only their own fields, as a migration', () => {
     expect(fnIn(sql, 'set_application_status')!).toContain("case when v_a.status = 'suspended' then coalesce(v_a.suspended_at, now()) else now() end")
     const chk = sql.slice(sql.lastIndexOf('<<chk>>'))
     expect(chk).toContain('s.currency is distinct from v_land')
+    /* Re-review N1, N2, N4. */
+    const t = fnIn(sql, 'checkout_subscription_terms')!
+    expect(t.indexOf('into v_p from public.products p')).toBeLessThan(t.indexOf('if v_dup.ref is not null then'))
+    for (const c of ['dual_control', 'waivable', 'owner']) expect(fnIn(sql, 'guard_onboarding_gate_decision')!).toContain(`new.${c} is distinct from old.${c}`)
+    expect(fnIn(sql, 'change_my_market')!).toContain("s.status = 'pending' and s.currency is distinct from v_cur")
+    expect(chk).toContain('a move to %s went ahead while a subscription waited for payment in %s')
   })
 
   it('never writes ANY over a subquery', () => {

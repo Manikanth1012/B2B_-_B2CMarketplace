@@ -392,6 +392,7 @@ begin
   if v_have >= v_lines then
     raise exception using errcode = '42501', message = 'That subscription is already on its order.';
   end if;
+  select p.name, p.seller, p.model into v_p from public.products p where p.id = new.product_id;
   /* As guard_duplicate_subscription would at activation: refused now, while
      the shopper can still be told, not when the payment settles. */
   select s.ref, s.next_renewal into v_dup from public.subscriptions s
@@ -402,7 +403,6 @@ begin
     raise exception 'You already subscribe to % (%), which renews on %. Change that subscription rather than taking a second one.',
       coalesce(v_p.name, new.product_name), v_dup.ref, coalesce(v_dup.next_renewal::text, 'its next cycle');
   end if;
-  select p.name, p.seller, p.model into v_p from public.products p where p.id = new.product_id;
   if v_p.model is distinct from 'monthly' then
     raise exception using errcode = '22023', message = 'Only a monthly product is bought as a subscription.';
   end if;
@@ -697,6 +697,17 @@ begin
     v_cur := coalesce(v_cur, v_m.currency);
   end if;
 
+  /* A checkout still waiting for its payment would activate a subscription
+     in the old money after the move (re-review N4). */
+  select count(*)::integer, string_agg(distinct s.currency, ', ') into v_subs, v_subcur
+    from public.subscriptions s
+   where s.user_id = v_uid and s.status = 'pending' and s.currency is distinct from v_cur;
+  if v_subs > 0 then
+    raise exception using errcode = '22023',
+      message = format('You have %s %s waiting for payment in %s, and in %s you would be billed in %s. Let that payment finish, or the unpaid order expire, before you move: one account is billed in one currency.',
+                       v_subs, case when v_subs = 1 then 'subscription' else 'subscriptions' end, v_subcur,
+                       v_m.name, v_cur);
+  end if;
   select count(*)::integer, string_agg(distinct s.currency, ', ') into v_subs, v_subcur
     from public.subscriptions s
    where s.user_id = v_uid and s.status in ('active', 'paused') and s.currency is distinct from v_cur;
@@ -911,7 +922,8 @@ begin
   end if;
   if new.status is distinct from old.status or new.reviewed_by is distinct from old.reviewed_by
      or new.reviewed_at is distinct from old.reviewed_at or new.partner_id is distinct from old.partner_id
-     or new.gate_order is distinct from old.gate_order then
+     or new.gate_order is distinct from old.gate_order or new.dual_control is distinct from old.dual_control
+     or new.waivable is distinct from old.waivable or new.owner is distinct from old.owner then
     raise exception using errcode = '42501', message = 'A gate is cleared by the marketplace''s onboarding desk, not by the seller.';
   end if;
   return new;
@@ -1380,7 +1392,7 @@ begin
             end if;
           end if;
           select count(*)::integer into v_n from public.subscriptions s
-           where s.user_id = v_who and s.status in ('active', 'paused') and s.currency is distinct from v_land;
+           where s.user_id = v_who and s.status in ('active', 'paused', 'pending') and s.currency is distinct from v_land;
           select v_n + count(*)::integer into v_n from public.consumer_bills b
            where b.user_id = v_who and b.status is distinct from 'paid';
           v_ok := true;
@@ -1448,6 +1460,30 @@ begin
         select s.status into v_src from public.subscriptions s where s.id = v_sub2;
         if v_src is distinct from 'pending' then
           v_bad := v_bad || format('checkout''s subscription is %s before its order is paid, not pending', v_src);
+        end if;
+        /* A move while it waits for payment, to a market billing in other money. */
+        v_land := null;
+        select m.code into v_live from public.markets m
+         where m.code is distinct from v_mkt
+           and not exists (select 1 from public.market_currencies mc where mc.market_code = m.code and mc.currency = v_cur)
+         order by m.code limit 1;
+        if v_live is null then
+          raise notice 'SPEC 38 PART 4 SELF-CHECK: every other market takes %, so the pending-subscription move case was skipped.', v_cur;
+          v_skipped := v_skipped + 1;
+        else
+          begin
+            set local role authenticated;
+            v_res := public.change_my_market(v_live);
+            reset role;
+            v_bad := v_bad || format('a move to %s went ahead while a subscription waited for payment in %s', v_live, v_cur);
+          exception
+            when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+            when others then
+              reset role;
+              if sqlerrm not like '%waiting for payment%' then
+                v_bad := v_bad || format('a move with a pending subscription was refused for another reason: %s', sqlerrm);
+              end if;
+          end;
         end if;
         if v_price is distinct from v_line_price or v_state is distinct from v_cur then
           v_bad := v_bad || format('checkout''s subscription carried %s %s, not the order line''s %s %s',
