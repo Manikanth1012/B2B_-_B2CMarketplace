@@ -30,7 +30,8 @@ vi.mock('./supabase', () => {
         .then(ok, bad)
     return b
   }
-  return { supabase: { from: (t: string) => builder(t) } }
+  /* The audit entry is log_event since spec 38 part 6. */
+  return { supabase: { from: (t: string) => builder(t), rpc: async () => { db.audited++; return { data: 'AUD-1', error: null } } } }
 })
 
 import { deleteBanner, PLACED_ON_BILLS } from './bannerRepo'
