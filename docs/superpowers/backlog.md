@@ -591,3 +591,9 @@ Data pass also (decided 2026-12-22 with spec 30's review): settle the stale over
 - Open after it:
   - [ ] SmartBuild is still over its credit limit (owed 760k + committed 487k against 990k), so its pay-on-account hold stays. Paying the October invoice was not enough, and the limit raise was skipped (no amendment function). Decide on an operator function for credit-limit changes, or a data fix.
   - [ ] The failed and cancelled baskets (ORD-D3012-P02, W02) stay `awaiting_payment`, as after any failed checkout. This is the orphaned-basket clean-up already on the backlog from spec 38 part 2.
+- **Spec 38 part 4 migration applied 2026-12-31** (`20261231100000`, first attempt). Verified read-only:
+  - Anon is refused change_my_market; the storefront still reads products.
+  - A shopper is refused direct writes to subscriptions (price, delete), the profile (market, mfa_enabled) and bills (update, insert), cancelling another shopper's subscription, and the pinned-column list. Moving Priya to Kenya is refused because 8 subscriptions bill in INR, as designed.
+  - A seller is refused plan_id, country, setting its own status, and application status, directly or through the functions. It still reads its own row.
+  - The operator gets "There is no partner" for an unknown id.
+  - No pending subscriptions, 20 active; no ZZ999 leftovers.
