@@ -36,6 +36,9 @@ describe('ReadOnlyNotice', () => {
     const note = await screen.findByTestId('op-readonly')
     expect(note.textContent).toContain('Your role (Read-Only Analyst) cannot change this.')
     expect(note.textContent).toContain('Changes here need Settlement in full.')
+    /* Moving a person to another role is Access, not Roles (fix round 1, M8). */
+    expect(note.textContent).toContain('ask an operator who holds Access.')
+    expect(note.textContent).not.toContain('holds Roles')
     expect(note.querySelector('.callout.callout--info')).toBeTruthy()
   })
 

@@ -51,7 +51,7 @@ export function ReadOnlyNotice({ view }: { view: OperatorView }) {
   return (
     <div className="op-readonly" data-testid="op-readonly">
       <Callout tone="info" title="You can read this page">
-        <p>{refusalLine(role.name, need.capability, need.label, need.level)} Ask an operator who holds Roles to change your role if you need to.</p>
+        <p>{refusalLine(role.name, need.capability, need.label, need.level)} To be given a role that can, ask an operator who holds Access.</p>
       </Callout>
     </div>
   )
