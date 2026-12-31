@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase'
 import type { OperatorRole, OperatorUser } from '../../types'
 import { SectionCard, Table, Td, StatusPill, EmptyState, fmtDateTime, Btn, Modal, FormField, TextInput, Select, TextArea, toast, ConfirmDialog, PageHeader, RowActions } from './shared'
 import { Tabs } from '../ui/Tabs'
+import { useCan } from './CapabilityContext'
 import { StatusBadge } from '../ui/StatusBadge'
 import {
   byArea, matching, levelOf, summarise, validateRole, emptyCapabilities, fillGaps,
@@ -11,6 +12,9 @@ import {
 import type { CapabilityDef, AuditCategoryDef, CapabilityLevel } from '../../lib/operatorAccess'
 
 export function OperatorRoles() {
+  /* Spec 38 part 5: the guards on roles and users ask for these. */
+  const mayRoles = useCan('roles')
+  const mayAccess = useCan('access')
   const [roles, setRoles] = useState<OperatorRole[]>([])
   const [users, setUsers] = useState<OperatorUser[]>([])
   const [loading, setLoading] = useState(true)
@@ -132,7 +136,9 @@ export function OperatorRoles() {
     <div className="gov-page">
       <PageHeader title="Roles & Users"
         description={`${roles.length} roles · ${users.length} users · Capability matrix`}
-        actions={<Btn onClick={() => tab === 'roles' ? setAddRoleModal(true) : setAddUserModal(true)}>{tab === 'roles' ? 'New role' : 'Invite user'}</Btn>} />
+        actions={<Btn disabled={tab === 'roles' ? !mayRoles : !mayAccess}
+          title={(tab === 'roles' ? mayRoles : mayAccess) ? undefined : tab === 'roles' ? 'Creating a role needs Roles in full.' : 'Inviting an operator needs Access in full.'}
+          onClick={() => tab === 'roles' ? setAddRoleModal(true) : setAddUserModal(true)}>{tab === 'roles' ? 'New role' : 'Invite user'}</Btn>} />
 
       <Tabs ariaLabel="Roles and users" panelIdPrefix="roles-panel-" value={tab}
         onChange={id => setTab(id as typeof tab)}

@@ -6,6 +6,7 @@ import {
 } from './shared'
 import { MaskedValue } from './MaskedValue'
 import { Callout } from '../OnboardingJourney'
+import { useCan } from './CapabilityContext'
 import { useMarket } from '../../lib/MarketContext'
 import {
   FREQUENCY_LABEL, cycleLine, holdLine, minimumLine,
@@ -200,6 +201,8 @@ export function SettlementRuns() {
   const [busy, setBusy] = useState(false)
   const [asOf, setAsOf] = useState(new Date().toISOString().slice(0, 10))
   const [last, setLast] = useState<Run['skipped'] | null>(null)
+  /* Spec 38 part 5: run_settlements needs settlement in full. */
+  const mayRun = useCan('settlement')
 
   const reload = useCallback(async () => setBook(await loadCycleBook()), [])
   useEffect(() => { void reload() }, [reload])
@@ -222,7 +225,8 @@ export function SettlementRuns() {
         title="Run settlement"
         subtitle="Settles every contract period that has closed on or before the date and is not settled already."
         action={
-          <Btn size="sm" onClick={() => void go()} disabled={busy}>
+          <Btn size="sm" onClick={() => void go()} disabled={busy || !mayRun}
+               title={mayRun ? undefined : 'Running settlement needs Settlement in full.'}>
             <Play size={14} /> {busy ? 'Running…' : 'Run now'}
           </Btn>
         }>

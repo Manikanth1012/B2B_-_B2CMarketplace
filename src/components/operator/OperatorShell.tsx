@@ -9,6 +9,7 @@ import type { OperatorView } from '../../types/view'
 import { ContextualHelp } from '../ContextualHelp'
 import { AccountMenu } from '../AccountMenu'
 import { AventaWordmark } from '../ui'
+import { CapabilityProvider, ReadOnlyNotice, useMyRole } from './CapabilityContext'
 
 interface OperatorShellProps {
   view: OperatorView
@@ -142,7 +143,15 @@ const NAV_SECTIONS: { label: string; items: NavItem[] }[] = [
   },
 ]
 
-export function OperatorShell({ view, onNavigate, onSignOut, children }: OperatorShellProps) {
+/* Spec 38 part 5: the role is read once for the whole console, so every
+   screen can say what it may change (ReadOnlyNotice) and disable what it
+   may not (useCan). */
+export function OperatorShell(props: OperatorShellProps) {
+  return <CapabilityProvider><ShellBody {...props} /></CapabilityProvider>
+}
+
+function ShellBody({ view, onNavigate, onSignOut, children }: OperatorShellProps) {
+  const myRole = useMyRole()
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   /* Which groups the person has opened by hand. Component state only: a fresh
      session starts with just the group you are in open. */
@@ -304,7 +313,7 @@ export function OperatorShell({ view, onNavigate, onSignOut, children }: Operato
             </button>
             <ContextualHelp persona="operator" view={view} onOpenCatalogue={() => onNavigate('op-kb')} />
             <AccountMenu
-              initials="AS" name="Anika Sharma" role="Operator Admin" org="Aventa Communications"
+              initials="AS" name="Anika Sharma" role={myRole?.name ?? 'Operator Admin'} org="Aventa Communications"
               colour="var(--brand-navy)"
               onSignOut={onSignOut} signOutIcon={<LogOut size={16} />}
               items={[
@@ -322,6 +331,7 @@ export function OperatorShell({ view, onNavigate, onSignOut, children }: Operato
 
         {/* Content */}
         <div style={{ flex: 1, padding: '24px', overflow: 'auto' }}>
+          <ReadOnlyNotice view={view} />
           {children}
         </div>
       </div>

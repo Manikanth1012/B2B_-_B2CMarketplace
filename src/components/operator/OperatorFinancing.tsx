@@ -18,6 +18,7 @@ import { KpiCard, KpiRow } from '../ui/KpiCard'
 import { Tabs } from '../ui/Tabs'
 import { Drawer } from '../ui/Drawer'
 import { Callout } from '../OnboardingJourney'
+import { useCan } from './CapabilityContext'
 import { PageLoading } from '../ui/PageLoading'
 import { aprConsistent, applicationStatus, planStatus, canSimulate, canGoLive, fundedByLine } from '../../lib/financing'
 import {
@@ -45,7 +46,11 @@ const waited = (iso: string) => {
 
 type Ask = { title: string; label: string; run: (reason: string) => Promise<{ ok: true } | { ok: false; reason: string }> }
 
+const NEEDS_INTEGRATIONS = 'This needs Integrations in full.'
+
 export function OperatorFinancing({ load = loadFinancingBook }: { load?: () => Promise<FinancingBook> }) {
+  /* Spec 38 part 5: financing_is_operator() is integrations in full. */
+  const mayIntegrate = useCan('integrations')
   const [book, setBook] = useState<FinancingBook | null>(null)
   const [tab, setTab] = useState('connections')
   const [state, setState] = useState('all')
@@ -132,16 +137,16 @@ export function OperatorFinancing({ load = loadFinancingBook }: { load?: () => P
                   <Td kind="text" clamp>{c.last_error ?? '—'}</Td>
                   <Td kind="text" nowrap>
                     <div className="c-flex c-gap-2">
-                      <Btn size="sm" variant="secondary" loading={busy === `t-${c.id}`}
+                      <Btn size="sm" variant="secondary" loading={busy === `t-${c.id}`} disabled={!mayIntegrate} title={mayIntegrate ? undefined : NEEDS_INTEGRATIONS}
                         onClick={() => void run(`t-${c.id}`, () => testConnection(c.id), 'Test sent')}>Test</Btn>
                       {/* The sandbox runs in the database and never goes live. */}
                       {!sandboxProv && (
-                        <Btn size="sm" disabled={!canGoLive(c, false)} title={canGoLive(c, false) ? undefined : 'Run a passing test before going live.'}
+                        <Btn size="sm" disabled={!mayIntegrate || !canGoLive(c, false)} title={!mayIntegrate ? NEEDS_INTEGRATIONS : canGoLive(c, false) ? undefined : 'Run a passing test before going live.'}
                           onClick={() => void run(`l-${c.id}`, () => saveConnection({ id: c.id, mode: 'live' }), 'Live: test it again in live mode before it is offered')}>Go live</Btn>
                       )}
                       {c.paused_at
-                        ? <Btn size="sm" variant="secondary" onClick={() => void run(`p-${c.id}`, () => saveConnection({ id: c.id, paused: false }), 'Resumed')}>Resume</Btn>
-                        : <Btn size="sm" variant="secondary" onClick={() => { setReason(''); setAsk({ title: `Pause ${provName(c.provider_id)} in ${c.market}`, label: 'Why it is paused', run: r => saveConnection({ id: c.id, paused: true, pause_reason: r }) }) }}>Pause</Btn>}
+                        ? <Btn size="sm" variant="secondary" disabled={!mayIntegrate} title={mayIntegrate ? undefined : NEEDS_INTEGRATIONS} onClick={() => void run(`p-${c.id}`, () => saveConnection({ id: c.id, paused: false }), 'Resumed')}>Resume</Btn>
+                        : <Btn size="sm" variant="secondary" disabled={!mayIntegrate} title={mayIntegrate ? undefined : NEEDS_INTEGRATIONS} onClick={() => { setReason(''); setAsk({ title: `Pause ${provName(c.provider_id)} in ${c.market}`, label: 'Why it is paused', run: r => saveConnection({ id: c.id, paused: true, pause_reason: r }) }) }}>Pause</Btn>}
                     </div>
                   </Td>
                 </tr>
@@ -297,7 +302,7 @@ export function OperatorFinancing({ load = loadFinancingBook }: { load?: () => P
           )}
           <SectionCard title="Payouts" subtitle="A negative net is a debit: the financier took back more than it paid."
             action={book.connections.length > 0 ? (
-              <Btn size="sm" onClick={() => setPayout({ connection: book.connections[0].id, paid_on: new Date().toISOString().slice(0, 10), bank_ref: '', memo: '', lines: [blankLine()] })}>Record payout</Btn>
+              <Btn size="sm" disabled={!mayIntegrate} title={mayIntegrate ? undefined : NEEDS_INTEGRATIONS} onClick={() => setPayout({ connection: book.connections[0].id, paid_on: new Date().toISOString().slice(0, 10), bank_ref: '', memo: '', lines: [blankLine()] })}>Record payout</Btn>
             ) : undefined}>
             {book.payouts.length === 0 ? <EmptyState message="No payouts yet." /> : (
               <Table headers={['Bank reference', 'Financier', 'Paid on', 'Source', { label: 'Net', align: 'right' }]}>
