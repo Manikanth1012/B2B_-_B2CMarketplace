@@ -65,6 +65,18 @@
  *      (developer_portal at full). Spec 34's tmf_may_manage_application and
  *      its account and desk applications are unchanged.
  *
+ *   7. Fix round 1 (review I1, I2, minors). A checkout subscription is
+ *      written `pending`: subscriptions_follow_their_order (AFTER UPDATE OF
+ *      status OR DELETE on orders) activates it when its basket order is
+ *      paid, and removes it, uncharged, with an order that is deleted
+ *      (checkout's undo, the settle core's refusal, expire_stale_payments,
+ *      the shopper) or fails. guard_onboarding_gate_decision: clearing,
+ *      reviewing or removing an onboarding gate needs onboarding at full, so
+ *      set_partner_status's all-gates rule no longer trusts a row the seller
+ *      writes. guard_mandatory_notification: a mandatory notice stays on.
+ *      Household is_you, status and spent, and partners.country, are
+ *      pinned. change_my_market names the currencies its rule compares.
+ *
  * Grants: every function here is revoked from public and anon, then granted
  * to authenticated or marked "internal: no client role".
  *
@@ -178,6 +190,9 @@ insert into public.owner_pinned_columns (table_name, column_name, why) values
   ('consumer_household', 'id', 'identity'),
   ('consumer_household', 'user_id', 'the owner'),
   ('consumer_household', 'role_id', 'an id column'),
+  ('consumer_household', 'is_you', 'which row is the account holder (owner_remove_consumer_household keeps it)'),
+  ('consumer_household', 'status', 'an invite is accepted by the member, not set active by the holder'),
+  ('consumer_household', 'spent', 'what the member has spent against the cap'),
   ('consumer_notifications', 'id', 'identity'),
   ('consumer_notifications', 'user_id', 'the owner'),
   ('consumer_notifications', 'mandatory', 'a notice the shopper may not switch off'),
@@ -195,6 +210,7 @@ insert into public.owner_pinned_columns (table_name, column_name, why) values
   ('partners', 'requirement_version_id', 'stamped on registration'),
   ('partners', 'created_at', 'when the record was made'),
   ('partners', 'joined', 'when the seller joined'),
+  ('partners', 'country', 'tax residency: withholding and the market fallback'),
   ('api_applications', 'id', 'identity'),
   ('api_applications', 'partner_id', 'the owner'),
   ('api_applications', 'account_id', 'the owner (spec 34)'),
@@ -342,6 +358,7 @@ declare
   v_p    record;
   v_lines integer;
   v_have  integer;
+  v_dup   record;
 begin
   if v_uid is null or coalesce(public.current_persona(), '') <> 'consumer' then
     return new;
@@ -375,6 +392,16 @@ begin
   if v_have >= v_lines then
     raise exception using errcode = '42501', message = 'That subscription is already on its order.';
   end if;
+  /* As guard_duplicate_subscription would at activation: refused now, while
+     the shopper can still be told, not when the payment settles. */
+  select s.ref, s.next_renewal into v_dup from public.subscriptions s
+   where s.user_id = v_uid and s.product_id = new.product_id and s.status = 'active'
+     and s.ref is distinct from new.ref
+   limit 1;
+  if v_dup.ref is not null then
+    raise exception 'You already subscribe to % (%), which renews on %. Change that subscription rather than taking a second one.',
+      coalesce(v_p.name, new.product_name), v_dup.ref, coalesce(v_dup.next_renewal::text, 'its next cycle');
+  end if;
   select p.name, p.seller, p.model into v_p from public.products p where p.id = new.product_id;
   if v_p.model is distinct from 'monthly' then
     raise exception using errcode = '22023', message = 'Only a monthly product is bought as a subscription.';
@@ -384,7 +411,10 @@ begin
   new.seller := v_p.seller;
   new.price := v_line.price;
   new.currency := v_o.currency;
-  new.status := 'active';
+  /* Pending until its order is paid: subscriptions_follow_their_order
+     activates it when the order leaves awaiting_payment for a placed state,
+     and removes it with an order that is deleted, expired or failed. */
+  new.status := 'pending';
   new.auto_renew := true;
   new.started_at := now();
   new.next_renewal := (current_date + interval '1 month')::date;
@@ -513,6 +543,7 @@ begin
   delete from public.subscriptions sb
    where sb.user_id = auth.uid()
      and sb.ref = any (coalesce(p_refs, '{}'::text[]))
+     and sb.status = 'pending'
      and not exists (select 1 from public.subscription_charge sc where sc.subscription_id = sb.id)
      and exists (select 1 from public.orders o
                   where o.order_ref = sb.ref and o.user_id = auth.uid()
@@ -525,6 +556,77 @@ end dus $$;
 
 revoke all on function public.discard_unpaid_subscriptions(text[]) from public, anon;
 grant execute on function public.discard_unpaid_subscriptions(text[]) to authenticated;
+
+/* A checkout subscription follows its order. Paid (the order leaves
+   awaiting_payment for anything but failed or cancelled, which only the
+   settle core does): it becomes active and renews a month from the day it
+   was paid for. Not paid (the order is deleted, by checkout's undo, the
+   settle core's refusal, expire_stale_payments or the shopper; or it fails):
+   it goes, if it was never charged. Only pending rows: a subscription that
+   was already active is never touched. A pending row whose product the
+   shopper meanwhile subscribed to on another order stays pending (the
+   one-active index would refuse it), for the desk to see. */
+create or replace function public.subscriptions_follow_their_order()
+returns trigger language plpgsql security definer set search_path = public as $$
+<<sfo>>
+begin
+  if tg_op = 'DELETE' then
+    if old.status = 'awaiting_payment' and old.order_ref is not null and old.account_id is null then
+      delete from public.subscriptions sb
+       where sb.ref = old.order_ref and sb.user_id is not distinct from old.user_id and sb.status = 'pending'
+         and not exists (select 1 from public.subscription_charge sc where sc.subscription_id = sb.id);
+    end if;
+    return old;
+  end if;
+  if old.status is distinct from 'awaiting_payment' or new.status is not distinct from old.status
+     or new.order_ref is null or new.account_id is not null then
+    return new;
+  end if;
+  if new.status in ('failed', 'cancelled') then
+    delete from public.subscriptions sb
+     where sb.ref = new.order_ref and sb.user_id is not distinct from new.user_id and sb.status = 'pending'
+       and not exists (select 1 from public.subscription_charge sc where sc.subscription_id = sb.id);
+    return new;
+  end if;
+  update public.subscriptions sb
+     set status = 'active', started_at = now(), next_renewal = (current_date + interval '1 month')::date,
+         bundle_price_until = case when sb.bundle_selection_id is not null
+                                   then (current_date + interval '12 months')::date end
+   where sb.ref = new.order_ref and sb.user_id is not distinct from new.user_id and sb.status = 'pending'
+     and not exists (select 1 from public.subscriptions a
+                      where a.user_id = sb.user_id and a.product_id = sb.product_id
+                        and a.status = 'active' and a.id <> sb.id);
+  return new;
+end sfo $$;
+
+revoke all on function public.subscriptions_follow_their_order() from public, anon, authenticated; -- internal: no client role
+
+drop trigger if exists zz_subscriptions_follow_their_order on public.orders;
+create trigger zz_subscriptions_follow_their_order
+  after update of status or delete on public.orders
+  for each row execute function public.subscriptions_follow_their_order();
+
+/* A notice the marketplace must send cannot be switched off by the shopper:
+   not off, and not with no channel. An invoker trigger: a definer path (the
+   marketplace's own) is left alone. */
+create or replace function public.guard_mandatory_notification()
+returns trigger language plpgsql set search_path = public as $$
+<<gmn>>
+begin
+  if current_user::text in ('authenticated', 'anon') and coalesce(old.mandatory, false)
+     and (not coalesce(new.on_state, false) or coalesce(cardinality(new.channels), 0) = 0) then
+    raise exception using errcode = '42501',
+      message = 'This notice is one the marketplace has to send. It cannot be switched off.';
+  end if;
+  return new;
+end gmn $$;
+
+revoke all on function public.guard_mandatory_notification() from public, anon, authenticated; -- internal: no client role
+
+drop trigger if exists guard_mandatory_notification on public.consumer_notifications;
+create trigger guard_mandatory_notification
+  before update of on_state, channels on public.consumer_notifications
+  for each row execute function public.guard_mandatory_notification();
 
 /* ============================================= 5. the profile ======== */
 
@@ -561,6 +663,7 @@ declare
   v_m    record;
   v_cur  text;
   v_subs integer;
+  v_subcur text;
   v_bills integer;
   v_was  text;
 begin
@@ -594,14 +697,15 @@ begin
     v_cur := coalesce(v_cur, v_m.currency);
   end if;
 
-  select count(*)::integer into v_subs from public.subscriptions s
+  select count(*)::integer, string_agg(distinct s.currency, ', ') into v_subs, v_subcur
+    from public.subscriptions s
    where s.user_id = v_uid and s.status in ('active', 'paused') and s.currency is distinct from v_cur;
   if v_subs > 0 then
     raise exception using errcode = '22023',
-      message = format('You have %s %s billed in %s. Cancel %s, or let %s end, before you move to %s: one account is billed in one currency.',
-                       v_subs, case when v_subs = 1 then 'subscription' else 'subscriptions' end, v_prof.currency,
-                       case when v_subs = 1 then 'it' else 'them' end, case when v_subs = 1 then 'it' else 'them' end,
-                       v_m.name);
+      message = format('You have %s %s billed in %s, and in %s you would be billed in %s. Cancel %s, or let %s end, before you move: one account is billed in one currency.',
+                       v_subs, case when v_subs = 1 then 'subscription' else 'subscriptions' end, v_subcur,
+                       v_m.name, v_cur,
+                       case when v_subs = 1 then 'it' else 'them' end, case when v_subs = 1 then 'it' else 'them' end);
   end if;
   select count(*)::integer into v_bills from public.consumer_bills b
    where b.user_id = v_uid and b.status is distinct from 'paid';
@@ -783,6 +887,43 @@ end sps $$;
 revoke all on function public.set_partner_status(text, text, text) from public, anon;
 grant execute on function public.set_partner_status(text, text, text) to authenticated;
 
+/* A seller may not decide its own onboarding (review I2): the seller's
+   policy on onboarding_gates is FOR ALL, and set_partner_status counts the
+   cleared gates. Clearing, reviewing, re-assigning or removing a gate, or
+   writing one already cleared, needs onboarding at full; the scheduler, the
+   service role and a signed-out applicant (no uid) are not refused, and
+   open_partner_journey writes only current and pending gates. */
+create or replace function public.guard_onboarding_gate_decision()
+returns trigger language plpgsql security definer set search_path = public as $$
+<<gog>>
+begin
+  if auth.uid() is null or public.has_capability('onboarding', 'full') then
+    return coalesce(new, old);
+  end if;
+  if tg_op = 'DELETE' then
+    raise exception using errcode = '42501', message = 'Only the marketplace''s onboarding desk removes an onboarding gate.';
+  end if;
+  if tg_op = 'INSERT' then
+    if new.status = 'cleared' or new.reviewed_by is not null or new.reviewed_at is not null then
+      raise exception using errcode = '42501', message = 'A gate is cleared by the marketplace''s onboarding desk, not by the seller.';
+    end if;
+    return new;
+  end if;
+  if new.status is distinct from old.status or new.reviewed_by is distinct from old.reviewed_by
+     or new.reviewed_at is distinct from old.reviewed_at or new.partner_id is distinct from old.partner_id
+     or new.gate_order is distinct from old.gate_order then
+    raise exception using errcode = '42501', message = 'A gate is cleared by the marketplace''s onboarding desk, not by the seller.';
+  end if;
+  return new;
+end gog $$;
+
+revoke all on function public.guard_onboarding_gate_decision() from public, anon, authenticated; -- internal: no client role
+
+drop trigger if exists a_guard_onboarding_gate_decision on public.onboarding_gates;
+create trigger a_guard_onboarding_gate_decision
+  before insert or update or delete on public.onboarding_gates
+  for each row execute function public.guard_onboarding_gate_decision();
+
 /* ========================================== 7. API applications ====== */
 
 create or replace function public.set_application_status(p_id text, p_status text, p_why text)
@@ -801,11 +942,12 @@ begin
   if v_to = 'suspended' and v_why is null then
     raise exception using errcode = '22023', message = 'Say why the application is suspended. The seller is shown it.';
   end if;
-  select a.id, a.status into v_a from public.api_applications a where a.id = p_id for update;
+  select a.id, a.status, a.suspended_at into v_a from public.api_applications a where a.id = p_id for update;
   if v_a.id is null then
     raise exception using errcode = '22023', message = format('There is no application %s.', coalesce(p_id, '(none)'));
   end if;
-  v_at := case when v_to = 'suspended' then now() end;
+  v_at := case when v_to = 'suspended' then
+              case when v_a.status = 'suspended' then coalesce(v_a.suspended_at, now()) else now() end end;
   update public.api_applications a
      set status = v_to, suspended_at = v_at, suspended_why = case when v_to = 'suspended' then v_why end
    where a.id = v_a.id;
@@ -834,7 +976,10 @@ declare
     'public.checkout_subscription_terms()',
     'public.my_subscription_for_update(uuid)',
     'public.dob_source_from_client()',
-    'public.guard_partner_commercials()'];
+    'public.guard_partner_commercials()',
+    'public.subscriptions_follow_their_order()',
+    'public.guard_mandatory_notification()',
+    'public.guard_onboarding_gate_decision()'];
   v_anon_calls text[] := array[
     'select public.cancel_my_subscription(gen_random_uuid())',
     'select public.pause_my_subscription(gen_random_uuid(), current_date + 7)',
@@ -883,6 +1028,10 @@ declare
   v_app      text;
   v_live     text;
   v_ok       boolean;
+  v_land     text;
+  v_oid2     uuid := gen_random_uuid();
+  v_ref2     text := 'ORD-ZZ999-P4B';
+  v_gate     text;
 begin
   /* ---- 1. grants: this migration's own functions ---- */
   foreach v_sig in array v_client || v_internal loop
@@ -1215,14 +1364,23 @@ begin
         if (v_res ->> 'changed')::boolean is distinct from false or v_res ->> 'currency' is distinct from v_cur then
           v_bad := v_bad || 'moving to the market the shopper is in changed something'::text;
         end if;
-        /* Another market: refused while something bills in money it does not
-           take or a bill is open, else moved, in a currency it takes. */
+        /* Another market: refused while a subscription bills in a currency
+           other than the one the move lands on, or a bill is open; else
+           moved, in a currency it takes. The landing currency is worked out
+           as change_my_market does. */
         select m.code into v_live from public.markets m where m.code is distinct from v_mkt order by m.code limit 1;
         if v_live is not null then
+          if exists (select 1 from public.market_currencies mc where mc.market_code = v_live and mc.currency = v_cur) then
+            v_land := v_cur;
+          else
+            select mc.currency into v_land from public.market_currencies mc
+             where mc.market_code = v_live order by mc.is_default desc, mc.sort_order, mc.currency limit 1;
+            if v_land is null then
+              select m.currency into v_land from public.markets m where m.code = v_live;
+            end if;
+          end if;
           select count(*)::integer into v_n from public.subscriptions s
-           where s.user_id = v_who and s.status in ('active', 'paused')
-             and not exists (select 1 from public.market_currencies mc
-                              where mc.market_code = v_live and mc.currency = s.currency);
+           where s.user_id = v_who and s.status in ('active', 'paused') and s.currency is distinct from v_land;
           select v_n + count(*)::integer into v_n from public.consumer_bills b
            where b.user_id = v_who and b.status is distinct from 'paid';
           v_ok := true;
@@ -1287,6 +1445,10 @@ begin
         values (v_prod, 'ZZ999 free', 'active', true, current_date + 400, 0.01, v_cur, v_ref, 'Monthly')
         returning id, price, currency into v_sub2, v_price, v_state;
         reset role;
+        select s.status into v_src from public.subscriptions s where s.id = v_sub2;
+        if v_src is distinct from 'pending' then
+          v_bad := v_bad || format('checkout''s subscription is %s before its order is paid, not pending', v_src);
+        end if;
         if v_price is distinct from v_line_price or v_state is distinct from v_cur then
           v_bad := v_bad || format('checkout''s subscription carried %s %s, not the order line''s %s %s',
                                    v_price, v_state, v_line_price, v_cur);
@@ -1335,6 +1497,86 @@ begin
         if v_n <> 1 then
           v_bad := v_bad || format('checkout''s clean-up discarded %s subscriptions, not 1', v_n);
         end if;
+
+        /* An order that goes unpaid takes its subscription with it. */
+        v_ok := false;
+        begin
+          perform set_config('request.jwt.claims', null, true);
+          insert into public.orders (id, order_ref, status, user_id, account_id, currency, market, tax_rate,
+                                     total, subtotal, tax, discount)
+          values (v_oid2, v_ref2, 'awaiting_payment', v_who, null, v_cur, v_mkt, 0, 0, 0, 0, 0);
+          insert into public.order_items (id, order_id, product_id, product_name, price, quantity, fulfil, status, user_id)
+          values (gen_random_uuid(), v_oid2, v_prod, 'ZZ999 self-check line', v_line_price, 1, 'instant', 'placed', v_who);
+          v_ok := true;
+        exception
+          when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+          when others then
+            raise notice 'SPEC 38 PART 4 SELF-CHECK: a second basket order could not be written (%), so the deleted-order case was skipped.', sqlerrm;
+            v_skipped := v_skipped + 1;
+        end;
+        if v_ok then
+          perform set_config('request.jwt.claims',
+            json_build_object('sub', v_who, 'role', 'authenticated', 'aud', 'authenticated')::text, true);
+          set local role authenticated;
+          insert into public.subscriptions (product_id, product_name, status, auto_renew, next_renewal, price, currency, ref, cycle)
+          values (v_prod, 'ZZ999 gone', 'active', true, current_date + 30, 0.01, v_cur, v_ref2, 'Monthly');
+          reset role;
+          perform set_config('request.jwt.claims', null, true);
+          delete from public.orders o where o.id = v_oid2;
+          select count(*)::integer into v_n from public.subscriptions s where s.ref = v_ref2;
+          if v_n <> 0 then
+            v_bad := v_bad || format('a deleted basket order left %s subscriptions behind', v_n);
+          end if;
+        end if;
+
+        /* A paid order activates it. */
+        perform set_config('request.jwt.claims',
+          json_build_object('sub', v_who, 'role', 'authenticated', 'aud', 'authenticated')::text, true);
+        set local role authenticated;
+        insert into public.subscriptions (product_id, product_name, status, auto_renew, next_renewal, price, currency, ref, cycle)
+        values (v_prod, 'ZZ999 paid', 'active', true, current_date + 30, 0.01, v_cur, v_ref, 'Monthly')
+        returning id into v_sub2;
+        reset role;
+        perform set_config('request.jwt.claims', null, true);
+        v_ok := false;
+        begin
+          update public.orders o set status = 'placed' where o.id = v_oid;
+          v_ok := true;
+        exception
+          when sqlstate '42703' or sqlstate '42883' or sqlstate '42P01' or sqlstate '42804' or sqlstate '42702' then raise;
+          when others then
+            raise notice 'SPEC 38 PART 4 SELF-CHECK: the basket order could not be placed on live data (%), so the activation case was skipped.', sqlerrm;
+            v_skipped := v_skipped + 1;
+        end;
+        if v_ok then
+          select s.status into v_src from public.subscriptions s where s.id = v_sub2;
+          if v_src is distinct from 'active' then
+            v_bad := v_bad || format('a paid order left its subscription %s, not active', coalesce(v_src, 'gone'));
+          end if;
+        end if;
+      end if;
+
+      /* household and notifications (fix round 1, M1 and M2) */
+      perform set_config('request.jwt.claims',
+        json_build_object('sub', v_who, 'role', 'authenticated', 'aud', 'authenticated')::text, true);
+      begin
+        set local role authenticated;
+        update public.consumer_household h set is_you = false, status = 'active', spent = 0 where h.user_id = v_who;
+        reset role;
+        v_bad := v_bad || 'the owner changed a household member''s is_you, status or spending directly'::text;
+      exception when insufficient_privilege then reset role;
+      end;
+      if exists (select 1 from public.consumer_notifications n where n.user_id = v_who and n.mandatory) then
+        begin
+          set local role authenticated;
+          update public.consumer_notifications n set on_state = false where n.user_id = v_who and n.mandatory;
+          reset role;
+          v_bad := v_bad || 'the owner switched off a mandatory notification'::text;
+        exception when insufficient_privilege then reset role;
+        end;
+      else
+        raise notice 'SPEC 38 PART 4 SELF-CHECK: the shopper has no mandatory notification, so that case was skipped.';
+        v_skipped := v_skipped + 1;
       end if;
     end if;
 
@@ -1386,6 +1628,30 @@ begin
         v_bad := v_bad || 'guard_partner_commercials let a seller''s path change its rating'::text;
       exception when insufficient_privilege then null;
       end;
+      select g.id into v_gate from public.onboarding_gates g
+       where g.partner_id = v_pt order by (g.status = 'cleared'), g.gate_order limit 1;
+      if v_gate is null then
+        raise notice 'SPEC 38 PART 4 SELF-CHECK: the seller has no onboarding gate, so the gate cases were skipped.';
+        v_skipped := v_skipped + 1;
+      else
+        begin
+          set local role authenticated;
+          update public.onboarding_gates g
+             set status = case when g.status = 'cleared' then 'current' else 'cleared' end,
+                 reviewed_by = 'ZZ999', reviewed_at = now()
+           where g.id = v_gate;
+          reset role;
+          v_bad := v_bad || 'a seller cleared (or reopened) its own onboarding gate'::text;
+        exception when insufficient_privilege then reset role;
+        end;
+        begin
+          set local role authenticated;
+          delete from public.onboarding_gates g where g.id = v_gate;
+          reset role;
+          v_bad := v_bad || 'a seller removed its own onboarding gate'::text;
+        exception when insufficient_privilege then reset role;
+        end;
+      end if;
       begin
         set local role authenticated;
         v_res := public.set_partner_status(v_pt, 'suspended', 'ZZ999');
