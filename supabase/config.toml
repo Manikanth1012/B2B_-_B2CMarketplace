@@ -52,5 +52,14 @@ verify_jwt = true
 [functions.notify-webhook]
 verify_jwt = false
 
+# erase-customer (spec 38 part 8) is called by an operator's session from
+# Data protection › Requests. The platform JWT check stays on; the function
+# then asks erase_customer as that operator (compliance in full, an approved
+# erasure request), and only after that uses the service role to close the
+# login. CORS only for APP_ORIGIN. Deploy with
+# `supabase functions deploy erase-customer` (no --no-verify-jwt).
+[functions.erase-customer]
+verify_jwt = true
+
 # sso-exchange is named by spec 38 (verify_jwt false) but does not exist in
 # this repo yet; declare it here, with verify_jwt = false, when it is added.

@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase'
 import { requestWalletReturn, cancelWalletReturn } from '../lib/walletRepo'
 import type { ConsumerProfile } from '../types'
 import {
-  SHARING, REQUEST_KINDS, REQUEST_IMPACT, dueDate, toIsoDate,
+  SHARING, REQUEST_KINDS, REQUEST_IMPACT, dueDate, toIsoDate, ERASURE_KIND, ERASURE_IMPACT, requestLabel,
   CLOSURE_REASONS, CLOSURE_CONFIRM_WORD, CLOSURE_NOTICE_DAYS,
   closureEffective, closureImpact, canScheduleClosure,
   type RequestKind,
@@ -27,6 +27,7 @@ export function PrivacyCard({ profile, showToast }: {
   const { fmtIn } = useMarket()
   const [requests, setRequests] = useState<DataRequest[]>([])
   const [asking, setAsking] = useState(false)
+  const [askingErase, setAskingErase] = useState(false)
   const [kind, setKind] = useState<RequestKind>(REQUEST_KINDS[0])
   const [closing, setClosing] = useState(false)
   const [typed, setTyped] = useState('')
@@ -64,6 +65,22 @@ export function PrivacyCard({ profile, showToast }: {
     await load()
     showToast(`Request raised — ${ref}, due ${formatDateOnly(toIsoDate(dueDate(raised)))}`)
   }
+
+  /* Spec 38 part 8: an erasure is asked for here and carried out by the
+     marketplace once approved. The database takes an open request only. */
+  const raiseErasure = async () => {
+    const raised = new Date()
+    const ref = `DSR-${Date.now().toString().slice(-6)}`
+    const { error } = await supabase.from('consumer_data_requests').insert({
+      id: ref, kind: ERASURE_KIND, raised: toIsoDate(raised), due: toIsoDate(dueDate(raised)), status: 'open',
+    })
+    if (error) { showToast('We could not raise that just now'); return }
+    await audit('data.erasure_requested', 'Erasure requested', ref, 'warning')
+    setAskingErase(false)
+    await load()
+    showToast(`Erasure asked for — ${ref}, answered by ${formatDateOnly(toIsoDate(dueDate(raised)))}`)
+  }
+  const erasureInHand = requests.find(r => r.kind === ERASURE_KIND && (r.status === 'open' || r.status === 'approved'))
 
   /* The impact is worked out from live data when the dialog opens, not written into
      the markup — somebody about to close an account is owed the specifics. */
@@ -173,12 +190,14 @@ export function PrivacyCard({ profile, showToast }: {
             {requests.map(r => (
               <div key={r.id} className="av-item__row av-item__row--center">
                 <div>
-                  <div className="av-item__title">{r.kind}</div>
+                  <div className="av-item__title">{requestLabel(r.kind)}</div>
                   <div className="av-item__sub av-item__sub--tertiary">
                     Raised {formatDateOnly(r.raised)} · {r.id}
                   </div>
                 </div>
-                <StatusBadge tone="warning">Due {formatDateOnly(r.due)}</StatusBadge>
+                {r.status === 'open' || r.status === 'approved'
+                  ? <StatusBadge tone="warning">Due {formatDateOnly(r.due)}</StatusBadge>
+                  : <StatusBadge tone={r.status === 'refused' ? 'danger' : 'success'}>{r.status === 'refused' ? 'Refused' : 'Done'}</StatusBadge>}
               </div>
             ))}
           </div>
@@ -205,6 +224,29 @@ export function PrivacyCard({ profile, showToast }: {
         ) : (
           <Btn variant="secondary" size="sm" onClick={() => setAsking(true)}>
             <Download size={14} aria-hidden="true" /> Request my data
+          </Btn>
+        )}
+      </div>
+
+      <div className="av-section av-section--spaced">
+        <h3 className="av-section__title">Erasing your personal data</h3>
+        {erasureInHand ? (
+          <p className="av-hint">
+            You asked on {formatDateOnly(erasureInHand.raised)} ({erasureInHand.id}). We answer by {formatDateOnly(erasureInHand.due)}.
+          </p>
+        ) : askingErase ? (
+          <div className="av-form">
+            <ul className="av-bullets">
+              {ERASURE_IMPACT.map(i => <li key={i}>{i}</li>)}
+            </ul>
+            <div className="av-form__actions">
+              <Btn variant="danger" size="sm" onClick={raiseErasure}>Ask us to erase my data</Btn>
+              <Btn variant="secondary" size="sm" onClick={() => setAskingErase(false)}>Cancel</Btn>
+            </div>
+          </div>
+        ) : (
+          <Btn variant="secondary" size="sm" className="av-danger-btn" onClick={() => setAskingErase(true)}>
+            Ask us to erase my personal data
           </Btn>
         )}
       </div>
